@@ -249,7 +249,8 @@ func TestClaimSessionQuiescenceOrderingAndNonStarvation(t *testing.T) {
 				version, err = client.UpdateSessionTask(t.Context(), low.Id, version, taskMutationHash("complete"), task, task, "")
 				require.NoError(t, err)
 				if blocker == "foreign claim" {
-					require.NoError(t, client.SettleSessionTask(t.Context(), low.Id, string(task.ID), version))
+					_, err = client.SettleSessionTask(t.Context(), low.Id, string(task.ID), version)
+					require.NoError(t, err)
 					_, err = client.db.Exec(t.Context(), `UPDATE session_task_event SET quiescence_executor_id = $2 WHERE sequence = $1`, version, uuid.New())
 					require.NoError(t, err)
 				} else {
@@ -447,7 +448,8 @@ func settledCompletionFixture(t *testing.T, client *Client) (*apiv1.Session, int
 	task.Status = a2a.TaskStatus{State: a2a.TaskStateCompleted}
 	version, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("complete"), task, task, "")
 	require.NoError(t, err)
-	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+	_, err = client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version)
+	require.NoError(t, err)
 	return session, version
 }
 
