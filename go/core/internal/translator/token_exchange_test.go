@@ -39,7 +39,7 @@ func TestCompileTokenExchangeCredentials(t *testing.T) {
 		placeholder, err := GatewayCredentialEnvironment(input.Root.ResolvedModelConfig)
 		require.NoError(t, err)
 
-		environment, bindings, passthrough, err := CompileCredentials(input, nil, []corev1.EnvVar{placeholder})
+		environment, bindings, passthrough, err := CompileCredentials(input, nil, []corev1.EnvVar{placeholder}, nil)
 
 		require.NoError(t, err)
 		require.Empty(t, passthrough)
@@ -53,7 +53,7 @@ func TestCompileTokenExchangeCredentials(t *testing.T) {
 	t.Run("Given a Gemini model with tokenExchange, when credentials compile, assert that the exchanged token is sent as a bearer token", func(t *testing.T) {
 		input := credentialInput(v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderGemini, TokenExchange: testTokenExchange()})
 
-		_, bindings, _, err := CompileCredentials(input, nil, nil)
+		_, bindings, _, err := CompileCredentials(input, nil, nil, nil)
 
 		require.NoError(t, err)
 		require.Len(t, bindings, 1)
@@ -97,6 +97,9 @@ func TestCompileTokenExchangeCredentials(t *testing.T) {
 		{"an Ollama model", func(input *HarnessInput) {
 			input.Root.ResolvedModelConfig.Config.Spec = v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOllama, Model: "test:cloud", Ollama: &v1alpha3.OllamaConfig{}, TokenExchange: testTokenExchange()}
 		}, "does not support tokenExchange"},
+		{"a Vertex AI model", func(input *HarnessInput) {
+			input.Root.ResolvedModelConfig.Config.Spec = v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderGeminiVertexAI, GeminiVertexAI: &v1alpha3.GeminiVertexAIConfig{BaseVertexAIConfig: v1alpha3.BaseVertexAIConfig{ProjectID: "project", Location: "us-east5"}}, TokenExchange: testTokenExchange()}
+		}, "GeminiVertexAI does not support tokenExchange"},
 		{"a model that also sets actorJwt", func(input *HarnessInput) {
 			input.Root.ResolvedModelConfig.Config.Spec.ActorJWT = &v1alpha3.ActorJWT{Audiences: []string{"a"}}
 		}, "mutually exclusive"},
@@ -121,7 +124,7 @@ func TestCompileTokenExchangeCredentials(t *testing.T) {
 			input.Root.MCPTools = []ResolvedMCPTool{{Server: &v1alpha3.RemoteMCPServer{Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.example.com/tools", TokenExchange: testTokenExchange()}}}}
 			scenario.modify(input)
 
-			environment, bindings, passthrough, err := CompileCredentials(input, nil, nil)
+			environment, bindings, passthrough, err := CompileCredentials(input, nil, nil, nil)
 
 			require.ErrorContains(t, err, scenario.wantErr)
 			require.Empty(t, environment)
