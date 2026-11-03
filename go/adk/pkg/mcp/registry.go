@@ -381,7 +381,7 @@ func initializeToolSet(ctx context.Context, params mcpServerParams, toolFilter m
 	}
 
 	discovery := &mcpAppDiscovery{listedAppNames: make(map[string]bool), appToolNames: make(map[string]bool)}
-	client := newMCPAppClient(toolFilter, discovery)
+	client := newMCPAppClient(params.URL, toolFilter, discovery)
 	cfg := mcptoolset.Config{
 		Transport: mcpTransport,
 		Client:    client,
@@ -392,5 +392,5 @@ func initializeToolSet(ctx context.Context, params mcpServerParams, toolFilter m
 		return nil, fmt.Errorf("failed to create MCP toolset for %s: %w", params.URL, err)
 	}
 
-	return &mcpAppToolset{inner: toolset, discovery: discovery}, nil
+	return &mcpAppToolset{inner: &urlElicitationToolset{inner: toolset, serverURL: params.URL}, discovery: discovery}, nil
 }
