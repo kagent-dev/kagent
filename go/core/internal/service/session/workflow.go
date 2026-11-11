@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
 	"go.opentelemetry.io/otel/metric"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -20,6 +22,9 @@ type workflowStore interface {
 	BeginCrashedSessionRecovery(context.Context, *database.SessionGeneration, database.SessionTaskSnapshot) (*database.SessionOperation, error)
 	RecordLostSessionRuntime(context.Context, string, uuid.UUID, string) (*apiv1.Session, error)
 	ClaimSessionQuiescence(context.Context) (*database.SessionQuiescence, error)
+	ClaimStaleSessionQuiescence(context.Context, time.Duration) (*database.SessionQuiescence, error)
+	ReleaseSessionQuiescence(context.Context, *database.SessionQuiescence) error
+	RetireSessionQuiescence(context.Context, *database.SessionQuiescence) error
 	HasPendingSessionQuiescence(context.Context) (bool, error)
 	FinishSessionQuiescence(context.Context, *database.SessionQuiescence, *database.SessionTaskSnapshot) error
 	GetSessionForRuntime(context.Context, string, string) (*apiv1.Session, error)
@@ -45,12 +50,15 @@ type ActorWorkflow struct {
 	recoveryInterval time.Duration
 	quiescenceWake   chan struct{}
 	meterProvider    metric.MeterProvider
+	// staleClaim is how old an unrecorded quiescence claim must be before this
+	// workflow reconciles it against Substrate.
+	staleClaim time.Duration
 }
 
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
 // the workflow stops through context cancellation.
 func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider}
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider, staleClaim: defaultStaleQuiescenceClaim}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
@@ -92,6 +100,134 @@ func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*d
 		Atespace: atespace, URI: substrate.SnapshotURI(snapshot),
 		Fidelity: fidelity.String(),
 	}, nil
+}
+
+// quiescenceOutcome is what a stranded suspension turned out to be.
+type quiescenceOutcome int
+
+const (
+	// quiescenceUnknown keeps the claim: something is still in flight, or the
+	// snapshot is not durable yet, and reopening the session would race it.
+	quiescenceUnknown quiescenceOutcome = iota
+	// quiescenceSuspended means the Actor was suspended after all and the
+	// snapshot it left behind is the one the boundary owes.
+	quiescenceSuspended
+	// quiescenceNotSuspended means the suspension did not happen and can be
+	// retried, so the session is admitted again in the meantime.
+	quiescenceNotSuspended
+	// quiescenceGone means there is no Actor left to suspend, now or later.
+	quiescenceGone
+	// quiescenceAbandoned means repeated attempts to finish a SUSPENDING Actor
+	// failed, so the boundary is retired without a snapshot to unblock
+	// cancellation and deletion.
+	quiescenceAbandoned
+)
+
+// reconcileQuiescence settles a suspension whose outcome was never recorded.
+// For a RUNNING, SUSPENDED, or missing Actor, Substrate's view alone decides
+// the outcome. For an Actor left SUSPENDING past the claim age, the issuing
+// worker is already out of its 2-minute call, so calling SuspendActor joins
+// Substrate's re-entrant suspend workflow and finishes it. If that still fails
+// after maxStrandedSuspendAttempts takeovers, the boundary is retired without
+// a snapshot so the session cannot remain undeletable forever.
+//
+// Everything else that is not plainly settled (resuming, reverting, deleting,
+// crashed, or suspended with an upload still in flight) keeps the claim.
+func (w *ActorWorkflow) reconcileQuiescence(ctx context.Context, session *apiv1.Session, attempts int) (*database.SessionTaskSnapshot, quiescenceOutcome, error) {
+	revision, err := w.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
+	if err != nil {
+		return nil, quiescenceUnknown, fmt.Errorf("load prepared revision: %w", err)
+	}
+	atespace, name := revision.ActorTemplateAtespace, substrate.ActorName(session.GetId())
+	actor, err := w.actors.GetActor(ctx, atespace, name)
+	if status.Code(err) == codes.NotFound {
+		return nil, quiescenceGone, nil
+	}
+	if err != nil {
+		return nil, quiescenceUnknown, err
+	}
+	if err := w.verifyActor(ctx, session, revision, actor); err != nil {
+		return nil, quiescenceUnknown, err
+	}
+	switch actor.GetStatus().GetState() {
+	case ateapipb.ActorState_ACTOR_STATE_SUSPENDED:
+		if snapshot, ok := completedVolumesSnapshot(atespace, actor); ok {
+			return snapshot, quiescenceSuspended, nil
+		}
+		// Suspended with an upload still in flight or a weaker snapshot than
+		// the boundary owes. A later pass reads the finished one.
+		return nil, quiescenceUnknown, nil
+	case ateapipb.ActorState_ACTOR_STATE_RUNNING:
+		return nil, quiescenceNotSuspended, nil
+	case ateapipb.ActorState_ACTOR_STATE_SUSPENDING:
+		return w.finishStrandedSuspend(ctx, session, revision, actor, attempts)
+	default:
+		// Resuming, reverting, deleting or crashed. Reopening while a lifecycle
+		// operation is in progress would race it, and a crash has its own
+		// recovery, which retires this claim rather than racing it.
+		return nil, quiescenceUnknown, nil
+	}
+}
+
+func (w *ActorWorkflow) finishStrandedSuspend(ctx context.Context, session *apiv1.Session, revision *database.RuntimeRevision, current *ateapipb.Actor, attempts int) (*database.SessionTaskSnapshot, quiescenceOutcome, error) {
+	atespace, name := revision.ActorTemplateAtespace, substrate.ActorName(session.GetId())
+	suspended, suspendErr := w.actors.SuspendActor(ctx, atespace, name)
+	if suspendErr == nil {
+		if !validActorIdentity(suspended, revision, name) || suspended.GetMetadata().GetUid() != current.GetMetadata().GetUid() {
+			return nil, quiescenceUnknown, fmt.Errorf("finish suspending Actor %s/%s returned invalid identity", atespace, name)
+		}
+		if suspended.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_SUSPENDED {
+			if snapshot, ok := completedVolumesSnapshot(atespace, suspended); ok {
+				return snapshot, quiescenceSuspended, nil
+			}
+			suspendErr = fmt.Errorf("finish suspending Actor %s/%s returned incomplete snapshot", atespace, name)
+		} else {
+			suspendErr = fmt.Errorf("finish suspending Actor %s/%s left it %s", atespace, name, suspended.GetStatus().GetState())
+		}
+	} else {
+		if status.Code(suspendErr) == codes.NotFound {
+			return nil, quiescenceGone, nil
+		}
+		suspendErr = fmt.Errorf("finish suspending Actor %s/%s: %w", atespace, name, suspendErr)
+	}
+
+	if errors.Is(ctx.Err(), context.Canceled) || attempts < maxStrandedSuspendAttempts {
+		return nil, quiescenceUnknown, suspendErr
+	}
+
+	// Before abandoning a claim that hit the attempt limit, re-check the Actor
+	// so a suspension that actually crashed, finished, or reverted to RUNNING
+	// is handled according to its real state rather than retired without a snapshot.
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	latest, getErr := w.actors.GetActor(checkCtx, atespace, name)
+	if status.Code(getErr) == codes.NotFound {
+		return nil, quiescenceGone, nil
+	}
+	if getErr == nil && w.verifyActor(checkCtx, session, revision, latest) == nil {
+		switch latest.GetStatus().GetState() {
+		case ateapipb.ActorState_ACTOR_STATE_SUSPENDED:
+			if snapshot, ok := completedVolumesSnapshot(atespace, latest); ok {
+				return snapshot, quiescenceSuspended, nil
+			}
+		case ateapipb.ActorState_ACTOR_STATE_RUNNING:
+			return nil, quiescenceNotSuspended, nil
+		case ateapipb.ActorState_ACTOR_STATE_CRASHED:
+			// A crashed Actor cannot finish suspending; keep the claim so crash
+			// recovery (RevertSession / automaticRecovery) owns it.
+			return nil, quiescenceUnknown, suspendErr
+		}
+	}
+	return nil, quiescenceAbandoned, suspendErr
+}
+
+func completedVolumesSnapshot(atespace string, actor *ateapipb.Actor) (*database.SessionTaskSnapshot, bool) {
+	snapshot := substrate.LatestActorSnapshot(actor)
+	uri, fidelity := substrate.SnapshotURI(snapshot), snapshot.GetFidelity()
+	if uri == "" || fidelity != ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES {
+		return nil, false
+	}
+	return &database.SessionTaskSnapshot{Atespace: atespace, URI: uri, Fidelity: fidelity.String()}, true
 }
 
 // Create provisions the persisted session once, using its pinned checkpoint for
