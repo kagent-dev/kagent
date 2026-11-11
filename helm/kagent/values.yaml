@@ -217,6 +217,23 @@ config:
     routerUrl: https://atenet-router.ate-system.svc:443
     # Must match Substrate's ateApi.actorJWTIssuer; discovery uses substrate.caFile.
     actorJwtIssuer: https://idp.ate-system.svc
+    # Deadline for one ate-api request. Must be greater than 0s.
+    requestTimeout: 30s
+    # Deadline for one whole suspend attempt, including the snapshot upload
+    # (idle, post-turn, and drain suspends, plus Sandbox Suspend). Must be
+    # greater than 0s and at most 600s (10m).
+    # Sizing:
+    # - Uploads up to 5m complete at the 90s default, possibly after one retry,
+    #   because atelet keeps uploads running up to 5m.
+    # - Uploads of 5m to 10m need suspendTimeout above the upload time. With the
+    #   pinned Substrate, ate-api's --actor-workflow-deadline (default 5m) must
+    #   also be raised to match.
+    # - Uploads over 10m cannot complete, because ate-api caps every request at 10m.
+    # - A larger suspendTimeout lengthens the quiescence lease (suspendTimeout + 30s),
+    #   so a session held by a crashed controller stays closed longer.
+    # - runtimeDefaults.drainTimeout + suspendTimeout must fit Substrate's 30m
+    #   worker grace period.
+    suspendTimeout: 90s
   logging:
     level: info
   metrics:

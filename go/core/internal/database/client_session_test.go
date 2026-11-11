@@ -190,7 +190,7 @@ func TestSessionReplyArchivesStatusMessageAtomically(t *testing.T) {
 	version, err := client.CreateRuntimeTask(ctx, sessionID, taskMutationHash("request-1"), parked, "")
 	require.NoError(t, err)
 	require.NoError(t, client.SettleSessionTask(ctx, sessionID, string(parked.ID), version))
-	boundary, err := client.ClaimSessionQuiescence(ctx)
+	boundary, err := client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 	require.NoError(t, err)
 	require.Error(t, client.FinishSessionQuiescence(ctx, boundary, nil))
 	require.NoError(t, client.FinishSessionQuiescence(ctx, boundary, &SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/waiting", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}))

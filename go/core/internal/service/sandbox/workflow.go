@@ -16,10 +16,22 @@ import (
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
+const defaultSuspendTimeout = 90 * time.Second
+
+func (s *Service) attemptTimeout(kind apiv1.RuntimeOperation) time.Duration {
+	if kind == apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND {
+		if s.config.SuspendTimeout > 0 {
+			return s.config.SuspendTimeout
+		}
+		return defaultSuspendTimeout
+	}
+	return database.RuntimeOperationTimeout
+}
+
 // run executes one attempt inline. Errors retain durable intent; only another
 // lifecycle request retries it. Expiration independently requests deletion.
 func (s *Service) run(ctx context.Context, id string, kind apiv1.RuntimeOperation) (_ *apiv1.Sandbox, err error) {
-	ctx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.attemptTimeout(kind))
 	defer cancel()
 	op, err := s.config.Store.BeginSandboxOperation(ctx, id, kind)
 	if err != nil {

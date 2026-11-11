@@ -119,7 +119,7 @@ func testRuntimeFailuresSettle(t *testing.T, store *database.Client, runtimeStor
 			staged, version, err := store.GetVersionedSessionTask(ctx, sessionID, string(taskID))
 			require.NoError(t, err)
 			require.Equal(t, a2a.TaskStateFailed, staged.Status.State, "the failure must survive execution cancellation")
-			_, err = store.ClaimSessionQuiescence(ctx)
+			_, err = store.ClaimSessionQuiescence(ctx, 2*time.Minute)
 			require.ErrorIs(t, err, database.ErrNotFound, "the actor must not suspend during cleanup")
 			release()
 			select {
@@ -146,7 +146,7 @@ func testRuntimeFailuresSettle(t *testing.T, store *database.Client, runtimeStor
 			return
 		}
 	}
-	work, err := store.ClaimSessionQuiescence(t.Context())
+	work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, sessionID, work.Session.Id)
 	require.Equal(t, a2a.TaskStateFailed, work.State)

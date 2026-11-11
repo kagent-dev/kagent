@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -298,4 +299,48 @@ func TestSandboxLifecycleSupersedesEndedAttempts(t *testing.T) {
 	_, err = client.BeginSandboxOperation(ctx, created.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_RESUME)
 	require.ErrorIs(t, err, ErrFailedPrecondition, "deletion must not be canceled into leaked compute")
 	finishSandbox(t, client, created.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE)
+}
+
+func TestSandboxSuspendClaimFollowsAttemptDeadline(t *testing.T) {
+	client := NewClient(setupTestDB(t), "public")
+	ctx := t.Context()
+	input, options := sandboxFixture(t, client, "revision")
+	created, _, err := client.CreateSandbox(ctx, input, "create", options)
+	require.NoError(t, err)
+	finishSandbox(t, client, created.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE)
+
+	readRemaining := func() time.Duration {
+		t.Helper()
+		expiresAt, err := queryOne(ctx, client.db, `SELECT executor_expires_at FROM runtime_instance WHERE id = $1`, pgx.RowTo[time.Time], created.Id)
+		require.NoError(t, err)
+		return time.Until(expiresAt)
+	}
+
+	// Sandbox SUSPEND follows its attempt deadline even above the 2m RuntimeOperationTimeout cap.
+	suspend, err := client.BeginSandboxOperation(ctx, created.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND)
+	require.NoError(t, err)
+	suspendCtx, cancelSuspend := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelSuspend()
+	suspendExec := uuid.New()
+	claimed, err := client.ClaimSandboxOperation(suspendCtx, created.Id, suspend.ID, suspendExec)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	suspendRemaining := readRemaining()
+	require.Greater(t, suspendRemaining, 4*time.Minute+50*time.Second)
+	require.LessOrEqual(t, suspendRemaining, 5*time.Minute+5*time.Second)
+	_, err = client.FinishSandboxOperation(ctx, created.Id, suspend.ID, suspendExec, "")
+	require.NoError(t, err)
+
+	// Non-suspend operations remain capped at RuntimeOperationTimeout (2m).
+	resume, err := client.BeginSandboxOperation(ctx, created.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_RESUME)
+	require.NoError(t, err)
+	resumeCtx, cancelResume := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelResume()
+	resumeExec := uuid.New()
+	claimed, err = client.ClaimSandboxOperation(resumeCtx, created.Id, resume.ID, resumeExec)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	resumeRemaining := readRemaining()
+	require.Greater(t, resumeRemaining, RuntimeOperationTimeout-10*time.Second)
+	require.LessOrEqual(t, resumeRemaining, RuntimeOperationTimeout+5*time.Second)
 }

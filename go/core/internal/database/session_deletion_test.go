@@ -3,6 +3,7 @@ package database
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
@@ -168,7 +169,7 @@ func TestForceDeletionRevokesDispatch(t *testing.T) {
 func TestForceDeletionRetainsIdleLifecycleOwnership(t *testing.T) {
 	client, session, task, version := deletionTaskFixture(t, a2a.TaskStateCompleted)
 	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	work, err := client.ClaimSessionQuiescence(t.Context())
+	work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, session.Id, work.Session.Id)
 	_, err = client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, true)

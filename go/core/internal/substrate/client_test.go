@@ -173,7 +173,7 @@ func (f *createActorFake) CreateActor(_ context.Context, in *ateapipb.CreateActo
 
 func TestCreateActorUsesTemplateDefault(t *testing.T) {
 	fake := &createActorFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 	_, err := client.CreateActor(t.Context(), "team-a", "actor", "team-a", "template")
 	require.NoError(t, err)
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
@@ -182,7 +182,7 @@ func TestCreateActorUsesTemplateDefault(t *testing.T) {
 
 func TestCreateActorFromTagUsesCheckpoint(t *testing.T) {
 	fake := &createActorFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 	_, err := client.CreateActorFromTag(t.Context(), "team-a", "fork", "team-a", "template", "team-a", "checkpoint")
 	require.NoError(t, err)
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
@@ -205,7 +205,7 @@ func (f *listActorTemplatesFake) ListActorTemplates(_ context.Context, in *ateap
 
 func TestListActorTemplatesFollowsPagination(t *testing.T) {
 	fake := &listActorTemplatesFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 	templates, err := client.ListActorTemplates(t.Context(), "team-a")
 	require.NoError(t, err)
 	require.Equal(t, []string{"first", "second"}, []string{templates[0].GetMetadata().GetName(), templates[1].GetMetadata().GetName()})
@@ -225,7 +225,7 @@ func (f *deleteActorTemplateFake) DeleteActor(_ context.Context, in *ateapipb.De
 
 func TestDeleteActorTemplateRetriesNotFound(t *testing.T) {
 	fake := &deleteActorTemplateFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 	require.NoError(t, client.DeleteActorTemplate(t.Context(), "team-a", "template", ""))
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.template)
 	require.Nil(t, fake.actor, "Substrate owns golden Actor cleanup")
@@ -234,7 +234,7 @@ func TestDeleteActorTemplateRetriesNotFound(t *testing.T) {
 
 func TestDeleteActorTemplateSendsUIDPrecondition(t *testing.T) {
 	fake := &deleteActorTemplateFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 	require.NoError(t, client.DeleteActorTemplate(t.Context(), "team-a", "template", "failed-uid"))
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.template)
 	require.Equal(t, "failed-uid", fake.options.GetUid(), "a replacement template under the same name must survive")
@@ -295,7 +295,7 @@ func (f *listWorkersFake) ListWorkers(_ context.Context, in *ateapipb.ListWorker
 
 func TestListWorkersPageReturnsOnePageAndItsToken(t *testing.T) {
 	fake := &listWorkersFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 
 	workers, next, err := client.ListWorkersPage(t.Context(), 25, "")
 	require.NoError(t, err)
@@ -326,7 +326,7 @@ func (f *listActorsFake) ListActors(_ context.Context, in *ateapipb.ListActorsRe
 
 func TestListActorsPagePassesPageSizeAndTokenThrough(t *testing.T) {
 	fake := &listActorsFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 
 	actors, next, err := client.ListActorsPage(t.Context(), "team-a", 25, "cursor")
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func (f *stuckPageFake) ListActorTemplates(_ context.Context, in *ateapipb.ListA
 // above it, spending a request per attempt on a backend that is already misbehaving.
 func TestListActorTemplatesRefusesAPageTokenThatDoesNotAdvance(t *testing.T) {
 	fake := &stuckPageFake{}
-	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 
 	_, err := client.ListActorTemplates(t.Context(), "team-a")
 	require.ErrorContains(t, err, "repeated page token")
@@ -392,7 +392,7 @@ func TestDeleteTagPassesUIDPrecondition(t *testing.T) {
 	for _, uid := range []string{"retained-uid", ""} {
 		t.Run(uid, func(t *testing.T) {
 			fake := &deleteTagFake{err: status.Error(codes.Aborted, "tag replaced")}
-			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+			client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 			require.ErrorIs(t, client.DeleteTag(t.Context(), "team-a", "checkpoint", uid), fake.err)
 			require.Equal(t, "team-a", fake.request.GetTag().GetAtespace())
 			require.Equal(t, "checkpoint", fake.request.GetTag().GetName())
@@ -452,7 +452,7 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 				}
 				return next, test.readErr
 			}}
-			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+			client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 			got, err := client.SuspendActor(t.Context(), "team", "actor")
 			// Crash recovery depends on this: with no upload left in progress, a
 			// revert restores the snapshot admission settled against (applyRevert).
@@ -473,10 +473,32 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 			cancel()
 			return nil, status.Error(codes.Unavailable, "lookup unavailable")
 		}}
-		client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+		client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 		_, err := client.SuspendActor(ctx, "team", "actor")
 		cancel()
 		require.ErrorIs(t, err, context.Canceled)
+	})
+	t.Run("the upload outlives RequestTimeout under caller deadline", func(t *testing.T) {
+		slow := func(ctx context.Context) (*ateapipb.Actor, error) {
+			select {
+			case <-time.After(60 * time.Millisecond):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			done := proto.CloneOf(actor)
+			done.Status.Snapshots[0].DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/new"}}
+			return done, nil
+		}
+		client := &Client{ControlClient: &suspendActorFake{actor: actor, get: slow}, cfg: Config{RequestTimeout: 20 * time.Millisecond}}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		got, err := client.SuspendActor(ctx, "team", "actor")
+		require.NoError(t, err)
+		require.Equal(t, "s3://snapshots/new", SnapshotURI(LatestActorSnapshot(got)))
+
+		// Without a caller deadline, RequestTimeout applies.
+		_, err = client.SuspendActor(t.Context(), "team", "actor")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 	t.Run("already durable", func(t *testing.T) {
 		durable := proto.CloneOf(actor)
@@ -486,6 +508,19 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, durable, got)
 	})
+}
+
+func TestGetActorEnforcesRequestTimeout(t *testing.T) {
+	client := &Client{ControlClient: &suspendActorFake{get: func(ctx context.Context) (*ateapipb.Actor, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}, cfg: Config{RequestTimeout: 20 * time.Millisecond}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	started := time.Now()
+	_, err := client.GetActor(ctx, "team", "actor")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), time.Second)
 }
 
 type resumeDeadlineFake struct {
@@ -512,7 +547,7 @@ func TestResumeActorHonorsCallerDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &resumeDeadlineFake{}
-			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+			client := &Client{ControlClient: fake, cfg: Config{RequestTimeout: time.Second}}
 			ctx := t.Context()
 			if tc.caller > 0 {
 				var cancel context.CancelFunc
