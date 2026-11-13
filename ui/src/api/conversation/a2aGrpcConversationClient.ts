@@ -653,6 +653,8 @@ export class A2AGrpcConversationClient implements ConversationClient {
      * belongs to this turn and must not outlive it.
      */
     const artifacts = new Map<string, ConversationPart[]>();
+    // The sender of each artifact, kept because a replacing chunk may omit it.
+    const artifactAuthors = new Map<string, string>();
 
     const options = this.callOptions(conversation, signal);
     let stream: AsyncIterable<StreamFrame>;
@@ -839,6 +841,8 @@ export class A2AGrpcConversationClient implements ConversationClient {
           const body = textOf(parts);
           const artifactId = event.artifact?.artifactId || "";
           const known = artifactId !== "" && artifacts.has(artifactId);
+          const author = metadataString(event.artifact?.metadata, A2A_METADATA.author)
+            ?? artifactAuthors.get(artifactId);
 
           if (known) {
             const id = artifactId;
@@ -861,6 +865,7 @@ export class A2AGrpcConversationClient implements ConversationClient {
                   parts: updated,
                   createdAt: new Date().toISOString(),
                   taskId: event.taskId,
+                  author,
                 },
               };
             }
@@ -881,6 +886,7 @@ export class A2AGrpcConversationClient implements ConversationClient {
 
           const id = artifactId || nextId("artifact");
           artifacts.set(id, parts);
+          if (author) artifactAuthors.set(id, author);
           yield {
             type: "message",
             message: {
@@ -889,6 +895,7 @@ export class A2AGrpcConversationClient implements ConversationClient {
               parts,
               createdAt: new Date().toISOString(),
               taskId: event.taskId,
+              author,
             },
           };
           continue;
@@ -913,6 +920,8 @@ export class A2AGrpcConversationClient implements ConversationClient {
           for (const artifact of task.artifacts) {
             if (artifact.artifactId) {
               artifacts.set(artifact.artifactId, toParts(artifact.parts));
+              const author = metadataString(artifact.metadata, A2A_METADATA.author);
+              if (author) artifactAuthors.set(artifact.artifactId, author);
             }
           }
           yield {
@@ -1120,6 +1129,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
       parts,
       createdAt,
       taskId: task.id || undefined,
+      author: metadataString(artifact.metadata, A2A_METADATA.author),
     };
     agent.push(converted);
     positioned.push({ message: converted, position: timelinePosition(artifact.metadata) });
