@@ -152,8 +152,8 @@ func TestDispatchReportsUnsettledSuspension(t *testing.T) {
 	_, version, err := client.GetVersionedSessionTask(t.Context(), session.Id, string(task.ID))
 	require.NoError(t, err)
 	dispatch := uuid.New()
-	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatch, ""))
-	busy := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "")
+	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatch, "", nil))
+	busy := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil)
 	require.ErrorIs(t, busy, ErrDispatchBusy)
 	require.NotErrorIs(t, busy, ErrDispatchSuspending, "an ordinary dispatch in flight is not a suspension")
 	revoked, err := client.RevokeSessionDispatch(t.Context(), session.Id, dispatch, "unused")
@@ -169,7 +169,7 @@ func TestDispatchReportsUnsettledSuspension(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.ClaimSessionQuiescence(t.Context())
 	require.NoError(t, err)
-	suspending := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "")
+	suspending := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil)
 	require.ErrorIs(t, suspending, ErrDispatchSuspending)
 	require.ErrorIs(t, suspending, ErrDispatchBusy, "callers that only wait keep treating it as busy")
 
@@ -177,7 +177,7 @@ func TestDispatchReportsUnsettledSuspension(t *testing.T) {
 	operation, err := client.BeginCrashedSessionRecovery(t.Context(), observedGeneration(t, client, session.Id, uid), SessionTaskSnapshot{})
 	require.NoError(t, err)
 	finishCrashedRecovery(t, client, session.Id, operation, uid)
-	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), "recovery retires the claim")
+	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), "recovery retires the claim")
 }
 
 func TestCrashedRecoveryRetiresIssuedIdleSuspension(t *testing.T) {
@@ -415,7 +415,7 @@ func TestRecordLostSessionRuntime(t *testing.T) {
 				_, err = client.FinishSessionOperation(t.Context(), session.Id, generation, executor, "", uid, "")
 				require.ErrorIs(t, err, ErrConflict, "the abandoned revert cannot finish")
 			}
-			require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "next"), ErrConflict)
+			require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "next", nil), ErrConflict)
 			deletion, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
 			require.NoError(t, err, "a lost runtime can still be deleted")
 			require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, deletion.Instance.Operation)
@@ -432,7 +432,7 @@ func TestResumeRecoveryYields(t *testing.T) {
 	}{
 		{name: "an idle session with its recorded actor", want: false},
 		{name: "a live send dispatch", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
-			require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+			require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 		}},
 		{name: "a pending deletion", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
 			_, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
