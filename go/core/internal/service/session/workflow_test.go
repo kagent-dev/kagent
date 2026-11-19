@@ -140,7 +140,8 @@ func TestPrepareSendRetriesAcrossSettlement(t *testing.T) {
 		require.Nil(t, replay)
 	})
 
-	require.NoError(t, store.SettleSessionTask(ctx, session.Id, string(task.ID), version))
+	_, err = store.SettleSessionTask(ctx, session.Id, string(task.ID), version)
+	require.NoError(t, err)
 
 	t.Run("Given a settled task, when the opening is repeated, assert that the completed task is returned without dispatch", func(t *testing.T) {
 		replay, err := service.PrepareSend(ctx, agent, request("hello"))

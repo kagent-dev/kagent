@@ -169,7 +169,7 @@ func TestSettleTaskChargesTheSettledBoundary(t *testing.T) {
 		Sender:   &database.TurnSender{Kind: conv.KagentTurnSenderController, PrincipalID: "alice"},
 	}}
 	recorder, reader := newTestUsageRecorder(t)
-	service := NewService(store, nil, nil, recorder)
+	service := NewService(store, nil, nil, false, recorder)
 
 	_, err := service.SettleTask(runtimeContext(t), &runtimev1.TaskStoreServiceSettleTaskRequest{SessionId: "00000000-0000-0000-0000-000000000001", TaskId: "task", Version: 1})
 	require.NoError(t, err)

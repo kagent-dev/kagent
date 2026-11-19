@@ -200,7 +200,7 @@ func TestResponsesReportIncrementalArtifactSaves(t *testing.T) {
 		{name: "Given incremental artifact saves are enabled, when a runtime creates, reads, and updates a task, assert that every response reports them", enabled: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			service := NewService(&versionedTaskStore{task: task}, nil, nil, scenario.enabled)
+			service := NewService(&versionedTaskStore{task: task}, nil, nil, scenario.enabled, nil)
 			ctx := runtimeContext(t)
 
 			created, err := service.CreateTask(ctx, &runtimev1.TaskStoreServiceCreateTaskRequest{SessionId: session, Task: wire})
