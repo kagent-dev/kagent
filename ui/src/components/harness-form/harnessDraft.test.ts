@@ -24,13 +24,6 @@ describe("harness draft", () => {
     expect(harnessSpecFromDraft(draft, shared).substrate.workerPoolRef).toEqual({ name: "pool", namespace: "ate-workers" });
     expect(harnessSpecFromDraft({ ...draft, workerPool: "local" }, shared).substrate.workerPoolRef).toEqual({ name: "local" });
   });
-  it("keeps toolImages the form does not author", () => {
-    const toolImages = [{ name: "kubectl", oci: `ghcr.io/example/kubectl@sha256:${"b".repeat(64)}` }];
-    const withTools: HarnessSpec = { ...spec, workload: { image, toolImages } };
-    const next = harnessSpecFromDraft(harnessDraftFromSpec(withTools), withTools);
-    expect(next.workload).toEqual({ image, toolImages });
-    expect(harnessSpecFromDraft(harnessDraftFromSpec(spec), spec).workload).toEqual({ image });
-  });
   it("switching adapter drops the old one so exactly one remains", () => {
     const next = harnessSpecFromDraft({ ...harnessDraftFromSpec(spec), adapter: "codex" }, spec);
     expect(next.kagent).toBeUndefined();

@@ -73,7 +73,6 @@ export function harnessSpecFromDraft(draft: HarnessDraft, existing?: HarnessSpec
   const workerPool = draft.workerPool.trim();
   const existingPoolRef = existing?.substrate?.workerPoolRef;
   const workload = {
-    ...(existing?.workload?.toolImages ? { toolImages: existing.workload.toolImages } : {}),
     ...(image ? { image } : {}),
     ...(overrides && draft.command.length > 0 ? { command: draft.command } : {}),
     ...(overrides && draft.args.length > 0 ? { args: draft.args } : {}),
