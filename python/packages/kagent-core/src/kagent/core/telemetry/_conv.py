@@ -194,6 +194,12 @@ KAGENT_CHECKPOINT_GC_PENDING_DESCRIPTION: Final = (
     "Number of deleted checkpoints still awaiting cleanup after the last completed pass."
 )
 
+KAGENT_EXPERIMENTAL_ANTHROPIC_SELF_HOSTED_SANDBOX_ASSIGNMENTS_ACTIVE: Final = "kagent.experimental.anthropic.self_hosted_sandbox.assignments.active"
+KAGENT_EXPERIMENTAL_ANTHROPIC_SELF_HOSTED_SANDBOX_ASSIGNMENTS_ACTIVE_UNIT: Final = "{assignment}"
+KAGENT_EXPERIMENTAL_ANTHROPIC_SELF_HOSTED_SANDBOX_ASSIGNMENTS_ACTIVE_DESCRIPTION: Final = (
+    "Number of occupied Anthropic self-hosted sandbox worker assignment slots."
+)
+
 KAGENT_PUSH_DELIVERY_CLAIMED: Final = "kagent.push.delivery.claimed"
 KAGENT_PUSH_DELIVERY_CLAIMED_UNIT: Final = "{attempt}"
 KAGENT_PUSH_DELIVERY_CLAIMED_DESCRIPTION: Final = "Number of push delivery attempts claimed."
