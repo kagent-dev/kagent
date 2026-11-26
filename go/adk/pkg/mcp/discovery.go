@@ -121,6 +121,7 @@ func newMCPAppClient(server string, configuredFilter map[string]bool, discovery 
 		ToolListChangedHandler: func(context.Context, *mcpsdk.ToolListChangedRequest) {},
 	})
 	client.AddSendingMiddleware(captureImages)
+	client.AddSendingMiddleware(sendDeclaredExtensionValues)
 	client.AddSendingMiddleware(func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
 			if method != "tools/list" {
