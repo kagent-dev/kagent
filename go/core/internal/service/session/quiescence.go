@@ -89,6 +89,14 @@ func (w *ActorWorkflow) quiesceIdleSession(ctx context.Context, work *database.S
 	snapshot, err := w.Quiesce(runtimeCtx, work.Session)
 	cancel()
 	if err != nil {
+		// A crashed runtime never finishes this suspension. With automatic
+		// recovery, admitting its revert retires this claim; Revert leaves a
+		// runtime that did not crash alone.
+		if w.automaticRecovery {
+			if _, revertErr := w.Revert(ctx, work.Session); revertErr != nil {
+				logging.FromContext(ctx).WarnContext(ctx, "recover crashed idle runtime", "session_id", work.Session.Id, "error", revertErr)
+			}
+		}
 		// No timeout-based takeover: the Substrate request may still complete.
 		// Keep admission closed until its outcome can be safely reconciled.
 		logging.FromContext(ctx).ErrorContext(ctx, "runtime boundary outcome unknown", "session_id", work.Session.Id, "version", work.Version, "error", err)

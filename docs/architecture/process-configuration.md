@@ -115,7 +115,8 @@ runtimeDefaults:
     level: info
 ```
 
-`sessions.automaticRecovery` enables recovery of crashed runtimes during sends.
+`sessions.automaticRecovery` enables recovery of crashed runtimes during sends,
+task cancellation, scheduled-run deadline cleanup, and idle suspension.
 It defaults to false. The chart renders it only when set, so a rollback to a
 release that predates the setting can still read the default config. Explicit
 `RevertSession` calls remain available with either value. The setting does not

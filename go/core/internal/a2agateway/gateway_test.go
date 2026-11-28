@@ -200,6 +200,7 @@ type gatewayTestRuntime struct {
 	subscribeErr   error
 	subscribeCalls int
 	cancelErr      error
+	cancelCalls    int
 	sendCalls      int
 	sentTaskID     a2atype.TaskID
 	sentConfig     *a2atype.SendMessageConfig
@@ -208,6 +209,7 @@ type gatewayTestRuntime struct {
 }
 
 func (r *gatewayTestRuntime) CancelTask(context.Context, a2aclient.ServiceParams, *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
+	r.cancelCalls++
 	if r.cancelErr != nil {
 		return nil, r.cancelErr
 	}

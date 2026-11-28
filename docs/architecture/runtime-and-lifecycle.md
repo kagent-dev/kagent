@@ -305,6 +305,18 @@ contention, or an outage, the send keeps the answer it would give without
 recovery, unless a recovery is already admitted, which answers RECOVERING. No
 Session read calls Substrate.
 
+The same setting covers the other requests that meet a crashed runtime, each
+through the same Revert:
+
+- `CancelTask` of an unfinished task runs Revert before it contacts the runtime.
+  A crashed runtime cannot receive the cancellation; Revert fails its turn and
+  the cancellation answers with that task. A healthy runtime receives the
+  cancellation as before.
+- Scheduled-run deadline cleanup whose suspension fails runs Revert and suspends
+  once more.
+- An idle suspension that fails runs Revert, which retires its own claim when the
+  runtime crashed.
+
 The setting is off by default. Sends then keep the refusals they had before
 recovery existed, and only an explicit `RevertSession` recovers. Chat retries a
 send refused as `KAGENT_SEND_NOT_ACCEPTED` with the same message ID, doubling

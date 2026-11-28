@@ -201,7 +201,8 @@ config:
     # previousSigningPrivateKeyFile: /mnt/signing/previous-private-key.pem
   sessions:
     # Set automaticRecovery: true to recover crashed runtimes when a client sends
-    # another message. It is off by default and not rendered, so the default config
+    # another message or cancels a task, and when the controller suspends one.
+    # It is off by default and not rendered, so the default config
     # stays readable by releases that predate the setting.
     # automaticRecovery: false
     idleTtl: 604800s

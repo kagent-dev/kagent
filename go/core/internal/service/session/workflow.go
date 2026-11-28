@@ -40,17 +40,32 @@ type actorClient interface {
 // lifecycle RPCs. Only the claiming caller issues lifecycle mutations; others
 // observe current completion or receive a pending/superseded-operation error.
 type ActorWorkflow struct {
-	store            workflowStore
-	actors           actorClient
-	recoveryInterval time.Duration
-	quiescenceWake   chan struct{}
-	meterProvider    metric.MeterProvider
+	store             workflowStore
+	actors            actorClient
+	recoveryInterval  time.Duration
+	quiescenceWake    chan struct{}
+	meterProvider     metric.MeterProvider
+	automaticRecovery bool
+}
+
+// WorkflowOption configures an ActorWorkflow.
+type WorkflowOption func(*ActorWorkflow)
+
+// WithAutomaticRecovery lets controller-owned work that meets a crashed runtime
+// revert it, as sends do with the same setting: idle suspension and deadline
+// cleanup. Disabled, they fail as before and only RevertSession recovers.
+func WithAutomaticRecovery(enabled bool) WorkflowOption {
+	return func(w *ActorWorkflow) { w.automaticRecovery = enabled }
 }
 
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
 // the workflow stops through context cancellation.
-func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider}
+func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider, options ...WorkflowOption) *ActorWorkflow {
+	w := &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider}
+	for _, option := range options {
+		option(w)
+	}
+	return w
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
@@ -104,7 +119,18 @@ func (w *ActorWorkflow) Create(ctx context.Context, session *apiv1.Session) (*ap
 // can be identified.
 // It returns after the Actor and Session are suspended; retries observe the same
 // operation rather than issuing a second mutation. It has no public Session RPC.
+//
+// A crashed runtime can be neither suspended nor resumed, and the turn it lost
+// keeps admission closed. With automatic recovery, a failed suspension reverts
+// a crashed runtime and tries once more; Revert leaves a healthy one alone.
 func (w *ActorWorkflow) Suspend(ctx context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	suspended, err := w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, false)
+	if err == nil || !w.automaticRecovery {
+		return suspended, err
+	}
+	if _, revertErr := w.Revert(ctx, session); revertErr != nil {
+		return nil, errors.Join(err, revertErr)
+	}
 	return w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, false)
 }
 

@@ -244,7 +244,24 @@ func (s *InteractionService) PrepareCancelTask(ctx context.Context, agent types.
 	if req == nil {
 		return nil, nil, a2atype.ErrInvalidParams
 	}
-	return s.prepareTask(ctx, agent, req.ID, auth.VerbUpdate)
+	session, task, err := s.prepareTask(ctx, agent, req.ID, auth.VerbUpdate)
+	if err != nil || !s.automaticRecovery || task.Status.State.Terminal() {
+		return session, task, err
+	}
+	// A crashed runtime cannot receive the cancellation. Revert fails the turn
+	// it lost, so the cancellation answers with that task; a healthy runtime is
+	// left alone and receives the cancellation as before.
+	switch err := s.recoverForSend(ctx, session.Id); {
+	case errors.Is(err, ErrRuntimeUnrecoverable):
+		return nil, nil, err
+	case err != nil:
+		return session, task, nil
+	}
+	task, err = s.store.GetSessionTask(ctx, session.Id, string(req.ID), nil)
+	if err != nil {
+		return nil, nil, interactionStoreError(ctx, err)
+	}
+	return session, task, nil
 }
 
 // PrepareTaskSubscription resolves a read-authorized task. The gateway decides
