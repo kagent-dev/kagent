@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
@@ -40,12 +42,35 @@ type Store struct {
 	client       *controllerclient.Client
 	identityPath string
 	budget       time.Duration
+	// flushInterval and flushEvents bound streamed output kept in memory; a
+	// zero interval writes every update before acknowledging it.
+	flushInterval time.Duration
+	flushEvents   int
+
+	mu    sync.Mutex
+	tasks map[a2a.TaskID]*taskWrites
 }
 
 var _ sdktaskstore.Store = (*Store)(nil)
 
 func New(client *controllerclient.Client, identityPath string) *Store {
-	return &Store{client: client, identityPath: identityPath, budget: retryBudget}
+	return NewWithFlush(client, identityPath, env.TaskStoreFlushInterval.Get(), env.TaskStoreFlushEvents.Get())
+}
+
+// NewWithFlush returns a store that writes streamed output at most every
+// interval or every events updates. A zero interval disables buffering.
+func NewWithFlush(client *controllerclient.Client, identityPath string, interval time.Duration, events int) *Store {
+	if interval < 0 {
+		interval = 0
+	}
+	if events < 1 || events > maxFlushEvents {
+		if interval > 0 {
+			logging.FromContext(context.Background()).Warn("taskstore flush events out of range; using the default",
+				"events", events, "max", maxFlushEvents, "default", DefaultFlushEvents)
+		}
+		events = DefaultFlushEvents
+	}
+	return &Store{client: client, identityPath: identityPath, budget: retryBudget, flushInterval: interval, flushEvents: events, tasks: make(map[a2a.TaskID]*taskWrites)}
 }
 
 func (s *Store) sessionID() (string, error) {
@@ -108,18 +133,76 @@ func (s *Store) Create(ctx context.Context, task *a2a.Task) (sdktaskstore.TaskVe
 		return 0, sdkError(err)
 	}
 	recordSave(ctx, task, response.Version)
-	return sdktaskstore.TaskVersion(response.Version), nil
+	if !s.coalescing() {
+		return sdktaskstore.TaskVersion(response.Version), nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writes := &taskWrites{committed: response.Version}
+	version, err := writes.next()
+	if err != nil {
+		return 0, err
+	}
+	s.tasks[task.ID] = writes
+	return version, nil
 }
 
 func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) (sdktaskstore.TaskVersion, error) {
 	if executionFailed(ctx) {
 		return 0, fmt.Errorf("previous task persistence failed")
 	}
-	task, err := pbconv.ToProtoTask(update.Task)
+	if !s.coalescing() {
+		version, err := s.write(ctx, update.Task, update.Event, int64(update.PrevVersion))
+		if err != nil {
+			return 0, err
+		}
+		recordSave(ctx, update.Task, version)
+		return sdktaskstore.TaskVersion(version), nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writes := s.tasks[update.Task.ID]
+	if writes == nil {
+		// The SDK read this task through Get, which returned a local version.
+		writes = &taskWrites{committed: committedVersion(update.PrevVersion), acknowledged: update.PrevVersion}
+		s.tasks[update.Task.ID] = writes
+	}
+	if writes.failed != nil {
+		recordSaveFailure(ctx)
+		return 0, fmt.Errorf("previous task persistence failed: %w", writes.failed)
+	}
+	if update.PrevVersion != writes.acknowledged {
+		return 0, fmt.Errorf("save runtime task: %w", sdktaskstore.ErrConcurrentModification)
+	}
+	buffered, version, err := s.buffer(ctx, writes, update)
+	if err != nil {
+		recordSaveFailure(ctx)
+		return 0, err
+	}
+	if buffered {
+		return version, nil
+	}
+	if err := s.flushLocked(update.Task.ID, writes); err != nil {
+		recordSaveFailure(ctx)
+		return 0, err
+	}
+	committed, err := s.write(ctx, update.Task, update.Event, writes.committed)
 	if err != nil {
 		return 0, err
 	}
-	event, err := pbconv.ToProtoStreamResponse(update.Event)
+	writes.committed = committed
+	recordSave(ctx, update.Task, committed)
+	return writes.next()
+}
+
+// write saves one update over gRPC against the controller version it read.
+// A failed call is recorded on the execution in ctx.
+func (s *Store) write(ctx context.Context, task *a2a.Task, update a2a.Event, expected int64) (int64, error) {
+	wire, err := pbconv.ToProtoTask(task)
+	if err != nil {
+		return 0, err
+	}
+	event, err := pbconv.ToProtoStreamResponse(update)
 	if err != nil {
 		return 0, err
 	}
@@ -127,7 +210,7 @@ func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) 
 	if err != nil {
 		return 0, err
 	}
-	request := &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: id, Task: task, Event: event, ExpectedVersion: int64(update.PrevVersion)}
+	request := &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: id, Task: wire, Event: event, ExpectedVersion: expected}
 	if state, ok := ctx.Value(executionKey{}).(*execution); ok {
 		request.DispatchId = state.dispatchID
 		// a2a-go cancels its writer when an executor fails. Finish any in-flight
@@ -145,11 +228,46 @@ func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) 
 		recordSaveFailure(ctx)
 		return 0, sdkError(err)
 	}
-	recordSave(ctx, update.Task, response.Version)
-	return sdktaskstore.TaskVersion(response.Version), nil
+	return response.Version, nil
 }
 
 func (s *Store) Get(ctx context.Context, taskID a2a.TaskID) (*sdktaskstore.StoredTask, error) {
+	if !s.coalescing() {
+		return s.read(ctx, taskID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writes := s.tasks[taskID]
+	if writes != nil {
+		// A subscriber's snapshot must include every update acknowledged
+		// before it: the SDK skips queued events at or below its version.
+		if err := s.flushLocked(taskID, writes); err != nil {
+			return nil, err
+		}
+	}
+	stored, err := s.read(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	committed := int64(stored.Version)
+	if writes == nil {
+		stored.Version, err = localVersion(committed)
+		return stored, err
+	}
+	// A reader continues from the stored task, not from a window that failed.
+	writes.failed = nil
+	if committed != writes.committed {
+		// Another writer changed the task: fence updates based on the old one.
+		writes.committed = committed
+		if _, err := writes.next(); err != nil {
+			return nil, err
+		}
+	}
+	stored.Version = writes.acknowledged
+	return stored, nil
+}
+
+func (s *Store) read(ctx context.Context, taskID a2a.TaskID) (*sdktaskstore.StoredTask, error) {
 	id, err := s.sessionID()
 	if err != nil {
 		return nil, err
@@ -171,6 +289,16 @@ func (s *Store) Get(ctx context.Context, taskID a2a.TaskID) (*sdktaskstore.Store
 }
 
 func (s *Store) List(ctx context.Context, request *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
+	if s.coalescing() {
+		s.mu.Lock()
+		for id, writes := range s.tasks {
+			if err := s.flushLocked(id, writes); err != nil {
+				s.mu.Unlock()
+				return nil, err
+			}
+		}
+		s.mu.Unlock()
+	}
 	wire, err := pbconv.ToProtoListTasksRequest(request)
 	if err != nil {
 		return nil, err

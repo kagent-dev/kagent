@@ -263,6 +263,10 @@ func (e *settledExecutor) Cleanup(ctx context.Context, input *a2asrv.ExecutorCon
 	}
 	delete(e.pending, input.TaskID)
 	e.mu.Unlock()
+	// An execution that stops without a boundary may still hold streamed
+	// output; a boundary save has written it already. A failed write is
+	// logged by the store.
+	_ = e.store.release(input.TaskID)
 	if version == 0 {
 		return
 	}
