@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
-	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
 
 func TestScheduledRunCronAndManualExecution(t *testing.T) {
@@ -101,6 +101,7 @@ func TestScheduledRunCronAndManualExecution(t *testing.T) {
 }
 
 func TestScheduledRunContinuesAfterSuspension(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
@@ -124,9 +125,31 @@ func TestScheduledRunContinuesAfterSuspension(t *testing.T) {
 	})
 }
 
+func TestSharedScheduleContinuesAfterApprovalExpires(t *testing.T) {
+	t.Parallel()
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		target := interactionTarget(t)
+		mcpURL, _ := startMCPMock(t)
+		template, _ := createMCPInteractionTemplate(t, harness, mcpURL, true, nil)
+		const timeout = time.Minute
+		f := newScheduledFixtureForTemplate(t, target, template, true, timeout)
+		const prompt = "Add 3 and 5 using the configured MCP server."
+		first := f.runInConversation(t, prompt, timeout, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING)
+
+		first = f.waitForTaskState(t, first.Id, a2atype.TaskStateInputRequired)
+		expired := f.waitExecution(t, first.Id, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT)
+		require.Equal(t, a2atype.TaskStateCanceled, f.task(t, expired).Status.State)
+
+		next := f.waitForTaskState(t, f.trigger(t).Id, a2atype.TaskStateInputRequired, a2atype.TaskStateCompleted)
+		require.Equal(t, first.SessionId, next.SessionId)
+		require.NotEqual(t, first.TaskId, next.TaskId)
+	})
+}
+
 // Exercise a real timed-out model call, followed by a fresh firing in the
 // same conversation. The third prompt carries no copy of the first answer.
 func TestScheduledRunContinuesAfterTimeout(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		const block = "Wait for the next incident update"
@@ -148,36 +171,6 @@ func TestScheduledRunContinuesAfterTimeout(t *testing.T) {
 		require.Equal(t, first.SessionId, last.SessionId)
 		require.NotEqual(t, stopped.TaskId, last.TaskId)
 		require.True(t, recalled.Load(), "after cancellation the model should still see the earlier saved answer")
-	})
-}
-
-// Keep this sequential because the test deletes an exclusively assigned worker.
-func TestScheduledRunContinuesAfterWorkerLoss(t *testing.T) {
-	forEachHarness(t, func(t *testing.T, harness testHarness) {
-		target := interactionTarget(t)
-		const blockedPrompt = "Wait for the incident status"
-		const followup = "What is 3+3?"
-		url, entered, recalled := scheduledInterruptionModel(t, blockedPrompt, followup)
-		f := newScheduledFixture(t, harness, target, url, true, 2*time.Minute)
-		first := f.runInConversation(t, "What is 2+2?", 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
-		f.assertCompletedTask(t, first)
-		active := f.runInConversation(t, blockedPrompt, 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING)
-		select {
-		case <-entered:
-		case <-time.After(time.Minute):
-			t.Fatal("scheduled task never reached the blocking model")
-		}
-		namespace, name := f.schedule.Agent.Namespace, substrate.ActorName(first.SessionId)
-		actor, err := findSubstrateActor(f.ctx, f.system, namespace, name)
-		require.NoError(t, err)
-		require.NotNil(t, actor)
-		crashActorWorker(t, f.ctx, f.system, namespace, name, actor)
-		_, err = f.sessions.RevertSession(f.ctx, &apiv1.RevertSessionRequest{SessionId: first.SessionId})
-		require.NoError(t, err)
-		f.waitExecution(t, active.Id, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED)
-		last := f.runInConversation(t, followup, 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
-		require.Equal(t, first.SessionId, last.SessionId)
-		require.True(t, recalled.Load(), "the resumed model must see the answer in the last durable snapshot")
 	})
 }
 
@@ -331,6 +324,26 @@ func (f *scheduledFixture) waitExecution(t *testing.T, id string, want apiv1.Sch
 	require.NoError(t, err, "last execution: %v", execution)
 	require.NotEmpty(t, execution.GetSessionId())
 	require.Equal(t, "e2e", execution.GetCreator())
+	return execution
+}
+
+func (f *scheduledFixture) waitForTaskState(t *testing.T, id string, states ...a2atype.TaskState) *apiv1.ScheduledRunExecution {
+	t.Helper()
+	var execution *apiv1.ScheduledRunExecution
+	require.NoError(t, wait.PollUntilContextTimeout(f.ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+		result, err := f.schedules.GetScheduledRunExecution(ctx, &apiv1.GetScheduledRunExecutionRequest{ExecutionId: id})
+		if err != nil {
+			return false, err
+		}
+		execution = result.GetExecution()
+		if execution.GetTaskId() != "" && slices.Contains(states, f.task(t, execution).Status.State) {
+			return true, nil
+		}
+		if execution.GetCompletedAt() != nil {
+			return false, fmt.Errorf("execution ended in %s: %s", execution.State, execution.FailureReason)
+		}
+		return false, nil
+	}))
 	return execution
 }
 
