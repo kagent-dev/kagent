@@ -66,7 +66,7 @@ func TestEmbeddedPushConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			req := &a2a.SendMessageRequest{Message: &a2a.Message{ID: "input"}, Config: &a2a.SendMessageConfig{PushConfig: &a2a.PushConfig{URL: "http://receiver", Auth: &a2a.PushAuthInfo{Scheme: "Bearer"}}}}
 			test.change(req)
-			config, err := initialPushConfig(agent, req, true)
+			config, err := initialPushConfig(agent, req, true, true)
 			if !test.valid {
 				require.ErrorIs(t, err, a2a.ErrInvalidParams)
 				return
@@ -81,10 +81,10 @@ func TestEmbeddedPushConfig(t *testing.T) {
 func TestPushRequiresHTTPSWhenHTTPDisabled(t *testing.T) {
 	agent := types.NamespacedName{Namespace: "team", Name: "agent"}
 	config := &a2a.PushConfig{URL: "http://receiver/callback"}
-	_, err := validatePushConfig(agent, config, false)
+	_, err := validatePushConfig(agent, config, false, true)
 	require.ErrorIs(t, err, a2a.ErrInvalidParams)
 	config.URL = "https://receiver/callback"
-	_, err = validatePushConfig(agent, config, false)
+	_, err = validatePushConfig(agent, config, false, true)
 	require.NoError(t, err)
 }
 
@@ -926,5 +926,20 @@ func TestPushWorkersDrainAcrossReplicas(t *testing.T) {
 		id := <-entered
 		require.False(t, seen[id], "an active delivery must not be sent by both replicas")
 		seen[id] = true
+	}
+}
+
+func TestPushBearerRequiresSigningKey(t *testing.T) {
+	agent := types.NamespacedName{Namespace: "default", Name: "agent"}
+	input := &a2a.PushConfig{URL: "https://receiver.example/hook", Auth: &a2a.PushAuthInfo{Scheme: "Bearer"}}
+
+	if _, err := validatePushConfig(agent, input, false, false); err == nil {
+		t.Fatal("validatePushConfig() without a signing key = nil error, want a rejection")
+	} else if !strings.Contains(err.Error(), "signing key") {
+		t.Errorf("error = %q, want it to mention the signing key", err)
+	}
+
+	if _, err := validatePushConfig(agent, input, false, true); err != nil {
+		t.Fatalf("validatePushConfig() with a signing key = %v, want success", err)
 	}
 }

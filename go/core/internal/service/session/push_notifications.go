@@ -24,7 +24,7 @@ import (
 )
 
 // validatePushConfig checks the fields supported by the OSS callback sender.
-func validatePushConfig(agent types.NamespacedName, input *a2a.PushConfig, allowHTTP bool) (*a2a.PushConfig, error) {
+func validatePushConfig(agent types.NamespacedName, input *a2a.PushConfig, allowHTTP, signingConfigured bool) (*a2a.PushConfig, error) {
 	if input == nil {
 		return nil, a2a.ErrInvalidParams
 	}
@@ -34,6 +34,11 @@ func validatePushConfig(agent types.NamespacedName, input *a2a.PushConfig, allow
 	}
 	if config.Auth != nil && (!strings.EqualFold(config.Auth.Scheme, "Bearer") || config.Auth.Credentials != "") {
 		return nil, a2a.NewError(a2a.ErrInvalidParams, "push authentication supports Bearer with server-signed JWTs; do not supply credentials")
+	}
+	// Bearer without a signing key would be accepted here and then delivered
+	// without an Authorization header, so refuse it up front.
+	if config.Auth != nil && !signingConfigured {
+		return nil, a2a.NewError(a2a.ErrInvalidParams, "push Bearer authentication requires a signing key (controller.push.signing)")
 	}
 	if config.Tenant != "" && config.Tenant != agent.Namespace+"/"+agent.Name {
 		return nil, a2a.NewError(a2a.ErrInvalidParams, "push tenant does not match Agent route")
@@ -52,7 +57,7 @@ func validatePushURL(raw string, allowHTTP bool) (*url.URL, error) {
 	return endpoint, nil
 }
 
-func initialPushConfig(agent types.NamespacedName, req *a2a.SendMessageRequest, allowHTTP bool) (*a2a.PushConfig, error) {
+func initialPushConfig(agent types.NamespacedName, req *a2a.SendMessageRequest, allowHTTP, signingConfigured bool) (*a2a.PushConfig, error) {
 	if req == nil || req.Config == nil || req.Config.PushConfig == nil {
 		return nil, nil
 	}
@@ -64,7 +69,7 @@ func initialPushConfig(agent types.NamespacedName, req *a2a.SendMessageRequest, 
 	if req.Config.PushConfig.TaskID != "" {
 		return nil, a2a.NewError(a2a.ErrInvalidParams, "embedded push taskId is unsupported")
 	}
-	return validatePushConfig(agent, req.Config.PushConfig, allowHTTP)
+	return validatePushConfig(agent, req.Config.PushConfig, allowHTTP, signingConfigured)
 }
 
 type pushStore interface {
