@@ -24,9 +24,9 @@ helm install kagent ./helm/kagent/ --namespace kagent --set providers.default=mi
 
 ### Service IP Families
 
-The UI and controller Services accept optional `ipFamilyPolicy` and `ipFamilies`
-settings independently. By default, both fields are omitted and Kubernetes uses
-the cluster defaults, preserving the chart's existing behavior.
+The UI, controller API, and controller metrics Services each accept optional
+`ipFamilyPolicy` and `ipFamilies` settings. By default, both fields are omitted
+and Kubernetes uses the cluster defaults.
 
 For an IPv4-primary dual-stack installation:
 
@@ -41,6 +41,11 @@ controller:
   service:
     ipFamilyPolicy: PreferDualStack
     ipFamilies: [IPv4, IPv6]
+  metrics:
+    enabled: true
+    service:
+      ipFamilyPolicy: PreferDualStack
+      ipFamilies: [IPv4, IPv6]
 ```
 
 Use `SingleStack` with `[IPv4]` or `[IPv6]` to request one family, or
@@ -50,8 +55,11 @@ families. When setting both families, their order determines the primary family.
 These values configure Service addresses and discovery, not process listeners
 or client address-family preference. `ipv6.enabled` separately enables the UI's
 IPv6 nginx listener; keep it enabled when the UI Service uses IPv6. Service
-settings do not change the controller's configured bind address or migrate its
-external dependencies to IPv6.
+settings do not change the controller's configured bind addresses, including
+`config.metrics.bindAddress`, or migrate its external dependencies to IPv6.
+Prometheus Operator discovers scrape targets through Endpoints or EndpointSlices,
+so the metrics Service's ClusterIP family alone does not determine the scrape
+address family.
 
 For an existing Service, preserve its current primary family and ClusterIP when
 adding a secondary family. Kubernetes does not allow changing the primary family
