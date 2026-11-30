@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Security Token Service client implementing RFC 8693 OAuth 2.0 Token Exchange"
 requires-python = ">=3.11"
 dependencies = [
-  "httpx>=0.25.0",
+  "httpx>=0.29.0",
   "pydantic>=2.14.3",
   "typing-extensions>=4.16.0",
   "cryptography>=41.0.0",  # For JWT handling

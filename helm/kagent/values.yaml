@@ -333,6 +333,12 @@ controller:
       memory: 512Mi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8083
       targetPort: 8083
@@ -343,6 +349,12 @@ controller:
     enabled: false
     service:
       type: ClusterIP
+      # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+      # Leave empty to use the cluster default.
+      ipFamilyPolicy: ""
+      # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+      # Preserve the current primary family when adding a secondary family on upgrade.
+      ipFamilies: []
       port: 8443
     # -- Prometheus Operator `ServiceMonitor` for the metrics `Service`.
     # Requires `controller.metrics.enabled` and the
@@ -483,6 +495,9 @@ harnesses:
 # ==============================================================================
 
 ui:
+  # -- Deploy the UI. When false, no UI resources are rendered, regardless of the other `ui.*` settings.
+  enabled: true
+
   # -- ServiceAccount settings for the UI pod
   serviceAccount:
     # -- Annotations to add to the UI ServiceAccount.
@@ -512,6 +527,12 @@ ui:
       memory: 1Gi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8080
       targetPort: 8080
