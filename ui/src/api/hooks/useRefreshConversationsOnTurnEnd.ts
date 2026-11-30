@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { ChatPhase } from "./useChat";
+import type { ConversationPhase } from "./useConversation";
 import { useInvalidateConversations } from "./useInvalidateConversations";
 
 /**
@@ -7,9 +7,9 @@ import { useInvalidateConversations } from "./useInvalidateConversations";
  *
  * The runtime names a session during its first turn, so the new name exists by the
  * final event but nothing else would fetch it. Not per event: a list refresh mid-turn
- * re-renders the chat and can abort the send in flight.
+ * re-renders the conversation and can abort the send in flight.
  */
-export function useRefreshConversationsOnTurnEnd(phase: ChatPhase): void {
+export function useRefreshConversationsOnTurnEnd(phase: ConversationPhase): void {
   const invalidate = useInvalidateConversations();
   const previous = useRef(phase);
   useEffect(() => {

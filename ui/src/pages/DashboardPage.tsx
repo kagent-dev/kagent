@@ -21,7 +21,11 @@ import {
   useTools,
   type AgentInstance,
 } from "@/api";
-import { conversationTitle } from "@/components/agent-instances/instanceLabels";
+import {
+  conversationTitle,
+  isConversationTitlePending,
+} from "@/components/agent-instances/instanceLabels";
+import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { useConversationTitles } from "@/api/hooks/useConversationTitles";
 import { RefreshButton } from "@/components/table/RefreshButton";
 
@@ -106,17 +110,17 @@ export function DashboardPage() {
    * The hook reads one task list per conversation and only for the ones nobody has
    * named, so this is at most five reads and usually fewer — well inside the budget it
    * enforces for the rail, which does the same thing for thirty. Without it a card
-   * headed "Recent agent chat sessions" lists rows called "Untitled", which is true and
+   * headed "Recent agent conversations" lists rows called "Untitled", which is true and
    * useless.
    */
-  const derivedTitles = useConversationTitles(recent);
+  const { titles: derivedTitles, loading: loadingTitles } = useConversationTitles(recent);
 
   return (
     <PageFrame
       title="Dashboard"
       description="Overview of agents, models, and recent activity."
       actions={
-        <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} />
+        <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />
       }
     >
       <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
@@ -201,21 +205,21 @@ export function DashboardPage() {
             />
           </Card>
 
-          <Card title="Recent agent chat sessions" data-testid="dashboard-recent-card">
+          <Card title="Recent agent conversations" data-testid="dashboard-recent-card">
             <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
               {agents.error ? (
                 <Text
                   data-testid="recent-agents-unavailable"
                   css={{ color: theme.color.textMuted }}
                 >
-                  Recent activity is unavailable while chat sessions cannot be read.
+                  Recent activity is unavailable while conversations cannot be read.
                 </Text>
               ) : recent.length === 0 ? (
                 agents.isLoading ? null : (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
                     data-testid="recent-agents-empty"
-                    description="No chat sessions yet."
+                    description="No conversations yet."
                   />
                 )
               ) : (
@@ -230,6 +234,11 @@ export function DashboardPage() {
                         key={row.id}
                         row={row}
                         autoTitle={derivedTitles[row.id]}
+                        isTitleLoading={isConversationTitlePending(
+                          row,
+                          derivedTitles[row.id],
+                          loadingTitles,
+                        )}
                       />
                     ))}
                   </ul>
@@ -246,7 +255,15 @@ export function DashboardPage() {
 const UNREADABLE = "Could not be read";
 
 /** One row of the recent-activity list: which agent it is, whether it came up, and when. */
-function RecentAgent({ row, autoTitle }: { row: AgentInstance; autoTitle?: string }) {
+function RecentAgent({
+  row,
+  autoTitle,
+  isTitleLoading,
+}: {
+  row: AgentInstance;
+  autoTitle?: string;
+  isTitleLoading: boolean;
+}) {
   const theme = useTheme();
 
   return (
@@ -264,14 +281,18 @@ function RecentAgent({ row, autoTitle }: { row: AgentInstance; autoTitle?: strin
     >
       <div css={{ minWidth: 0 }}>
         <Link
-          to={buildPath(paths.agentChat, { id: row.id })}
+          to={buildPath(paths.agentConversation, { id: row.id })}
           css={{ fontWeight: 500 }}
         >
           {/* The name the reader gave it, the title derived from its first message, or
               "Untitled" and the short id — the same three answers in the same order as
               the rail and the conversations table. This used to be the bare short id,
               on the reasoning that a conversation had no name to show. It does now. */}
-          {conversationTitle(row, autoTitle)}
+          {isTitleLoading ? (
+            <ConversationTitlePlaceholder instanceId={row.id} />
+          ) : (
+            conversationTitle(row, autoTitle)
+          )}
         </Link>
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
           {row.agent ?? "template not reported"}

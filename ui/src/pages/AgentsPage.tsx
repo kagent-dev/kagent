@@ -4,10 +4,10 @@ import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Alert, Button, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { RefreshButton } from "@/components/table/RefreshButton";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import {
   agentDescription,
@@ -22,7 +22,7 @@ import {
   useNamespaces,
   type Agent,
 } from "@/api";
-import { agentNewChatUrl } from "@/components/agent/agentUrl";
+import { agentNewConversationUrl } from "@/components/agent/agentUrl";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
@@ -135,7 +135,7 @@ export function AgentsTab() {
         render: (_, row) => (
           <Space orientation="vertical" size={0}>
             <Link
-              to={agentNewChatUrl(row) ?? paths.agents}
+              to={agentNewConversationUrl(row) ?? paths.agents}
               data-testid={`agent-link-${row.namespace}-${row.name}`}
               css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
             >
@@ -209,25 +209,20 @@ export function AgentsTab() {
       {
         title: "",
         key: "actions",
-        width: 96,
+        width: 56,
         render: (_, row) => (
-          <Space size={4}>
-            <Link to={buildPath(paths.agentEdit, { namespace: row.namespace, name: row.name })}>
-              <Button
-                type="text"
-                icon={<Pencil size={16} />}
-                data-testid={`edit-${row.name}`}
-                aria-label={`Edit agent ${row.name}`}
-              />
-            </Link>
-            <DeleteResourceButton
-              kind="agent"
-              name={row.name}
-              description="New conversations stop. Existing ones keep running. Shared templates and harnesses stay."
-              onDelete={() => apiClient.agentBuildingBlocks.removeAgent(row.namespace, row.name)}
-              onDeleted={invalidateAgents}
-            />
-          </Space>
+          <RowActionsMenu
+            kind="agent"
+            namespace={row.namespace}
+            name={row.name}
+            editTo={buildPath(paths.agentEdit, { namespace: row.namespace, name: row.name })}
+            copyTo={copyPath(paths.agentNew, row)}
+            remove={{
+              description: "New conversations stop. Existing ones keep running. Agent templates and harnesses stay.",
+              onDelete: () => apiClient.agentBuildingBlocks.removeAgent(row.namespace, row.name),
+              onDeleted: invalidateAgents,
+            }}
+          />
         ),
       },
     ],
@@ -317,7 +312,7 @@ export function AgentsTab() {
                 {filtered.length} of {agents.length} {agents.length === 1 ? "agent" : "agents"}
               </Text>
             ) : null}
-            <RefreshButton onRefresh={refreshThisTab} what="Agents" />
+            <RefreshButton onRefresh={refreshThisTab} what="Agents" iconOnly />
           </Space>
         }
       />
@@ -344,7 +339,7 @@ export function AgentsTab() {
         }}
         onRow={(row) =>
           clickableRow(() => {
-            const destination = agentNewChatUrl(row);
+            const destination = agentNewConversationUrl(row);
             if (destination) void navigate(destination);
           })
         }

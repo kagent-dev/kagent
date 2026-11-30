@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import useSWR from "swr";
 import { describe, expect, it } from "vitest";
-import type { ChatPhase } from "./useChat";
+import type { ConversationPhase } from "./useConversation";
 import { useRefreshConversationsOnTurnEnd } from "./useRefreshConversationsOnTurnEnd";
 
 function setup() {
@@ -12,7 +12,7 @@ function setup() {
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{children}</SWRConfig>
   );
   const view = renderHook(
-    ({ phase }: { phase: ChatPhase }) => {
+    ({ phase }: { phase: ConversationPhase }) => {
       useSWR(["agentInstances.list", false], async () => ++reads.list, {
         revalidateOnFocus: false,
       });
@@ -20,7 +20,7 @@ function setup() {
       useSWR(["models.list"], async () => ++reads.other, { revalidateOnFocus: false });
       useRefreshConversationsOnTurnEnd(phase);
     },
-    { wrapper, initialProps: { phase: "idle" as ChatPhase } },
+    { wrapper, initialProps: { phase: "idle" as ConversationPhase } },
   );
   return { reads, ...view };
 }
