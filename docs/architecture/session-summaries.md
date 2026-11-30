@@ -15,7 +15,8 @@ describes how that service works.
 ## Setting
 
 One install-level value names an existing `ModelConfig`. Unset turns the feature
-off: the UI keeps the first-message title and shows no recap.
+off: the UI keeps the first-message title and shows no recap. This replaces
+`config.runtimeDefaults.disableRecaps`.
 
 ```yaml
 config:
@@ -42,9 +43,9 @@ the same place [`publishPushBoundary`](../../go/core/internal/database/push_deli
 records push work. A crash cannot lose it, and nothing runs inside the turn.
 
 A recap is stale when it is missing, or older than the newest message in the
-session's task history. Only the service compares these times. The UI shows the
-recap whenever it is current, so a person who returns after a few more messages
-still sees the last recap until a newer message makes it stale.
+session's task history. Only the service compares these times, so no turn counts
+are needed. The UI shows the stored recap until a newer message makes it stale,
+so it never disappears between fixed turn numbers.
 
 The UI asks for a recap when it detects the person coming back, using the read it
 already makes to load the session. The response carries a `recap_pending` state
@@ -120,7 +121,7 @@ thinking, and a per-call timeout.
 
 | Limit | Value |
 | --- | --- |
-| Turns before a recap | 3 user turns |
+| Minimum before a recap | One message after the title |
 | Transcript sent to the model | Latest 20,000 characters, thoughts excluded |
 | Recap length | 2,000 characters |
 | Title length | A few words, trimmed by the service |
