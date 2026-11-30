@@ -88,12 +88,34 @@ func TestSkillInstall(t *testing.T) {
 		require.Equal(t, f.skill, f.read(f.link()))
 	})
 
-	t.Run("Given a directory holding a different skill at the Claude Code path, when install runs without --force, assert that it refuses and keeps the directory", func(t *testing.T) {
+	t.Run("Given a directory holding a different skill at the Claude Code path, when install runs without --force, assert that it refuses, keeps the directory, and writes no skill", func(t *testing.T) {
 		f := newSkillFixture(t).withClaude()
 		f.write(f.link(), "SKILL.md", "---\nname: other\n---\n")
 		_, err := f.results("skill", "install")
 		require.ErrorContains(t, err, "pass --force")
 		require.Equal(t, map[string]string{"SKILL.md": "---\nname: other\n---\n"}, f.read(f.link()))
+		require.NoDirExists(t, f.dir())
+	})
+
+	t.Run("Given the Claude Code path is a symlink to a different skill, when install runs without --force, assert that it refuses, keeps the symlink, and writes no skill", func(t *testing.T) {
+		f := newSkillFixture(t).withClaude()
+		target := f.linkOtherSkill()
+		_, err := f.results("skill", "install")
+		require.ErrorContains(t, err, "pass --force")
+		require.NoDirExists(t, f.dir())
+		current, err := os.Readlink(f.link())
+		require.NoError(t, err)
+		require.Equal(t, target, current)
+	})
+
+	t.Run("Given the Claude Code path is a dangling symlink, when install runs, assert that Claude Code links to the skill", func(t *testing.T) {
+		f := newSkillFixture(t).withClaude()
+		require.NoError(t, os.MkdirAll(filepath.Dir(f.link()), 0o755))
+		require.NoError(t, os.Symlink(filepath.Join(f.home, "gone"), f.link()))
+		results, err := f.results("skill", "install")
+		require.NoError(t, err)
+		require.Equal(t, []skillResult{{Path: f.dir(), Status: "added"}, {Path: f.link(), Status: "linked"}}, results)
+		require.Equal(t, f.skill, f.read(f.link()))
 	})
 
 	t.Run("Given the skill directory is a symlink to an older kagent skill, when install runs without --force, assert that it refuses and keeps the symlink", func(t *testing.T) {
@@ -114,7 +136,7 @@ func TestSkillInstall(t *testing.T) {
 		_, err := f.results("skill", "install")
 		require.NoError(t, err)
 		// "a" cannot be both a file and a directory, so the write fails after some files land.
-		_, err = writeSkill(f.dir(), map[string][]byte{"SKILL.md": []byte("---\nname: kagent\n---\n"), "a": nil, "a/b": nil}, false)
+		_, err = writeSkill(f.dir(), map[string][]byte{"SKILL.md": []byte("---\nname: kagent\n---\n"), "a": nil, "a/b": nil})
 		require.Error(t, err)
 		require.Equal(t, f.skill, f.read(f.dir()))
 		entries, err := os.ReadDir(filepath.Dir(f.dir()))
@@ -232,6 +254,16 @@ func TestSkillUninstall(t *testing.T) {
 		_, err := f.results("skill", "uninstall")
 		require.ErrorContains(t, err, "holds a different skill")
 		require.FileExists(t, filepath.Join(f.dir(), "SKILL.md"))
+	})
+
+	t.Run("Given the Claude Code path is a symlink to a different skill, when uninstall runs, assert that it refuses and keeps the symlink", func(t *testing.T) {
+		f := newSkillFixture(t).withClaude()
+		target := f.linkOtherSkill()
+		_, err := f.results("skill", "uninstall")
+		require.ErrorContains(t, err, "holds a different skill")
+		current, err := os.Readlink(f.link())
+		require.NoError(t, err)
+		require.Equal(t, target, current)
 	})
 }
 
@@ -389,6 +421,15 @@ func (f *skillFixture) committedProjectSkill(body string) string {
 	}
 	f.t.Chdir(repo)
 	return dir
+}
+
+// linkOtherSkill points the Claude Code path at a skill named other and returns the link target.
+func (f *skillFixture) linkOtherSkill() string {
+	target := filepath.Join(f.home, "src", "other")
+	f.write(target, "SKILL.md", "---\nname: other\n---\n")
+	require.NoError(f.t, os.MkdirAll(filepath.Dir(f.link()), 0o755))
+	require.NoError(f.t, os.Symlink(target, f.link()))
+	return target
 }
 
 func (f *skillFixture) dir() string  { return filepath.Join(f.home, ".agents", "skills", "kagent") }

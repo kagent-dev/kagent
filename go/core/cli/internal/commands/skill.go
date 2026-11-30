@@ -235,13 +235,16 @@ func embeddedSkill() (map[string][]byte, error) {
 
 // installSkill writes files to the first path and links the rest to it.
 func installSkill(paths []string, files map[string][]byte, force bool) ([]skillResult, error) {
-	status, err := writeSkill(paths[0], files, force)
+	if err := checkInstallable(paths, files, force); err != nil {
+		return nil, err
+	}
+	status, err := writeSkill(paths[0], files)
 	if err != nil {
 		return nil, err
 	}
 	results := []skillResult{{Path: paths[0], Status: status}}
 	for _, link := range paths[1:] {
-		status, err := linkSkill(link, paths[0], files, force)
+		status, err := linkSkill(link, paths[0], files)
 		if err != nil {
 			return nil, err
 		}
@@ -252,21 +255,13 @@ func installSkill(paths []string, files map[string][]byte, force bool) ([]skillR
 
 // writeSkill replaces dir with files. It writes a temporary copy beside dir and
 // renames it into place, so a failed write leaves dir as it was.
-func writeSkill(dir string, files map[string][]byte, force bool) (_ string, err error) {
+func writeSkill(dir string, files map[string][]byte) (_ string, err error) {
 	status, err := skillStatus(dir, files)
 	if err != nil {
 		return "", err
 	}
 	if status == statusCurrent {
 		return statusUnchanged, nil
-	}
-	if status == statusOutdated {
-		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 && !force {
-			return "", fmt.Errorf("%s is a symlink; pass --force to replace it", dir)
-		}
-		if err := claimSkill(dir, force); err != nil {
-			return "", err
-		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
@@ -301,7 +296,7 @@ func writeSkill(dir string, files map[string][]byte, force bool) (_ string, err 
 }
 
 // linkSkill symlinks link to dir, or copies the files where symlinks fail (Windows).
-func linkSkill(link, dir string, files map[string][]byte, force bool) (string, error) {
+func linkSkill(link, dir string, files map[string][]byte) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		return "", err
 	}
@@ -321,17 +316,11 @@ func linkSkill(link, dir string, files map[string][]byte, force bool) (string, e
 	if current, err := os.Readlink(link); err == nil && current == target {
 		return statusUnchanged, nil
 	}
-	// A symlink holds no data, so only a real directory is claimed.
-	if info, err := os.Lstat(link); err == nil && info.Mode()&fs.ModeSymlink == 0 {
-		if err := claimSkill(link, force); err != nil {
-			return "", err
-		}
-	}
 	if err := os.RemoveAll(link); err != nil {
 		return "", err
 	}
 	if err := os.Symlink(target, link); err != nil {
-		return writeSkill(link, files, force)
+		return writeSkill(link, files)
 	}
 	return "linked", nil
 }
@@ -366,7 +355,7 @@ func readSkill(fsys fs.FS) (map[string][]byte, error) {
 
 func claimSkill(path string, force bool) error {
 	switch {
-	case force:
+	case force, danglingLink(path):
 		return nil
 	case !ownsSkill(path):
 		return fmt.Errorf("%s holds a different skill; pass --force to replace it", path)
@@ -405,11 +394,54 @@ func removeSkill(path string) (string, error) {
 	return "removed", os.RemoveAll(path)
 }
 
-// checkRemovable runs before any removal, so uninstall never stops halfway.
-// A symlink holds no data, so it is always removable, even when it dangles.
-func checkRemovable(path string) error {
+// checkInstallable runs before any write, so a refused install changes nothing.
+// A link at a later path is claimed like a directory unless it already reaches the first path.
+func checkInstallable(paths []string, files map[string][]byte, force bool) error {
+	dir := paths[0]
+	status, err := skillStatus(dir, files)
+	if err != nil {
+		return err
+	}
+	if status == statusOutdated {
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 && !force {
+			return fmt.Errorf("%s is a symlink; pass --force to replace it", dir)
+		}
+		if err := claimSkill(dir, force); err != nil {
+			return err
+		}
+	}
+	for _, link := range paths[1:] {
+		if _, err := os.Lstat(link); err != nil || reaches(link, dir) {
+			continue
+		}
+		if err := claimSkill(link, force); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reaches reports whether path resolves to the same directory as dir.
+func reaches(path, dir string) bool {
+	a, errA := os.Stat(path)
+	b, errB := os.Stat(dir)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// danglingLink reports whether path is a symlink whose target is gone.
+func danglingLink(path string) bool {
 	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Mode()&fs.ModeSymlink != 0) {
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	_, err = os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// checkRemovable runs before any removal, so uninstall never stops halfway.
+// A link must reach the kagent skill, like a directory, unless it dangles.
+func checkRemovable(path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) || danglingLink(path) {
 		return nil
 	}
 	if !ownsSkill(path) {
