@@ -51,7 +51,7 @@ export function ToolList({
     <ul
       data-testid={testId}
       className={className}
-      css={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: theme.space(2), minWidth: 0 }}
+      css={{ listStyle: "none", margin: 0, padding: 0, display: "grid", minWidth: 0 }}
     >
       {sortToolsByName(tools).map((tool) => {
         const name = <Highlighted text={tool.name} terms={terms} />;
@@ -60,7 +60,16 @@ export function ToolList({
           <li
             key={`${tool.source ?? ""}|${tool.name}`}
             data-testid={itemTestId}
-            css={{ display: "grid", minWidth: 0, fontSize: size, lineHeight: "18px" }}
+            css={{
+              display: "grid",
+              minWidth: 0,
+              fontSize: size,
+              lineHeight: "18px",
+              padding: `${theme.space(2)} 0`,
+              "&:first-of-type": { paddingTop: 0 },
+              "&:last-of-type": { paddingBottom: 0 },
+              "&:not(:first-of-type)": { borderTop: `1px solid ${theme.color.border}` },
+            }}
           >
             <span css={{ fontFamily: theme.font.mono, overflowWrap: "anywhere", color: theme.color.text }}>
               {to ? (
