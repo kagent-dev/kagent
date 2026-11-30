@@ -58,7 +58,7 @@ func TestSessionWorkspaceSource(t *testing.T) {
 		kube := interactionKubeClient(t)
 		config := harness.createModel(t, kube, reachableModelURL(t, model.URL), nil)
 		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "workspace-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{
-			ModelConfig: &v1alpha3.ObjectReference{Name: config.Name}, SystemPrompt: "Run the requested workspace checks.",
+			ModelConfig: &v1alpha3.ModelConfigReference{Name: config.Name}, SystemPrompt: "Run the requested workspace checks.",
 		}}
 		createSharedTemplate(t, kube, template)
 		authorization := anonymousWorkspaceAuthorization

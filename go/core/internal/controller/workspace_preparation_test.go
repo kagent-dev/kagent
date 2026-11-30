@@ -25,7 +25,7 @@ func TestWorkspaceSecretUpdatesPreservePreparedAgent(t *testing.T) {
 		opts := krt.NewOptionsBuilder(t.Context().Done(), "workspace-recovery", nil)
 		behavior := &kagentv1alpha3.AgentTemplate{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "assistant", UID: "template-uid"},
-			Spec:       kagentv1alpha3.AgentTemplateSpec{ModelConfig: &kagentv1alpha3.ObjectReference{Name: "model"}, SystemPrompt: "help"},
+			Spec:       kagentv1alpha3.AgentTemplateSpec{ModelConfig: &kagentv1alpha3.ModelConfigReference{Name: "model"}, SystemPrompt: "help"},
 		}
 		runtime := harness("team-a", "kagent", nil)
 		runtime.Spec.Kagent = &kagentv1alpha3.KagentHarness{}

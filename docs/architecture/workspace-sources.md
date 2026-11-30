@@ -130,9 +130,9 @@ tools image. Missing Git fails preparation. Checkout has a three-minute timeout
 within a four-minute platform wakeup probe. Submodules, LFS downloads, dependency
 installation, setup scripts, SSH, and multiple repositories are not implemented.
 
-The current Substrate v1.0.0 integration enables `GoldenEgressPolicy` alongside
-`PerTemplateSnapshotLocation`. Substrate installs golden egress before resume;
-ordinary Actors receive their own policies.
+The kagent installer enables the `GoldenEgressPolicy` and
+`PerTemplateSnapshotLocation` previews in Substrate. Substrate installs golden
+egress before resume. Ordinary Actors receive their own policies.
 
 The four-minute workspace wakeup probe includes bootstrap and harness startup
 around the three-minute checkout budget. Substrate's actor workflow deadline

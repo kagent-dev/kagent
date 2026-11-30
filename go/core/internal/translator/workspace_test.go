@@ -20,7 +20,7 @@ import (
 
 func workspaceInputs() (*v1alpha3.Agent, *v1alpha3.AgentTemplate, *v1alpha3.Harness, *corev1.Secret) {
 	template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Name: "coding", Namespace: "test"}, Spec: v1alpha3.AgentTemplateSpec{
-		ModelConfig: &v1alpha3.ObjectReference{Name: "default-model"}, SystemPrompt: "help",
+		ModelConfig: &v1alpha3.ModelConfigReference{Name: "default-model"}, SystemPrompt: "help",
 	}}
 	harness := &v1alpha3.Harness{ObjectMeta: metav1.ObjectMeta{Name: "runtime", Namespace: "test"}, Spec: v1alpha3.HarnessSpec{
 		Kagent:    &v1alpha3.KagentHarness{},
