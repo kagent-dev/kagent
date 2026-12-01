@@ -192,15 +192,11 @@ func (r *scheduledControllerRuntime) SendStreamingMessage(req *a2apb.SendMessage
 }
 
 func (r *scheduledControllerRuntime) acceptMessage(ctx context.Context, sessionID string, req *a2apb.SendMessageRequest) (*a2apb.Task, error) {
-	if got := metadata.ValueFromIncomingContext(ctx, "authorization"); len(got) != 1 || got[0] != "Bearer controller-test-credential" {
+	if got := metadata.ValueFromIncomingContext(ctx, "authorization"); len(got) != 1 || got[0] != "Bearer placeholder" {
 		return nil, status.Error(codes.Unauthenticated, "controller credential missing")
 	}
-	session, err := r.store.GetSessionByID(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if got := metadata.ValueFromIncomingContext(ctx, "x-user-id"); len(got) != 1 || got[0] != session.GetCreator() {
-		return nil, status.Error(codes.Unauthenticated, "scheduled user identity missing")
+	if got := metadata.ValueFromIncomingContext(ctx, "x-user-id"); len(got) != 0 {
+		return nil, status.Error(codes.Unauthenticated, "scheduled user identity should be absent")
 	}
 	send, err := pbconv.FromProtoSendMessageRequest(req)
 	if err != nil {

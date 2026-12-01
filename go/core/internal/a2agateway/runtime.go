@@ -31,6 +31,8 @@ type RuntimeDialer struct {
 	authenticator auth.AuthProvider
 }
 
+const runtimeActorJWTPlaceholder = "Bearer placeholder"
+
 // NewRuntimeDialer configures private A2A gRPC calls through Substrate's
 // shared Atenet router; ate-target-actor selects the Actor.
 func NewRuntimeDialer(cfg *configv1.SubstrateConfig, authenticator auth.AuthProvider) (*RuntimeDialer, error) {
@@ -84,14 +86,14 @@ func (u *upstreamAuthInterceptor) Before(ctx context.Context, req *a2aclient.Req
 			return ctx, nil, err
 		}
 		if _, ok := session.(auth.ControlPlaneSession); ok {
-			// Control-plane authority has no user principal; scope runtime data to the destination session owner.
-			userID := u.session.GetCreator()
-			if userID == "" {
-				return ctx, nil, errors.New("control-plane runtime call requires a destination session creator")
+			_, actorName, ok := strings.Cut(u.targetActor, "/")
+			if !ok || actorName != substrate.ActorName(u.session.GetId()) {
+				return ctx, nil, errors.New("control-plane runtime call has an invalid destination Actor")
 			}
-			httpRequest.Header.Set("X-User-Id", userID)
+			httpRequest.Header.Del("X-User-Id")
+			httpRequest.Header.Set("Authorization", runtimeActorJWTPlaceholder)
 			for key := range req.ServiceParams {
-				if strings.EqualFold(key, "x-user-id") {
+				if strings.EqualFold(key, "authorization") || strings.EqualFold(key, "x-user-id") {
 					delete(req.ServiceParams, key)
 				}
 			}

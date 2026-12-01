@@ -39,19 +39,23 @@ func (a *runtimeTestAuth) UpstreamAuth(req *http.Request, _ auth.Session, destin
 	return nil
 }
 
-func TestRuntimeControlPlaneCallRequiresDestinationSessionCreator(t *testing.T) {
-	t.Run("Given a control-plane call with no session creator, when the runtime interceptor runs, assert that dispatch is rejected", func(t *testing.T) {
+func TestRuntimeControlPlaneCallUsesActorJWTPlaceholder(t *testing.T) {
+	t.Run("Given a control-plane call with a destination Actor, when the runtime interceptor runs, assert that it sends the egress placeholder without user identity", func(t *testing.T) {
 		ctx := auth.AuthSessionTo(t.Context(), auth.ControlPlaneSession{})
-		interceptor := &upstreamAuthInterceptor{
-			authenticator: &runtimeTestAuth{},
-			session:       &apiv1.Session{Id: "session"},
-		}
-		_, _, err := interceptor.Before(ctx, &a2aclient.Request{
+		request := &a2aclient.Request{
 			BaseURL:       "runtime.test",
 			Method:        "SendMessage",
-			ServiceParams: a2aclient.ServiceParams{},
-		})
-		require.ErrorContains(t, err, "control-plane runtime call requires a destination session creator")
+			ServiceParams: a2aclient.ServiceParams{"authorization": {"Bearer forged"}, "x-user-id": {"forged"}},
+		}
+		interceptor := &upstreamAuthInterceptor{
+			authenticator: &runtimeTestAuth{},
+			session:       &apiv1.Session{Id: "session", Creator: "owner", A2AAuthority: substrate.ActorHost("team", substrate.ActorName("session"), "")},
+			targetActor:   "team/session-session",
+		}
+		_, _, err := interceptor.Before(ctx, request)
+		require.NoError(t, err)
+		require.Equal(t, []string{runtimeActorJWTPlaceholder}, request.ServiceParams["authorization"])
+		require.NotContains(t, request.ServiceParams, "x-user-id")
 	})
 }
 
@@ -134,8 +138,8 @@ func TestRuntimeDialerRoutesUnaryAndStreamingCalls(t *testing.T) {
 		select {
 		case md := <-received:
 			require.Equal(t, []string{"team/session-session"}, md.Get("ate-target-actor"))
-			require.Equal(t, []string{"Bearer runtime-test"}, md.Get("authorization"))
-			require.Equal(t, []string{"scheduled-owner"}, md.Get("x-user-id"))
+			require.Equal(t, []string{runtimeActorJWTPlaceholder}, md.Get("authorization"))
+			require.Empty(t, md.Get("x-user-id"))
 			require.Equal(t, []string{listener.Addr().String()}, md.Get(":authority"))
 		case <-ctx.Done():
 			t.Fatal("runtime did not receive every call")
