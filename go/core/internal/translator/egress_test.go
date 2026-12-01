@@ -62,12 +62,12 @@ func TestEgressPolicyHTTPCredentials(t *testing.T) {
 }
 
 func TestEgressPolicyMultipleCredentials(t *testing.T) {
-	t.Run("Given a destination with two authentications, when its policy is compiled, assert that each header gets its own credential", func(t *testing.T) {
+	t.Run("Given a destination with two rules, when its policy is compiled, assert that each header gets its own credential", func(t *testing.T) {
 		policy, secret := egressPolicy()
 		destination := &policy.Spec.Destinations[0]
 		bearer := *destination.Authentication
 		destination.Authentication = nil
-		destination.Authentications = []v1alpha3.EgressAuthentication{
+		destination.Rules = []v1alpha3.EgressAuthentication{
 			bearer,
 			{Header: "X-API-Key", SecretKeyRef: bearer.SecretKeyRef},
 		}
@@ -176,7 +176,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 }
 
 func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
-	for _, name := range []string{"missing policy", "other namespace", "missing secret", "missing key", "optional secret", "wildcard auth", "empty auth", "missing header", "protected header", "invalid prefix", "conflicting auth", "conflicting prefix", "wildcard authentications", "invalid entry in authentications", "missing key in authentications", "duplicate header in authentications"} {
+	for _, name := range []string{"missing policy", "other namespace", "missing secret", "missing key", "optional secret", "wildcard auth", "empty auth", "missing header", "protected header", "invalid prefix", "conflicting auth", "conflicting prefix", "wildcard rules", "invalid entry in rules", "missing key in rules", "duplicate header in rules"} {
 		t.Run(name, func(t *testing.T) {
 			policy, secret := egressPolicy()
 			objects := []any{policy, secret}
@@ -202,21 +202,21 @@ func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
 				policy.Spec.Destinations[0].Authentication.Header = "Host"
 			case "invalid prefix":
 				policy.Spec.Destinations[0].Authentication.Prefix = new("Bearer\r\nInjected: ")
-			case "wildcard authentications", "invalid entry in authentications", "missing key in authentications", "duplicate header in authentications":
+			case "wildcard rules", "invalid entry in rules", "missing key in rules", "duplicate header in rules":
 				auth := *policy.Spec.Destinations[0].Authentication
 				policy.Spec.Destinations[0].Authentication = nil
 				second := v1alpha3.EgressAuthentication{Header: "X-API-Key", SecretKeyRef: auth.SecretKeyRef.DeepCopy()}
 				switch name {
-				case "wildcard authentications":
+				case "wildcard rules":
 					policy.Spec.Destinations[0].Origin = "https://*.example.com"
-				case "invalid entry in authentications":
+				case "invalid entry in rules":
 					second.Header = "Host"
-				case "missing key in authentications":
+				case "missing key in rules":
 					second.SecretKeyRef.Key = "absent"
-				case "duplicate header in authentications":
+				case "duplicate header in rules":
 					second.Header, second.Prefix = "authorization", new("Token ")
 				}
-				policy.Spec.Destinations[0].Authentications = []v1alpha3.EgressAuthentication{auth, second}
+				policy.Spec.Destinations[0].Rules = []v1alpha3.EgressAuthentication{auth, second}
 			case "conflicting auth", "conflicting prefix":
 				other := policy.DeepCopy()
 				other.Name = "other"

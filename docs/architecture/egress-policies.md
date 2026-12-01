@@ -94,14 +94,14 @@ metadata:
 spec:
   destinations:
     - origin: https://tickets.example.com
-      authentications:
+      rules:
       - header: Authorization
         prefix: "Bearer "
         secretKeyRef:
           name: ticket-auth
           key: token
     - origin: https://search.example.com:8443
-      authentications:
+      rules:
       - header: X-API-Key
         secretKeyRef:
           name: search-auth

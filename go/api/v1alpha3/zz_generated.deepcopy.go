@@ -670,8 +670,8 @@ func (in *EgressDestination) DeepCopyInto(out *EgressDestination) {
 		*out = new(EgressAuthentication)
 		(*in).DeepCopyInto(*out)
 	}
-	if in.Authentications != nil {
-		in, out := &in.Authentications, &out.Authentications
+	if in.Rules != nil {
+		in, out := &in.Rules, &out.Rules
 		*out = make([]EgressAuthentication, len(*in))
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
