@@ -21,6 +21,10 @@ service TaskStoreService {
   // at this saved version and publishes its task state and history atomically.
   // Runtime pause/suspend and checkpoint snapshot readiness are independent.
   rpc SettleTask(TaskStoreServiceSettleTaskRequest) returns (TaskStoreServiceSettleTaskResponse);
+  // ReportIdle asks the control plane to suspend a session whose runtime woke
+  // without receiving work. OK means the suspension request is durably queued.
+  // Aborted and FailedPrecondition mean the session is busy; retry while idle.
+  rpc ReportIdle(TaskStoreServiceReportIdleRequest) returns (TaskStoreServiceReportIdleResponse);
 }
 
 message StoredTask {
@@ -92,3 +96,9 @@ message TaskStoreServiceSettleTaskRequest {
 }
 
 message TaskStoreServiceSettleTaskResponse {}
+
+message TaskStoreServiceReportIdleRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message TaskStoreServiceReportIdleResponse {}

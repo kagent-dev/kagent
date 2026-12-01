@@ -1,5 +1,6 @@
 """Exercise the deployed Python BYO builders over the same sockets as Substrate."""
 
+import asyncio
 from importlib import import_module
 from importlib.util import find_spec
 from types import SimpleNamespace
@@ -9,14 +10,17 @@ from uuid import uuid4
 import grpc
 import httpx
 import pytest
+from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import a2a_pb2 as a2a
 from a2a.types import a2a_pb2_grpc
+from google.protobuf.duration_pb2 import Duration
 from kagent.runtime.v1 import task_store_pb2_grpc
-from test_task_store import Storage, send
+from test_task_store import Runner, Storage, eventually, send
 
-from kagent.core import KAgentConfig
+from kagent.core import AsyncControllerClient, KAgentConfig
 from kagent.core._runtime_config import RuntimeConfig
-from kagent.core.a2a._task_store import KAgentTaskStore
+from kagent.core.a2a import A2AServer, TelemetryRequestHandler
+from kagent.core.a2a._task_store import KAgentRequestHandler, KAgentTaskStore
 
 
 def openai_agent(monkeypatch):
@@ -97,3 +101,54 @@ async def test_ready_byo_serves_and_persists_message(adapter, agent, answer, mon
         assert set(storage.dispatch_ids) == {"dispatch"}
     finally:
         await controller.stop(None)
+
+
+@pytest.mark.asyncio
+async def test_readiness_wakeup_reports_idle_session(unused_tcp_port, tmp_path):
+    session_id = str(uuid4())
+    identity = tmp_path / "name"
+    identity.write_text(f"session-{session_id}")
+    storage = Storage(session_id)
+    controller = grpc.aio.server()
+    task_store_pb2_grpc.add_TaskStoreServiceServicer_to_server(storage, controller)
+    controller_port = controller.add_insecure_port("127.0.0.1:0")
+    await controller.start()
+    client = AsyncControllerClient(f"http://127.0.0.1:{controller_port}")
+    handler = KAgentRequestHandler(
+        agent_executor=Runner(), task_store=KAgentTaskStore(client, identity), agent_card=a2a.AgentCard()
+    )
+    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port, idle_timeout=Duration(seconds=1))
+    try:
+        async with A2AServer(handler, runtime).listen():
+            async with httpx.AsyncClient(trust_env=False) as http:
+                assert (await http.get("http://127.0.0.1:8081/healthz")).status_code == 404
+                await asyncio.sleep(1.5)
+                assert storage.idle_reports == []
+                assert (await http.get("http://127.0.0.1:8081/readyz")).status_code == 200
+            await eventually(lambda: storage.idle_reports == [session_id])
+    finally:
+        await client.close()
+        await controller.stop(None)
+
+
+@pytest.mark.asyncio
+async def test_absent_idle_timeout_leaves_reporting_disabled():
+    client = AsyncControllerClient("http://127.0.0.1:1")
+    store = KAgentTaskStore(client)
+    handler = KAgentRequestHandler(agent_executor=Runner(), task_store=store, agent_card=a2a.AgentCard())
+    try:
+        A2AServer(handler, RuntimeConfig())
+        assert not store.idle.enabled
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_local_task_store_serves_readiness_with_idle_timeout(unused_tcp_port):
+    handler = TelemetryRequestHandler(
+        agent_executor=Runner(), task_store=InMemoryTaskStore(), agent_card=a2a.AgentCard()
+    )
+    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port, idle_timeout=Duration(seconds=1))
+    async with A2AServer(handler, runtime).listen():
+        async with httpx.AsyncClient(trust_env=False) as http:
+            assert (await http.get("http://127.0.0.1:8081/readyz")).status_code == 200

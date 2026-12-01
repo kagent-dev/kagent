@@ -86,6 +86,8 @@ const (
 	KagentMcpServerNameKey = attribute.Key("kagent.mcp.server.name")
 	// KagentRuntimeKey is "kagent.runtime". The framework or harness that runs an agent.
 	KagentRuntimeKey = attribute.Key("kagent.runtime")
+	// KagentSessionResumeDropReasonKey is "kagent.session.resume.drop_reason". Why a controller abandoned an interrupted actor resume.
+	KagentSessionResumeDropReasonKey = attribute.Key("kagent.session.resume.drop_reason")
 	// KagentWorkerTriggerKey is "kagent.worker.trigger". What prompted a work claim, either initial discovery or continued backlog processing.
 	KagentWorkerTriggerKey = attribute.Key("kagent.worker.trigger")
 )
@@ -264,6 +266,14 @@ const (
 	KagentRuntimeBYO = "byo"
 )
 
+// Values of KagentSessionResumeDropReasonKey.
+const (
+	// KagentSessionResumeDropReasonQueueFull: The replica already held its maximum outstanding interrupted resumes.
+	KagentSessionResumeDropReasonQueueFull = "queue_full"
+	// KagentSessionResumeDropReasonRetryBudgetExhausted: The retry budget expired before the actor finished resuming.
+	KagentSessionResumeDropReasonRetryBudgetExhausted = "retry_budget_exhausted"
+)
+
 // Values of KagentWorkerTriggerKey.
 const (
 	// KagentWorkerTriggerSignal: A local task settlement signal.
@@ -388,4 +398,11 @@ const (
 	KagentSessionQuiescenceClaimed            = "kagent.session.quiescence.claimed"
 	KagentSessionQuiescenceClaimedUnit        = "{session}"
 	KagentSessionQuiescenceClaimedDescription = "Number of session quiescence claims acquired."
+)
+
+// KagentSessionResumeAbandoned: Number of interrupted actor resumes a controller replica abandoned.
+const (
+	KagentSessionResumeAbandoned            = "kagent.session.resume.abandoned"
+	KagentSessionResumeAbandonedUnit        = "{resume}"
+	KagentSessionResumeAbandonedDescription = "Number of interrupted actor resumes a controller replica abandoned."
 )

@@ -251,5 +251,5 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 			return err
 		}
 	}
-	return retireSessionQuiescence(ctx, tx, session)
+	return clearSessionQuiescence(ctx, tx, session)
 }

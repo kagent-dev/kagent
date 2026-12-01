@@ -17,6 +17,7 @@ from kagent.runtime.v1 import task_store_pb2
 
 from kagent.core._grpc import AsyncControllerClient
 
+from ._idle import IdleMonitor
 from ._telemetry import TelemetryExecutor, TelemetryRequestHandlerMixin
 
 _VERSION = "kagent.task_store.versions"
@@ -26,6 +27,11 @@ _PRODUCER = "kagent.task_store.producer"
 _FAILED_SAVE = "kagent.task_store.failed_save"
 _IDENTITY_PATH = Path("/run/kagent/identity/name")
 _DISPATCH_HEADER = "x-kagent-dispatch-id"
+# The idle activity whose settlement a boundary save reports.
+_IDLE_ACTIVITY = "kagent.task_store.idle_activity"
+# Substrate replaces the placeholder with the calling Actor's JWT.
+# Credentials never become part of a runtime snapshot.
+_AUTHORIZATION_METADATA = (("authorization", "Bearer placeholder"),)
 
 
 class KAgentTaskStore(TaskStore):
@@ -36,6 +42,12 @@ class KAgentTaskStore(TaskStore):
         self.identity_path = identity_path
         self._executions: dict[str, asyncio.Event] = {}
         self._execution_lock = asyncio.Lock()
+        self.idle = IdleMonitor(None, self._session_id, self.report_idle)
+
+    def enable_idle_reporting(self, timeout: float, **options) -> IdleMonitor:
+        """Report idle wakeups after timeout seconds; call before serving."""
+        self.idle = IdleMonitor(timeout, self._session_id, self.report_idle, **options)
+        return self.idle
 
     async def _session_id(self) -> str:
         name = (await asyncio.to_thread(self.identity_path.read_text)).strip()
@@ -43,16 +55,22 @@ class KAgentTaskStore(TaskStore):
             raise InternalError("unexpected runtime actor name")
         return str(UUID(name.removeprefix("session-")))
 
+    async def report_idle(self, session_id: str) -> None:
+        # IdleMonitor owns retries: busy sessions must be retried far longer
+        # than the transient retry in _call allows.
+        await self.client.task_store_service.ReportIdle(
+            task_store_pb2.TaskStoreServiceReportIdleRequest(session_id=session_id),
+            timeout=self.client.timeout,
+            metadata=_AUTHORIZATION_METADATA,
+        )
+
     async def _call(self, method, request):
-        # Substrate replaces the placeholder with the calling Actor's JWT.
-        # Credentials never become part of a runtime snapshot.
-        metadata = (("authorization", "Bearer placeholder"),)
         for attempt in range(4):
             try:
                 return await method(
                     request,
                     timeout=self.client.timeout,
-                    metadata=metadata,
+                    metadata=_AUTHORIZATION_METADATA,
                 )
             except grpc.aio.AioRpcError as error:
                 if error.code() not in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED) or attempt == 3:
@@ -105,6 +123,8 @@ class KAgentTaskStore(TaskStore):
                     session_id=request.session_id, task_id=task.id, version=result.version
                 ),
             )
+            if activity := context.state.get(_IDLE_ACTIVITY):
+                activity.settled()
 
     async def get(self, task_id: str, context: ServerCallContext) -> a2a_pb2.Task | None:
         try:
@@ -147,7 +167,12 @@ class _PersistingRequestHandler(DefaultRequestHandlerV2):
 
     @validate_request_params
     async def on_cancel_task(self, params: a2a_pb2.CancelTaskRequest, context: ServerCallContext):
-        result = await super().on_cancel_task(params, context)
+        end_activity = self.task_store.idle.begin()
+        context.state[_IDLE_ACTIVITY] = end_activity
+        try:
+            result = await super().on_cancel_task(params, context)
+        finally:
+            end_activity()
         if failure := context.state.get(_FAILED_SAVE):
             raise InternalError("task persistence failed") from failure
         return result
@@ -156,7 +181,13 @@ class _PersistingRequestHandler(DefaultRequestHandlerV2):
     async def on_message_send(self, params: a2a_pb2.SendMessageRequest, context: ServerCallContext):
         if self.task_store._execution_lock.locked():
             raise UnsupportedOperationError("session already has active work")
-        result = await super().on_message_send(params, context)
+        # Execution holds its own activity, so a non-blocking send returning
+        # early does not arm the idle timer while work continues.
+        end_activity = self.task_store.idle.begin()
+        try:
+            result = await super().on_message_send(params, context)
+        finally:
+            end_activity()
         if failure := context.state.get(_FAILED_SAVE):
             raise InternalError("task persistence failed") from failure
         return result
@@ -167,8 +198,12 @@ class _PersistingRequestHandler(DefaultRequestHandlerV2):
     ) -> AsyncIterator:
         if self.task_store._execution_lock.locked():
             raise UnsupportedOperationError("session already has active work")
-        async for event in super().on_message_send_stream(params, context):
-            yield event
+        end_activity = self.task_store.idle.begin()
+        try:
+            async for event in super().on_message_send_stream(params, context):
+                yield event
+        finally:
+            end_activity()
         # The pinned SDK can close subscriptions without propagating a failed
         # save when persisting its fallback FAILED event also fails.
         if failure := context.state.get(_FAILED_SAVE):
@@ -199,8 +234,13 @@ class _SettledExecutor(AgentExecutor):
     async def execute(self, context, events):
         # The SDK queues each task; the lock also serializes different tasks
         # sharing this actor's native state, including simultaneous new sends.
-        async with self.store._execution_lock:
-            await self._execute(context, events)
+        end_activity = self.store.idle.begin()
+        context.call_context.state[_IDLE_ACTIVITY] = end_activity
+        try:
+            async with self.store._execution_lock:
+                await self._execute(context, events)
+        finally:
+            end_activity()
 
     async def _execute(self, context, events):
         finished = asyncio.Event()

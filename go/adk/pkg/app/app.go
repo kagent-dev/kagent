@@ -71,6 +71,10 @@ type AppConfig struct {
 	// leaves invocation spans without a runtime or agent identity.
 	Telemetry tracing.RuntimeTelemetry
 	Flush     func(context.Context) error
+
+	// IdleTimeout is how long a woken session runtime may receive no work
+	// before it reports itself idle. Zero disables idle reporting.
+	IdleTimeout time.Duration
 }
 
 // KAgentApp wires an AgentExecutor with kagent's A2A server.
@@ -113,7 +117,8 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 		app.ownedController = controller
 	}
 	tasks := runtimetaskstore.New(controller, apia2a.RuntimeIdentityPath)
-	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush)
+	idle := runtimetaskstore.NewIdleMonitor(tasks, cfg.IdleTimeout, log)
+	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush, runtimetaskstore.WithIdleMonitor(idle))
 	executor = runtimeExecutor
 	// Append any caller-supplied handler options.
 	handlerOpts := append(handlerOptions(tasks, runtimeExecutor), cfg.HandlerOpts...)
@@ -127,6 +132,7 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 		Telemetry:        cfg.Telemetry,
 		Flush:            cfg.Flush,
 		MaxContentLength: cfg.MaxContentLength,
+		OnReady:          idle.OnReady,
 	}
 
 	a2aServer, err := server.NewA2AServer(buildAgentCard(cfg), executor, log, serverConfig, handlerOpts...)

@@ -54,14 +54,25 @@ separately and passes its digest to Helm before installing. Substrate rewrites
 the runner's `localhost:5001` registry address when workers pull the image.
 
 `TestSessionDeletionAfterInterruptedResume` delays restored Go ADK startup by
-20 seconds and sends a message through kagent. CI installs Substrate with
+15 seconds, 5 seconds past the router timeout, and sends a message through kagent. CI installs Substrate with
 [manifests/substrate-values.yaml](manifests/substrate-values.yaml), pinning the
 parking budget to 5 seconds and request timeout to 10 seconds. For local runs,
 include this file in `install.substrate.valuesFiles` when installing the test
 cluster. These overrides keep the test independent of the chart's defaults.
-The test requires the actor to remain `RESUMING` before ordinary Session deletion,
-then verifies Session and Actor absence through kagent APIs. Backend cleanup
-retries are allowed only after the actor reaches `DELETING` or is absent.
+The test requires the router timeout to leave the actor `RESUMING`, then
+deletes the Session at once. Resume recovery may hold the actor, so deletion
+may report `UNAVAILABLE` until recovery yields; it must succeed within 10
+seconds. Session and Actor absence are verified through kagent APIs.
+
+`TestCanceledSendReleasesRuntimeCapacity` cancels a streaming send while the
+Actor restores and a unary send just after it becomes ready. Without another
+send, the same Actor must return to `SUSPENDED`: the controller finishes the
+interrupted resume and the runtime reports its idle wakeup. A third case retries
+immediately after cancellation and must produce exactly one completed turn. The
+BYO test agent's opt-in `--block-message-id` holds only the selected message
+before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
+local runs, install with the same value, or the suspension waits exceed the
+test timeouts.
 
 The suite exercises the public API against a clean Kind installation. It does
 not reconcile Kubernetes resources itself: installation creates the Harness

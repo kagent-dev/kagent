@@ -25,6 +25,7 @@ import (
 
 type Store interface {
 	SettleSessionTask(context.Context, string, string, int64) error
+	ReportSessionIdle(context.Context, string) error
 	GetSessionForRuntime(context.Context, string, string) (*apiv1.Session, error)
 	CreateRuntimeTask(context.Context, string, []byte, *a2a.Task, string) (int64, error)
 	GetVersionedSessionTask(context.Context, string, string) (*a2a.Task, int64, error)
@@ -175,15 +176,33 @@ func (s *Service) SettleTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	}
 	// Publication is committed before waking local workers. The durable claim
 	// remains discoverable if this process exits before delivering the hint.
-	select {
-	case s.quiescenceWake <- struct{}{}:
-	default:
-	}
+	s.wakeQuiescence()
 	select {
 	case s.pushWake <- struct{}{}:
 	default:
 	}
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
+}
+
+// ReportIdle requests suspension of a runtime that woke without work. Busy
+// sessions return Aborted or FailedPrecondition so the runtime retries while idle.
+func (s *Service) ReportIdle(ctx context.Context, input *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
+	if _, err := s.session(ctx, input.SessionId); err != nil {
+		return nil, err
+	}
+	if err := s.store.ReportSessionIdle(ctx, input.SessionId); err != nil {
+		return nil, storageError(err)
+	}
+	// The request is durable; an existing unclaimed one also needs a worker.
+	s.wakeQuiescence()
+	return &runtimev1.TaskStoreServiceReportIdleResponse{}, nil
+}
+
+func (s *Service) wakeQuiescence() {
+	select {
+	case s.quiescenceWake <- struct{}{}:
+	default:
+	}
 }
 
 func storageError(err error) error {

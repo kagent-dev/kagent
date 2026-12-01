@@ -22,6 +22,20 @@ metrics:
       - ref: kagent.worker.trigger
         requirement_level: required
 
+  - name: kagent.session.resume.abandoned
+    requirement_level: recommended
+    instrument: counter
+    unit: "{resume}"
+    brief: Number of interrupted actor resumes a controller replica abandoned.
+    note: >-
+      An abandoned actor can stay RESUMING and hold runtime capacity until a later send
+      resumes it. Count each queue refusal or exhausted retry budget once. Controller
+      shutdown, deleted sessions, and actors that left RESUMING are excluded.
+    stability: development
+    attributes:
+      - ref: kagent.session.resume.drop_reason
+        requirement_level: required
+
   - name: kagent.push.delivery.claimed
     requirement_level: recommended
     instrument: counter

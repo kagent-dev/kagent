@@ -106,6 +106,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	cfg.ControlPlaneURL = c.settings.GetControlPlaneUrl()
 	cfg.MaxContentLength = c.settings.MaxContentLength // Preserve unset versus unlimited.
 	cfg.LogLevel = c.settings.GetLogging().GetLevel()
+	if idle := c.settings.GetIdleTimeout().AsDuration(); idle > 0 {
+		cfg.IdleTimeoutMillis = idle.Milliseconds()
+	}
 	if traceConfig.Enabled || logConfig.Enabled {
 		cfg.Telemetry = &codexconfig.Telemetry{CaptureContent: telemetryConfig.Runtime.CaptureContent}
 		if traceConfig.Enabled {

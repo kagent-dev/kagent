@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
@@ -350,5 +351,43 @@ func TestCompileMCPRejectsTokenPassthrough(t *testing.T) {
 	_, err := (&Compiler{}).compileMCP(t.Context(), "team", []translator.ResolvedMCPTool{{Server: server}})
 	if want := "Codex does not support RemoteMCPServer \"user\" tokenPassthrough"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("expected %q, got %v", want, err)
+	}
+}
+
+func TestCompileIdleTimeout(t *testing.T) {
+	responses := v1alpha3.OpenAIAPIFormatResponses
+	model := v1alpha3.ModelConfigSpec{
+		Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-5.2-codex",
+		APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+		OpenAI: &v1alpha3.OpenAIConfig{APIFormat: &responses},
+	}
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    time.Duration
+	}{
+		{name: "Given no runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", want: 0},
+		{name: "Given a zero runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", timeout: durationpb.New(0), want: 0},
+		{name: "Given a five minute runtime idle timeout, when the harness compiles, assert that the runtime receives it", timeout: durationpb.New(5 * time.Minute), want: 5 * time.Minute},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			settings := testRuntimeDefaults()
+			settings.IdleTimeout = scenario.timeout
+			revision, err := NewCompiler(krt.TestingDummyContext{}, reader, settings).Compile(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if compiled := bytes.Contains(revision.ConfigJSON, []byte("idle_timeout")); compiled != (scenario.want > 0) {
+				t.Fatalf("idle timeout compiled = %v, want %v: %s", compiled, scenario.want > 0, revision.ConfigJSON)
+			}
+			config, err := codexconfig.Parse(revision.ConfigJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := config.IdleTimeout(); got != scenario.want {
+				t.Fatalf("IdleTimeout() = %v, want %v", got, scenario.want)
+			}
+		})
 	}
 }

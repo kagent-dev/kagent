@@ -94,6 +94,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	config.ControlPlaneURL = c.settings.GetControlPlaneUrl()
 	config.MaxContentLength = c.settings.MaxContentLength // Preserve unset versus unlimited.
 	config.LogLevel = c.settings.GetLogging().GetLevel()
+	if idle := c.settings.GetIdleTimeout().AsDuration(); idle > 0 {
+		config.IdleTimeoutMillis = idle.Milliseconds()
+	}
 	if len(skills.Resources.Skills) != 0 || len(skills.Resources.Plugins) != 0 {
 		config.SkillResources = &skills.Resources
 	}

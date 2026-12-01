@@ -432,6 +432,9 @@ message ADKRuntimeConfig {
     expression: "!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)"
   }];
   BuiltinToolsConfig builtin_tools = 11;
+  // Absent disables idle reporting. Otherwise the runtime reports idle after
+  // waking for this long without receiving work.
+  google.protobuf.Duration idle_timeout = 12 [(buf.validate.field).duration.gte = {seconds: 1}];
 }
 
 // GitWorkspaceConfig initializes a private repository before golden readiness.

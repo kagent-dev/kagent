@@ -42,6 +42,11 @@ class TaskStoreServiceStub:
                 request_serializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskRequest.SerializeToString,
                 response_deserializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskResponse.FromString,
                 _registered_method=True)
+        self.ReportIdle = channel.unary_unary(
+                '/kagent.runtime.v1.TaskStoreService/ReportIdle',
+                request_serializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleRequest.SerializeToString,
+                response_deserializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleResponse.FromString,
+                _registered_method=True)
 
 
 class TaskStoreServiceServicer:
@@ -85,6 +90,15 @@ class TaskStoreServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReportIdle(self, request, context):
+        """ReportIdle asks the control plane to suspend a session whose runtime woke
+        without receiving work. OK means the suspension request is durably queued.
+        Aborted and FailedPrecondition mean the session is busy; retry while idle.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_TaskStoreServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -112,6 +126,11 @@ def add_TaskStoreServiceServicer_to_server(servicer, server):
                     servicer.SettleTask,
                     request_deserializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskRequest.FromString,
                     response_serializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskResponse.SerializeToString,
+            ),
+            'ReportIdle': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReportIdle,
+                    request_deserializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleRequest.FromString,
+                    response_serializer=kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -252,6 +271,33 @@ class TaskStoreService:
             '/kagent.runtime.v1.TaskStoreService/SettleTask',
             kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskRequest.SerializeToString,
             kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceSettleTaskResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReportIdle(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/kagent.runtime.v1.TaskStoreService/ReportIdle',
+            kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleRequest.SerializeToString,
+            kagent_dot_runtime_dot_v1_dot_task__store__pb2.TaskStoreServiceReportIdleResponse.FromString,
             options,
             channel_credentials,
             insecure,

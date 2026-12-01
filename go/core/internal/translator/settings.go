@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
@@ -40,5 +41,14 @@ func RuntimeConfig(cfg *configv1.RuntimeDefaultsConfig, name, namespace string) 
 		BuiltinTools:     proto.CloneOf(cfg.GetBuiltinTools()),
 		TokenPropagation: proto.CloneOf(cfg.GetTokenPropagation()),
 		Telemetry:        proto.CloneOf(cfg.GetTelemetry()),
+		IdleTimeout:      idleTimeout(cfg),
 	}
+}
+
+// idleTimeout omits a disabled (zero) idle timeout from compiled configuration.
+func idleTimeout(cfg *configv1.RuntimeDefaultsConfig) *durationpb.Duration {
+	if cfg.GetIdleTimeout().AsDuration() <= 0 {
+		return nil
+	}
+	return proto.CloneOf(cfg.GetIdleTimeout())
 }

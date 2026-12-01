@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 )
 
 type workflowStore interface {
@@ -45,18 +49,41 @@ type ActorWorkflow struct {
 	recoveryInterval time.Duration
 	quiescenceWake   chan struct{}
 	meterProvider    metric.MeterProvider
+	resumeRecoveries chan string
+	// Tracks queued, waiting, and running resume recoveries on this replica.
+	resumeMu            sync.Mutex
+	resumePending       map[string]struct{}
+	resumeRecoveryDrops metric.Int64Counter
 }
 
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
 // the workflow stops through context cancellation.
 func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider}
+	if provider == nil {
+		provider = noop.NewMeterProvider()
+	}
+	drops, err := sessionMeter(provider).Int64Counter(conv.KagentSessionResumeAbandoned,
+		metric.WithUnit(conv.KagentSessionResumeAbandonedUnit), metric.WithDescription(conv.KagentSessionResumeAbandonedDescription))
+	if err != nil {
+		otel.Handle(fmt.Errorf("create resume recovery counter: %w", err))
+		drops = noop.Int64Counter{}
+	}
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider,
+		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]struct{}, resumeRecoveryQueueSize), resumeRecoveryDrops: drops}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
 // logical READY state and records its external snapshot URI. Only a checkpoint
 // retains a copy after the Actor advances.
 func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*database.SessionTaskSnapshot, error) {
+	return w.suspendRuntime(ctx, session, true)
+}
+
+// suspendRuntime suspends the verified Actor. Without a task boundary to
+// restore, an Actor already suspended without a snapshot URI is accepted and
+// no snapshot is returned. Synchronous suspension is reentrant, so a worker that
+// takes over an expired claim can repeat this call.
+func (w *ActorWorkflow) suspendRuntime(ctx context.Context, session *apiv1.Session, requireSnapshot bool) (*database.SessionTaskSnapshot, error) {
 	revision, err := w.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
 	if err != nil {
 		return nil, fmt.Errorf("load prepared revision: %w", err)
@@ -82,6 +109,9 @@ func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*d
 	}
 	snapshot := substrate.LatestActorSnapshot(actor)
 	if substrate.SnapshotURI(snapshot) == "" {
+		if !requireSnapshot {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("suspend Actor %s/%s returned no snapshot", atespace, name)
 	}
 	fidelity := snapshot.GetFidelity()
