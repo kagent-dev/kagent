@@ -167,20 +167,52 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(page).toHaveURL(/[?&]q=k8s_get(&|$)/);
   });
 
-  await test.step("4f. exact match leaves out names that only start with a term", async () => {
+  await test.step("4f. exact match is a single-name mode that asks before clearing filters", async () => {
+    const exact = page.getByTestId("mcp-server-search-exact");
+    const confirm = page.getByTestId("mcp-server-exact-confirm");
+    const add = page.getByTestId("mcp-server-search-add");
+
+    // Cancel keeps the filters and the mode off.
     // Clicked rather than `check()`: the box follows the address, which updates in a transition.
-    await page.getByTestId("mcp-server-search-exact").click();
-    await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
-    await expect(page).toHaveURL(/[?&]exact=1(&|$)/);
+    await exact.click();
+    await expect(confirm.getByText("Clear 1 filter?")).toBeVisible();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(exact).not.toBeChecked();
+    await expect(terms).toHaveText(["k8s_get"]);
+
+    await exact.click();
+    await confirm.getByRole("button", { name: "Clear" }).click();
+    await expect(exact).toBeChecked();
+    await expect(terms).toHaveCount(0);
+    await expect(add).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]exact=1$/);
+
+    // A part of a name finds nothing; Enter swaps the one term rather than adding a second.
+    await input.fill("k8s_get");
     await expect(page.getByTestId("mcp-server-tools-no-match")).toBeVisible();
-    await page.getByTestId("mcp-server-search-exact").click();
-    await expect(page.getByTestId("mcp-server-search-exact")).not.toBeChecked();
-    await expect(tools).toHaveCount(2);
+    await input.fill("k8s_get_pods");
+    await input.press("Enter");
+    await expect(terms).toHaveText(["k8s_get_pods"]);
+    await input.fill("k8s_get_events");
+    await input.press("Enter");
+    await expect(terms).toHaveText(["k8s_get_events"]);
+    await expect(tools).toHaveText([/^k8s_get_events/]);
+    await expect(page).toHaveURL(/[?&]q=k8s_get_events&exact=1$/);
+
+    // Off again: + is back and terms add up.
+    await exact.click();
+    await expect(exact).not.toBeChecked();
+    await expect(add).toBeVisible();
+    await input.fill("k8s_get_pods");
+    await input.press("Enter");
+    await expect(terms).toHaveText(["k8s_get_events", "k8s_get_pods"]);
+    await terms.getByText("k8s_get_pods").click();
+    await terms.getByText("k8s_get_events").click();
+    await expect(terms).toHaveCount(0);
   });
 
   await test.step("4g. several terms match any of them", async () => {
-    await terms.getByText("k8s_get").click();
-    await expect(terms).toHaveCount(0);
     await input.fill("events");
     await page.getByTestId("mcp-server-search-add").click();
     // Each term builds on the address, so the next waits for this one to land there.

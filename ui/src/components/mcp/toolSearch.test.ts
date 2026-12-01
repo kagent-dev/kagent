@@ -34,10 +34,17 @@ describe("readToolSearch and writeToolSearch", () => {
   it("round-trip the terms and the exact flag, keeping other parameters", () => {
     const written = writeToolSearch(new URLSearchParams("kind=RemoteMCPServer&tab=referenced-by"), {
       terms: ["a", "b"],
-      exact: true,
+      exact: false,
     });
-    expect(written.toString()).toBe("kind=RemoteMCPServer&tab=referenced-by&q=a&q=b&exact=1");
-    expect(readToolSearch(written)).toEqual({ terms: ["a", "b"], exact: true });
+    expect(written.toString()).toBe("kind=RemoteMCPServer&tab=referenced-by&q=a&q=b");
+    expect(readToolSearch(written)).toEqual({ terms: ["a", "b"], exact: false });
+    const exact = writeToolSearch(new URLSearchParams(), { terms: ["a"], exact: true });
+    expect(exact.toString()).toBe("q=a&exact=1");
+    expect(readToolSearch(exact)).toEqual({ terms: ["a"], exact: true });
+  });
+
+  it("keeps only the first term of an exact search", () => {
+    expect(readToolSearch(new URLSearchParams("q=a&q=b&exact=1"))).toEqual({ terms: ["a"], exact: true });
   });
 
   it("drops blank and repeated terms", () => {

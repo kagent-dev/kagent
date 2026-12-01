@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
+import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Modal, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
 import { Info, Plus, Search } from "lucide-react";
 import { useLocation, useParams, useSearchParams, type To } from "react-router-dom";
@@ -71,15 +71,24 @@ export function McpServerDetailsPage() {
   const [draft, setDraft] = useState("");
   const input = useRef<InputRef>(null);
   // What is typed filters at once; Enter or + keeps it as a term in the address.
-  const live: ToolSearch = draft.trim() ? { ...search, terms: [...search.terms, draft.trim()] } : search;
+  // An exact search holds one term, so what is typed replaces it.
+  const withDraft = (term: string): ToolSearch => ({ ...search, terms: search.exact ? [term] : [...search.terms, term] });
+  const live: ToolSearch = draft.trim() ? withDraft(draft.trim()) : search;
   const highlight = live.exact ? [] : live.terms;
   // Replaced, keeping the state that says where Back leads.
   const navigation = { replace: true, state: location.state as unknown };
   const setSearch = (next: ToolSearch) => setSearchParams((current) => writeToolSearch(current, next), navigation);
   const addDraft = () => {
     if (!draft.trim()) return;
-    setSearch({ ...search, terms: [...search.terms, draft.trim()] });
+    setSearch(withDraft(draft.trim()));
     setDraft("");
+  };
+  const [confirmExact, setConfirmExact] = useState(false);
+  const startExact = () => setSearch({ terms: [], exact: true });
+  const onExactChange = (checked: boolean) => {
+    if (!checked) setSearch({ ...search, exact: false });
+    else if (search.terms.length) setConfirmExact(true);
+    else startExact();
   };
   // A tool's name searches for exactly that tool, on whichever tab it was clicked.
   const toolTo = (tool: ToolListItem) => ({ search: `?${writeToolSearch(searchParams, { terms: [tool.name], exact: true })}` });
@@ -167,24 +176,39 @@ export function McpServerDetailsPage() {
             data-testid="mcp-server-search-input"
             prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
           />
-          <Tooltip title="Add as a filter">
-            <Button
-              icon={<Plus size={14} aria-hidden />}
-              aria-label="Add as a filter"
-              disabled={!draft.trim()}
-              onClick={addDraft}
-              data-testid="mcp-server-search-add"
-            />
-          </Tooltip>
+          {search.exact ? null : (
+            <Tooltip title="Add as a filter">
+              <Button
+                icon={<Plus size={14} aria-hidden />}
+                aria-label="Add as a filter"
+                disabled={!draft.trim()}
+                onClick={addDraft}
+                data-testid="mcp-server-search-add"
+              />
+            </Tooltip>
+          )}
         </Space.Compact>
         <Checkbox
           checked={search.exact}
-          onChange={(event) => setSearch({ ...search, exact: event.target.checked })}
+          onChange={(event) => onExactChange(event.target.checked)}
           data-testid="mcp-server-search-exact"
         >
           Exact match
         </Checkbox>
       </div>
+      <Modal
+        open={confirmExact}
+        title={`Clear ${search.terms.length} ${search.terms.length === 1 ? "filter" : "filters"}?`}
+        okText="Clear"
+        onOk={() => {
+          startExact();
+          setConfirmExact(false);
+        }}
+        onCancel={() => setConfirmExact(false)}
+        modalRender={(dialog) => <div data-testid="mcp-server-exact-confirm">{dialog}</div>}
+      >
+        <Typography.Paragraph css={{ margin: 0 }}>An exact search looks for one tool at a time.</Typography.Paragraph>
+      </Modal>
       {search.terms.length ? (
         <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(1) }}>
           {search.terms.map((term) => (

@@ -1,4 +1,4 @@
-/** A search over one MCP server's tools: any of `terms` matches (OR). */
+/** A search over one MCP server's tools: any of `terms` matches (OR), or one whole name when exact. */
 export interface ToolSearch {
   terms: readonly string[];
   /** Whole tool names only, so `get_pods` does not also find `get_pods_logs`. */
@@ -10,10 +10,14 @@ export const TOOL_SEARCH_PARAM = "q";
 /** Present as `exact=1` when the terms are whole tool names. */
 export const TOOL_EXACT_PARAM = "exact";
 
-/** The search an address holds. Blank and repeated terms are dropped. */
+/**
+ * The search an address holds. Blank and repeated terms are dropped, and an exact search
+ * keeps only its first term, since it looks for one tool.
+ */
 export function readToolSearch(params: URLSearchParams): ToolSearch {
   const terms = [...new Set(params.getAll(TOOL_SEARCH_PARAM).map((term) => term.trim()).filter(Boolean))];
-  return { terms, exact: params.get(TOOL_EXACT_PARAM) === "1" };
+  const exact = params.get(TOOL_EXACT_PARAM) === "1";
+  return { terms: exact ? terms.slice(0, 1) : terms, exact };
 }
 
 /** `params` with `search` written into it, leaving every other parameter alone. */
