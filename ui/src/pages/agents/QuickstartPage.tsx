@@ -126,6 +126,9 @@ export function QuickstartPage() {
   const loaded = reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
+  // Whether the harness was there on arrival; one made in the wizard keeps its disabled button.
+  const [harnessAtLanding, setHarnessAtLanding] = useState<boolean>();
+  if (harnessAtLanding === undefined && harnesses.data) setHarnessAtLanding(harnessListed);
   const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
   const agentListed = (name: string) => Boolean(agents.data?.agents.some((row) => row.namespace === NS && row.name === name));
 
@@ -252,6 +255,8 @@ export function QuickstartPage() {
   // Without a catalog no template can be made; templates that already exist still let the user go on.
   // Without a catalog nothing can be created, so only templates that already exist are listed.
   const shownTemplateItems = catalog ? templateItems : templateItems.filter((item) => isPresent(item.status));
+  // Nothing to create: the harness was there on arrival, or templates cannot be made without skills.
+  const hideCreate = (current?.key === "harness" && harnessAtLanding === true) || (current?.key === "templates" && !catalog);
   const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;
@@ -472,18 +477,16 @@ export function QuickstartPage() {
                   >
                     {toCreate.length > 0 ? "Create agent" : "Go to agent"}
                   </Button>
-                ) : current && current.key !== "model" ? (
-                  <Tooltip title={skillsBlock ? "Needs built-in skills. Set examples.enabled in the Helm chart." : null}>
-                    <Button
-                      type="primary"
-                      data-testid="quickstart-create"
-                      loading={working}
-                      disabled={toCreate.length === 0}
-                      onClick={() => void create(toCreate)}
-                    >
-                      {createLabel(current.key, toCreate)}
-                    </Button>
-                  </Tooltip>
+                ) : current && current.key !== "model" && !hideCreate ? (
+                  <Button
+                    type="primary"
+                    data-testid="quickstart-create"
+                    loading={working}
+                    disabled={toCreate.length === 0}
+                    onClick={() => void create(toCreate)}
+                  >
+                    {createLabel(current.key, toCreate)}
+                  </Button>
                 ) : null}
                 {current && step < steps.length - 1 ? (
                   <Tooltip

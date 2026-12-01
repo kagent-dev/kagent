@@ -21,7 +21,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
     await expect(status(page, "kagent-default")).toHaveText("Already exists");
     await expect(item(page, "kagent-default").getByRole("checkbox")).toBeDisabled();
-    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
   });
 
@@ -155,6 +155,8 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await loadPage(page, "/agents/quickstart", { scenario: "empty", title: "Quickstart" });
     await page.getByTestId("quickstart-create").click();
     await expect(status(page, "kagent-default")).toHaveText("Created");
+    // A harness made here keeps its button, now disabled; only one there on arrival hides it.
+    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
     await page.getByTestId("quickstart-next").click();
     await expect(page.getByTestId("quickstart-model-form")).toBeVisible();
     await expect(page.getByTestId("quickstart-model-select")).toHaveCount(0);
@@ -177,15 +179,15 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await expect(page.getByTestId("quickstart-create")).toBeEnabled();
   });
 
-  await test.step("2b. with skills off, templates cannot be created and the buttons say why", async () => {
+  await test.step("2b. with skills off, there is no Create button and Next says why", async () => {
     await loadPage(page, "/agents/quickstart?skills=off", { scenario: "fresh", title: "Quickstart" });
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
     await expect(page.getByTestId("quickstart-enable-command")).toContainText("--set examples.enabled=true");
     await expect(item(page, "platform-helm")).toHaveCount(0);
-    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
-    await page.getByTestId("quickstart-create").hover({ force: true });
+    await page.getByTestId("quickstart-next").hover({ force: true });
     await expect(page.getByRole("tooltip")).toContainText("examples.enabled");
     // The banner has no close button, and the command copies.
     await expect(page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" })).toHaveCount(0);
