@@ -1,7 +1,7 @@
 import { expect, test } from "../fixtures/test";
 import { loadPage, rowNamed } from "../helpers/app";
 import { clickNav } from "../helpers/nav";
-import { LIFECYCLE_TIMEOUT, selectOption } from "../helpers/resource";
+import { confirmDelete, LIFECYCLE_TIMEOUT, selectOption } from "../helpers/resource";
 import type { Page } from "@playwright/test";
 
 /**
@@ -38,6 +38,9 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-template-info")).toContainText("kagent-tool-server");
     await expect(page.getByTestId("quickstart-template-model")).toHaveText("default-model-config");
     await expect(page.getByTestId("quickstart-model-mismatch")).toHaveCount(0);
+    await expect
+      .poll(() => page.locator("[data-testid^='quickstart-item-'][data-state]").evaluateAll((els) => els.map((el) => el.getAttribute("data-testid"))))
+      .toEqual(["argo-rollouts", "helm", "istio", "kubernetes", "kubescape", "prometheus"].map((name) => `quickstart-item-platform-${name}`));
     await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
     await expect(item(page, "platform-helm")).toContainText("helm-release-management");
     await expect(item(page, "platform-kubescape").getByRole("checkbox")).not.toBeChecked();
@@ -53,11 +56,13 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   });
 
   await test.step("3. creating them reports each one", async () => {
+    await item(page, "platform-kubescape").click();
+    await item(page, "platform-prometheus").click();
+    await expect(page.getByTestId("quickstart-create")).toHaveText("Create 6 templates");
     await page.getByTestId("quickstart-create").click();
-    for (const name of ["platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts"]) {
+    for (const name of ["platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts", "platform-kubescape", "platform-prometheus"]) {
       await expect(status(page, name)).toHaveText("Created");
     }
-    await expect(item(page, "platform-kubescape")).toHaveAttribute("data-state", "new");
     await expect(page.getByTestId("quickstart-failures")).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
   });
@@ -75,7 +80,8 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-step-agents")).toBeVisible();
     await expect(item(page, "platform-agent").getByRole("checkbox")).toBeChecked();
     await expect(item(page, "helm-agent")).toBeVisible();
-    await expect(item(page, "kubescape-agent")).toHaveCount(0);
+    await expect(item(page, "kubescape-agent")).toBeVisible();
+    await expect(item(page, "prometheus-agent")).toBeVisible();
     await item(page, "istio-agent").click();
     await expect(item(page, "istio-agent").getByRole("checkbox")).toBeChecked();
   });
@@ -94,10 +100,23 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
 
   await test.step("8. the templates list holds the specialists and the platform template", async () => {
     await page.getByRole("tab", { name: "Templates" }).click();
-    for (const name of ["platform-agent", "platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts"]) {
+    for (const name of ["platform-agent", "platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts", "platform-kubescape", "platform-prometheus"]) {
       await expect(rowNamed(page, name), `${name} is missing`).toHaveCount(1);
     }
-    await expect(page.getByTestId("templates-table").locator("tbody tr.ant-table-row")).toHaveCount(5);
+    await expect(page.getByTestId("templates-table").locator("tbody tr.ant-table-row")).toHaveCount(7);
+  });
+
+  await test.step("8b. deleting a template brings the Create button back on the next visit", async () => {
+    await confirmDelete(page, "kagent/platform-argo-rollouts", { fromMenu: true });
+    await expect(rowNamed(page, "platform-argo-rollouts")).toHaveCount(0);
+    await page.getByTestId("agents-quickstart").click();
+    await page.getByTestId("quickstart-next").click();
+    await page.getByTestId("quickstart-next").click();
+    await expect(item(page, "platform-argo-rollouts")).toHaveAttribute("data-state", "new");
+    await expect(page.getByTestId("quickstart-create")).toHaveText("Create 1 template");
+    await page.getByTestId("quickstart-create").click();
+    await expect(status(page, "platform-argo-rollouts")).toHaveText("Created");
+    await clickNav(page, "agents", /\/agents$/);
   });
 
   await test.step("9. back in the wizard, everything made shows as already there", async () => {
@@ -106,6 +125,8 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
     await expect(status(page, "platform-helm")).toHaveText("Already exists");
+    // Every template was there on arrival, so there is nothing left to create.
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
   });
 });
 

@@ -42,7 +42,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { InstantButtons } from "./QuickstartEmptyState";
 import {
@@ -112,6 +112,11 @@ export function QuickstartPage() {
   const invalidateAgents = useInvalidateAgents();
   const invalidateModels = useInvalidateModels();
 
+  // What exists decides each step, so read it fresh on arrival rather than trust the cache.
+  useEffect(() => {
+    void Promise.all([invalidateHarnesses(), invalidateTemplates(), invalidateAgents(), invalidateModels()]).catch(() => {});
+  }, [invalidateHarnesses, invalidateTemplates, invalidateAgents, invalidateModels]);
+
   const [step, setStep] = useState(0);
   const [pickedModel, setPickedModel] = useState<string>();
   const [modelFormOpen, setModelFormOpen] = useState(false);
@@ -127,9 +132,6 @@ export function QuickstartPage() {
   const loaded = reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
-  // Whether the harness was there on arrival; one made in the wizard keeps its disabled button.
-  const [harnessAtLanding, setHarnessAtLanding] = useState<boolean>();
-  if (harnessAtLanding === undefined && harnesses.data) setHarnessAtLanding(harnessListed);
   const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
   const agentListed = (name: string) => Boolean(agents.data?.agents.some((row) => row.namespace === NS && row.name === name));
 
@@ -255,9 +257,14 @@ export function QuickstartPage() {
   const modelBlocksNext = current?.key === "model" && !modelChosen;
   // Without a catalog no template can be made; templates that already exist still let the user go on.
   // Without a catalog nothing can be created, so only templates that already exist are listed.
-  const shownTemplateItems = catalog ? templateItems : templateItems.filter((item) => isPresent(item.status));
-  // Nothing to create: the harness was there on arrival, or templates cannot be made without skills.
-  const hideCreate = (current?.key === "harness" && harnessAtLanding === true) || (current?.key === "templates" && !catalog);
+  const shownTemplateItems = (catalog ? templateItems : templateItems.filter((item) => isPresent(item.status)))
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title));
+  // Nothing to create, and nothing made here: "exists" is the list's word, "done" is this wizard's.
+  const hideCreate =
+    (current?.key === "harness" && harnessItem.status.kind === "exists") ||
+    (current?.key === "templates" &&
+      (!catalog || templateItems.every((item) => item.status.kind === "exists" || item.status.kind === "unavailable")));
   const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;

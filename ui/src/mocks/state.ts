@@ -211,6 +211,7 @@ export function saveHarness(row: Harness): Harness {
   const at = created.harnesses.findIndex((existing) => harnessRef(existing) === harnessRef(row));
   if (at === -1) created.harnesses.push(row);
   else created.harnesses[at] = row;
+  deleted.delete(harnessRef(row));
   return row;
 }
 
@@ -224,6 +225,7 @@ export function allAgentTemplates(seed: Seed = "all"): AgentTemplate[] {
 export function saveAgentTemplate(row: AgentTemplate): AgentTemplate {
   const at = created.agentTemplates.findIndex(existing => existing.ref === row.ref);
   if (at === -1) created.agentTemplates.push(row); else created.agentTemplates[at] = row;
+  deleted.delete(agentTemplateRef(row));
   return row;
 }
 
@@ -233,6 +235,7 @@ export function allAgents(seed: Seed = "all"): Agent[] {
 export function saveAgent(row: Agent): Agent {
   const at = created.agents.findIndex(existing => existing.ref === row.ref);
   if (at === -1) created.agents.push(row); else created.agents[at] = row;
+  deleted.delete(`Agent:${row.ref}`);
   return row;
 }
 
