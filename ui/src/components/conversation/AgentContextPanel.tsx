@@ -297,7 +297,7 @@ export function AgentContextPanel({
           <Text
             data-testid="conversation-agent-context-session-name"
             ellipsis={{ tooltip: conversationHeading(instance, autoTitle) }}
-            css={{ fontSize: 12, color: theme.color.text, minWidth: 0 }}
+            css={{ fontSize: 12, fontWeight: 600, color: theme.color.text, minWidth: 0 }}
           >
             {conversationHeading(instance, autoTitle)}
           </Text>
