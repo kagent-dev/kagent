@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	kagentsetup "github.com/kagent-dev/kagent/go/core/pkg/postgressetup"
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
+	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 const (
@@ -46,6 +49,8 @@ const (
 // Run runs the scenario. It stops at the first failed step, because each step
 // depends on the state the previous steps left.
 func Run(t *testing.T, product Product) {
+	// controller-runtime clients log a stack trace when no logger is set.
+	ctrl.SetLogger(logging.AsLogr(slog.Default()))
 	t.Logf("upgrade scenario: %s -> release under test", product.FromVersion)
 	s := &scenario{t: t, product: product, labels: product.ControllerLabels}
 	if s.labels == nil {
