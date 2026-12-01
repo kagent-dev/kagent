@@ -341,29 +341,30 @@ export function AgentContextPanel({
             </span>
           ) : null}
           {onShare || onShowDetails ? (
-            <div css={{ display: "grid", gap: theme.space(1.5), marginTop: theme.space(1) }}>
+            // Side by side, each taking half; they wrap rather than overflow a narrow rail.
+            <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(1.5), marginTop: theme.space(1) }}>
               {onShare ? (
                 <Button
                   size="small"
-                  block
                   icon={<Share2 size={14} aria-hidden />}
                   onClick={onShare}
+                  aria-label="Share conversation"
                   data-testid="conversation-agent-context-share"
-                  css={{ fontSize: 12 }}
+                  css={{ flex: "1 1 0", minWidth: 0, fontSize: 12 }}
                 >
-                  Share conversation
+                  Share
                 </Button>
               ) : null}
               {onShowDetails ? (
                 <Button
                   size="small"
-                  block
                   icon={<FileText size={14} aria-hidden />}
                   onClick={onShowDetails}
+                  aria-label="Conversation details"
                   data-testid="conversation-agent-context-details"
-                  css={{ fontSize: 12 }}
+                  css={{ flex: "1 1 0", minWidth: 0, fontSize: 12 }}
                 >
-                  Conversation details
+                  Details
                 </Button>
               ) : null}
             </div>

@@ -84,6 +84,15 @@ test("conversation: the agent panel says what the conversation cannot", async ({
     await expect(page.getByTestId("conversation-agent-context-session")).toContainText(instances.ready);
     await expect(page.getByTestId("conversation-agent-context-revision")).toContainText("rev-7f3a91c");
     await expect(panel).not.toContainText(/\bchat\b/i);
+    // Share and Details sit side by side, inside the panel.
+    const share = panel.getByRole("button", { name: "Share conversation" });
+    const details = panel.getByRole("button", { name: "Conversation details" });
+    await expect(share).toHaveText("Share");
+    await expect(details).toHaveText("Details");
+    const [shareBox, detailsBox, panelBox] = await Promise.all([share.boundingBox(), details.boundingBox(), panel.boundingBox()]);
+    expect(shareBox!.y).toBe(detailsBox!.y);
+    expect(shareBox!.x).toBeLessThan(detailsBox!.x);
+    expect(detailsBox!.x + detailsBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width);
     await page.getByTestId("conversation-agent-context-details").click();
     await expect(page.getByTestId("conversation-details-fields")).toContainText(instances.ready);
     await page.keyboard.press("Escape");
