@@ -32,11 +32,11 @@ describe("toolMatches", () => {
 
 describe("readToolSearch and writeToolSearch", () => {
   it("round-trip the terms and the exact flag, keeping other parameters", () => {
-    const written = writeToolSearch(new URLSearchParams("kind=RemoteMCPServer&tab=usage"), {
+    const written = writeToolSearch(new URLSearchParams("kind=RemoteMCPServer&tab=referenced-by"), {
       terms: ["a", "b"],
       exact: true,
     });
-    expect(written.toString()).toBe("kind=RemoteMCPServer&tab=usage&q=a&q=b&exact=1");
+    expect(written.toString()).toBe("kind=RemoteMCPServer&tab=referenced-by&q=a&q=b&exact=1");
     expect(readToolSearch(written)).toEqual({ terms: ["a", "b"], exact: true });
   });
 

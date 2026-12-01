@@ -191,21 +191,21 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(tools).toHaveText([/^k8s_describe_resource/, /^k8s_get_events/]);
   });
 
-  await test.step("4h. the usage tab is searched too, and a tool there narrows the search to it", async () => {
-    await page.getByRole("tab", { name: "Usage" }).click();
-    await expect(page).toHaveURL(/[?&]tab=usage(&|$)/);
-    const usage = page.getByTestId("mcp-server-users");
+  await test.step("4h. the Referenced by tab is searched too, and a tool there narrows the search to it", async () => {
+    await page.getByRole("tab", { name: "Referenced by" }).click();
+    await expect(page).toHaveURL(/[?&]tab=referenced-by(&|$)/);
+    const referencedBy = page.getByTestId("mcp-server-users");
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    await expect(usage.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/]);
+    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/]);
 
     await page.getByTestId("mcp-server-search-clear").click();
-    await expect(usage.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
-    await usage.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
+    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
+    await referencedBy.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
     await expect(terms).toHaveText(["k8s_get_pods"]);
     await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
     await expect(input).toBeFocused();
-    await expect(page.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
-    await expect(usage.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_pods/]);
+    await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
+    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_pods/]);
   });
 
   await test.step("4i. a tool in the tools list narrows the search the same way", async () => {

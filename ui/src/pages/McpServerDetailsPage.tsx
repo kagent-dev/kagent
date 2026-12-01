@@ -25,9 +25,10 @@ import { buildPath, MCP_SERVER_KIND_PARAM, paths } from "@/router/routes";
 const { Text } = Typography;
 
 const TAB_PARAM = "tab";
+const REFERENCED_BY = "referenced-by";
 
-/** A template that references this server, with the tools it shows in the Usage table. */
-interface UsageRow {
+/** A template that references this server, with the tools it shows in the Referenced by table. */
+interface ReferenceRow {
   template: AgentTemplate;
   tools: ToolListItem[];
 }
@@ -35,7 +36,7 @@ interface UsageRow {
 /**
  * One MCP server, its tools and the templates that use them. There is no get for a tool
  * server, so it is found in the list. `?kind=` picks one when two kinds share a name.
- * `?q=` (repeatable) and `?exact=1` search the tools; `?tab=usage` opens the usage tab.
+ * `?q=` (repeatable) and `?exact=1` search the tools; `?tab=referenced-by` opens the Referenced by tab.
  */
 export function McpServerDetailsPage() {
   const theme = useTheme();
@@ -73,12 +74,12 @@ export function McpServerDetailsPage() {
     input.current?.focus();
   };
 
-  const tab = searchParams.get(TAB_PARAM) === "usage" ? "usage" : "tools";
+  const tab = searchParams.get(TAB_PARAM) === REFERENCED_BY ? REFERENCED_BY : "tools";
   const [onlyThisServer, setOnlyThisServer] = useState(true);
   const discovered = useMemo(() => server?.discoveredTools ?? [], [server]);
   const matchingTools = discovered.filter((tool) => toolMatches(tool, live));
 
-  const usage: UsageRow[] = (templates.data?.templates ?? []).flatMap((template) => {
+  const references: ReferenceRow[] = (templates.data?.templates ?? []).flatMap((template) => {
     const bindings = template.resource.spec.tools ?? [];
     const groups = groupToolsByServer(bindings, serversByRef, template.namespace);
     const own = groups.find((group) => group.ref === server?.ref && group.groupKind === server?.groupKind);
@@ -166,7 +167,7 @@ export function McpServerDetailsPage() {
     <ToolList tools={matchingTools} highlight={highlight} toolTo={toolTo} linkState={linkState} onSelect={onSelectTool} />
   );
 
-  const usageTab = (
+  const referencedByTab = (
     <Card
       size="small"
       title="Agent templates that reference this MCP server"
@@ -182,16 +183,16 @@ export function McpServerDetailsPage() {
         <Text css={{ color: theme.color.textMuted }}>Could not read the templates in this namespace.</Text>
       ) : !templates.data ? (
         <Skeleton active paragraph={{ rows: 2 }} title={false} />
-      ) : usage.length === 0 ? (
+      ) : references.length === 0 ? (
         <Text css={{ color: theme.color.textMuted }}>
           {live.terms.length ? "No templates use a tool that matches this search." : "No templates in this namespace use it."}
         </Text>
       ) : (
-        <Table<UsageRow>
+        <Table<ReferenceRow>
           size="small"
           rowKey={(row) => row.template.ref}
-          dataSource={usage}
-          pagination={usage.length > 10 ? { pageSize: 10, hideOnSinglePage: true } : false}
+          dataSource={references}
+          pagination={references.length > 10 ? { pageSize: 10, hideOnSinglePage: true } : false}
           tableLayout="fixed"
           css={{ ".ant-table-tbody .ant-table-cell": { verticalAlign: "top" } }}
           columns={[
@@ -285,7 +286,7 @@ export function McpServerDetailsPage() {
               onChange={(key) =>
                 setSearchParams((current) => {
                   const next = new URLSearchParams(current);
-                  if (key === "usage") next.set(TAB_PARAM, key);
+                  if (key === REFERENCED_BY) next.set(TAB_PARAM, key);
                   else next.delete(TAB_PARAM);
                   return next;
                 }, navigation)
@@ -296,7 +297,7 @@ export function McpServerDetailsPage() {
                   label: live.terms.length ? `Tools (${matchingTools.length} of ${discovered.length})` : `Tools (${discovered.length})`,
                   children: <div data-testid="mcp-server-tools">{toolsTab}</div>,
                 },
-                { key: "usage", label: "Usage", children: usageTab },
+                { key: REFERENCED_BY, label: "Referenced by", children: referencedByTab },
               ]}
             />
           </>
