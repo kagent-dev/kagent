@@ -14,6 +14,7 @@ import {
 } from "@/api";
 import { isPermissionDenied } from "@/api/ApiError";
 import { runtimeConfig } from "@/api/runtimeConfig";
+import { CodeBlock } from "@/components/chat/CodeBlock";
 import { inlineLink } from "@/components/common/linkStyles";
 import { ReadError } from "@/components/common/ReadError";
 import { ModelForm } from "@/components/model-form/ModelForm";
@@ -249,6 +250,8 @@ export function QuickstartPage() {
   const current = steps[step] as (typeof steps)[number] | undefined;
   const modelBlocksNext = current?.key === "model" && !modelChosen;
   // Without a catalog no template can be made; templates that already exist still let the user go on.
+  // Without a catalog nothing can be created, so only templates that already exist are listed.
+  const shownTemplateItems = catalog ? templateItems : templateItems.filter((item) => isPresent(item.status));
   const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;
@@ -289,7 +292,7 @@ export function QuickstartPage() {
       }
     >
       <InstantButtons>
-        <div data-testid="quickstart" css={{ display: "grid", gap: theme.space(5), minWidth: 0 }}>
+        <div data-testid="quickstart" css={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: theme.space(5), minWidth: 0 }}>
           <Steps
             data-testid="quickstart-steps"
             current={step}
@@ -403,23 +406,31 @@ export function QuickstartPage() {
                   title="Existing templates keep their model. Quickstart won't edit them."
                 />
               ) : null}
-              {catalog || dismissed.noSkills ? null : (
+              {catalog ? null : (
                 <Alert
-                  type="info"
+                  type="warning"
                   showIcon
-                  closable={{ "aria-label": "Dismiss", onClose: () => dismiss("noSkills") }}
                   data-testid="quickstart-no-skills"
-                  title="Built-in skills are off."
+                  title="Built-in skills are disabled"
                   description={
                     <>
-                      Quickstart needs them to create the example templates. Turn on <code>examples.enabled</code> in
-                      the Helm chart to continue. See the{" "}
-                      <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>docs</a>.
+                      The example templates need the built-in skills to proceed with the Quickstart wizard. To enable
+                      them, set <code>examples.enabled</code> with this command, then reload. See the{" "}
+                      <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>
+                        docs
+                        <ExternalLink size={12} aria-hidden css={{ marginLeft: 3, verticalAlign: "-1px" }} />
+                      </a>
+                      .
+                      <div css={{ marginTop: theme.space(2), minWidth: 0 }}>
+                        <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" copyable testId="quickstart-enable-command" />
+                      </div>
                     </>
                   }
                 />
               )}
-              <ItemList items={templateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
+              {shownTemplateItems.length > 0 ? (
+                <ItemList items={shownTemplateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
+              ) : null}
               {working ? null : <Results outcomes={stepOutcomes("templates")} />}
             </StepPanel>
           ) : (
@@ -502,6 +513,10 @@ export function QuickstartPage() {
   );
 }
 
+const ENABLE_EXAMPLES_COMMAND =
+  "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true";
+
+
 function createLabel(step: StepKey, items: Item[]): string {
   if (items.length > 0 && items.every((item) => item.status.kind === "done")) return "Retry failed";
   if (step === "harness") return "Create harness";
@@ -515,6 +530,8 @@ function Panel({ theme, testId, children }: { theme: Theme; testId: string; chil
       data-testid={testId}
       css={{
         display: "grid",
+        // A fixed-width child (the code block's editor) must not widen the column.
+        gridTemplateColumns: "minmax(0, 1fr)",
         gap: theme.space(4),
         padding: theme.space(5),
         borderRadius: theme.radius.md,

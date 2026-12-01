@@ -181,16 +181,18 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await loadPage(page, "/agents/quickstart?skills=off", { scenario: "fresh", title: "Quickstart" });
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
-    await expect(page.getByTestId("quickstart-no-skills")).toContainText("Quickstart needs them");
-    await expect(item(page, "platform-helm")).toHaveAttribute("data-state", "unavailable");
+    await expect(page.getByTestId("quickstart-enable-command")).toContainText("--set examples.enabled=true");
+    await expect(item(page, "platform-helm")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-create")).toBeDisabled();
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
     await page.getByTestId("quickstart-create").hover({ force: true });
     await expect(page.getByRole("tooltip")).toContainText("examples.enabled");
-    await page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" }).click();
-    await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
-    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
+    // The banner has no close button, and the command copies.
+    await expect(page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+    await page.getByTestId("quickstart-enable-command-copy").click();
+    await expect(page.getByTestId("quickstart-enable-command-copy")).toHaveAccessibleName("Copied");
   });
+
 
   await test.step("3. a refused create names each failure, and Next waits", async () => {
     await loadPage(page, "/agents/quickstart", { scenario: "denied", title: "Quickstart" });
@@ -212,4 +214,13 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-step-harness")).toHaveCount(0);
   });
+});
+
+test("quickstart: with skills off, only templates that already exist are listed", async ({ page }) => {
+  await loadPage(page, "/agents/quickstart?skills=off", { scenario: "ok", title: "Quickstart" });
+  await page.getByTestId("quickstart-next").click();
+  await page.getByTestId("quickstart-next").click();
+  await expect(status(page, "platform-kubernetes")).toHaveText("Already exists");
+  await expect(item(page, "platform-helm")).toHaveCount(0);
+  await expect(page.getByTestId("quickstart-next")).toBeEnabled();
 });
