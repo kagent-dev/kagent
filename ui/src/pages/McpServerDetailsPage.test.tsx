@@ -50,7 +50,9 @@ function renderPage(search = "?kind=RemoteMCPServer.api.kagent.dev&tab=reference
 describe("MCP server details, Referenced by", () => {
   it("links tools from other sources to their own pages, and keeps this server's tools as searches", () => {
     renderPage();
-    fireEvent.click(screen.getByTestId("mcp-server-users-only-this"));
+    // Off by default: only this server's tools.
+    expect(screen.getAllByTestId("tool-list-link").map((link) => link.textContent)).toEqual(["k8s_get_pods"]);
+    fireEvent.click(screen.getByRole("switch", { name: "Show all MCP servers" }));
     const links = within(screen.getByTestId("mcp-server-users")).getAllByTestId("tool-list-link");
     const hrefs = Object.fromEntries(links.map((link) => [link.textContent, link.getAttribute("href")]));
 

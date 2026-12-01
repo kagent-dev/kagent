@@ -27,8 +27,7 @@ import { buildPath, MCP_SERVER_KIND_PARAM, mcpServerTo, paths } from "@/router/r
 const { Text } = Typography;
 
 const TAB_PARAM = "tab";
-const ONLY_THIS_SERVER_HINT =
-  "Turn this off to also see tools a template takes from other MCP servers and agent templates, grouped by source.";
+const ALL_SERVERS_HINT = "Shows all the tools these agent templates reference, not just this MCP server's.";
 const REFERENCED_BY = "referenced-by";
 
 /** Tools a template takes from one source: an MCP server, or the agent templates it calls. */
@@ -99,7 +98,7 @@ export function McpServerDetailsPage() {
   };
 
   const tab = searchParams.get(TAB_PARAM) === REFERENCED_BY ? REFERENCED_BY : "tools";
-  const [onlyThisServer, setOnlyThisServer] = useState(true);
+  const [allServers, setAllServers] = useState(false);
   const discovered = useMemo(() => server?.discoveredTools ?? [], [server]);
   const matchingTools = discovered.filter((tool) => toolMatches(tool, live));
 
@@ -118,7 +117,7 @@ export function McpServerDetailsPage() {
     };
     const sources: ToolSource[] = [
       { key: serverKeyOf(own), group: own, own: true, tools: ownTools, toolTo },
-      ...(onlyThisServer
+      ...(!allServers
         ? []
         : [
             ...groups
@@ -247,16 +246,16 @@ export function McpServerDetailsPage() {
       extra={
         <span css={{ display: "inline-flex", alignItems: "center", gap: theme.space(1), fontSize: 13 }}>
           <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), cursor: "pointer" }}>
-            <Switch size="small" checked={onlyThisServer} onChange={setOnlyThisServer} data-testid="mcp-server-users-only-this" />
-            Only show tools from this MCP server
+            <Switch size="small" checked={allServers} onChange={setAllServers} data-testid="mcp-server-users-all-servers" />
+            Show all MCP servers
           </label>
-          <Tooltip title={ONLY_THIS_SERVER_HINT} trigger={["hover", "focus"]}>
+          <Tooltip title={ALL_SERVERS_HINT} trigger={["hover", "focus"]}>
             <Info
               size={14}
               role="img"
-              aria-label={ONLY_THIS_SERVER_HINT}
+              aria-label={ALL_SERVERS_HINT}
               tabIndex={0}
-              data-testid="mcp-server-users-only-this-hint"
+              data-testid="mcp-server-users-all-servers-hint"
               css={{
                 color: theme.color.textMuted,
                 cursor: "help",
