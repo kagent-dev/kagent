@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -22,12 +24,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	apiauthorization "github.com/kagent-dev/kagent/go/api/authorization"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/structuredobject"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
+	"github.com/kagent-dev/kagent/go/core/internal/dbtest"
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	toolservice "github.com/kagent-dev/kagent/go/core/internal/service/tool"
 	pkgAuth "github.com/kagent-dev/kagent/go/core/pkg/auth"
@@ -116,8 +120,50 @@ func (a *toolGRPCAuthorizer) setDenied(denied bool) {
 	a.mu.Unlock()
 }
 
+func TestToolServerBeforeDiscovery(t *testing.T) {
+	// Run against Kubernetes and PostgreSQL without starting the discovery reconciler.
+	testEnv := &envtest.Environment{CRDDirectoryPaths: []string{"../../../../helm/kagent-crds/templates"}, ErrorIfCRDPathMissing: true}
+	config, err := testEnv.Start()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, testEnv.Stop()) })
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha3.AddToScheme(scheme))
+	kube, err := client.New(config, client.Options{Scheme: scheme})
+	require.NoError(t, err)
+	dsn := dbtest.StartT(context.WithoutCancel(t.Context()), t)
+	dbtest.MigrateT(t, dsn, false)
+	pool, err := database.Connect(t.Context(), &database.PostgresConfig{Pool: dbtest.PoolConfig(dsn)})
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	service := toolservice.NewService(kube, database.NewClient(pool, ""), &toolGRPCAuthorizer{}, "default", nil)
+	tools, cleanup := newToolGRPCClient(t, service)
+	t.Cleanup(cleanup)
+	ctx := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "tool-user"))
+	ref := &apiv1.ResourceReference{Namespace: "default", Name: "pending"}
+	kind := string(toolservice.ServerTypeRemoteMCPServer)
+	server := &v1alpha3.RemoteMCPServer{Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.invalid/mcp", Description: "pending discovery"}}
+	_, err = tools.CreateToolServer(ctx, &apiv1.CreateToolServerRequest{
+		Type: kind, Ref: ref, Resource: toolGRPCResource(t, server, v1alpha3.GroupVersion.String(), kind),
+	})
+	require.NoError(t, err)
+
+	listed, err := tools.ListToolServers(ctx, &apiv1.ListToolServersRequest{})
+	require.NoError(t, err)
+	if assert.Len(t, listed.GetToolServers(), 1, "new server should be listed before discovery") {
+		assert.Equal(t, "default/pending", listed.ToolServers[0].GetRef())
+		assert.Empty(t, listed.ToolServers[0].GetDiscoveredTools())
+	}
+	_, err = tools.DeleteToolServer(ctx, &apiv1.DeleteToolServerRequest{Ref: ref})
+	require.NoError(t, err, "new server should be deletable before discovery")
+	listed, err = tools.ListToolServers(ctx, &apiv1.ListToolServersRequest{})
+	require.NoError(t, err)
+	require.Empty(t, listed.GetToolServers())
+}
+
 func TestToolServiceGeneratedClient(t *testing.T) {
 	kubeClient := toolGRPCKubeClient(t)
+	catalogServer := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "shared"}}
+	require.NoError(t, kubeClient.Create(t.Context(), catalogServer))
 	store := &toolGRPCDiscoveryStore{
 		tools:   []database.Tool{{ID: "move_task", ServerName: "default/shared", GroupKind: "RemoteMCPServer.api.kagent.dev", Description: "Move a task"}},
 		servers: []database.ToolServer{{Name: "default/shared", GroupKind: "RemoteMCPServer.api.kagent.dev"}},
@@ -167,6 +213,7 @@ func TestToolServiceGeneratedClient(t *testing.T) {
 	}
 
 	ref := &apiv1.ResourceReference{Namespace: "default", Name: "shared"}
+	require.NoError(t, kubeClient.Delete(t.Context(), catalogServer))
 	remoteResource := toolGRPCResource(t, &v1alpha3.RemoteMCPServer{
 		Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://remote.example/mcp"},
 	}, v1alpha3.GroupVersion.String(), string(toolservice.ServerTypeRemoteMCPServer))

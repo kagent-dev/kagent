@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -263,13 +264,15 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	utilruntime.Must(kagentv1alpha3.AddToScheme(managerScheme))
 	utilruntime.Must(atev1.AddToScheme(managerScheme))
 	watchNamespaces := cfg.GetKubernetes().GetWatchNamespaces()
-	managerClientOptions := client.Options{}
+	managerClientOptions := client.Options{
+		Cache: &client.CacheOptions{DisableFor: []client.Object{&kagentv1alpha3.RemoteMCPServer{}}},
+	}
 	managerCacheOptions := cache.Options{DefaultNamespaces: namespaceCache(watchNamespaces)}
 	if len(watchNamespaces) > 0 {
 		// A namespaced Role cannot list cluster-scoped Namespace objects. Read them
 		// directly so SystemService can fall back to the configured names on a
 		// Forbidden response without a failing Namespace informer blocking startup.
-		managerClientOptions.Cache = &client.CacheOptions{DisableFor: []client.Object{&corev1.Namespace{}}}
+		managerClientOptions.Cache.DisableFor = append(managerClientOptions.Cache.DisableFor, &corev1.Namespace{})
 	}
 	metricsOptions := metricsserver.Options{
 		BindAddress:   cfg.GetMetrics().GetBindAddress(),
@@ -357,7 +360,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	authorizer = runtimeauth.NewAuthorizer(authorizer, store)
 	resourceNamespace := cfg.GetKubernetes().GetNamespace()
 	models := modelservice.NewService(manager.GetClient(), authorizer, resourceNamespace)
-	tools := toolservice.NewService(manager.GetClient(), store, authorizer, resourceNamespace, mcpClient)
+	tools := toolservice.NewService(manager.GetClient(), store, authorizer, resourceNamespace, mcpClient, slices.Sorted(maps.Keys(managerCacheOptions.DefaultNamespaces))...)
 	prompts := prompttemplateservice.NewService(manager.GetClient(), authorizer)
 	system := systemservice.NewService(manager.GetClient(), watchNamespaces, authorizer, actors)
 	memory := memoryservice.NewService(store, authorizer)
