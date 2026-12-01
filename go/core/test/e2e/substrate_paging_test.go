@@ -11,6 +11,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // This is a backend pagination contract test, independent of the agent harness.
@@ -19,7 +20,7 @@ import (
 func TestSubstrateInventoryPagination(t *testing.T) {
 	target := interactionTarget(t)
 	template := createInteractionTemplate(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, startInteractionMock(t))
-	conn := newControllerConn(t, target)
+	conn := e2efixture.Conn(t, target)
 	sessions := apiv1.NewSessionServiceClient(conn)
 	system := apiv1.NewSystemServiceClient(conn)
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e"), 3*time.Minute)
@@ -36,7 +37,7 @@ func TestSubstrateInventoryPagination(t *testing.T) {
 		t.Cleanup(func() {
 			cleanupCtx, cleanupCancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cleanupCancel()
-			require.NoError(t, deleteIdleSession(cleanupCtx, sessions, id))
+			require.NoError(t, e2efixture.DeleteIdleSession(cleanupCtx, sessions, id))
 		})
 	}
 	for _, atespace := range []string{"", "kagent"} {

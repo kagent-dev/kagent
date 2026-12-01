@@ -25,6 +25,7 @@ import (
 
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestMCPClassificationFailurePreservesHealthyToolsAndRecovers(t *testing.T) {
@@ -82,16 +83,16 @@ func TestMCPClassificationFailurePreservesHealthyToolsAndRecovers(t *testing.T) 
 	require.Zero(t, runtimeLists.Load(), "runtime startup must not classify remote tools")
 	fixture := newInteractionFixtureForTemplate(t, testHarness{name: "kagent"}, target, template)
 	_, _, first := fixture.send(t, "Use the healthy tool.")
-	require.Equal(t, a2atype.TaskStateCompleted, first.Status.State, taskText(first))
-	require.Contains(t, taskText(first), "HEALTHY_DISCOVERY_OK")
+	require.Equal(t, a2atype.TaskStateCompleted, first.Status.State, e2efixture.TaskText(first))
+	require.Contains(t, e2efixture.TaskText(first), "HEALTHY_DISCOVERY_OK")
 	require.EqualValues(t, 1, healthyCalls.Load())
 	require.Zero(t, recoveredCalls.Load())
 	require.EqualValues(t, 1, runtimeLists.Load(), "an omitted catalog must not be rediscovered in later model steps")
 
 	assertActorSuspended(t, fixture)
 	_, _, second := fixture.send(t, "Use the recovered tool.")
-	require.Equal(t, a2atype.TaskStateCompleted, second.Status.State, taskText(second))
-	require.Contains(t, taskText(second), "RECOVERED_DISCOVERY_OK")
+	require.Equal(t, a2atype.TaskStateCompleted, second.Status.State, e2efixture.TaskText(second))
+	require.Contains(t, e2efixture.TaskText(second), "RECOVERED_DISCOVERY_OK")
 	require.EqualValues(t, 1, recoveredCalls.Load())
 	require.EqualValues(t, 1, healthyCalls.Load())
 	require.Zero(t, hiddenCalls.Load())
@@ -161,20 +162,20 @@ func TestMCPAppCompactionPreservesHistoryAcrossResume(t *testing.T) {
 		return "", "MCP_APP_RENDERED", nil
 	})
 	handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, &mcpsdk.StreamableHTTPOptions{Stateless: true})
-	serverURL := reachableServerURL(t, startMCPDiscoveryHTTP(t, handler), "/mcp")
+	serverURL := e2efixture.ReachableServerURL(t, startMCPDiscoveryHTTP(t, handler), "/mcp")
 	template := createMCPDiscoveryTemplate(t, modelURL, serverURL)
 	fixture := newInteractionFixtureForTemplate(t, testHarness{name: "kagent"}, target, template)
 	_, _, first := fixture.send(t, "Render the panel and call the ordinary tool.")
-	require.Equal(t, a2atype.TaskStateCompleted, first.Status.State, taskText(first))
-	require.Contains(t, taskText(first), "MCP_APP_RENDERED")
+	require.Equal(t, a2atype.TaskStateCompleted, first.Status.State, e2efixture.TaskText(first))
+	require.Contains(t, e2efixture.TaskText(first), "MCP_APP_RENDERED")
 	require.EqualValues(t, 1, runtimeLists.Load(), "SDK caching must preserve filtering and app metadata across model steps")
 	assertPersistedMCPResult(t, fixture, first.ID, "show_panel", renderPayload)
 	assertPersistedMCPResult(t, fixture, first.ID, "ordinary_tool", ordinaryPayload)
 
 	assertActorSuspended(t, fixture)
 	_, _, second := fixture.send(t, "Summarize the previous results without calling tools.")
-	require.Equal(t, a2atype.TaskStateCompleted, second.Status.State, taskText(second))
-	require.Contains(t, taskText(second), "MCP_APP_HISTORY_RESTORED")
+	require.Equal(t, a2atype.TaskStateCompleted, second.Status.State, e2efixture.TaskText(second))
+	require.Contains(t, e2efixture.TaskText(second), "MCP_APP_HISTORY_RESTORED")
 	require.EqualValues(t, 1, restoredRequests.Load(), "the first restored model request must already contain compacted history")
 	require.EqualValues(t, 1, appCalls.Load(), "restoring history must not invoke the app again")
 	require.EqualValues(t, 1, ordinaryCalls.Load())
@@ -198,7 +199,7 @@ func TestSlowMCPDiscoveryDoesNotBlockResume(t *testing.T) {
 					assertActorSuspended(t, fixture)
 				}
 				// Use one SendMessage call: retries would hide a parking timeout.
-				_, request := newMessageRequest(t, "Add 3 and 5 using the configured MCP server.")
+				_, request := e2efixture.NewMessageRequest(t, "Add 3 and 5 using the configured MCP server.")
 				request.Message.ContextId = fixture.sessionID
 				request.Tenant = fixture.tenant
 				response, err := fixture.client.SendMessage(fixture.ctx, request)
@@ -207,8 +208,8 @@ func TestSlowMCPDiscoveryDoesNotBlockResume(t *testing.T) {
 				require.NoError(t, err)
 				task, ok := result.(*a2atype.Task)
 				require.True(t, ok, "A2A response = %T, want Task", result)
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-				require.Contains(t, taskText(task), "result is 8")
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+				require.Contains(t, e2efixture.TaskText(task), "result is 8")
 			}
 			require.Positive(t, runtimeDiscovery.Load(), "successful invocations must actually discover the slow server")
 		})
@@ -257,7 +258,7 @@ func startSlowMCPServer(t *testing.T, slow string) (string, *atomic.Int32) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	return reachableServerURL(t, baseURL, "/mcp"), runtimeDiscovery
+	return e2efixture.ReachableServerURL(t, baseURL, "/mcp"), runtimeDiscovery
 }
 
 func waitForSlowDiscovery(ctx context.Context) error {
@@ -280,7 +281,7 @@ func newMCPDiscoveryServer() *mcpsdk.Server {
 func startMCPDiscoveryServer(t *testing.T, server *mcpsdk.Server) string {
 	t.Helper()
 	handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, nil)
-	return reachableServerURL(t, startMCPDiscoveryHTTP(t, handler), "/mcp")
+	return e2efixture.ReachableServerURL(t, startMCPDiscoveryHTTP(t, handler), "/mcp")
 }
 
 func startMCPDiscoveryHTTP(t *testing.T, handler http.Handler) string {
@@ -297,7 +298,7 @@ func startMCPDiscoveryHTTP(t *testing.T, handler http.Handler) string {
 
 func createMCPDiscoveryTemplate(t *testing.T, modelURL string, serverURLs ...string) string {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 	model := &v1alpha3.ModelConfig{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "mcp-discovery-", Namespace: "kagent"},
@@ -326,7 +327,7 @@ func createMCPDiscoveryTemplate(t *testing.T, modelURL string, serverURLs ...str
 		})
 		template.Spec.Tools = append(template.Spec.Tools, v1alpha3.ToolBinding{MCP: &v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}}})
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)
+	e2efixture.CreateAgent(t, kube, template, harness.name)
 	return template.Name
 }
 
@@ -435,5 +436,5 @@ func startMCPDiscoveryModel(t *testing.T, respond func(discoveryModelRequest) (t
 			t.Errorf("write model response: %v", err)
 		}
 	}))
-	return reachableModelURL(t, baseURL)
+	return e2efixture.ReachableModelURL(t, baseURL)
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# prev-stable-version.sh — prints the latest published version on the release
-# line immediately BELOW the line currently being built. A final release wins
-# over its prereleases; before a final exists, the latest prerelease is used.
+# prev-stable-version.sh — prints the latest published version on the newest
+# release line below the line currently being built that has a release. A
+# final release wins over its prereleases; before a final exists, the latest
+# prerelease is used. A line cut before its first release is passed over.
 #
 # The current line comes from the base/target branch:
 #   - release/vX.Y.x  -> current line is X.Y, so this resolves to the newest
@@ -39,31 +40,32 @@ fi
 # ver_lt A B -> success when A < B by version sort.
 ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 
-# Highest line strictly below the current line. With no current_minor (main /
-# next), every line qualifies, so this lands on the newest line overall.
-prev_minor=""
+# Lines strictly below the current line, highest first. With no current_minor
+# (main / next), every line qualifies. A line cut before its first release has
+# no tags, so the newest line that has one wins.
+candidates=""
 for l in ${lines}; do
   if [ -z "${current_minor}" ] || ver_lt "$l" "${current_minor}"; then
-    prev_minor="$l"
+    candidates="$l ${candidates}"
   fi
 done
-if [ -z "${prev_minor}" ]; then
-  # No release line below the current one; let the caller skip that target.
-  exit 0
-fi
 
-esc="${prev_minor//./\\.}"
 tags="$(git ls-remote --tags "$remote" 2>/dev/null)"
-versions="$(printf '%s\n' "$tags" \
-  | sed -nE "s#.*refs/tags/v(${esc}\.[0-9]+(-[0-9A-Za-z.-]+)?)\$#\1#p")"
-[ -n "${versions}" ] || exit 0
+for prev_minor in ${candidates}; do
+  esc="${prev_minor//./\\.}"
+  versions="$(printf '%s\n' "$tags" \
+    | sed -nE "s#.*refs/tags/v(${esc}\.[0-9]+(-[0-9A-Za-z.-]+)?)\$#\1#p")"
+  [ -n "${versions}" ] || continue
 
-# Choose the newest patch first, then prefer its final tag over prereleases.
-latest_patch="$(printf '%s\n' "$versions" \
-  | sed -nE "s#^${esc}\.([0-9]+)(-.*)?\$#\1#p" | sort -n | tail -1)"
-final="${prev_minor}.${latest_patch}"
-if printf '%s\n' "$versions" | grep -qx "$final"; then
-  echo "$final"
-else
-  printf '%s\n' "$versions" | grep -E "^${esc}\.${latest_patch}-" | sort -V | tail -1
-fi
+  # Choose the newest patch first, then prefer its final tag over prereleases.
+  latest_patch="$(printf '%s\n' "$versions" \
+    | sed -nE "s#^${esc}\.([0-9]+)(-.*)?\$#\1#p" | sort -n | tail -1)"
+  final="${prev_minor}.${latest_patch}"
+  if printf '%s\n' "$versions" | grep -qx "$final"; then
+    echo "$final"
+  else
+    printf '%s\n' "$versions" | grep -E "^${esc}\.${latest_patch}-" | sort -V | tail -1
+  fi
+  exit 0
+done
+# No release line below the current one has a release; let the caller skip.

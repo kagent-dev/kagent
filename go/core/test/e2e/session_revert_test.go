@@ -25,6 +25,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // crashedTurn is a Session whose worker was deleted during its second turn. The
@@ -46,7 +47,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 	t.Helper()
 	cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_agent.json", interactionMocks)
 	require.NoError(t, err)
-	upstream, err := url.Parse(startMockLLMConfig(t, cfg))
+	upstream, err := url.Parse(e2efixture.StartMockLLM(t, cfg))
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
 	// Only an interaction runs a Session's Actor; quiescence suspends it once the
@@ -70,7 +71,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 	require.NoError(t, err)
 	gate.Start()
 	t.Cleanup(gate.Close)
-	fixture := newInteractionFixture(t, harness, target, reachableModelURL(t, gate.URL))
+	fixture := newInteractionFixture(t, harness, target, e2efixture.ReachableModelURL(t, gate.URL))
 	t.Cleanup(func() {
 		close(release)
 		gate.CloseClientConnections()
@@ -86,18 +87,21 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 	require.NoError(t, err)
 	crash.namespace, crash.name = session.GetSession().GetAgent().GetRef().GetNamespace(), substrate.ActorName(fixture.sessionID)
 	blockNext.Store(true)
-	_, turn := newMessageRequest(t, "What is 2+2?")
+	_, turn := e2efixture.NewMessageRequest(t, "What is 2+2?")
 	turn.Tenant, turn.Message.ContextId = fixture.tenant, fixture.sessionID
 	var turnCtx context.Context
 	turnCtx, crash.stopTurn = context.WithCancel(fixture.ctx)
 	t.Cleanup(crash.stopTurn)
-	go func() { _, err := sendMessageWithRetry(turnCtx, fixture.client, turn); crash.turnDone <- err }()
+	go func() {
+		_, err := e2efixture.SendMessageWithRetry(turnCtx, fixture.client, turn)
+		crash.turnDone <- err
+	}()
 	select {
 	case <-blocked:
 	case <-time.After(time.Minute):
 		t.Fatal("second turn never reached the blocking model")
 	}
-	crash.running, err = findSubstrateActor(fixture.ctx, fixture.system, crash.namespace, crash.name)
+	crash.running, err = e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, crash.namespace, crash.name)
 	require.NoError(t, err)
 	require.NotNil(t, crash.running)
 	require.Equal(t, ateapipb.ActorState_ACTOR_STATE_RUNNING, crash.running.GetStatus().GetState())
@@ -126,7 +130,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 			break
 		}
 	}
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	pod := &corev1.Pod{}
 	require.NoError(t, kube.Get(fixture.ctx, ctrlclient.ObjectKey{
 		Namespace: assignment.GetWorkerNamespace(), Name: assignment.GetWorkerPod(),
@@ -136,7 +140,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 		GracePeriodSeconds: new(int64(0)), Preconditions: &metav1.Preconditions{UID: &pod.UID},
 	}))
 	err = wait.PollUntilContextTimeout(fixture.ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
-		actor, err := findSubstrateActor(ctx, fixture.system, crash.namespace, crash.name)
+		actor, err := e2efixture.FindSubstrateActor(ctx, fixture.system, crash.namespace, crash.name)
 		return actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_CRASHED, err
 	})
 	require.NoError(t, err)
@@ -147,7 +151,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 // its history, and the interrupted caller stopped.
 func (c *crashedTurn) assertRecovered(t *testing.T) *ateapipb.Actor {
 	t.Helper()
-	recovered, err := findSubstrateActor(c.fixture.ctx, c.fixture.system, c.namespace, c.name)
+	recovered, err := e2efixture.FindSubstrateActor(c.fixture.ctx, c.fixture.system, c.namespace, c.name)
 	require.NoError(t, err)
 	require.Equal(t, c.running.GetMetadata().GetUid(), recovered.GetMetadata().GetUid(), "recovery restores the recorded Actor in place")
 	retained, err := c.fixture.client.GetTask(c.fixture.ctx, c.getTask)
@@ -180,7 +184,7 @@ func TestSessionRevertCrashedRuntime(t *testing.T) {
 		require.Equal(t, substrate.SnapshotURI(substrate.LatestDurableActorSnapshot(crash.running)), substrate.SnapshotURI(substrate.LatestActorSnapshot(recovered)))
 		_, _, next := crash.fixture.send(t, "What is 2+2?")
 		require.Equal(t, a2a.TaskStateCompleted, next.Status.State)
-		require.Contains(t, taskText(next), "4")
+		require.Contains(t, e2efixture.TaskText(next), "4")
 	})
 }
 
@@ -191,16 +195,16 @@ func TestSessionSendRecoversCrashedRuntime(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		crash := crashDuringTurn(t, harness, target)
-		_, next := newMessageRequest(t, "What is 2+2?")
+		_, next := e2efixture.NewMessageRequest(t, "What is 2+2?")
 		next.Tenant, next.Message.ContextId = crash.fixture.tenant, crash.fixture.sessionID
-		answered, err := sendMessageWithRetry(crash.fixture.ctx, crash.fixture.client, next)
+		answered, err := e2efixture.SendMessageWithRetry(crash.fixture.ctx, crash.fixture.client, next)
 		require.NoError(t, err, "the send recovers the crashed runtime and reaches the restored one")
 		answer, err := pbconv.FromProtoSendMessageResponse(answered)
 		require.NoError(t, err)
 		answerTask, ok := answer.(*a2a.Task)
 		require.True(t, ok, "response = %T", answer)
 		require.Equal(t, a2a.TaskStateCompleted, answerTask.Status.State)
-		require.Contains(t, taskText(answerTask), "4")
+		require.Contains(t, e2efixture.TaskText(answerTask), "4")
 		crash.assertRecovered(t)
 		// RevertSession afterwards finds a healthy runtime.
 		healthy, err := crash.fixture.sessions.RevertSession(crash.fixture.ctx, crash.revert)

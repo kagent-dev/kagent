@@ -16,12 +16,13 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestEgressPolicyCredentialDelivery(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	const token = "explicit-policy-test-token"
 	destination := startAuthenticatedEgressDestination(t, token)
 	image := publishSkillImage(t)
@@ -77,7 +78,7 @@ func startAuthenticatedEgressDestination(t *testing.T, token string) string {
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
 	server.Listener = listener
-	origin := reachableServerURL(t, "http://"+listener.Addr().String(), "")
+	origin := e2efixture.ReachableServerURL(t, "http://"+listener.Addr().String(), "")
 	parsed, err := url.Parse(origin)
 	require.NoError(t, err)
 	server.Start()

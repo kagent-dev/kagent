@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 type retrySendClient struct {
@@ -63,7 +65,7 @@ func TestSendMessageRetryContract(t *testing.T) {
 				Domain: test.domain, Metadata: map[string]string{"reason": test.reason, "retryAfterMs": "100"},
 			})
 			require.NoError(t, err)
-			_, request := newMessageRequest(t, "What is 3+3?")
+			_, request := e2efixture.NewMessageRequest(t, "What is 3+3?")
 			request.Tenant, request.Message.ContextId = "kagent/assistant", "conversation"
 			original := proto.Clone(request)
 			response := &a2apb.SendMessageResponse{}
@@ -77,7 +79,7 @@ func TestSendMessageRetryContract(t *testing.T) {
 				}
 				return response, nil
 			}}
-			result, err := sendMessageWithRetry(t.Context(), client, request)
+			result, err := e2efixture.SendMessageWithRetry(t.Context(), client, request)
 			if test.retry {
 				require.NoError(t, err)
 				require.Same(t, response, result)
@@ -103,8 +105,8 @@ func TestSendMessageRetryStopsAtDeadline(t *testing.T) {
 		calls++
 		return nil, rejected.Err()
 	}}
-	_, request := newMessageRequest(t, "What is 3+3?")
-	_, err = sendMessageWithRetry(ctx, client, request)
+	_, request := e2efixture.NewMessageRequest(t, "What is 3+3?")
+	_, err = e2efixture.SendMessageWithRetry(ctx, client, request)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Equal(t, 1, calls)
 }
@@ -134,7 +136,7 @@ func TestStreamingSendRetryContract(t *testing.T) {
 				Domain: test.domain, Metadata: map[string]string{"reason": test.reason},
 			})
 			require.NoError(t, err)
-			_, request := newMessageRequest(t, "What is 3+3?")
+			_, request := e2efixture.NewMessageRequest(t, "What is 3+3?")
 			request.Tenant, request.Message.ContextId = "kagent/assistant", "conversation"
 			original := proto.Clone(request)
 			response := &a2apb.StreamResponse{}
@@ -199,7 +201,7 @@ func TestStreamingSendRetryStopsAtDeadline(t *testing.T) {
 		calls++
 		return retrySendStream{recv: func() (*a2apb.StreamResponse, error) { return nil, rejected.Err() }}, nil
 	}}
-	_, request := newMessageRequest(t, "What is 3+3?")
+	_, request := e2efixture.NewMessageRequest(t, "What is 3+3?")
 	var streamErr error
 	for _, err := range sendStreamingMessageWithRetry(ctx, client, request) {
 		streamErr = err
@@ -219,7 +221,7 @@ func TestStreamingSendConsumerStops(t *testing.T) {
 			return &a2apb.StreamResponse{}, nil
 		}}, nil
 	}}
-	_, request := newMessageRequest(t, "What is 3+3?")
+	_, request := e2efixture.NewMessageRequest(t, "What is 3+3?")
 	for _, err := range sendStreamingMessageWithRetry(t.Context(), client, request) {
 		require.NoError(t, err)
 		break

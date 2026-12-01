@@ -1,21 +1,25 @@
 name: Upgrade Test Setup
 
 description: >-
-  Shared prelude for the upgrade-tests and rolling-upgrade-tests jobs: resolve
-  the upgrade-from version, skip redundant legs and releases older than the CLI-managed database, and bring up the
-  build/cluster toolchain. Exposes the resolved version and skip flag so the
+  Prelude for the upgrade-tests job: resolve the upgrade-from version, skip
+  redundant legs and releases before v1.0.0, and bring up the build/cluster
+  toolchain. Exposes the resolved version and skip flag so the
   caller can gate its test step. The caller MUST run actions/checkout (with
   fetch-depth: 0 + fetch-tags) before this action — a local action is loaded
   from the checked-out workspace and the version resolvers need full history.
 
 inputs:
   upgrade-from:
-    description: 'Which release to upgrade from: "adjacent" or "prev-stable".'
+    description: 'Which release to upgrade from: "adjacent", "prev-stable", or "ref" (a build of the ref input).'
     required: true
+  ref:
+    description: 'The git ref to build the previous release from, such as origin/release/v1.0.x. Used only with upgrade-from "ref".'
+    required: false
+    default: ""
 
 outputs:
   skip:
-    description: '"true" when this leg is redundant or predates the CLI-managed database and the caller should skip its test step.'
+    description: '"true" when this leg is redundant or has no supported earlier release, and the caller should skip its test step.'
     value: ${{ steps.resolve.outputs.skip }}
   version:
     description: The resolved upgrade-from version (empty when skip is true).
@@ -33,48 +37,47 @@ runs:
       env:
         # A merge group has no base_ref; its ref name is gh-readonly-queue/<base>/pr-N-<sha>.
         BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref || github.ref_name }}
+        UPGRADE_FROM_REF: ${{ inputs.ref }}
       run: |
-        base_ref="${BASE_REF#refs/heads/}"
-        is_release_line=false
-        if [[ "$base_ref" =~ ^release/v[0-9]+\.[0-9]+\.x$ ]]; then
-          is_release_line=true
+        if [ "${{ inputs.upgrade-from }}" = "ref" ]; then
+          if [ -z "$UPGRADE_FROM_REF" ]; then
+            echo "::error::upgrade-from ref requires the ref input"
+            exit 1
+          fi
+          echo "version=$UPGRADE_FROM_REF" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Upgrade from::$UPGRADE_FROM_REF (built from source) -> current build"
+          exit 0
         fi
-
+        base_ref="${BASE_REF#refs/heads/}"
         if [ "${{ inputs.upgrade-from }}" = "prev-stable" ]; then
-          # prev-stable = the previous minor line's latest published version.
-          # Before that line has a final release, use its latest prerelease so
-          # main keeps upgrade coverage after the release branch is cut.
+          # The latest release of the previous stable line. Before that line
+          # has a final release, its latest prerelease.
           V="$(CURRENT_REF="$base_ref" ./scripts/prev-stable-version.sh)"
           if [ -z "$V" ]; then
             echo "no published version on the previous release line; skipping prev-stable leg."
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$is_release_line" = "true" ]; then
-            ADJ="$(./scripts/upgrade-from-version.sh)"
-            if [ "$V" = "$ADJ" ]; then
-              echo "prev-stable ($V) == adjacent; skipping (covered by the adjacent leg)."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-        else
-          # adjacent = the latest published version on this release line,
-          # including prereleases. On main the latest version lives on the
-          # release branch and is covered by prev-stable, so skip this leg.
-          if [ "$is_release_line" != "true" ]; then
-            echo "base '$base_ref' is not a release line (building the next minor); skipping the adjacent leg (only prev-stable is meaningful)."
+          if [ "$V" = "$(./scripts/upgrade-from-version.sh)" ]; then
+            echo "prev-stable ($V) == adjacent; skipping (covered by the adjacent leg)."
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+        else
+          # The latest release tag in the history of the commit under test. It
+          # fails when no tag is reachable, because one must exist.
           V="$(./scripts/upgrade-from-version.sh)"
         fi
-        # Keep in sync with CLI_DATABASE_SENTINEL in the Makefile.
-        if ! git cat-file -e "v$V:go/core/pkg/install/bundled_postgres.yaml" 2>/dev/null; then
-          echo "previous release v$V predates the database kagent install manages; skipping upgrade tests."
-          echo "skip=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
+        # v1 supports only fresh installs, so an upgrade starts from v1.0.0 or later.
+        # On main, adjacent resolves to the last prerelease tagged on main. Until
+        # the next line's first prerelease, that is a v1.0.0 prerelease.
+        case "$V" in
+          0.*|1.0.0-*)
+            echo "v$V predates v1.0.0, and v1 supports only fresh installs; skipping the ${{ inputs.upgrade-from }} leg."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+            ;;
+        esac
         echo "version=$V" >> "$GITHUB_OUTPUT"
         echo "=== Upgrade test (${{ inputs.upgrade-from }} leg): will upgrade FROM v$V TO the current build — building images next ==="
         echo "::notice title=Upgrade from::v$V (${{ inputs.upgrade-from }} leg) -> current build"

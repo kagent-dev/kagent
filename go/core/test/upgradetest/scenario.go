@@ -1,0 +1,393 @@
+package upgradetest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/kagent-dev/mockmcp"
+	"github.com/stretchr/testify/require"
+	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	kagentsetup "github.com/kagent-dev/kagent/go/core/pkg/postgressetup"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
+)
+
+const (
+	mcpAudience   = "upgrade-mcp"
+	workerPool    = "kagent-default"
+	sandboxFile   = "upgrade.txt"
+	cleanSchema   = "upgrade_clean_install"
+	probeInterval = 200 * time.Millisecond
+	probeSettle   = 15 * time.Second
+	// probeTimeout covers two connection attempts and the request.
+	probeTimeout    = 8 * time.Second
+	turnTimeout     = 5 * time.Minute
+	sandboxLifetime = 12 * time.Hour
+)
+
+// Run runs the scenario. It stops at the first failed step, because each step
+// depends on the state the previous steps left.
+func Run(t *testing.T, product Product) {
+	t.Logf("upgrade scenario: %s -> release under test", product.FromVersion)
+	s := &scenario{t: t, product: product, labels: product.ControllerLabels}
+	if s.labels == nil {
+		s.labels = defaultControllerLabels
+	}
+
+	s.step(1, "deploy PostgreSQL and install the previous release")
+	db := deployDatabase(t, product.DatabaseSetup)
+	product.Install(t)
+	waitForController(t, s.labels)
+	kube := e2efixture.KubeClient(t)
+	require.GreaterOrEqual(t, len(controllerPods(t, kube, s.labels)), 2, "install the previous release with two controller replicas, so old and new controllers overlap during the rollout")
+	target := controllerTarget(t, kube)
+	s.cluster = &Cluster{Kube: kube, Conn: e2efixture.Conn(t, target, product.DialOptions...)}
+	migrate := newMigrator(t, product.CLI, db.ownerURL(t))
+
+	s.step(2, "create MCP agents on the kagent, Claude, and Codex Harnesses")
+	mcpURL, mcp := e2efixture.StartMCPMock(t)
+	s.mcp = mcp
+	agents := map[e2efixture.Runtime]string{}
+	for _, agent := range []struct {
+		runtime  e2efixture.Runtime
+		approval bool
+	}{{e2efixture.RuntimeKagent, false}, {e2efixture.RuntimeClaude, true}, {e2efixture.RuntimeCodex, false}} {
+		agents[agent.runtime], _ = e2efixture.CreateMCPAgent(t, kube, e2efixture.MCPAgent{
+			Runtime: agent.runtime, Harness: string(agent.runtime) + "-default", RequireApproval: agent.approval, RepeatTurns: true,
+			Server: &v1alpha3.RemoteMCPServer{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "upgrade-mcp-", Namespace: namespace},
+				Spec: v1alpha3.RemoteMCPServerSpec{
+					Protocol: v1alpha3.RemoteMCPServerProtocolStreamableHttp, URL: mcpURL,
+					ActorJWT: &v1alpha3.ActorJWT{Audiences: []string{mcpAudience}, ExpirationSeconds: new(int64(600))},
+				},
+			},
+		})
+	}
+	// ponytail: no Harness pins the previous default runtime image yet. Add one
+	// when the contract for a pinned image across an upgrade is decided.
+
+	s.step(3, "start Sessions: one completed, one waiting for tool approval, one with no turn")
+	completed := s.newConversation(agents[e2efixture.RuntimeKagent], false)
+	s.turn(completed)
+	waiting := s.newConversation(agents[e2efixture.RuntimeClaude], true)
+	s.startWaiting(waiting)
+	idle := s.newConversation(agents[e2efixture.RuntimeCodex], false)
+	// Settlement suspends the Actor of a finished or waiting turn. The idle
+	// Session's Actor was created suspended and has never run. An Actor runs
+	// only during a turn, so none is running when the upgrade starts.
+	s.waitForActor(completed, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+	s.waitForActor(waiting, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+	s.waitForActor(idle, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+	conversations := []*conversation{completed, waiting, idle}
+
+	s.step(4, "create two Sandboxes, write a file in each, and suspend one")
+	ctx := s.ctx(10 * time.Minute)
+	s.sandboxes = e2efixture.NewSandboxes(ctx, t, s.cluster.Conn, &apiv1.ResourceReference{Namespace: namespace, Name: "upgrade-sandbox"}, installedKagentImage(t, kube), workerPool)
+	var sandboxIDs []string
+	for range 2 {
+		id := s.sandboxes.Create(ctx, t, sandboxLifetime).GetId()
+		s.sandboxes.Write(ctx, t, id, sandboxFile, []byte(id))
+		sandboxIDs = append(sandboxIDs, id)
+	}
+	_, err := s.sandboxes.Client.SuspendSandbox(ctx, &apiv1.SuspendSandboxRequest{SandboxId: sandboxIDs[1]})
+	require.NoError(t, err)
+	s.sandboxes.Wait(ctx, t, sandboxIDs[1], apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED)
+	if product.Seed != nil {
+		product.Seed(t, s.cluster)
+	}
+
+	s.step(5, "suspend every Actor, then record the schema and the migration versions")
+	// ponytail: the upgrade replaces the worker pods when the Substrate version
+	// changes, and a running Actor crashes without a snapshot, because neither
+	// Substrate nor kagent suspends it first. Every Actor is at rest until kagent
+	// handles running Actors across a worker replacement.
+	_, err = s.sandboxes.Client.SuspendSandbox(ctx, &apiv1.SuspendSandboxRequest{SandboxId: sandboxIDs[0]})
+	require.NoError(t, err)
+	s.sandboxes.Wait(ctx, t, sandboxIDs[0], apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED)
+	for _, c := range conversations {
+		s.waitForActor(c, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+	}
+	previousSchema := db.schema(t, kagentsetup.Schema)
+	previousVersions := migrate.status(t, kagentsetup.Schema)
+	t.Logf("previous migration versions: %+v", previousVersions)
+
+	s.step(6, "upgrade while a probe sends requests")
+	restarts := watchControllerRestarts(t, kube, s.labels)
+	var probeRetries []string
+	probe := startProbe(t.Context(), probeInterval, probeTimeout, sessionProbe(target, completed.session.ID, product.DialOptions, &probeRetries))
+	product.Upgrade(t)
+	waitForController(t, s.labels)
+	// kube-proxy stops routing to a deleted pod after a delay; clients that
+	// connect in that window must also succeed.
+	time.Sleep(probeSettle)
+	sent, failures := probe.finish()
+	upgradeRestarts := restarts()
+
+	s.step(7, "check the probe, the controller restarts, and the worker image")
+	t.Logf("probe sent %d requests during the upgrade, and retried %d connections", sent, len(probeRetries))
+	for _, retry := range probeRetries {
+		t.Logf("probe retried a connection: %s", retry)
+	}
+	require.Positive(t, sent, "the probe sent no requests")
+	require.Empty(t, failures, "requests failed during the upgrade:\n%s", strings.Join(failures, "\n"))
+	requireNoRestarts(t, upgradeRestarts)
+	waitForWorkers(t, kube, workerPool, product.WorkerImage)
+
+	s.step(8, "compare the schema with a clean install of the release under test")
+	for _, source := range migrate.status(t, kagentsetup.Schema) {
+		require.Zero(t, source.Pending, "track %s has pending migrations after the upgrade", source.Name)
+	}
+	db.psql(t, fmt.Sprintf("DROP SCHEMA IF EXISTS %[1]s CASCADE; CREATE SCHEMA %[1]s AUTHORIZATION %[2]s;", cleanSchema, kagentsetup.OwnerRole))
+	migrate.run(t, cleanSchema, "up")
+	require.Equal(t, db.schema(t, cleanSchema), db.schema(t, kagentsetup.Schema), "the upgraded schema differs from a clean install")
+	db.psql(t, "DROP SCHEMA "+cleanSchema+" CASCADE;")
+
+	s.step(9, "continue the previous Sessions and Sandboxes on the release under test")
+	s.continueAll(conversations, sandboxIDs, StageUpgraded)
+
+	s.step(10, "start a Session on the release under test")
+	current := s.newConversation(agents[e2efixture.RuntimeKagent], false)
+	s.turn(current)
+	conversations = append(conversations, current)
+
+	s.step(11, "roll the application back and continue all Sessions and Sandboxes")
+	restarts = watchControllerRestarts(t, kube, s.labels)
+	product.Rollback(t)
+	waitForController(t, s.labels)
+	// The rollback has no probe. Wait until the connection reaches a serving
+	// controller before the next request.
+	require.NoError(t, e2efixture.WaitForControllerAPI(t.Context(), s.cluster.Conn))
+	requireNoRestarts(t, restarts())
+	s.continueAll(conversations, sandboxIDs, StageApplicationRolledBack)
+
+	s.step(12, "roll the schema back with kagent db migrate")
+	migrate.rollBack(t, kagentsetup.Schema, previousVersions)
+
+	s.step(13, "compare the schema with the recorded previous schema")
+	require.Equal(t, previousVersions, migrate.status(t, kagentsetup.Schema), "migration versions after the schema rollback")
+	require.Equal(t, previousSchema, db.schema(t, kagentsetup.Schema), "the rolled-back schema differs from the previous schema")
+
+	s.step(14, "continue all Sessions and Sandboxes on the previous release")
+	s.continueAll(conversations, sandboxIDs, StageSchemaRolledBack)
+}
+
+type scenario struct {
+	t         *testing.T
+	product   Product
+	labels    map[string]string
+	cluster   *Cluster
+	mcp       *mockmcp.Server
+	sandboxes *e2efixture.Sandboxes
+}
+
+// conversation is a Session and the turn it is waiting in, if any.
+type conversation struct {
+	session  *e2efixture.Session
+	approval bool
+	waiting  *a2atype.Task
+}
+
+func (s *scenario) step(number int, name string) {
+	s.t.Logf("=== step %d: %s", number, name)
+}
+
+// ctx returns a request context with the fixture caller identity that is
+// canceled after timeout or at cleanup.
+func (s *scenario) ctx(timeout time.Duration) context.Context {
+	ctx, cancel := context.WithTimeout(e2efixture.OutgoingContext(s.t.Context()), timeout)
+	s.t.Cleanup(cancel)
+	return ctx
+}
+
+func (s *scenario) newConversation(agent string, approval bool) *conversation {
+	s.t.Helper()
+	return &conversation{session: e2efixture.NewSession(s.ctx(2*time.Minute), s.t, s.cluster.Conn, namespace, agent), approval: approval}
+}
+
+// startWaiting sends a turn that stops at the tool approval request.
+func (s *scenario) startWaiting(c *conversation) {
+	s.t.Helper()
+	_, _, task := c.session.Send(e2efixture.HITLContext(s.ctx(turnTimeout)), s.t, e2efixture.MCPPrompt)
+	require.Equal(s.t, a2atype.TaskStateInputRequired, task.Status.State, "turn waiting for tool approval: %s", e2efixture.TaskText(task))
+	c.waiting = task
+}
+
+// turn completes one turn: it approves the waiting tool call, or sends a new
+// prompt and approves its tool call when the agent needs approval. It then
+// checks that each tool call carried a JWT for the Session's Actor.
+func (s *scenario) turn(c *conversation) {
+	s.t.Helper()
+	ctx := e2efixture.HITLContext(s.ctx(turnTimeout))
+	before := len(s.mcp.Requests())
+	task := c.waiting
+	if task == nil {
+		_, _, task = c.session.Send(ctx, s.t, e2efixture.MCPPrompt)
+	}
+	if c.approval {
+		require.Equal(s.t, a2atype.TaskStateInputRequired, task.Status.State, "turn before tool approval: %s", e2efixture.TaskText(task))
+		_, task = c.session.DecideTool(ctx, s.t, task, true, "")
+		c.waiting = nil
+	}
+	require.Equal(s.t, a2atype.TaskStateCompleted, task.Status.State, "turn: %s", e2efixture.TaskText(task))
+	require.Contains(s.t, e2efixture.TaskText(task), e2efixture.MCPResult)
+
+	actor, err := e2efixture.FindSubstrateActor(ctx, c.session.System, namespace, substrate.ActorName(c.session.ID))
+	require.NoError(s.t, err)
+	require.NotNil(s.t, actor, "Session %s has no Actor", c.session.ID)
+	calls := 0
+	for _, request := range s.mcp.Requests()[before:] {
+		if bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) {
+			calls++
+			e2efixture.AssertInjectedActorJWT(s.t, strings.TrimPrefix(request.Headers.Get("Authorization"), "Bearer "), mcpAudience, actor.GetMetadata().GetUid())
+		}
+	}
+	require.Positive(s.t, calls, "the turn did not call the MCP tool")
+}
+
+func (s *scenario) waitForActor(c *conversation, state ateapipb.ActorState) {
+	s.t.Helper()
+	ctx := s.ctx(2 * time.Minute)
+	var last *ateapipb.Actor
+	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		actor, err := e2efixture.FindSubstrateActor(ctx, c.session.System, namespace, substrate.ActorName(c.session.ID))
+		if err != nil {
+			return false, err
+		}
+		last = actor
+		return actor.GetStatus().GetState() == state, nil
+	})
+	require.NoError(s.t, err, "Actor of Session %s did not reach %s; last status: %v", c.session.ID, state, last.GetStatus())
+}
+
+// continueAll completes a turn in each conversation, checks each Sandbox, and
+// runs the product's checks.
+func (s *scenario) continueAll(conversations []*conversation, sandboxIDs []string, stage Stage) {
+	s.t.Helper()
+	for _, c := range conversations {
+		s.turn(c)
+	}
+	for _, id := range sandboxIDs {
+		s.checkSandbox(id)
+	}
+	if s.product.Verify != nil {
+		s.product.Verify(s.t, s.cluster, stage)
+	}
+}
+
+// checkSandbox resumes the Sandbox when it is suspended, then reads its file
+// and runs a command. A Sandbox keeps its files, not its processes.
+func (s *scenario) checkSandbox(id string) {
+	s.t.Helper()
+	ctx := s.ctx(5 * time.Minute)
+	var sandbox *apiv1.Sandbox
+	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		response, err := s.sandboxes.Client.GetSandbox(ctx, &apiv1.GetSandboxRequest{SandboxId: id})
+		sandbox = response.GetSandbox()
+		return err == nil && sandbox.GetOperation() == apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, err
+	})
+	require.NoError(s.t, err, "Sandbox %s did not settle; last: %v", id, sandbox)
+	if sandbox.GetState() == apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED {
+		_, err := s.sandboxes.Client.ResumeSandbox(ctx, &apiv1.ResumeSandboxRequest{SandboxId: id})
+		require.NoError(s.t, err)
+		s.sandboxes.Wait(ctx, s.t, id, apiv1.RuntimeState_RUNTIME_STATE_READY)
+	}
+	require.Equal(s.t, id, string(s.sandboxes.Read(ctx, s.t, id, sandboxFile)), "Sandbox %s lost its file", id)
+	stdout, stderr := s.sandboxes.Run(ctx, s.t, id, "sh", "-c", "echo ok")
+	require.Equal(s.t, "ok\n", stdout, "Sandbox %s command; stderr: %s", id, stderr)
+}
+
+// requireNoRestarts fails for each controller pod that restarted.
+func requireNoRestarts(t *testing.T, restarts map[string]int32) {
+	t.Helper()
+	for pod, count := range restarts {
+		require.Zero(t, count, "controller pod %s restarted", pod)
+	}
+}
+
+// sessionProbe alternates a read and a write of one Session. Each request
+// opens a new connection to target without waiting for readiness, so it
+// reaches the Service as a new client does. A connection that cannot be opened
+// is retried once after a second, as a gRPC client reconnects for a request
+// that reached no server, and the retry is added to retries. Any other error fails the request.
+func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
+	requests := 0
+	return func(ctx context.Context) error {
+		requests++
+		tcp, err := dialTCP(ctx, target)
+		if err != nil {
+			*retries = append(*retries, fmt.Sprintf("%s: %v", time.Now().UTC().Format(time.RFC3339Nano), err))
+			// gRPC waits a second before its first reconnection, too.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+			if tcp, err = dialTCP(ctx, target); err != nil {
+				return fmt.Errorf("connect after one retry: %w", err)
+			}
+		}
+		used := false
+		conn, err := grpc.NewClient("passthrough:///"+target, append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+				// The request uses the connection opened above, and never a new one.
+				if used {
+					return nil, errors.New("probe connection closed")
+				}
+				used = true
+				return tcp, nil
+			})}, dialOptions...)...)
+		if err != nil {
+			_ = tcp.Close()
+			return err
+		}
+		defer conn.Close()
+		sessions := apiv1.NewSessionServiceClient(conn)
+		ctx = e2efixture.OutgoingContext(ctx)
+		if requests%2 == 0 {
+			_, err = sessions.UpdateSessionName(ctx, &apiv1.UpdateSessionNameRequest{SessionId: sessionID, Name: fmt.Sprintf("probe %d", requests)})
+			return err
+		}
+		_, err = sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: sessionID})
+		return err
+	}
+}
+
+// dialTCP opens a TCP connection to target within two seconds.
+func dialTCP(ctx context.Context, target string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "tcp", target)
+}
+
+// installedKagentImage returns the kagent runtime image of the installed
+// release, which is digest-pinned as a SandboxTemplate requires.
+func installedKagentImage(t *testing.T, kube ctrlclient.Client) string {
+	t.Helper()
+	configMap := &corev1.ConfigMap{}
+	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: namespace, Name: controllerName}, configMap))
+	var config struct {
+		HarnessImages *configv1.HarnessImagesConfig `json:"harnessImages"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(configMap.Data["controller.yaml"]), &config))
+	require.NotEmpty(t, config.HarnessImages.GetKagent(), "installed controller configuration has no kagent runtime image")
+	return config.HarnessImages.GetKagent()
+}

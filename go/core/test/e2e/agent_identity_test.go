@@ -13,14 +13,15 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestAgentIdentityLookupWithGatewayJWT(t *testing.T) {
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 	recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
-	model := harness.createModel(t, kube, reachableModelURL(t, recorder.URL), nil)
+	model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), nil)
 	base := model.DeepCopy()
 	model.Spec.APIKeySecret, model.Spec.APIKeySecretKey = "", ""
 	model.Spec.ActorJWT = &v1alpha3.ActorJWT{Audiences: []string{"model-e2e", "kagent-agent-info"}}
@@ -40,7 +41,7 @@ func TestAgentIdentityLookupWithGatewayJWT(t *testing.T) {
 	bearer := requests[0].Header.Get("Authorization")
 	require.True(t, strings.HasPrefix(bearer, "Bearer "))
 	ctx := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("authorization", bearer))
-	connection := newControllerConn(t, target)
+	connection := e2efixture.Conn(t, target)
 	lookup := apiv1.NewAgentIdentityServiceClient(connection)
 	response, err := lookup.ResolveAgentIdentity(ctx, &apiv1.ResolveAgentIdentityRequest{})
 	require.NoError(t, err)

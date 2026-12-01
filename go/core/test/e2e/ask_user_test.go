@@ -10,6 +10,7 @@ import (
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestSessionAskUserDisabled(t *testing.T) {
@@ -26,9 +27,9 @@ func TestSessionAskUserDisabled(t *testing.T) {
 		if harness.name == codexE2EHarness || harness.name == claudeE2EHarness {
 			t.Skip("native harnesses do not use ADK built-in tools")
 		}
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
-		model := harness.createModel(t, kube, reachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "ask-user-disabled"})
+		model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "ask-user-disabled"})
 		template := &v1alpha3.AgentTemplate{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "ask-user-disabled-", Namespace: "kagent", Labels: harness.labels()},
 			Spec: v1alpha3.AgentTemplateSpec{
@@ -38,8 +39,8 @@ func TestSessionAskUserDisabled(t *testing.T) {
 		createAndWaitInteractionTemplate(t, harness, kube, template)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
 		_, _, task := fixture.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-		require.Contains(t, taskText(task), "The answer is 4.")
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+		require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 		requests := recorder.Requests("X-Kagent-E2E-Model", "ask-user-disabled")
 		require.NotEmpty(t, requests, "the agent must reach the model")
 		for _, recorded := range requests {

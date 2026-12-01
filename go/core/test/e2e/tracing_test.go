@@ -36,6 +36,7 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -362,10 +363,10 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 			name: "claude", harness: claudeTracingE2EHarness, templateLabel: "claude-tracing",
 			runtime: tracing.RuntimeClaude, provider: "anthropic",
 			modelURL: func(t *testing.T) string {
-				return reachableServerURL(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json"), "")
+				return e2efixture.ReachableServerURL(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json"), "")
 			},
 			createModel: func(t *testing.T, baseURL string) *v1alpha3.ModelConfig {
-				return createClaudeMockModel(t, interactionKubeClient(t), baseURL)
+				return e2efixture.CreateClaudeModel(t, e2efixture.KubeClient(t), baseURL)
 			},
 			prompt: "What is 2+2?",
 			assertNative: func(t *testing.T, receiver *otlpTraceReceiver, traceID []byte) {
@@ -385,7 +386,7 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 				return startInteractionMock(t)
 			},
 			createModel: func(t *testing.T, baseURL string) *v1alpha3.ModelConfig {
-				return createCodexMockModel(t, interactionKubeClient(t), baseURL)
+				return e2efixture.CreateCodexModel(t, e2efixture.KubeClient(t), baseURL)
 			},
 			prompt: "What is 2+2?",
 			assertNative: func(t *testing.T, receiver *otlpTraceReceiver, traceID []byte) {
@@ -517,7 +518,7 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 
 func requireTracingHarnesses(t *testing.T) {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	for _, name := range []string{claudeTracingE2EHarness, codexTracingE2EHarness} {
 		var harness v1alpha3.Harness
 		if err := kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: name}, &harness); apierrors.IsNotFound(err) {
@@ -535,7 +536,7 @@ func requireTracingHarnesses(t *testing.T) {
 
 func createTracingTemplate(t *testing.T, harnessName, runtimeLabel, modelName string) string {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: harnessName + "-", Namespace: "kagent",
@@ -547,7 +548,7 @@ func createTracingTemplate(t *testing.T, harnessName, runtimeLabel, modelName st
 			SystemPrompt: "Reply concisely and follow the requested output format exactly.",
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harnessName)
+	e2efixture.CreateAgent(t, kube, template, harnessName)
 	return template.Name
 }
 
@@ -576,7 +577,7 @@ type tracedTurn struct {
 
 func sendTracingMessage(t *testing.T, fixture *interactionFixture, text string) tracedTurn {
 	t.Helper()
-	_, request := newMessageRequest(t, text)
+	_, request := e2efixture.NewMessageRequest(t, text)
 	request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 	var turn tracedTurn
 	terminalEvents := 0
@@ -618,7 +619,7 @@ func assertActorSuspended(t *testing.T, fixture *interactionFixture) {
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e"), 30*time.Second)
 	defer cancel()
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 30*time.Second, true, func(ctx context.Context) (bool, error) {
-		actor, err := findSubstrateActor(ctx, fixture.system, "", actorID)
+		actor, err := e2efixture.FindSubstrateActor(ctx, fixture.system, "", actorID)
 		if err != nil {
 			return false, err
 		}

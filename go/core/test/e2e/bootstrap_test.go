@@ -21,6 +21,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Large config and card payloads must reach the model across golden startup,
@@ -28,19 +29,19 @@ import (
 func TestLargeConfigurationBootstrap(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
-		model := harness.createModel(t, kube, reachableModelURL(t, recorder.URL), nil)
+		model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), nil)
 		const marker = "bootstrap-large-prompt-end"
 		prompt := strings.Repeat("Helpful context. ", 8000) + marker
 		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "bootstrap-large-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: prompt, Description: strings.Repeat("description ", 4000)}}
 		createAndWaitInteractionTemplate(t, harness, kube, template)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
 		_, _, task := fixture.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task failed: %s", taskText(task))
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task failed: %s", e2efixture.TaskText(task))
 		assertActorSuspended(t, fixture)
 		_, _, resumed := fixture.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, resumed.Status.State, "restored task failed: %s", taskText(resumed))
+		require.Equal(t, a2atype.TaskStateCompleted, resumed.Status.State, "restored task failed: %s", e2efixture.TaskText(resumed))
 		checkpoint := createCheckpoint(t, fixture.ctx, fixture.checkpoints, &apiv1.CreateCheckpointRequest{SessionId: fixture.sessionID, RequestId: uuid.NewString(), ExpectedHeadTaskId: string(resumed.ID)}).GetCheckpoint()
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
@@ -55,10 +56,10 @@ func TestLargeConfigurationBootstrap(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cancel()
-			require.NoError(t, deleteIdleSession(ctx, fixture.sessions, fork.sessionID))
+			require.NoError(t, e2efixture.DeleteIdleSession(ctx, fixture.sessions, fork.sessionID))
 		})
 		_, _, forkTask := fork.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, forkTask.Status.State, "fork task failed: %s", taskText(forkTask))
+		require.Equal(t, a2atype.TaskStateCompleted, forkTask.Status.State, "fork task failed: %s", e2efixture.TaskText(forkTask))
 		recorder.mu.Lock()
 		defer recorder.mu.Unlock()
 		modelCalls := 0
@@ -76,20 +77,20 @@ func TestLargeConfigurationBootstrap(t *testing.T) {
 
 func TestADKSharedConfigurationBootstrap(t *testing.T) {
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 	recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_shared_agent.json")), nil)
-	template := largeSharedADKTemplate(t, kube, harness, reachableModelURL(t, recorder.URL), 3)
+	template := largeSharedADKTemplate(t, kube, harness, e2efixture.ReachableModelURL(t, recorder.URL), 3)
 	// Given three 56 KiB shared agents and a large card, when the compiled
 	// runtime boots and invokes a child, assert that its full instruction arrives.
 	createAndWaitInteractionTemplate(t, harness, kube, template)
 	fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
 	_, _, task := fixture.send(t, "Ask the specialist")
-	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", taskText(task))
-	require.Contains(t, taskText(task), "Answer from the shared specialist.")
+	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", e2efixture.TaskText(task))
+	require.Contains(t, e2efixture.TaskText(task), "Answer from the shared specialist.")
 	assertActorSuspended(t, fixture)
 	_, _, task = fixture.send(t, "Ask the specialist")
-	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", taskText(task))
+	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", e2efixture.TaskText(task))
 	requests := recorder.Requests("X-Kagent-E2E-Agent", "child")
 	require.NotEmpty(t, requests, "the shared ADK child must actually execute")
 	for _, request := range requests {
@@ -100,7 +101,7 @@ func TestADKSharedConfigurationBootstrap(t *testing.T) {
 
 func TestADKOversizedConfigurationRejected(t *testing.T) {
 	interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 	template := largeSharedADKTemplate(t, kube, harness, startInteractionMock(t), 4)
 	// Given four 56 KiB shared agents, when the Agent is created, assert that

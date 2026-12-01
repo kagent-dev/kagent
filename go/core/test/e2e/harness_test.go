@@ -1,13 +1,13 @@
 package e2e_test
 
 import (
-	"strings"
 	"testing"
 
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	adkconfig "github.com/kagent-dev/kagent/go/adk/pkg/config"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 	claudeconfig "github.com/kagent-dev/kagent/go/harness/claude/config"
 	codexconfig "github.com/kagent-dev/kagent/go/harness/codex/config"
 )
@@ -41,22 +41,21 @@ func (h testHarness) labels() map[string]string {
 
 func (h testHarness) createModel(t *testing.T, kube ctrlclient.Client, modelURL string, headers map[string]string) *v1alpha3.ModelConfig {
 	t.Helper()
+	return e2efixture.CreateModel(t, kube, h.runtime(), modelURL, headers)
+}
+
+// runtime selects the model fixture: BYO uses the Go ADK image.
+func (h testHarness) runtime() e2efixture.Runtime {
 	switch h.name {
+	case codexE2EHarness:
+		return e2efixture.RuntimeCodex
+	case claudeE2EHarness:
+		return e2efixture.RuntimeClaude
 	case "kagent", "byo-adk-e2e":
-		return createInteractionModel(t, kube, modelURL, headers)
-	case codexE2EHarness, claudeE2EHarness:
-		if len(headers) != 0 {
-			t.Fatalf("%s does not support ModelConfig defaultHeaders", h.name)
-		}
-		if h.name == codexE2EHarness {
-			return createCodexMockModel(t, kube, modelURL)
-		}
-		// Anthropic clients append /v1 themselves; shared mock URLs include it
-		// for OpenAI clients.
-		return createClaudeMockModel(t, kube, strings.TrimSuffix(modelURL, "/v1"))
+		return e2efixture.RuntimeKagent
 	default:
-		t.Fatalf("no model fixture for harness %q", h.name)
-		return nil
+		// CreateModel fails the test for an unknown runtime.
+		return e2efixture.Runtime(h.name)
 	}
 }
 
