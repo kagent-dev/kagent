@@ -151,7 +151,8 @@ function highlight(text: string, terms?: readonly string[]): Array<string | Reac
     if (at > cursor) nodes.push(text.slice(cursor, at));
     nodes.push(
       // Positional keys: the list is rebuilt whenever the terms change.
-      <mark key={at} css={{ background: "rgba(124, 58, 237, 0.32)", color: "inherit", borderRadius: 2, padding: "0 1px" }}>
+      // Doubled class, so antd's yellow `.ant-typography mark` does not win inside a description.
+      <mark key={at} css={(theme) => ({ "&&": { background: theme.color.markBg, color: theme.color.markText, borderRadius: 2, padding: "0 1px" } })}>
         {text.slice(at, at + length)}
       </mark>,
     );

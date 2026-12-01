@@ -118,6 +118,9 @@ const darkColor = {
   // Rows, list items and option cards: a greyed lavender, hover at half the press.
   rowHoverBg: "rgba(140, 120, 190, 0.12)",
   rowPressBg: "rgba(140, 120, 190, 0.24)",
+  // A search match: 9.5:1 text on the mark, which stands out 9.8:1 from an elevated surface.
+  markBg: "#c4b5fd",
+  markText: "#151927",
 } as const;
 
 const lightColor: Record<keyof typeof darkColor, string> = {
@@ -186,6 +189,9 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   // Lighter than the dark theme's: a stronger press pulls muted text under 4.5:1.
   rowHoverBg: "rgba(140, 120, 190, 0.1)",
   rowPressBg: "rgba(140, 120, 190, 0.2)",
+  // 12.6:1 text on the mark.
+  markBg: "#ddd6fe",
+  markText: "#151927",
 };
 
 export const tokens = {
