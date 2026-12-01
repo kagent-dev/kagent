@@ -732,6 +732,7 @@ export function AgentConversationPage() {
               instance={instance.data}
               autoTitle={autoTitle}
               onShowDetails={() => setShowingDetails(true)}
+              onShare={conversationRef ? () => setSharing(true) : undefined}
             />
           ) : null}
         </AgentContextAside>

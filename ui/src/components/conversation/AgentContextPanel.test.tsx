@@ -38,6 +38,7 @@ function renderPanel(
   servers: unknown[] = [],
   onShowDetails?: () => void,
   autoTitle?: string,
+  onShare?: () => void,
 ) {
   useMcpServers.mockReturnValue({ data: servers });
   useAgent.mockReturnValue({data: {resource: {spec: {template, harnessRef: {name: "runner"}}}}});
@@ -66,6 +67,7 @@ function renderPanel(
                 autoTitle={autoTitle}
                 agentRef={{ namespace: "kagent", name: "assistant" }}
                 onShowDetails={onShowDetails}
+                onShare={onShare}
               />
             }
           />
@@ -119,6 +121,7 @@ describe("AgentContextPanel", () => {
   it("shows the conversation's name, ID and short revision, and opens its details", async () => {
     const revision = "d825540fbe9fbbb38259ace153f7712286baa762bf097b3ca8cc7097c119847b";
     const onShowDetails = vi.fn();
+    const onShare = vi.fn();
     renderPanel(
       [],
       undefined,
@@ -126,6 +129,8 @@ describe("AgentContextPanel", () => {
       undefined,
       undefined,
       onShowDetails,
+      undefined,
+      onShare,
     );
     expect(screen.getByText("Conversation", { exact: true })).toBeTruthy();
     expect(screen.queryByRole("group")).toBeNull();
@@ -136,6 +141,8 @@ describe("AgentContextPanel", () => {
     expect(screen.getByTestId("conversation-agent-context-revision").textContent).not.toContain(revision);
     await userEvent.click(screen.getByRole("button", { name: /Conversation details/ }));
     expect(onShowDetails).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: /Share conversation/ }));
+    expect(onShare).toHaveBeenCalledOnce();
   });
 
   it.each([

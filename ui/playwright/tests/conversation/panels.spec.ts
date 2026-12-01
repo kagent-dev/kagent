@@ -78,7 +78,7 @@ test("conversation: the agent panel says what the conversation cannot", async ({
     await expect(panel).toContainText("Tools");
   });
 
-  await test.step("2b. the conversation's name and ID, and its details one click away", async () => {
+  await test.step("2b. the conversation's name and ID, and its details and sharing one click away", async () => {
     await expect(panel.getByText("Conversation", { exact: true })).toBeVisible();
     await expect(page.getByTestId("conversation-agent-context-session-name")).toHaveText("Tuesday cluster review");
     await expect(page.getByTestId("conversation-agent-context-session")).toContainText(instances.ready);
@@ -88,6 +88,10 @@ test("conversation: the agent panel says what the conversation cannot", async ({
     await expect(page.getByTestId("conversation-details-fields")).toContainText(instances.ready);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("conversation-details-fields")).toBeHidden();
+    await page.getByTestId("conversation-agent-context-share").click();
+    await expect(page.getByTestId("share-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("share-dialog")).toBeHidden();
   });
 
   await test.step("3. and it can be put away, and stays away", async () => {

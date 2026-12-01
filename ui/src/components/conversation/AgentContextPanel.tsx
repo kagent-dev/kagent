@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { referenceLabel } from "@/api/domain/agentTemplates";
 import { Alert, Button, Skeleton, Tooltip, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronsDownUp, ChevronsUpDown, FileText, Info } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FileText, Info, Share2 } from "lucide-react";
 import { useLocation, type To } from "react-router-dom";
 import {
   bindingGroupKind,
@@ -52,6 +52,7 @@ export function AgentContextPanel({
   autoTitle,
   agentRef,
   onShowDetails,
+  onShare,
 }: {
   /** A conversation, when there is one open. */
   instance?: AgentInstance;
@@ -61,6 +62,8 @@ export function AgentContextPanel({
   agentRef?: { namespace: string; name?: string };
   /** Opens the conversation details modal. */
   onShowDetails?: () => void;
+  /** Opens the share conversation modal. */
+  onShare?: () => void;
 }) {
   const theme = useTheme();
   const location = useLocation();
@@ -324,17 +327,33 @@ export function AgentContextPanel({
               </Text>
             </span>
           ) : null}
-          {onShowDetails ? (
-            <Button
-              size="small"
-              block
-              icon={<FileText size={14} aria-hidden />}
-              onClick={onShowDetails}
-              data-testid="conversation-agent-context-details"
-              css={{ marginTop: theme.space(1), fontSize: 12 }}
-            >
-              Conversation details
-            </Button>
+          {onShare || onShowDetails ? (
+            <div css={{ display: "grid", gap: theme.space(1.5), marginTop: theme.space(1) }}>
+              {onShare ? (
+                <Button
+                  size="small"
+                  block
+                  icon={<Share2 size={14} aria-hidden />}
+                  onClick={onShare}
+                  data-testid="conversation-agent-context-share"
+                  css={{ fontSize: 12 }}
+                >
+                  Share conversation
+                </Button>
+              ) : null}
+              {onShowDetails ? (
+                <Button
+                  size="small"
+                  block
+                  icon={<FileText size={14} aria-hidden />}
+                  onClick={onShowDetails}
+                  data-testid="conversation-agent-context-details"
+                  css={{ fontSize: 12 }}
+                >
+                  Conversation details
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </Field>
       ) : null}
