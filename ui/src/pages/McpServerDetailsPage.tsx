@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
 import { Info, Plus, Search } from "lucide-react";
-import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useParams, useSearchParams, type To } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { BackButton } from "@/components/common/BackButton";
@@ -39,6 +39,8 @@ interface ToolSource {
   /** True for this page's server. */
   own: boolean;
   tools: ToolListItem[];
+  /** Where a tool's name leads. */
+  toolTo: (tool: ToolListItem) => To | undefined;
 }
 
 /** A template that references this server, with the tools it shows in the Referenced by table. */
@@ -99,11 +101,14 @@ export function McpServerDetailsPage() {
     if (!own) return [];
     const ownTools = own.allTools ? discovered : named(own.selected, discovered);
     if (live.terms.length && !ownTools.some((tool) => toolMatches(tool, live))) return [];
-    const subAgents = bindings.flatMap(({ subAgent }) =>
-      subAgent ? [{ name: subAgent.name, description: subAgent.description }] : [],
-    );
+    const subAgents = bindings.flatMap(({ subAgent }) => (subAgent ? [subAgent] : []));
+    // A sub-agent tool opens the template it calls, which lives in this template's namespace.
+    const subAgentTo = (tool: ToolListItem) => {
+      const templateName = subAgents.find((subAgent) => subAgent.name === tool.name)?.templateRef.name;
+      return templateName ? buildPath(paths.agentTemplateDetail, { namespace: template.namespace, name: templateName }) : undefined;
+    };
     const sources: ToolSource[] = [
-      { key: serverKeyOf(own), group: own, own: true, tools: ownTools },
+      { key: serverKeyOf(own), group: own, own: true, tools: ownTools, toolTo },
       ...(onlyThisServer
         ? []
         : [
@@ -114,8 +119,19 @@ export function McpServerDetailsPage() {
                 group,
                 own: false,
                 tools: group.allTools ? (group.discovered ?? []) : named(group.selected, group.discovered ?? []),
+                // Another server's tool opens that server, searched to the tool.
+                toolTo: (tool: ToolListItem) => mcpServerTo({ ...parseRef(group.ref), groupKind: group.groupKind }, tool.name),
               })),
-            ...(subAgents.length ? [{ key: "agent-templates", own: false, tools: subAgents }] : []),
+            ...(subAgents.length
+              ? [
+                  {
+                    key: "agent-templates",
+                    own: false,
+                    tools: subAgents.map(({ name, description }) => ({ name, description })),
+                    toolTo: subAgentTo,
+                  },
+                ]
+              : []),
           ]),
     ];
     const matching = sources
@@ -308,10 +324,10 @@ export function McpServerDetailsPage() {
                           dense
                           tools={source.tools}
                           highlight={highlight}
-                          // Only this server's tools narrow the search; the rest belong to other pages.
-                          toolTo={source.own ? toolTo : undefined}
-                          linkState={linkState}
-                          onSelect={onSelectTool}
+                          // This server's tools narrow the search here; the rest open their own page.
+                          toolTo={source.toolTo}
+                          linkState={source.own ? linkState : backLinkState(location, "MCP server")}
+                          onSelect={source.own ? onSelectTool : undefined}
                           itemTestId="mcp-server-user-tool"
                         />
                       ) : (
