@@ -301,14 +301,17 @@ export function AgentContextPanel({
           >
             {conversationHeading(instance, autoTitle)}
           </Text>
-          <Text
-            data-testid="conversation-agent-context-session"
-            copyable={{ text: instance.id, tooltips: ["Copy conversation ID", "Copied"] }}
-            ellipsis={{ tooltip: instance.id }}
-            css={{ fontFamily: theme.font.mono, fontSize: 11, color: theme.color.textMuted, minWidth: 0 }}
-          >
-            {instance.id}
-          </Text>
+          <span css={{ display: "flex", alignItems: "baseline", gap: theme.space(2), minWidth: 0 }}>
+            <Text css={{ fontSize: 11, color: theme.color.textMuted, flexShrink: 0 }}>ID</Text>
+            <Text
+              data-testid="conversation-agent-context-session"
+              copyable={{ text: instance.id, tooltips: ["Copy conversation ID", "Copied"] }}
+              ellipsis={{ tooltip: instance.id }}
+              css={{ fontFamily: theme.font.mono, fontSize: 11, color: theme.color.textMuted, minWidth: 0 }}
+            >
+              {instance.id}
+            </Text>
+          </span>
           {instance.preparedRevision ? (
             <span css={{ display: "flex", alignItems: "baseline", gap: theme.space(2), minWidth: 0 }}>
               <Text css={{ fontSize: 11, color: theme.color.textMuted, flexShrink: 0 }}>Revision</Text>
