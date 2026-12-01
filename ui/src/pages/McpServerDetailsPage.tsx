@@ -244,13 +244,14 @@ export function McpServerDetailsPage() {
           rowKey={(row) => row.template.ref}
           dataSource={references}
           pagination={references.length > 10 ? { pageSize: 10, hideOnSinglePage: true } : false}
-          tableLayout="fixed"
           css={{ ".ant-table-tbody .ant-table-cell": { verticalAlign: "top" } }}
           columns={[
             {
               title: "Template",
               key: "template",
-              width: "38%",
+              // As narrow as the longest name; the tools take the rest.
+              width: "1%",
+              onCell: () => ({ style: { whiteSpace: "nowrap" } }),
               render: (_, { template }) => (
                 <ResourceLink
                   mono
@@ -275,7 +276,7 @@ export function McpServerDetailsPage() {
                       name={source.group?.ref ?? "agent templates"}
                       open={sourceOpen(row, source)}
                       onToggle={() => toggleSource(row, source)}
-                      count={source.tools.length}
+                      count={`${source.tools.length} ${source.tools.length === 1 ? "tool" : "tools"}`}
                       testId="mcp-server-user-source"
                       heading={
                         source.group && !source.own ? (
