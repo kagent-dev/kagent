@@ -387,7 +387,7 @@ function ServerTools({
           to={to}
           state={back}
           icon={resourceIcons.mcpServer}
-          tooltip="Open this MCP server"
+          aria-label={`Open MCP server ${group.ref}`}
           data-testid="conversation-agent-context-server"
           css={{ justifySelf: "start" }}
         >
