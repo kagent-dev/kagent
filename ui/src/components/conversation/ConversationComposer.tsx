@@ -132,16 +132,12 @@ export function ConversationComposer({
   const pickerRef = useRef<HTMLInputElement>(null);
   const dictation = useDictation(!disabled);
 
-  // Spoken words go at the end of the draft, so they can be edited before sending.
-  // Each result replaces only what the last one put there, keeping anything typed meanwhile.
+  // Spoken words go after what was typed. The box is read-only while listening, so
+  // each result can rewrite the whole tail; it is editable again once dictation ends.
   function toggleDictation() {
     if (dictation.listening) return dictation.stop();
-    let shown = "";
-    dictation.start((spoken, gap) => {
-      const previous = shown;
-      shown = spoken;
-      setDraft((current) => withSpoken(current, previous, spoken, gap));
-    });
+    const typed = draft;
+    dictation.start((spoken, gap) => setDraft(withSpoken(typed, spoken, gap)));
     inputRef.current?.focus();
   }
 
@@ -246,6 +242,7 @@ export function ConversationComposer({
             void submit();
           }}
           disabled={disabled}
+          readOnly={dictation.listening}
           placeholder="Ask the agent something…"
           /* One line to begin with, wherever it is. The inviting variant opened three
              rows deep, which on an empty page made the box look like a form to fill in

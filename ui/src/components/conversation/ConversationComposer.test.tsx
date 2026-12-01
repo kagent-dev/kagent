@@ -110,17 +110,19 @@ describe("ConversationComposer dictation", () => {
     expect(mic().getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("keeps what is typed while listening", () => {
+  it("keeps the box read-only while listening, and editable once dictation ends", () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const { input } = renderComposer();
     fireEvent.change(input, { target: { value: "Hello" } });
     fireEvent.click(mic());
-    FakeRecognition.last.hear("world");
-    expect(input.value).toBe("Hello world");
+    expect(input.readOnly).toBe(true);
 
-    fireEvent.change(input, { target: { value: "Hi world" } });
-    FakeRecognition.last.hear("world", "again");
-    expect(input.value).toBe("Hi world again");
+    fireEvent.click(mic());
+    expect(input.readOnly).toBe(true);
+    FakeRecognition.last.hear("world");
+    FakeRecognition.last.end();
+    expect(input.value).toBe("Hello world");
+    expect(input.readOnly).toBe(false);
   });
 
   it("drops late words on send and clears a dictation error", async () => {
@@ -165,14 +167,47 @@ describe("ConversationComposer dictation", () => {
   });
 });
 
+describe("ConversationComposer dictation failures", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says so when the browser refuses to start", () => {
+    class Refusing extends FakeRecognition {
+      start = vi.fn(() => {
+        throw new DOMException("refused", "InvalidStateError");
+      });
+    }
+    vi.stubGlobal("SpeechRecognition", Refusing);
+    renderComposer();
+    fireEvent.click(mic());
+    expect(screen.getByTestId("conversation-dictation-error").textContent).toBe("Dictation could not start.");
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("starts a new session on the first click after sending", async () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { send } = renderComposer();
+    fireEvent.click(mic());
+    const first = FakeRecognition.last;
+    first.hear("ship it");
+    fireEvent.click(screen.getByTestId("conversation-send"));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(mic());
+    expect(FakeRecognition.last).not.toBe(first);
+    expect(FakeRecognition.last.start).toHaveBeenCalled();
+    expect(mic().getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
 describe("withSpoken", () => {
   it.each([
-    ["", "", "hello", " ", "hello"],
-    ["Hi", "", "there", " ", "Hi there"],
-    ["Hi ", "", "there", " ", "Hi there"],
-    ["Hi the", "the", "there", " ", "Hi there"],
-    ["今日は", "", "いい天気", wordGap("ja-JP"), "今日はいい天気"],
-  ])("draft %j, last heard %j, now %j", (draft, previous, spoken, gap, expected) => {
-    expect(withSpoken(draft, previous, spoken, gap)).toBe(expected);
+    ["", "hello", " ", "hello"],
+    ["Hi", "there", " ", "Hi there"],
+    ["Hi ", "there", " ", "Hi there"],
+    ["Hi", "", " ", "Hi"],
+    ["今日は", "いい天気", wordGap("ja-JP"), "今日はいい天気"],
+  ])("typed %j, heard %j", (typed, spoken, gap, expected) => {
+    expect(withSpoken(typed, spoken, gap)).toBe(expected);
   });
 });

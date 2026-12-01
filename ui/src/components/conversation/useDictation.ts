@@ -26,16 +26,9 @@ export function wordGap(lang: string): string {
   return UNSPACED.test(lang) ? "" : " ";
 }
 
-/**
- * The draft after dictation hears `spoken`, where `previous` is what it heard last
- * time and is still at the end of the draft.
- *
- * Swapping only that tail keeps whatever was typed while listening.
- */
-export function withSpoken(draft: string, previous: string, spoken: string, gap: string): string {
-  // ponytail: an edit inside the spoken tail detaches it, so the next result is appended after it.
-  const base = draft.endsWith(previous) ? draft.slice(0, draft.length - previous.length) : draft;
-  return base && spoken && !/\s$/.test(base) ? `${base}${gap}${spoken}` : `${base}${spoken}`;
+/** The draft once dictation has heard `spoken` after what was `typed` when it began. */
+export function withSpoken(typed: string, spoken: string, gap: string): string {
+  return typed && spoken && !/\s$/.test(typed) ? `${typed}${gap}${spoken}` : `${typed}${spoken}`;
 }
 
 /** The words of a reason dictation stopped, or nothing when it was ours to stop. */
@@ -95,7 +88,13 @@ export function useDictation(enabled = true) {
     };
     active.current = recognition;
     setError(undefined);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      active.current = null;
+      setError("Dictation could not start.");
+      return;
+    }
     setListening(true);
   }
 
@@ -109,6 +108,9 @@ export function useDictation(enabled = true) {
     /** Stop listening and drop anything not yet delivered: the draft was sent. */
     abort: () => {
       setError(undefined);
+      // Idle at once, so the mic starts a new session on the next click rather than
+      // stopping one that is already going.
+      setListening(false);
       if (!active.current) return;
       active.current.onresult = active.current.onerror = null;
       active.current.abort();
