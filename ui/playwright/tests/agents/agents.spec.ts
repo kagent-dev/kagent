@@ -243,7 +243,7 @@ test("agents: the landing page is three tabs, and the tab is in the address", as
     }
     // The Quickstart sits beside Create.
     await page.getByTestId("agents-quickstart").click();
-    await expect(page).toHaveURL(/\/quickstart$/);
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
     await page.goBack();
   });
@@ -269,7 +269,7 @@ test("agents: an empty install points to the Quickstart, and it leads back", asy
 
   await test.step("2. a tab's button opens the Quickstart", async () => {
     await page.getByTestId("harnesses-empty-quickstart").click();
-    await expect(page).toHaveURL(/\/quickstart$/);
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
     await expect(page.getByTestId("quickstart")).toBeVisible();
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
   });
@@ -283,7 +283,7 @@ test("agents: an empty install points to the Quickstart, and it leads back", asy
   await test.step("4. the Create dialog opens the Quickstart and closes", async () => {
     await page.getByTestId("agents-create").click();
     await page.getByTestId("agents-create-quickstart").click();
-    await expect(page).toHaveURL(/\/quickstart$/);
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
     await expect(page.getByTestId("page-title")).toHaveText("Quickstart");
     await expect(page.getByTestId("agents-new")).toHaveCount(0);
   });

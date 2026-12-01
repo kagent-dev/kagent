@@ -86,6 +86,10 @@ interface ModelFormProps {
   additionalProviderOptions?: Array<{ value: string; label: string }>;
   onProviderChange?: (provider: string) => void;
   allowProviderSelectionWhenIdentityLocked?: boolean;
+  /** Keeps the draft in its starting namespace, for callers that need the model there. */
+  namespaceLocked?: boolean;
+  /** Replaces the Cancel link to the models list, for a form embedded in another flow. */
+  onCancel?: () => void;
 }
 
 /** A small "open the provider's docs" link, when there is one to open. */
@@ -132,6 +136,8 @@ export function ModelForm({
   additionalProviderOptions = [],
   onProviderChange,
   allowProviderSelectionWhenIdentityLocked = false,
+  namespaceLocked = false,
+  onCancel,
 }: ModelFormProps) {
   const theme = useTheme();
   const isEdit = initial !== undefined;
@@ -608,7 +614,7 @@ export function ModelForm({
             value={draft.namespace}
             loading={namespaces.isLoading}
             showSearch
-            disabled={identityLocked}
+            disabled={identityLocked || namespaceLocked}
             options={(namespaces.data ?? []).map((item) => ({
               value: item.name,
               label: item.name,
@@ -891,9 +897,13 @@ export function ModelForm({
         >
           {submitLabel}
         </Button>
-        <Link to={paths.models}>
-          <Button>Cancel</Button>
-        </Link>
+        {onCancel ? (
+          <Button data-testid="model-cancel" onClick={onCancel}>Cancel</Button>
+        ) : (
+          <Link to={paths.models}>
+            <Button>Cancel</Button>
+          </Link>
+        )}
       </Space>
     </Space>
   );

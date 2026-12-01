@@ -1,7 +1,7 @@
 import { expect, test } from "../fixtures/test";
 import { loadPage, rowNamed } from "../helpers/app";
 import { clickNav } from "../helpers/nav";
-import { LIFECYCLE_TIMEOUT } from "../helpers/resource";
+import { LIFECYCLE_TIMEOUT, selectOption } from "../helpers/resource";
 import type { Page } from "@playwright/test";
 
 /**
@@ -12,9 +12,10 @@ test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
 const item = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}`);
 const status = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}-status`);
+const pickedModel = (page: Page) => page.getByTestId("quickstart-model-select").locator(".ant-select-content");
 
 test("quickstart: a fresh install gets example templates and agents, and lands on the agent", async ({ page }) => {
-  await loadPage(page, "/quickstart", { scenario: "fresh", title: "Quickstart" });
+  await loadPage(page, "/agents/quickstart", { scenario: "fresh", title: "Quickstart" });
 
   await test.step("1. the chart's harness is already there, so the step skips it", async () => {
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
@@ -24,24 +25,30 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await page.getByTestId("quickstart-next").click();
   });
 
-  await test.step("2. with skills off, every specialist is offered without one, four picked", async () => {
+  await test.step("1b. the Model step picks the chart's model, and only Next moves on", async () => {
+    await expect(page.getByTestId("quickstart-step-model")).toBeVisible();
+    await expect(pickedModel(page)).toHaveAttribute("title", "default-model-config");
+    await expect(page.getByTestId("quickstart-model-form")).toHaveCount(0);
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
+    await page.getByTestId("quickstart-next").click();
+  });
+
+  await test.step("2. with skills on, each specialist shows its skill and the picked ones are offered", async () => {
     await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
     await expect(page.getByTestId("quickstart-template-info")).toContainText("kagent-tool-server");
-    await expect(page.getByTestId("quickstart-no-skills")).toBeVisible();
-    await expect(item(page, "platform-helm")).not.toContainText("helm-release-management");
+    await expect(page.getByTestId("quickstart-template-model")).toHaveText("default-model-config");
+    await expect(page.getByTestId("quickstart-model-mismatch")).toHaveCount(0);
+    await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
+    await expect(item(page, "platform-helm")).toContainText("helm-release-management");
     await expect(item(page, "platform-kubescape").getByRole("checkbox")).not.toBeChecked();
-    await expect(item(page, "platform-prometheus")).toHaveAttribute("data-state", "new");
-    await expect(item(page, "platform-prometheus").getByRole("checkbox")).not.toBeChecked();
     // Next waits until the picked templates exist or are unpicked.
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
     await expect(page.getByTestId("quickstart-create")).toHaveText("Create 4 templates");
   });
 
-  await test.step("2b. the banners close and leave the templates alone", async () => {
+  await test.step("2b. the info banner closes and leaves the templates alone", async () => {
     await page.getByTestId("quickstart-info-dismiss").click();
     await expect(page.getByTestId("quickstart-template-info")).toHaveCount(0);
-    await page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" }).click();
-    await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-create")).toHaveText("Create 4 templates");
   });
 
@@ -58,6 +65,9 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   await test.step("4. Back keeps what was done, and Next returns", async () => {
     await page.getByTestId("quickstart-previous").click();
     await expect(status(page, "platform-helm")).toHaveText("Created");
+    await page.getByTestId("quickstart-previous").click();
+    await expect(pickedModel(page)).toHaveAttribute("title", "default-model-config");
+    await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
   });
 
@@ -94,31 +104,99 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await page.getByTestId("agents-quickstart").click();
     await expect(status(page, "kagent-default")).toHaveText("Already exists");
     await page.getByTestId("quickstart-next").click();
+    await page.getByTestId("quickstart-next").click();
     await expect(status(page, "platform-helm")).toHaveText("Already exists");
+  });
+});
+
+test("quickstart: the Model step sets the model of every template it creates", async ({ page }) => {
+  await loadPage(page, "/agents/quickstart", { scenario: "ok", title: "Quickstart" });
+  await page.getByTestId("quickstart-next").click();
+
+  await test.step("1. the new-model option opens the form and holds Next; Cancel goes back", async () => {
+    await expect(pickedModel(page)).toHaveAttribute("title", "default-model-config");
+    await selectOption(page, "quickstart-model-select", "+ New model");
+    await expect(page.getByTestId("quickstart-model-form")).toBeVisible();
+    await expect(page.getByTestId("model-namespace")).toHaveClass(/ant-select-disabled/);
+    await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+    await page.getByTestId("model-cancel").click();
+    await expect(page.getByTestId("quickstart-model-form")).toHaveCount(0);
+    await expect(pickedModel(page)).toHaveAttribute("title", "default-model-config");
+  });
+
+  await test.step("2. another model shows a note, since the existing template keeps its own", async () => {
+    await selectOption(page, "quickstart-model-select", "anthropic-model-config");
+    await page.getByTestId("quickstart-next").click();
+    await expect(page.getByTestId("quickstart-template-model")).toHaveText("anthropic-model-config");
+    await expect(page.getByTestId("quickstart-model-mismatch")).toBeVisible();
+    await expect(status(page, "platform-kubernetes")).toHaveText("Already exists");
+  });
+
+  await test.step("3. the templates it creates reference the picked model", async () => {
+    await page.getByTestId("quickstart-create").click();
+    await expect(status(page, "platform-helm")).toHaveText("Created");
+    await clickNav(page, "agents", /\/agents$/);
+    await page.getByRole("tab", { name: "Templates" }).click();
+    await expect(rowNamed(page, "platform-helm")).toContainText("kagent/anthropic-model-config");
+    await expect(rowNamed(page, "platform-kubernetes")).toContainText("kagent/default-model-config");
   });
 });
 
 test("quickstart: skills show where attached, and what cannot be created is said", async ({ page }) => {
   await test.step("1. with skills on, each template shows the skill it brings", async () => {
-    await loadPage(page, "/quickstart", { scenario: "ok", title: "Quickstart" });
+    await loadPage(page, "/agents/quickstart", { scenario: "ok", title: "Quickstart" });
+    await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
     await expect(item(page, "platform-helm")).toContainText("helm-release-management");
     await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
   });
 
-  await test.step("2. an empty install creates the harness, then needs a model for templates", async () => {
-    await loadPage(page, "/quickstart", { scenario: "empty", title: "Quickstart" });
+  await test.step("2. an empty install creates the harness, then a model in the Model step", async () => {
+    await loadPage(page, "/agents/quickstart", { scenario: "empty", title: "Quickstart" });
     await page.getByTestId("quickstart-create").click();
     await expect(status(page, "kagent-default")).toHaveText("Created");
     await page.getByTestId("quickstart-next").click();
-    await expect(page.getByTestId("quickstart-model-missing")).toBeVisible();
-    await expect(status(page, "platform-helm")).toHaveText("Not available");
+    await expect(page.getByTestId("quickstart-model-form")).toBeVisible();
+    await expect(page.getByTestId("quickstart-model-select")).toHaveCount(0);
+    await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+    await page.getByTestId("quickstart-next").hover({ force: true });
+    await expect(page.getByRole("tooltip")).toContainText("Pick or create a model first.");
+
+    await selectOption(page, "model-provider", "OpenAI");
+    await page.getByTestId("model-model").locator("input").fill("gpt-4.1");
+    await page.getByTestId("model-name").fill("quickstart-model");
+    await page.getByTestId("model-api-key").fill("sk-not-a-real-key");
+    await page.getByTestId("model-submit").click();
+    await expect(page.getByTestId("quickstart-model-form")).toHaveCount(0);
+    await expect(pickedModel(page)).toHaveAttribute("title", "quickstart-model");
+    await expect(page.getByTestId("quickstart-next")).toBeEnabled();
+
+    await page.getByTestId("quickstart-next").click();
+    await expect(page.getByTestId("quickstart-template-model")).toHaveText("quickstart-model");
+    await expect(item(page, "platform-helm")).toHaveAttribute("data-state", "new");
+    await expect(page.getByTestId("quickstart-create")).toBeEnabled();
+  });
+
+  await test.step("2b. with skills off, templates cannot be created and the buttons say why", async () => {
+    await loadPage(page, "/agents/quickstart?skills=off", { scenario: "fresh", title: "Quickstart" });
+    await page.getByTestId("quickstart-next").click();
+    await page.getByTestId("quickstart-next").click();
+    await expect(page.getByTestId("quickstart-no-skills")).toContainText("Quickstart needs them");
+    await expect(item(page, "platform-helm")).toHaveAttribute("data-state", "unavailable");
     await expect(page.getByTestId("quickstart-create")).toBeDisabled();
-    await expect(page.getByTestId("quickstart-add-model")).toHaveAttribute("href", /\/models\/new$/);
+    await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+    await page.getByTestId("quickstart-create").hover({ force: true });
+    await expect(page.getByRole("tooltip")).toContainText("examples.enabled");
+    await page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.getByTestId("quickstart-no-skills")).toHaveCount(0);
+    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
   });
 
   await test.step("3. a refused create names each failure, and Next waits", async () => {
-    await loadPage(page, "/quickstart", { scenario: "denied", title: "Quickstart" });
+    await loadPage(page, "/agents/quickstart", { scenario: "denied", title: "Quickstart" });
+    await page.getByTestId("quickstart-next").click();
+    // A models list the caller may not read falls back to the chart's model rather than blocking.
+    await expect(page.getByTestId("quickstart-model-denied")).toContainText("default-model-config");
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-create").click();
     await expect(page.getByTestId("quickstart-denied")).toBeVisible();
@@ -129,7 +207,7 @@ test("quickstart: skills show where attached, and what cannot be created is said
   });
 
   await test.step("4. a failed read shows the error, not an empty wizard", async () => {
-    await loadPage(page, "/quickstart", { scenario: "error", title: "Quickstart" });
+    await loadPage(page, "/agents/quickstart", { scenario: "error", title: "Quickstart" });
     await expect(page.getByTestId("quickstart-error")).toBeVisible();
     await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-step-harness")).toHaveCount(0);

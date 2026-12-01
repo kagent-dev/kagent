@@ -28,7 +28,7 @@ import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import type { EgressPolicy, EgressPolicySpec } from "@/api/domain/egressPolicies";
 import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
-import { SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
+import { DEFAULT_MODEL_CONFIG, SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
 
 /** What a fresh chart install has before anyone adds to it: `?mock=fresh` serves only these. */
 export const CHART_REFS: ReadonlySet<string> = new Set([
@@ -767,7 +767,7 @@ export const mockBuiltinSkills: BuiltinSkillsCatalog = {
 };
 
 /** The chart's own example template, so the Quickstart has one to find already there. */
-const platformKubernetes = specialistTemplate(SPECIALISTS[0], mockBuiltinSkills)!;
+const platformKubernetes = specialistTemplate(SPECIALISTS[0], mockBuiltinSkills, DEFAULT_MODEL_CONFIG)!;
 
 export const mockAgentTemplates: AgentTemplate[] = [
   {

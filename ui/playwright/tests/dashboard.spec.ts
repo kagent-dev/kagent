@@ -91,7 +91,7 @@ test("dashboard: an empty install leads to the Quickstart, and a failed one does
 
   await test.step("2. View Quickstart opens the Quickstart", async () => {
     await page.getByTestId("dashboard-quickstart").click();
-    await expect(page).toHaveURL(/\/quickstart$/);
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
     await expect(page.getByTestId("quickstart")).toBeVisible();
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
   });
@@ -129,5 +129,5 @@ test("dashboard: the Agents tile matches the Agents page", async ({ page }) => {
   await expect(page.getByTestId("stat-agents-value")).toHaveText(total!);
   // A populated dashboard keeps a way to the Quickstart in its header.
   await page.getByTestId("dashboard-header-quickstart").click();
-  await expect(page).toHaveURL(/\/quickstart$/);
+  await expect(page).toHaveURL(/\/agents\/quickstart$/);
 });

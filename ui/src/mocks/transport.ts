@@ -464,18 +464,16 @@ on(ModelService.method.deleteModelConfig, (input) => {
  * list. Every fixture provider is a stock one today; one marked `configured`
  * flows into the other RPC without this file changing.
  */
-on(ModelService.method.listSupportedModelProviders, (_input, call) => ({
-  providers:
-    call.scenario === "empty"
-      ? []
-      : mockProviders
-          .filter((provider) => provider.source !== "configured")
-          .map((provider) => ({
-            name: provider.name,
-            type: provider.type,
-            requiredParams: provider.requiredParams,
-            optionalParams: provider.optionalParams,
-          })),
+// Stock providers and their models ship with the controller, so even an empty install serves them.
+on(ModelService.method.listSupportedModelProviders, () => ({
+  providers: mockProviders
+    .filter((provider) => provider.source !== "configured")
+    .map((provider) => ({
+      name: provider.name,
+      type: provider.type,
+      requiredParams: provider.requiredParams,
+      optionalParams: provider.optionalParams,
+    })),
 }));
 
 on(ModelService.method.listConfiguredProviders, (_input, call) => ({
@@ -491,17 +489,14 @@ on(ModelService.method.listConfiguredProviders, (_input, call) => ({
           })),
 }));
 
-on(ModelService.method.listSupportedModels, (_input, call) => ({
-  providers:
-    call.scenario === "empty"
-      ? []
-      : Object.entries(mockProviderModels).map(([provider, models]) => ({
-          provider,
-          models: models.map((model) => ({
-            name: model.name,
-            functionCalling: model.function_calling,
-          })),
-        })),
+on(ModelService.method.listSupportedModels, () => ({
+  providers: Object.entries(mockProviderModels).map(([provider, models]) => ({
+    provider,
+    models: models.map((model) => ({
+      name: model.name,
+      functionCalling: model.function_calling,
+    })),
+  })),
 }));
 
 /**

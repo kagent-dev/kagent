@@ -8,7 +8,7 @@ import { DEFAULT_HARNESS_WORKER_POOL, type HarnessResource } from "@/api/domain/
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
 
-/** The chart's install namespace, default model, tool server and kagent harness. */
+/** The chart's install namespace, default model (the Model step's preselection), tool server and kagent harness. */
 export const QUICKSTART_NAMESPACE = "kagent";
 export const DEFAULT_MODEL_CONFIG = "default-model-config";
 export const TOOL_SERVER = "kagent-tool-server";
@@ -160,26 +160,24 @@ function toolBindings(read: string[], write: string[]): ToolBinding[] {
   ];
 }
 
-/**
- * A specialist's template. With no catalog (built-in skills off) it has no skills; with a
- * catalog that lacks its skill it is undefined.
- */
+/** A specialist's template on `model`, or undefined when there is no catalog or it lacks the skill. */
 export function specialistTemplate(
   specialist: Specialist,
   catalog: BuiltinSkillsCatalog | undefined,
+  model: string,
   namespace = QUICKSTART_NAMESPACE,
 ): AgentTemplateResource | undefined {
   const skill = catalog?.skills.find((entry) => entry.name === specialist.skill);
-  if (catalog && !skill) return undefined;
+  if (!catalog || !skill) return undefined;
   return {
     metadata: { name: templateName(specialist), namespace },
     spec: {
       description: specialist.description,
-      modelConfig: { name: DEFAULT_MODEL_CONFIG },
+      modelConfig: { name: model },
       promptTemplate: { dataSources: [{ name: "kagent-builtin-prompts", alias: "builtin" }] },
       systemPrompt: specialist.systemPrompt,
       tools: toolBindings(specialist.read, specialist.write),
-      ...(catalog && skill ? { skills: [{ name: skill.name, source: { oci: catalog.image, path: skill.path } }] } : {}),
+      skills: [{ name: skill.name, source: { oci: catalog.image, path: skill.path } }],
     },
   };
 }
@@ -193,13 +191,14 @@ function listTopics(topics: string[]): string {
 /** The orchestrator template: one sub-agent per specialist template it can call. */
 export function platformTemplate(
   specialists: readonly Specialist[],
+  model: string,
   namespace = QUICKSTART_NAMESPACE,
 ): AgentTemplateResource {
   return {
     metadata: { name: PLATFORM_AGENT, namespace },
     spec: {
       description: `Platform assistant: sends ${listTopics(specialists.map((entry) => entry.topic))} questions to a specialist.`,
-      modelConfig: { name: DEFAULT_MODEL_CONFIG },
+      modelConfig: { name: model },
       systemPrompt:
         "You help users run and troubleshoot the Kubernetes cluster where kagent\nruns. You do not call cluster tools yourself. Send each task to the\nspecialist that owns it, and pass along what the user asked. If a task\nspans several areas, call each specialist in turn and combine the answers.\n",
       tools: specialists.map((entry) => ({
@@ -217,12 +216,13 @@ export function quickstartAgent(name: string, template: string, namespace = QUIC
   };
 }
 
-/** Why a specialist cannot be offered, or undefined when it can. No catalog offers all, without skills. */
+/** Why a specialist cannot be offered, or undefined when it can. Without a catalog none can. */
 export function specialistUnavailable(
   specialist: Specialist,
   catalog: BuiltinSkillsCatalog | undefined,
 ): string | undefined {
-  if (catalog && !catalog.skills.some((entry) => entry.name === specialist.skill)) {
+  if (!catalog) return "Needs the built-in skills.";
+  if (!catalog.skills.some((entry) => entry.name === specialist.skill)) {
     return specialist.key === "prometheus"
       ? "Needs a Prometheus URL in kagent-tools."
       : `This install has no ${specialist.skill} skill.`;

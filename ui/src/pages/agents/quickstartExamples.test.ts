@@ -23,6 +23,7 @@ const catalog: BuiltinSkillsCatalog = {
     path: `opt/kagent-tools-skills/skills/${entry.skill}`,
   })),
 };
+const MODEL = "default-model-config";
 const byKey = (key: string) => SPECIALISTS.find((entry) => entry.key === key)!;
 const apiError = (code: string, status: number) =>
   new ApiError(`${code} happened`, { kind: "http", url: "rpc", code, status });
@@ -39,9 +40,9 @@ describe("quickstart resources", () => {
   });
 
   it("builds a specialist template with its skill, read tools and approval-gated write tools", () => {
-    const helm = specialistTemplate(byKey("helm"), catalog)!;
+    const helm = specialistTemplate(byKey("helm"), catalog, "anthropic-model-config")!;
     expect(helm.metadata).toEqual({ name: "platform-helm", namespace: "kagent" });
-    expect(helm.spec.modelConfig).toEqual({ name: "default-model-config" });
+    expect(helm.spec.modelConfig).toEqual({ name: "anthropic-model-config" });
     expect(helm.spec.skills).toEqual([
       { name: "helm-release-management", source: { oci: catalog.image, path: "opt/kagent-tools-skills/skills/helm-release-management" } },
     ]);
@@ -59,28 +60,25 @@ describe("quickstart resources", () => {
   });
 
   it("leaves out the approval binding when a specialist has no write tools", () => {
-    expect(specialistTemplate(byKey("kubescape"), catalog)!.spec.tools).toHaveLength(1);
+    expect(specialistTemplate(byKey("kubescape"), catalog, MODEL)!.spec.tools).toHaveLength(1);
   });
 
   it("offers a specialist only when a present catalog has its skill", () => {
-    expect(specialistTemplate(byKey("prometheus"), catalog)).toBeUndefined();
+    expect(specialistTemplate(byKey("prometheus"), catalog, MODEL)).toBeUndefined();
     expect(specialistUnavailable(byKey("prometheus"), catalog)).toBe("Needs a Prometheus URL in kagent-tools.");
     expect(specialistUnavailable(byKey("helm"), catalog)).toBeUndefined();
   });
 
-  it("with skills off, offers every specialist and builds it without skills", () => {
+  it("with skills off, offers no specialist", () => {
     for (const specialist of SPECIALISTS) {
-      expect(specialistUnavailable(specialist, undefined)).toBeUndefined();
-      const template = specialistTemplate(specialist, undefined)!;
-      expect(template.spec).not.toHaveProperty("skills");
-      expect(template.spec.tools).toEqual(specialistTemplate(specialist, { ...catalog, skills: [...catalog.skills, {
-        name: specialist.skill, description: "", path: "p" }] })!.spec.tools);
-      expect(template.spec.systemPrompt).toBe(specialist.systemPrompt);
+      expect(specialistUnavailable(specialist, undefined)).toBe("Needs the built-in skills.");
+      expect(specialistTemplate(specialist, undefined, MODEL)).toBeUndefined();
     }
   });
 
-  it("builds the platform template with one sub-agent per specialist, named as the chart does", () => {
-    const platform = platformTemplate([byKey("kubernetes"), byKey("istio"), byKey("kubescape")]);
+  it("builds the platform template on the chosen model, with one sub-agent per specialist named as the chart does", () => {
+    const platform = platformTemplate([byKey("kubernetes"), byKey("istio"), byKey("kubescape")], "anthropic-model-config");
+    expect(platform.spec.modelConfig).toEqual({ name: "anthropic-model-config" });
     expect(platform.spec.description).toBe("Platform assistant: sends Kubernetes, Istio and security questions to a specialist.");
     expect(platform.spec.tools?.map((tool) => tool.subAgent?.templateRef.name)).toEqual([
       "platform-kubernetes",

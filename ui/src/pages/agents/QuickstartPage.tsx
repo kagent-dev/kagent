@@ -1,15 +1,38 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Alert, Button, Checkbox, Skeleton, Space, Steps, Tag, Typography } from "antd";
+import {
+  apiClient,
+  parseRef,
+  toRef,
+  useAgentsAcrossNamespaces,
+  useAgentTemplates,
+  useHarnesses,
+  useInvalidateAgents,
+  useInvalidateAgentTemplates,
+  useInvalidateHarnesses,
+  useInvalidateModels,
+  useModels,
+  type CreateModelConfigRequest,
+} from "@/api";
+import { isPermissionDenied } from "@/api/ApiError";
+import { runtimeConfig } from "@/api/runtimeConfig";
+import { inlineLink } from "@/components/common/linkStyles";
+import { ReadError } from "@/components/common/ReadError";
+import { ModelForm } from "@/components/model-form/ModelForm";
+import { DOCS_URL } from "@/components/Structure/navItems";
+import { PageFrame } from "@/components/Structure/PageFrame";
+import { buildPath, paths } from "@/router/routes";
+import { halfway } from "@/theme/theme";
 import { useTheme, type Theme } from "@emotion/react";
+import { Alert, Button, Checkbox, Form, Select, Skeleton, Space, Steps, Tag, Tooltip, Typography } from "antd";
 import {
   ArrowLeft,
   ArrowRight,
   Ban,
-  Bot,
   BookOpen,
+  Bot,
   CircleCheck,
   CircleX,
   Container,
+  Cpu,
   ExternalLink,
   LayoutTemplate,
   LoaderCircle,
@@ -17,26 +40,8 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  apiClient,
-  isNotFound,
-  useAgentsAcrossNamespaces,
-  useAgentTemplates,
-  useHarnesses,
-  useInvalidateAgents,
-  useInvalidateAgentTemplates,
-  useInvalidateHarnesses,
-  useModel,
-} from "@/api";
-import { isPermissionDenied } from "@/api/ApiError";
-import { runtimeConfig } from "@/api/runtimeConfig";
-import { inlineLink } from "@/components/common/linkStyles";
-import { ReadError } from "@/components/common/ReadError";
-import { PageFrame } from "@/components/Structure/PageFrame";
-import { DOCS_URL } from "@/components/Structure/navItems";
-import { buildPath, paths } from "@/router/routes";
-import { halfway } from "@/theme/theme";
 import { InstantButtons } from "./QuickstartEmptyState";
 import {
   agentName,
@@ -73,7 +78,10 @@ const SKILL_SUMMARIES: Record<string, string> = {
   "prometheus-observability": "Writes and runs PromQL queries about metrics.",
 };
 
-type StepKey = "harness" | "templates" | "agents";
+type StepKey = "harness" | "model" | "templates" | "agents";
+
+/** The model dropdown's last option, which opens the create form. */
+const NEW_MODEL = "\u0000new-model";
 
 interface Item {
   id: string;
@@ -96,12 +104,15 @@ export function QuickstartPage() {
   const harnesses = useHarnesses(NS);
   const templates = useAgentTemplates(NS);
   const agents = useAgentsAcrossNamespaces([NS]);
-  const model = useModel(NS, DEFAULT_MODEL_CONFIG);
+  const models = useModels();
   const invalidateHarnesses = useInvalidateHarnesses();
   const invalidateTemplates = useInvalidateAgentTemplates();
   const invalidateAgents = useInvalidateAgents();
+  const invalidateModels = useInvalidateModels();
 
   const [step, setStep] = useState(0);
+  const [pickedModel, setPickedModel] = useState<string>();
+  const [modelFormOpen, setModelFormOpen] = useState(false);
   // Banners the user closed on the Templates step; they come back on reload.
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const dismiss = (key: string) => setDismissed((prev) => ({ ...prev, [key]: true }));
@@ -111,16 +122,34 @@ export function QuickstartPage() {
 
   const reads = [harnesses, templates, agents];
   const failed = reads.find((read) => read.error)?.error;
-  const loaded = reads.every((read) => read.data !== undefined) && (model.data !== undefined || model.error !== undefined);
+  const loaded = reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
   const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
   const agentListed = (name: string) => Boolean(agents.data?.agents.some((row) => row.namespace === NS && row.name === name));
 
-  // Only a confirmed absence blocks; a model read the caller may not make is left to the controller.
-  const modelMissing = isNotFound(model.error);
-  const modelReadFailed = model.error && !modelMissing && !isPermissionDenied(model.error) ? model.error : undefined;
-  const templateBlock = modelMissing || modelReadFailed ? "model" : undefined;
+  // A list the caller may not read falls back to the chart's model and leaves the check to the controller.
+  const modelsDenied = isPermissionDenied(models.error);
+  const modelsFailed = models.error && !modelsDenied ? models.error : undefined;
+  const modelNames = (models.data ?? []).map((row) => parseRef(row.ref)).filter((ref) => ref.namespace === NS).map((ref) => ref.name);
+  const showModelForm = modelFormOpen || (models.data !== undefined && modelNames.length === 0 && !pickedModel);
+  const model = pickedModel
+    ?? (modelsDenied || modelNames.includes(DEFAULT_MODEL_CONFIG) ? DEFAULT_MODEL_CONFIG : modelNames[0]);
+  const modelChosen = model !== undefined && !showModelForm && !modelsFailed;
+  // Templates the wizard would make that are already there on another model; it does not edit them.
+  const otherModelTemplates = (templates.data ?? []).filter(
+    (row) =>
+      (row.name === PLATFORM_AGENT || SPECIALISTS.some((entry) => templateName(entry) === row.name))
+      && row.modelConfigRef !== toRef(NS, model ?? ""),
+  );
+
+  async function createModel(payload: CreateModelConfigRequest) {
+    await apiClient.models.create(payload);
+    // Guarded, not load-bearing: the selection below does not wait on the list.
+    await invalidateModels().catch(() => {});
+    setPickedModel(parseRef(payload.ref).name);
+    setModelFormOpen(false);
+  }
 
   const harnessItem: Item = {
     id: `harness:${QUICKSTART_HARNESS}`,
@@ -135,7 +164,7 @@ export function QuickstartPage() {
   const templateItems: Item[] = SPECIALISTS.map((specialist) => {
     const name = templateName(specialist);
     const id = `template:${name}`;
-    const unavailable = specialistUnavailable(specialist, catalog) ?? (templateBlock ? "Needs the default model." : undefined);
+    const unavailable = specialistUnavailable(specialist, catalog);
     const skill = catalog?.skills.find((entry) => entry.name === specialist.skill);
     return {
       id,
@@ -146,7 +175,8 @@ export function QuickstartPage() {
       preselected: specialist.preselected,
       skill: skill ? { name: skill.name, summary: SKILL_SUMMARIES[skill.name] ?? skill.description } : undefined,
       create: () => {
-        const resource = specialistTemplate(specialist, catalog);
+        if (!model) throw new Error("Pick a model first.");
+        const resource = specialistTemplate(specialist, catalog, model);
         if (!resource) throw new Error(`This install has no ${specialist.skill} skill.`);
         return apiClient.agentBuildingBlocks.createAgentTemplate({ namespace: NS, name, resource });
       },
@@ -170,11 +200,12 @@ export function QuickstartPage() {
       create: async () => {
         // Its own template first, as the chart ships it; one already there is used as is.
         if (!templateListed(PLATFORM_AGENT)) {
+          if (!model) throw new Error("Pick a model first.");
           try {
             await apiClient.agentBuildingBlocks.createAgentTemplate({
               namespace: NS,
               name: PLATFORM_AGENT,
-              resource: platformTemplate(presentSpecialists),
+              resource: platformTemplate(presentSpecialists, model),
             });
           } catch (error) {
             if ((error as { code?: string }).code !== "AlreadyExists") throw error;
@@ -209,11 +240,16 @@ export function QuickstartPage() {
 
   const steps: { key: StepKey; items: Item[] }[] = [
     { key: "harness", items: [harnessItem] },
+    // The Model step creates through its own form, so it has nothing for the Create button.
+    { key: "model", items: [] },
     { key: "templates", items: templateItems },
     { key: "agents", items: agentItems },
   ];
   const isChosen = (item: Item) => chosen[item.id] ?? item.preselected;
   const current = steps[step] as (typeof steps)[number] | undefined;
+  const modelBlocksNext = current?.key === "model" && !modelChosen;
+  // Without a catalog no template can be made; templates that already exist still let the user go on.
+  const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;
 
@@ -243,7 +279,7 @@ export function QuickstartPage() {
   return (
     <PageFrame
       title="Quickstart"
-      description="Three steps to a working agent. Pick what you want and kagent creates it."
+      description="Four steps to a working agent. Pick what you want and kagent creates it."
       actions={
         <InstantButtons>
           <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="quickstart-back" onClick={() => void navigate(paths.agents)}>
@@ -262,6 +298,7 @@ export function QuickstartPage() {
             css={{ ".ant-steps-item-title": { whiteSpace: "nowrap" }, "& *": { transition: "none !important" } }}
             items={[
               { title: "Harness" },
+              { title: "Model" },
               { title: "Templates" },
               { title: "Agents" },
             ]}
@@ -280,7 +317,7 @@ export function QuickstartPage() {
             <Panel theme={theme} testId="quickstart-loading">
               <Skeleton active paragraph={{ rows: 5 }} />
             </Panel>
-          ) : step === 0 ? (
+          ) : current?.key === "harness" ? (
             <StepPanel
               theme={theme}
               testId="quickstart-step-harness"
@@ -291,7 +328,65 @@ export function QuickstartPage() {
               <ItemList items={[harnessItem]} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
               {working ? null : <Results outcomes={stepOutcomes("harness")} />}
             </StepPanel>
-          ) : step === 1 ? (
+          ) : current?.key === "model" ? (
+            <StepPanel
+              theme={theme}
+              testId="quickstart-step-model"
+              icon={Cpu}
+              title="Choose a model"
+              help="The templates in the next step use this model."
+            >
+              {modelsFailed ? (
+                <ReadError resource="the models in the kagent namespace" error={modelsFailed} testId="quickstart-model-error" onRetry={models.refresh} />
+              ) : modelsDenied ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  data-testid="quickstart-model-denied"
+                  title={<>You can't list models, so templates use <code>{DEFAULT_MODEL_CONFIG}</code>.</>}
+                />
+              ) : (
+                <>
+                  {modelNames.length > 0 ? (
+                    <Form layout="vertical" css={{ maxWidth: 480, ".ant-form-item": { marginBottom: 0 } }}>
+                      <Form.Item label="Use model" htmlFor="quickstart-model-select">
+                        <Select
+                          id="quickstart-model-select"
+                          data-testid="quickstart-model-select"
+                          placeholder="Select a model"
+                          value={modelFormOpen ? NEW_MODEL : model}
+                          transitionName=""
+                          options={[
+                            ...modelNames.map((name) => ({ value: name, label: name })),
+                            { value: NEW_MODEL, label: "+ New model" },
+                          ]}
+                          onChange={(next: string) => {
+                            if (next === NEW_MODEL) {
+                              setModelFormOpen(true);
+                              return;
+                            }
+                            setPickedModel(next);
+                            setModelFormOpen(false);
+                          }}
+                          css={{ fontFamily: theme.font.mono }}
+                        />
+                      </Form.Item>
+                    </Form>
+                  ) : null}
+                  {showModelForm ? (
+                    <div data-testid="quickstart-model-form" css={{ minWidth: 0 }}>
+                      <ModelForm
+                        onSubmit={createModel}
+                        submitLabel="Create model"
+                        namespaceLocked
+                        onCancel={modelNames.length > 0 ? () => setModelFormOpen(false) : undefined}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </StepPanel>
+          ) : current?.key === "templates" ? (
             <StepPanel
               theme={theme}
               testId="quickstart-step-templates"
@@ -299,38 +394,31 @@ export function QuickstartPage() {
               title="Create example Agent Templates"
               help="A template sets what an agent can do: its model, prompt, tools and skills."
             >
-              {dismissed.info ? null : <TemplateInfo theme={theme} onClose={() => dismiss("info")} />}
+              {dismissed.info ? null : <TemplateInfo theme={theme} model={model ?? DEFAULT_MODEL_CONFIG} onClose={() => dismiss("info")} />}
+              {otherModelTemplates.length > 0 ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  data-testid="quickstart-model-mismatch"
+                  title="Existing templates keep their model. Quickstart won't edit them."
+                />
+              ) : null}
               {catalog || dismissed.noSkills ? null : (
                 <Alert
                   type="info"
                   showIcon
                   closable={{ "aria-label": "Dismiss", onClose: () => dismiss("noSkills") }}
                   data-testid="quickstart-no-skills"
-                  title="Built-in skills are off on this install."
+                  title="Built-in skills are off."
                   description={
                     <>
-                      The templates are created without them. To add skills, set <code>examples.enabled</code> in
-                      the Helm chart. See the{" "}
+                      Quickstart needs them to create the example templates. Turn on <code>examples.enabled</code> in
+                      the Helm chart to continue. See the{" "}
                       <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>docs</a>.
                     </>
                   }
                 />
               )}
-              {modelMissing ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  data-testid="quickstart-model-missing"
-                  title={
-                    <>
-                      Create a model named <code>{DEFAULT_MODEL_CONFIG}</code>. The templates use it, and none exists yet.
-                    </>
-                  }
-                  description={<Link to={paths.modelNew} css={inlineLink(theme)} data-testid="quickstart-add-model">Add a model</Link>}
-                />
-              ) : modelReadFailed ? (
-                <ReadError resource="the default model" error={modelReadFailed} testId="quickstart-model-error" onRetry={model.refresh} />
-              ) : null}
               <ItemList items={templateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
               {working ? null : <Results outcomes={stepOutcomes("templates")} />}
             </StepPanel>
@@ -343,7 +431,7 @@ export function QuickstartPage() {
               help="An agent is one template running on one harness."
             >
               {agentItems.length === 0 ? (
-                <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in step 2." />
+                <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in step 3." />
               ) : !harnessPresent ? (
                 <Alert type="warning" showIcon data-testid="quickstart-no-harness" title={agentBlock} />
               ) : null}
@@ -373,27 +461,37 @@ export function QuickstartPage() {
                   >
                     {toCreate.length > 0 ? "Create agent" : "Go to agent"}
                   </Button>
-                ) : current ? (
-                  <Button
-                    type="primary"
-                    data-testid="quickstart-create"
-                    loading={working}
-                    disabled={toCreate.length === 0}
-                    onClick={() => void create(toCreate)}
-                  >
-                    {createLabel(current.key, toCreate)}
-                  </Button>
+                ) : current && current.key !== "model" ? (
+                  <Tooltip title={skillsBlock ? "Needs built-in skills. Set examples.enabled in the Helm chart." : null}>
+                    <Button
+                      type="primary"
+                      data-testid="quickstart-create"
+                      loading={working}
+                      disabled={toCreate.length === 0}
+                      onClick={() => void create(toCreate)}
+                    >
+                      {createLabel(current.key, toCreate)}
+                    </Button>
+                  </Tooltip>
                 ) : null}
                 {current && step < steps.length - 1 ? (
-                  <Button
-                    icon={<ArrowRight size={14} aria-hidden />}
-                    iconPlacement="end"
-                    data-testid="quickstart-next"
-                    disabled={working || toCreate.length > 0}
-                    onClick={() => setStep(step + 1)}
+                  <Tooltip
+                    title={skillsBlock
+                      ? "Needs built-in skills. Set examples.enabled in the Helm chart."
+                      : modelBlocksNext
+                        ? "Pick or create a model first."
+                        : (working || toCreate.length > 0) ? `Create ${current.key} to proceed` : null}
                   >
-                    Next
-                  </Button>
+                    <Button
+                      icon={<ArrowRight size={14} aria-hidden />}
+                      iconPlacement="end"
+                      data-testid="quickstart-next"
+                      disabled={working || toCreate.length > 0 || modelBlocksNext || skillsBlock}
+                      onClick={() => setStep(step + 1)}
+                    >
+                      Next
+                    </Button>
+                  </Tooltip>
                 ) : null}
               </Space>
             </div>
@@ -477,7 +575,7 @@ function StepPanel({
 }
 
 /** Where skills and tools come from, in two lines and two links. */
-function TemplateInfo({ theme, onClose }: { theme: Theme; onClose: () => void }) {
+function TemplateInfo({ theme, model, onClose }: { theme: Theme; model: string; onClose: () => void }) {
   const row = (Icon: LucideIcon, label: string, body: ReactNode) => (
     <div css={{ display: "grid", gridTemplateColumns: "20px minmax(0, 1fr)", gap: theme.space(2), alignItems: "start" }}>
       <Icon size={16} aria-hidden css={{ marginTop: 3, color: theme.color.accentText }} />
@@ -524,7 +622,7 @@ function TemplateInfo({ theme, onClose }: { theme: Theme; onClose: () => void })
           .
         </>,
       )}
-      {row(Bot, "Model.", <>Each template uses the default model, <code>{DEFAULT_MODEL_CONFIG}</code>.</>)}
+      {row(Bot, "Model.", <>Each new template uses <code data-testid="quickstart-template-model">{model}</code>, from step 2.</>)}
     </div>
   );
 }
