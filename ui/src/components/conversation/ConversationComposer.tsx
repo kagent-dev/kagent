@@ -2,11 +2,12 @@ import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Button, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
-import { Paperclip, Save, Send, Square } from "lucide-react";
+import { Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
 import { AttachmentChip } from "./AttachmentChip";
+import { useDictation, withSpoken } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
 
 // Stable React keys for staged files, which have no id of their own.
@@ -129,6 +130,16 @@ export function ConversationComposer({
     });
   };
   const pickerRef = useRef<HTMLInputElement>(null);
+  const dictation = useDictation(!disabled);
+
+  // Spoken words go after what was typed. The box is read-only while listening, so
+  // each result can rewrite the whole tail; it is editable again once dictation ends.
+  function toggleDictation() {
+    if (dictation.listening) return dictation.stop();
+    const typed = draft;
+    dictation.start((spoken, gap) => setDraft(withSpoken(typed, spoken, gap)));
+    inputRef.current?.focus();
+  }
 
   function addFiles(incoming: readonly File[]) {
     if (!incoming.length || disabled || !canAttach) return;
@@ -140,6 +151,7 @@ export function ConversationComposer({
   async function submit() {
     const text = draft.trim();
     if ((!text && !files.length) || isStreaming || disabled) return;
+    dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
     setDraft("");
@@ -230,6 +242,7 @@ export function ConversationComposer({
             void submit();
           }}
           disabled={disabled}
+          readOnly={dictation.listening}
           placeholder="Ask the agent something…"
           /* One line to begin with, wherever it is. The inviting variant opened three
              rows deep, which on an empty page made the box look like a form to fill in
@@ -276,6 +289,21 @@ export function ConversationComposer({
               />
             </Tooltip>
           ) : null}
+          {dictation.supported ? (
+            <Tooltip title={dictation.listening ? "Stop dictation" : "Dictate"}>
+              <Button
+                data-testid="conversation-dictate"
+                aria-label="Dictate"
+                aria-pressed={dictation.listening}
+                icon={<Mic size={14} />}
+                danger={dictation.listening}
+                type={dictation.listening ? "primary" : "default"}
+                disabled={disabled}
+                onClick={toggleDictation}
+                css={{ "&:disabled": { opacity: 1 } }}
+              />
+            </Tooltip>
+          ) : null}
           {isStreaming && onCancel ? (
             <Button
               data-testid="conversation-cancel"
@@ -300,6 +328,15 @@ export function ConversationComposer({
           )}
         </Space>
       </div>
+      {dictation.error ? (
+        <div
+          role="alert"
+          data-testid="conversation-dictation-error"
+          css={{ color: theme.color.dangerText, fontSize: 13 }}
+        >
+          {dictation.error}
+        </div>
+      ) : null}
     </div>
   );
 }
