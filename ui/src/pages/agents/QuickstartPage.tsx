@@ -37,6 +37,7 @@ import {
   ExternalLink,
   LayoutTemplate,
   LoaderCircle,
+  MessageSquareText,
   Wrench,
   X,
   type LucideIcon,
@@ -627,7 +628,8 @@ function TemplateInfo({ theme, model, onClose }: { theme: Theme; model: string; 
         onClick={onClose}
         css={{ position: "absolute", top: theme.space(2), right: theme.space(2) }}
       />
-      {row(BookOpen, "Skills.", "Skills are instructions an agent loads when a task matches. kagent ships these in the kagent-tools image.")}
+      {row(Cpu, "Model.", <>Each new template uses <code data-testid="quickstart-template-model">{model}</code>, from step 2.</>)}
+      {row(MessageSquareText, "Prompt.", "The system prompt tells the agent its role and how to work.")}
       {row(
         Wrench,
         "Tools.",
@@ -642,7 +644,7 @@ function TemplateInfo({ theme, model, onClose }: { theme: Theme; model: string; 
           .
         </>,
       )}
-      {row(Bot, "Model.", <>Each new template uses <code data-testid="quickstart-template-model">{model}</code>, from step 2.</>)}
+      {row(BookOpen, "Skills.", "Skills are instructions an agent loads when a task matches. kagent ships these in the kagent-tools image.")}
     </div>
   );
 }
