@@ -167,8 +167,9 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(page).toHaveURL(/[?&]q=k8s_get(&|$)/);
   });
 
-  await test.step("4f. exact match is a single-name mode that asks before clearing filters", async () => {
+  await test.step("4f. exact tool name is a single-name mode that asks before clearing filters", async () => {
     const exact = page.getByTestId("mcp-server-search-exact");
+    await expect(page.getByRole("checkbox", { name: "Exact tool name" })).toBeVisible();
     const confirm = page.getByTestId("mcp-server-exact-confirm");
     const add = page.getByTestId("mcp-server-search-add");
 

@@ -193,7 +193,7 @@ export function McpServerDetailsPage() {
           onChange={(event) => onExactChange(event.target.checked)}
           data-testid="mcp-server-search-exact"
         >
-          Exact match
+          Exact tool name
         </Checkbox>
       </div>
       <Modal
@@ -207,7 +207,7 @@ export function McpServerDetailsPage() {
         onCancel={() => setConfirmExact(false)}
         modalRender={(dialog) => <div data-testid="mcp-server-exact-confirm">{dialog}</div>}
       >
-        <Typography.Paragraph css={{ margin: 0 }}>An exact search looks for one tool at a time.</Typography.Paragraph>
+        <Typography.Paragraph css={{ margin: 0 }}>An exact tool name search looks for one tool at a time.</Typography.Paragraph>
       </Modal>
       {search.terms.length ? (
         <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(1) }}>
