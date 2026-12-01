@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Button, Empty, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Plus } from "lucide-react";
-import { useTheme } from "@emotion/react";
+import { keyframes, useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
@@ -37,6 +37,9 @@ const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns", "kind"];
 const PAGE_SIZE = 25;
+
+// Grows from 0fr to 1fr, so the rows below slide down rather than jump.
+const unfold = keyframes({ from: { gridTemplateRows: "0fr", opacity: 0 }, to: { gridTemplateRows: "1fr", opacity: 1 } });
 
 /**
  * The kind, without the API group: `RemoteMCPServer.api.kagent.dev` → `RemoteMCPServer`.
@@ -330,22 +333,34 @@ export function McpServersPage() {
             // Keying the panel on the query remounts it when the filter changes,
             // so an already-open row re-renders against the tools that matched.
             // Keyed on the query, so an open row's clamped descriptions measure again.
-            expandedRowRender: (row) =>
-              row.tools.length ? (
-                <ToolList
-                  key={view.query}
-                  tools={row.tools}
-                  highlight={[view.query]}
-                  toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
-                  linkState={backLinkState(location, "MCP servers")}
-                />
-              ) : (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  data-testid="tool-server-no-tools"
-                  description="This server has not reported any tools yet."
-                />
-              ),
+            expandedRowRender: (row) => (
+              <div
+                data-testid="mcp-server-expanded"
+                css={{
+                  display: "grid",
+                  animation: `${unfold} 50ms ease-out`,
+                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+                }}
+              >
+                <div css={{ minHeight: 0, overflow: "hidden" }}>
+                  {row.tools.length ? (
+                    <ToolList
+                      key={view.query}
+                      tools={row.tools}
+                      highlight={[view.query]}
+                      toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
+                      linkState={backLinkState(location, "MCP servers")}
+                    />
+                  ) : (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      data-testid="tool-server-no-tools"
+                      description="This server has not reported any tools yet."
+                    />
+                  )}
+                </div>
+              </div>
+            ),
             expandedRowKeys: expanded.keys,
             onExpand: (open, row) => expanded.set(row.server.ref, open),
           }}
