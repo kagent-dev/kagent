@@ -55,7 +55,7 @@ export function AgentSwitcher({
   const readError = (namespaceDenied ? undefined : namespaces.error) ?? definitions.error;
   /** One loading state while the namespaces or the agents are on their way. */
   const isReading = namespaces.isLoading || definitions.isLoading;
-  const agents = useMemo(() => definitions.data?.agents ?? [], [definitions.data]);
+  const agents = useMemo(() => definitions.data ?? [], [definitions.data]);
   const [query, setQuery] = useState("");
 
   /**

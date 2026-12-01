@@ -18,7 +18,7 @@ vi.mock("@/api", () => ({
   harnessRefName: (agent: Agent) => agent.resource.spec.harnessRef.name,
 }));
 
-type Definitions = { agents: Agent[]; refused: { namespace: string; reason: string }[] };
+type Definitions = Agent[];
 
 const namespaces: NamespaceResponse[] = [{ name: "kagent", status: "Active" }];
 
@@ -129,7 +129,7 @@ describe("AgentSwitcher", () => {
   it("lists the other agents once both reads land, without the one you are on", () => {
     useNamespaces.mockReturnValue(loaded(namespaces));
     useAgentsAcrossNamespaces.mockReturnValue(
-      loaded<Definitions>({ agents: [CURRENT, OTHER], refused: [] }),
+      loaded<Definitions>([CURRENT, OTHER]),
     );
 
     renderSwitcher();
@@ -142,7 +142,7 @@ describe("AgentSwitcher", () => {
 
   it("says the cluster is empty only after both reads have said so", () => {
     useNamespaces.mockReturnValue(loaded(namespaces));
-    useAgentsAcrossNamespaces.mockReturnValue(loaded<Definitions>({ agents: [], refused: [] }));
+    useAgentsAcrossNamespaces.mockReturnValue(loaded<Definitions>([]));
 
     renderSwitcher();
 
