@@ -28,6 +28,8 @@ const { Text, Paragraph } = Typography;
 
 // Model, three rows of tools and a clamped prompt: the tallest of the live agents measured.
 const DETAILS_MIN_HEIGHT = 328;
+// The conversation card's content once loaded (name, ID, revision, two buttons), so it loads in place.
+const CONVERSATION_MIN_HEIGHT = 137;
 
 /** The list under a server or of sub-agents: unstyled, one row per entry. */
 const toolList = (theme: Theme) =>
@@ -53,6 +55,7 @@ export function AgentContextPanel({
   agentRef,
   onShowDetails,
   onShare,
+  conversationPending,
 }: {
   /** A conversation, when there is one open. */
   instance?: AgentInstance;
@@ -64,6 +67,8 @@ export function AgentContextPanel({
   onShowDetails?: () => void;
   /** Opens the share conversation modal. */
   onShare?: () => void;
+  /** A conversation is open but still loading: its card holds a skeleton. */
+  conversationPending?: boolean;
 }) {
   const theme = useTheme();
   const location = useLocation();
@@ -86,7 +91,8 @@ export function AgentContextPanel({
   // Every server starts collapsed; the card's "Expand all" opens them together.
   const [openServers, setOpenServers] = useState<ReadonlySet<string>>(() => new Set());
   const allServersOpen = serverGroups.length > 0 && serverGroups.every((group) => openServers.has(serverGroupKey(group)));
-  const back = backLinkState(location, instance ? "Conversation" : "Agent");
+  const inConversation = Boolean(instance) || Boolean(conversationPending);
+  const back = backLinkState(location, inConversation ? "Conversation" : "Agent");
   const linkCss = { justifySelf: "start", fontSize: 12 } as const;
   const agentTo = agentPageUrl({ namespace, name });
   const refPath = (path: string, ref: ObjectReference) =>
@@ -108,7 +114,7 @@ export function AgentContextPanel({
       <Field
         label="Agent"
         hint={
-          instance
+          inConversation
             ? "The Agent this conversation is with: its AgentTemplate says what it does, its Harness how it runs."
             : "This Agent: its AgentTemplate says what it does, its Harness how it runs."
         }
@@ -294,6 +300,13 @@ export function AgentContextPanel({
             </Field>
           ) : null}
         </div>
+      ) : null}
+      {!instance && conversationPending ? (
+        <Field label="Conversation" hint="This conversation's name, ID and prepared revision.">
+          <div data-testid="conversation-agent-context-session-loading" css={{ minHeight: CONVERSATION_MIN_HEIGHT }}>
+            <Skeleton active title={false} paragraph={{ rows: 3 }} />
+          </div>
+        </Field>
       ) : null}
       {instance ? (
         <Field label="Conversation" hint="This conversation's name, ID and prepared revision.">

@@ -20,6 +20,7 @@ import { paths } from "@/router/routes";
 import {
   ApiError,
   apiClient,
+  bareName,
   canForkFrom,
   useAgentInstance,
   useAgentTakesFiles,
@@ -127,6 +128,8 @@ export function AgentConversationPage() {
    * Read here because this page creates and deletes them, so it refreshes the list.
    */
   const instances = useSiblingConversations(id);
+  // Already in the list when arriving from a new conversation, so the agent panel stays up while this loads.
+  const listedAgent = instances.data?.find((row) => row.id === id)?.agent;
   const agent = instance.data?.agent;
   const canAttach = useAgentTakesFiles(agent);
   const contextId = instance.data?.contextId;
@@ -201,7 +204,7 @@ export function AgentConversationPage() {
   const openSnapshot = useCallback(
     (checkpointId: string) =>
       setOpenCheckpoint(checkpoints.data?.find((row) => row.id === checkpointId)),
-    [checkpoints.data],
+    [checkpoints.data, setOpenCheckpoint],
   );
   /* The rename box, reachable from the line as well as from the record — held as its
      own record for the reason `openCheckpoint` is. */
@@ -209,7 +212,7 @@ export function AgentConversationPage() {
   const renameSnapshot = useCallback(
     (checkpointId: string) =>
       setRenamingCheckpoint(checkpoints.data?.find((row) => row.id === checkpointId)),
-    [checkpoints.data],
+    [checkpoints.data, setRenamingCheckpoint],
   );
 
   const checkpointByMessage = useMemo(
@@ -726,13 +729,18 @@ export function AgentConversationPage() {
         </section>
 
         {/* What the agent is, beside what it said. Its contents wait for the instance read; the column does not. */}
-        <AgentContextAside ready={Boolean(instance.data)} unavailable={Boolean(instance.error)}>
+        <AgentContextAside ready={Boolean(instance.data ?? listedAgent)} unavailable={Boolean(instance.error)}>
           {instance.data ? (
             <AgentContextPanel
               instance={instance.data}
               autoTitle={autoTitle}
               onShowDetails={() => setShowingDetails(true)}
               onShare={conversationRef ? () => setSharing(true) : undefined}
+            />
+          ) : listedAgent ? (
+            <AgentContextPanel
+              agentRef={{ namespace: listedAgent.split("/")[0], name: bareName(listedAgent) }}
+              conversationPending
             />
           ) : null}
         </AgentContextAside>

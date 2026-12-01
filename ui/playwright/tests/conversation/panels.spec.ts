@@ -1,5 +1,5 @@
 import { test, expect } from "../../fixtures/test";
-import { agentConversation, instances, withScenario } from "../../helpers/app";
+import { agentConversation, agentNewConversation, agents, instances, withScenario } from "../../helpers/app";
 
 /**
  * What sits beside the conversation: the record, and the agent.
@@ -109,6 +109,32 @@ test("conversation: the agent panel says what the conversation cannot", async ({
 });
 
 /** An unnamed conversation takes its title from its first message, as the rail does, with the id shown once. */
+test("conversation: the agent panel stays open while a new conversation starts", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(agentNewConversation(agents.k8s));
+  await expect(page.getByTestId("conversation-agent-context-agent")).toBeVisible({ timeout: 30_000 });
+
+  await test.step("1. sending keeps the panel up, and the conversation card loads in place", async () => {
+    // Checked on every DOM change, so even one commit without the panel or its toggle is caught.
+    await page.evaluate(() => {
+      const seen = { gap: false, skeleton: false };
+      Object.assign(window, { panelSeen: seen });
+      new MutationObserver(() => {
+        const toggle = document.querySelector('[data-testid="conversation-context-collapse"]');
+        const agent = document.querySelector('[data-testid="conversation-agent-context-agent"]');
+        if (!agent || !toggle || getComputedStyle(toggle).visibility === "hidden") seen.gap = true;
+        if (document.querySelector('[data-testid="conversation-agent-context-session-loading"]')) seen.skeleton = true;
+      }).observe(document.body, { childList: true, subtree: true, attributes: true });
+    });
+    await page.getByTestId("conversation-input").fill("Which pods are failing?");
+    await page.getByTestId("conversation-input").press("Enter");
+    await expect(page).toHaveURL(/\/conversation$/);
+    await expect(page.getByTestId("conversation-agent-context-session-name")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("conversation-agent-context-session-loading")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { panelSeen: object }).panelSeen)).toEqual({ gap: false, skeleton: true });
+  });
+});
+
 test("conversation: the panel titles an unnamed conversation by its first message", async ({ page }) => {
   const autoTitled = "2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0";
   await page.setViewportSize({ width: 1600, height: 900 });
