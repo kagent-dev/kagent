@@ -10,6 +10,12 @@ import type { Page } from "@playwright/test";
  */
 test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
+/** Monaco loads the bash grammar on demand; leaving the page mid-load logs an uncaught import error in Firefox. */
+async function waitForCommandBlock(page: Page) {
+  // A token with its own colour class means the grammar has loaded and highlighted the command.
+  await expect(page.getByTestId("quickstart-no-skills").locator(".monaco-editor .view-line [class*='mtk']:not(.mtk1)").first()).toBeVisible();
+}
+
 const item = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}`);
 const status = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}-status`);
 const pickedModel = (page: Page) => page.getByTestId("quickstart-model-select").locator(".ant-select-content");
@@ -37,6 +43,8 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
     await expect(page.getByTestId("quickstart-template-info")).toContainText("kagent-tool-server");
     await expect(page.getByTestId("quickstart-template-model")).toHaveText("default-model-config");
+    // The info box defines a template in the order the header names its parts.
+    await expect(page.getByTestId("quickstart-template-info")).toHaveText(/Model\..*Prompt\..*Tools\..*Skills\./s);
     await expect(page.getByTestId("quickstart-model-mismatch")).toHaveCount(0);
     await expect
       .poll(() => page.locator("[data-testid^='quickstart-item-'][data-state]").evaluateAll((els) => els.map((el) => el.getAttribute("data-testid"))))
@@ -214,6 +222,7 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await expect(page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" })).toHaveCount(0);
     await page.getByTestId("quickstart-enable-command-copy").click();
     await expect(page.getByTestId("quickstart-enable-command-copy")).toHaveAccessibleName("Copied");
+    await waitForCommandBlock(page);
   });
 
 
@@ -246,4 +255,33 @@ test("quickstart: with skills off, only templates that already exist are listed"
   await expect(status(page, "platform-kubernetes")).toHaveText("Already exists");
   await expect(item(page, "platform-helm")).toHaveCount(0);
   await expect(page.getByTestId("quickstart-next")).toBeEnabled();
+  await waitForCommandBlock(page);
+});
+
+test("quickstart: a failed model read is shown and holds the wizard on the Model step", async ({ page }) => {
+  await loadPage(page, "/agents/quickstart?fail=models", { scenario: "ok", title: "Quickstart" });
+  await page.getByTestId("quickstart-next").click();
+  await expect(page.getByTestId("quickstart-model-error")).toBeVisible();
+  await expect(page.getByTestId("quickstart-model-select")).toHaveCount(0);
+  await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+});
+
+test("quickstart: agents cannot be made until the harness exists", async ({ page }) => {
+  await loadPage(page, "/agents/quickstart", { scenario: "empty", title: "Quickstart" });
+  await item(page, "kagent-default").getByRole("checkbox").uncheck();
+  await page.getByTestId("quickstart-next").click();
+
+  await selectOption(page, "model-provider", "OpenAI");
+  await page.getByTestId("model-model").locator("input").fill("gpt-4.1");
+  await page.getByTestId("model-name").fill("quickstart-model");
+  await page.getByTestId("model-api-key").fill("sk-not-a-real-key");
+  await page.getByTestId("model-submit").click();
+  await page.getByTestId("quickstart-next").click();
+
+  await page.getByTestId("quickstart-create").click();
+  await expect(status(page, "platform-helm")).toHaveText("Created");
+  await page.getByTestId("quickstart-next").click();
+
+  await expect(page.getByTestId("quickstart-no-harness")).toBeVisible();
+  await expect(page.getByTestId("quickstart-create")).toBeDisabled();
 });

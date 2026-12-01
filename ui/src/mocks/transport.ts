@@ -256,6 +256,14 @@ export const mockTransport: Transport = {
       );
     }
 
+    // `?fail=models` fails only the model list, for a page that reads it beside others.
+    if (
+      new URLSearchParams(window.location.search).get("fail") === "models" &&
+      rpc === rpcName(ModelService.method.listModelConfigs)
+    ) {
+      throw new ConnectError("The mock backend was asked to fail the model list.", Code.Internal);
+    }
+
     // Namespace discovery and models can be denied independently of the resource lists.
     if (scenario === "denied" && (
       rpc === rpcName(SystemService.method.listNamespaces) ||
