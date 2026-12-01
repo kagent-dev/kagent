@@ -197,6 +197,11 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     const referencedBy = page.getByTestId("mcp-server-users");
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
     await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/]);
+    // Tools sit under the server they come from, and this server's group says so.
+    await expect(referencedBy.getByTestId("mcp-server-user-source-name")).toHaveText("kagent/kagent-tool-serverThis server");
+    await expect(referencedBy.getByTestId("mcp-server-user-source-toggle")).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("mcp-server-users-only-this-hint").focus();
+    await expect(page.getByRole("tooltip").filter({ hasText: "other MCP servers" })).toBeVisible();
 
     await page.getByTestId("mcp-server-search-clear").click();
     await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);

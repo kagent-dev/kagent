@@ -11,8 +11,6 @@ export interface ToolListItem {
   name: string;
   /** Undefined when the server has not reported the tool. */
   description?: string;
-  /** Where the tool comes from, when the list mixes servers. */
-  source?: string;
 }
 
 interface ToolListProps {
@@ -58,7 +56,7 @@ export function ToolList({
         const to = toolTo?.(tool);
         return (
           <li
-            key={`${tool.source ?? ""}|${tool.name}`}
+            key={tool.name}
             data-testid={itemTestId}
             css={{
               display: "grid",
@@ -89,11 +87,6 @@ export function ToolList({
               ) : (
                 name
               )}
-              {tool.source ? (
-                <span css={{ color: theme.color.textMuted, fontFamily: theme.font.body, marginInlineStart: theme.space(2) }}>
-                  {tool.source}
-                </span>
-              ) : null}
             </span>
             <ClampedText size={size}>
               {tool.description ? highlight(tool.description, terms) : "No description reported."}
@@ -126,8 +119,7 @@ function sortToolsByName<T extends ToolListItem>(tools: readonly T[]): T[] {
   return [...tools].sort(
     (a, b) =>
       a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true }) ||
-      (a.source ?? "").localeCompare(b.source ?? ""),
+      a.name.localeCompare(b.name, undefined, { numeric: true }),
   );
 }
 

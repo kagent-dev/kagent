@@ -1,8 +1,8 @@
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { referenceLabel } from "@/api/domain/agentTemplates";
 import { Alert, Button, Skeleton, Tooltip, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText, Info } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FileText, Info } from "lucide-react";
 import { useLocation, type To } from "react-router-dom";
 import {
   bindingGroupKind,
@@ -16,6 +16,7 @@ import { useAgent, useAgentTemplate, useMcpServers, bareName, type AgentInstance
 import type { SubAgentToolBinding } from "@/api/domain/agentTemplates";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { ClampedText, ToolList } from "@/components/mcp/ToolList";
+import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, mcpServerTo, paths } from "@/router/routes";
@@ -355,7 +356,7 @@ function toolCountLabel({ allTools, selected, discovered }: ServerToolGroup): st
   return total ? `${selected.length} of ${total}` : `${selected.length} ${tools(selected.length)}`;
 }
 
-/** One MCP server's tools, as a collapsible group. The header toggles; the server name in it is a link. */
+/** One MCP server's tools, as a collapsible group; the server name in the header is a link. */
 function ServerTools({
   group,
   to,
@@ -370,55 +371,17 @@ function ServerTools({
   onToggle: () => void;
 }) {
   const theme = useTheme();
-  const listId = useId();
   const descriptions = new Map(group.discovered?.map((tool) => [tool.name, tool.description]));
   const names = group.allTools ? (group.discovered ?? []).map((tool) => tool.name) : group.selected;
-  const recessed = {
-    background: theme.color.bg,
-    borderTop: `1px solid ${theme.color.border}`,
-    padding: `${theme.space(2)} ${theme.space(2)} ${theme.space(2)} calc(${theme.space(2)} + 36px)`,
-  } as const;
 
   return (
-    <div
-      data-testid="conversation-agent-context-server-group"
-      css={{ border: `1px solid ${theme.color.border}`, borderRadius: theme.radius.md, overflow: "hidden" }}
-    >
-      {/* The button fills the header, so anywhere in it toggles; the link sits above it, so neither nests in the other. */}
-      <div
-        css={{
-          position: "relative",
-          display: "grid",
-          gridTemplateColumns: "14px minmax(0, 1fr) auto",
-          alignItems: "center",
-          columnGap: theme.space(1),
-          minHeight: 40,
-          padding: `6px ${theme.space(2)}`,
-          color: theme.color.textMuted,
-          fontSize: 12,
-          lineHeight: "20px",
-          // Raised above the card; the tools below sit recessed, at the page's level.
-          background: `${theme.color.text}0a`,
-          "&:hover": { background: `${theme.color.text}14` },
-          "&:active": { background: `${theme.color.text}1f` },
-          "&:has(> button:focus-visible)": { outline: `2px solid ${theme.color.textMuted}`, outlineOffset: -2 },
-          "& > :not(button)": { position: "relative", pointerEvents: "none" },
-        }}
-      >
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-label={`${open ? "Hide" : "Show"} tools from ${group.ref}`}
-          data-testid="conversation-agent-context-server-toggle"
-          onClick={onToggle}
-          css={{ position: "absolute", inset: 0, border: 0, padding: 0, background: "transparent", cursor: "pointer", outline: "none" }}
-        />
-        <ChevronRight
-          size={14}
-          aria-hidden
-          css={{ transition: "transform 150ms ease", transform: open ? "rotate(90deg)" : undefined }}
-        />
+    <ServerToolGroupCard
+      name={group.ref}
+      open={open}
+      onToggle={onToggle}
+      count={toolCountLabel(group)}
+      testId="conversation-agent-context-server"
+      heading={
         <ResourceLink
           mono
           to={to}
@@ -426,46 +389,23 @@ function ServerTools({
           icon={resourceIcons.mcpServer}
           tooltip="Open this MCP server"
           data-testid="conversation-agent-context-server"
-          css={{ justifySelf: "start", "&&": { pointerEvents: "auto" } }}
+          css={{ justifySelf: "start" }}
         >
           {group.ref}
         </ResourceLink>
-        <span
-          data-testid="conversation-agent-context-server-count"
-          css={{ paddingInlineStart: theme.space(2), fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-        >
-          {toolCountLabel(group)}
-        </span>
-      </div>
-      {/* Indented past the chevron and the server icon, so each tool lines up with the server name. */}
-      {/* Grows from 0fr to 1fr, so it animates to its own height; inert and hidden once closed. */}
-      <div
-        id={listId}
-        inert={!open}
-        data-testid="conversation-agent-context-server-tools"
-        css={{
-          display: "grid",
-          gridTemplateRows: open ? "1fr" : "0fr",
-          visibility: open ? "visible" : "hidden",
-          transition: `grid-template-rows 50ms ease-out, visibility 0s linear ${open ? "0s" : "50ms"}`,
-          "@media (prefers-reduced-motion: reduce)": { transition: "none" },
-        }}
-      >
-      <div css={{ minHeight: 0, overflow: "hidden" }}>
+      }
+    >
       {names.length ? (
         <ToolList
           dense
           tools={names.map((name) => ({ name, description: descriptions.get(name) }))}
           itemTestId="conversation-agent-context-tool"
           data-testid="conversation-agent-context-tool-list"
-          css={recessed}
         />
       ) : (
-        <div css={{ ...recessed, color: theme.color.textMuted, fontSize: 12 }}>Every tool this server reports.</div>
+        <div css={{ color: theme.color.textMuted, fontSize: 12 }}>Every tool this server reports.</div>
       )}
-      </div>
-      </div>
-    </div>
+    </ServerToolGroupCard>
   );
 }
 

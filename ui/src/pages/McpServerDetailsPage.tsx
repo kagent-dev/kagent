@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
-import { Plus, Search } from "lucide-react";
+import { Info, Plus, Search } from "lucide-react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
@@ -11,26 +11,40 @@ import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { DataPill } from "@/components/form/DataPill";
 import { ToolList, type ToolListItem } from "@/components/mcp/ToolList";
+import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { readToolSearch, toolMatches, writeToolSearch, type ToolSearch } from "@/components/mcp/toolSearch";
-import { groupToolsByServer, indexToolServers } from "@/api/domain/templateToolCount";
+import { groupToolsByServer, indexToolServers, type ServerToolGroup } from "@/api/domain/templateToolCount";
 import {
   findToolServer,
+  parseRef,
   useAgentTemplatesAcrossNamespaces,
   useMcpServers,
   type AgentTemplate,
 } from "@/api";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
-import { buildPath, MCP_SERVER_KIND_PARAM, paths } from "@/router/routes";
+import { buildPath, MCP_SERVER_KIND_PARAM, mcpServerTo, paths } from "@/router/routes";
 
 const { Text } = Typography;
 
 const TAB_PARAM = "tab";
+const ONLY_THIS_SERVER_HINT =
+  "Turn this off to also see tools a template takes from other MCP servers and agent templates, grouped by source.";
 const REFERENCED_BY = "referenced-by";
+
+/** Tools a template takes from one source: an MCP server, or the agent templates it calls. */
+interface ToolSource {
+  key: string;
+  /** The server, or undefined for agent templates. */
+  group?: ServerToolGroup;
+  /** True for this page's server. */
+  own: boolean;
+  tools: ToolListItem[];
+}
 
 /** A template that references this server, with the tools it shows in the Referenced by table. */
 interface ReferenceRow {
   template: AgentTemplate;
-  tools: ToolListItem[];
+  sources: ToolSource[];
 }
 
 /**
@@ -66,8 +80,7 @@ export function McpServerDetailsPage() {
     setDraft("");
   };
   // A tool's name searches for exactly that tool, on whichever tab it was clicked.
-  const toolTo = (tool: ToolListItem) =>
-    tool.source ? undefined : { search: `?${writeToolSearch(searchParams, { terms: [tool.name], exact: true })}` };
+  const toolTo = (tool: ToolListItem) => ({ search: `?${writeToolSearch(searchParams, { terms: [tool.name], exact: true })}` });
   const linkState = location.state as BackLinkState | undefined;
   const onSelectTool = () => {
     setDraft("");
@@ -86,23 +99,42 @@ export function McpServerDetailsPage() {
     if (!own) return [];
     const ownTools = own.allTools ? discovered : named(own.selected, discovered);
     if (live.terms.length && !ownTools.some((tool) => toolMatches(tool, live))) return [];
-    const otherTools = onlyThisServer
-      ? []
-      : [
-          ...groups
-            .filter((group) => group !== own)
-            .flatMap((group) =>
-              (group.allTools ? (group.discovered ?? []) : named(group.selected, group.discovered ?? [])).map((tool) => ({
-                ...tool,
-                source: group.ref,
+    const subAgents = bindings.flatMap(({ subAgent }) =>
+      subAgent ? [{ name: subAgent.name, description: subAgent.description }] : [],
+    );
+    const sources: ToolSource[] = [
+      { key: serverKeyOf(own), group: own, own: true, tools: ownTools },
+      ...(onlyThisServer
+        ? []
+        : [
+            ...groups
+              .filter((group) => group !== own)
+              .map((group) => ({
+                key: serverKeyOf(group),
+                group,
+                own: false,
+                tools: group.allTools ? (group.discovered ?? []) : named(group.selected, group.discovered ?? []),
               })),
-            ),
-          ...bindings.flatMap(({ subAgent }) =>
-            subAgent ? [{ name: subAgent.name, description: subAgent.description, source: "Agent template" }] : [],
-          ),
-        ];
-    return [{ template, tools: [...ownTools, ...otherTools].filter((tool) => toolMatches(tool, live)) }];
+            ...(subAgents.length ? [{ key: "agent-templates", own: false, tools: subAgents }] : []),
+          ]),
+    ];
+    const matching = sources
+      .map((source) => ({ ...source, tools: source.tools.filter((tool) => toolMatches(tool, live)) }))
+      // A search hides the sources it finds nothing in.
+      .filter((source) => source.own || !live.terms.length || source.tools.length);
+    return [{ template, sources: matching }];
   });
+  // Only this server's tools start open; a search opens every source it finds tools in.
+  const [toggledSources, setToggledSources] = useState<ReadonlySet<string>>(() => new Set());
+  const sourceOpen = (row: ReferenceRow, source: ToolSource) =>
+    (source.own || live.terms.length > 0) !== toggledSources.has(`${row.template.ref}|${source.key}`);
+  const toggleSource = (row: ReferenceRow, source: ToolSource) =>
+    setToggledSources((current) => {
+      const key = `${row.template.ref}|${source.key}`;
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const searchBar = (
     <div data-testid="mcp-server-search" css={{ display: "grid", gap: theme.space(2) }}>
@@ -173,10 +205,29 @@ export function McpServerDetailsPage() {
       title="Agent templates that reference this MCP server"
       data-testid="mcp-server-users"
       extra={
-        <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), cursor: "pointer", fontSize: 13 }}>
-          <Switch size="small" checked={onlyThisServer} onChange={setOnlyThisServer} data-testid="mcp-server-users-only-this" />
-          Only show tools from this MCP server
-        </label>
+        <span css={{ display: "inline-flex", alignItems: "center", gap: theme.space(1), fontSize: 13 }}>
+          <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), cursor: "pointer" }}>
+            <Switch size="small" checked={onlyThisServer} onChange={setOnlyThisServer} data-testid="mcp-server-users-only-this" />
+            Only show tools from this MCP server
+          </label>
+          <Tooltip title={ONLY_THIS_SERVER_HINT} trigger={["hover", "focus"]}>
+            <Info
+              size={14}
+              role="img"
+              aria-label={ONLY_THIS_SERVER_HINT}
+              tabIndex={0}
+              data-testid="mcp-server-users-only-this-hint"
+              css={{
+                color: theme.color.textMuted,
+                cursor: "help",
+                borderRadius: 999,
+                transition: "color 120ms ease",
+                "&:hover, &:active": { color: theme.color.text },
+                "&:focus-visible": { outline: `2px solid ${theme.color.textMuted}`, outlineOffset: 2 },
+              }}
+            />
+          </Tooltip>
+        </span>
       }
     >
       {templates.error ? (
@@ -217,15 +268,57 @@ export function McpServerDetailsPage() {
               title: "Tools",
               key: "tools",
               render: (_, row) => (
-                <ToolList
-                  dense
-                  tools={row.tools}
-                  highlight={highlight}
-                  toolTo={toolTo}
-                  linkState={linkState}
-                  onSelect={onSelectTool}
-                  itemTestId="mcp-server-user-tool"
-                />
+                <div css={{ display: "grid", gap: theme.space(2) }}>
+                  {row.sources.map((source) => (
+                    <ServerToolGroupCard
+                      key={source.key}
+                      name={source.group?.ref ?? "agent templates"}
+                      open={sourceOpen(row, source)}
+                      onToggle={() => toggleSource(row, source)}
+                      count={source.tools.length}
+                      testId="mcp-server-user-source"
+                      heading={
+                        source.group && !source.own ? (
+                          <ResourceLink
+                            mono
+                            to={mcpServerTo({ ...parseRef(source.group.ref), groupKind: source.group.groupKind })}
+                            state={backLinkState(location, "MCP server")}
+                            icon={resourceIcons.mcpServer}
+                            data-testid="mcp-server-user-source-link"
+                          >
+                            {source.group.ref}
+                          </ResourceLink>
+                        ) : (
+                          <span
+                            data-testid="mcp-server-user-source-name"
+                            css={{ display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0, color: theme.color.text }}
+                          >
+                            {source.group ? <resourceIcons.mcpServer size={14} aria-hidden /> : <resourceIcons.template size={14} aria-hidden />}
+                            <span css={{ fontFamily: source.group ? theme.font.mono : undefined, wordBreak: "break-word" }}>
+                              {source.group?.ref ?? "Agent templates"}
+                            </span>
+                            {source.own ? <Tag css={{ marginInline: 0, fontSize: 11, lineHeight: "18px" }}>This server</Tag> : null}
+                          </span>
+                        )
+                      }
+                    >
+                      {source.tools.length ? (
+                        <ToolList
+                          dense
+                          tools={source.tools}
+                          highlight={highlight}
+                          // Only this server's tools narrow the search; the rest belong to other pages.
+                          toolTo={source.own ? toolTo : undefined}
+                          linkState={linkState}
+                          onSelect={onSelectTool}
+                          itemTestId="mcp-server-user-tool"
+                        />
+                      ) : (
+                        <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>Every tool this server reports.</Text>
+                      )}
+                    </ServerToolGroupCard>
+                  ))}
+                </div>
               ),
             },
           ]}
@@ -308,6 +401,8 @@ export function McpServerDetailsPage() {
     </PageFrame>
   );
 }
+
+const serverKeyOf = (group: ServerToolGroup) => `${group.groupKind}|${group.ref}`;
 
 /** `names` as tools, with the description `reported` gives each. */
 function named(names: readonly string[], reported: readonly { name: string; description: string }[]): ToolListItem[] {
