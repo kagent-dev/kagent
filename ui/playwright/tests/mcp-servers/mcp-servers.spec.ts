@@ -183,6 +183,8 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(terms).toHaveCount(0);
     await input.fill("events");
     await page.getByTestId("mcp-server-search-add").click();
+    // Each term builds on the address, so the next waits for this one to land there.
+    await expect(terms).toHaveText(["events"]);
     await input.fill("describe");
     await input.press("Enter");
     await expect(terms).toHaveText(["events", "describe"]);
