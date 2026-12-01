@@ -104,8 +104,8 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 			return egress.Access{}, err
 		}
 		destinations = append(destinations, origin.String())
-		auths := destinationAuthenticationSlice(destination.Authentication, destination.Authentications)
-		if len(auths) == 0 { // Neither authentication nor authentications specified for this destination
+		auths := destinationAuthenticationSlice(destination.Authentication, destination.Rules)
+		if len(auths) == 0 { // Neither authentication nor rules specified for this destination
 			continue
 		}
 		if strings.Contains(origin.Host, "*") {

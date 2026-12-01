@@ -32,12 +32,12 @@ func TestEgressPolicyCredentialDelivery(t *testing.T) {
 	})
 }
 
-// Given one EgressPolicy whose destination lists two authentications, when an agent
+// Given one EgressPolicy whose destination lists two rules, when an agent
 // selects it, assert that the gateway injects both headers on a single request.
 func TestEgressPolicyMultiHeaderCredentialDelivery(t *testing.T) {
 	t.Parallel()
 	testEgressCredentialDelivery(t, func(origin string, ref *corev1.SecretKeySelector) []v1alpha3.EgressPolicySpec {
-		return []v1alpha3.EgressPolicySpec{{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Authentications: []v1alpha3.EgressAuthentication{
+		return []v1alpha3.EgressPolicySpec{{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Rules: []v1alpha3.EgressAuthentication{
 			{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: ref},
 			{Header: "X-API-Key", SecretKeyRef: ref},
 		}}}}}
