@@ -31,6 +31,30 @@ export function withSpoken(typed: string, spoken: string, gap: string): string {
   return typed && spoken && !/\s$/.test(typed) ? `${typed}${gap}${spoken}` : `${typed}${spoken}`;
 }
 
+/**
+ * One transcript from a session's results.
+ *
+ * Android Chrome and iOS Safari often repeat everything said so far in each new
+ * result, so a result that starts with the whole words of the one before replaces
+ * it instead of following it. Whole words, because desktop Chrome splits at pauses
+ * and "the" followed by "there it is" is two results, not one repeated.
+ */
+export function joinResults(transcripts: readonly string[], gap: string): string {
+  // ponytail: a word genuinely said twice across two results ("no", "no") collapses to one.
+  return transcripts
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .reduce<string[]>((parts, t) => {
+      const last = parts.at(-1)?.toLowerCase();
+      const next = t.toLowerCase();
+      if (last && (next === last || next.startsWith(last + gap))) parts[parts.length - 1] = t;
+      else parts.push(t);
+      return parts;
+    }, [])
+    .join(gap)
+    .replace(/\s+/g, " ");
+}
+
 /** The words of a reason dictation stopped, or nothing when it was ours to stop. */
 export function dictationError(code: string): string | undefined {
   if (code === "aborted") return undefined;
@@ -75,10 +99,10 @@ export function useDictation(enabled = true) {
     // rather than appended once it is settled.
     recognition.onresult = (event) =>
       onSpeech(
-        Array.from(event.results, (result) => result[0]?.transcript.trim() ?? "")
-          .filter(Boolean)
-          .join(gap)
-          .replace(/\s+/g, " "),
+        joinResults(
+          Array.from(event.results, (result) => result[0]?.transcript ?? ""),
+          gap,
+        ),
         gap,
       );
     recognition.onerror = (event) => setError(dictationError(event.error));

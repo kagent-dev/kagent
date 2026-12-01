@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkFile } from "@/api/conversation/attachments";
 import { themeFor } from "@/theme/theme";
 import { ConversationComposer } from "./ConversationComposer";
-import { withSpoken, wordGap } from "./useDictation";
+import { joinResults, withSpoken, wordGap } from "./useDictation";
 
 const TEXT = "read https://files.example/a.pdf and https://example.com/docs";
 
@@ -209,5 +209,19 @@ describe("withSpoken", () => {
     ["今日は", "いい天気", wordGap("ja-JP"), "今日はいい天気"],
   ])("typed %j, heard %j", (typed, spoken, gap, expected) => {
     expect(withSpoken(typed, spoken, gap)).toBe(expected);
+  });
+});
+
+describe("joinResults", () => {
+  it.each([
+    [["turn on", " the lights"], " ", "turn on the lights"],
+    [["turn on", "turn on the", "turn on the lights"], " ", "turn on the lights"],
+    [["hello", "hello world", "again"], " ", "hello world again"],
+    [["Turn on", "turn on the lights"], " ", "turn on the lights"],
+    [["the", "there it is"], " ", "the there it is"],
+    [["a", "about it"], " ", "a about it"],
+    [["今日は", "いい天気"], "", "今日はいい天気"],
+  ])("%j", (transcripts, gap, expected) => {
+    expect(joinResults(transcripts, gap)).toBe(expected);
   });
 });
