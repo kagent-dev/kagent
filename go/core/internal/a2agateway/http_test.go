@@ -491,30 +491,33 @@ func startCoreTestServer(t *testing.T, gateway a2asrv.RequestHandler, shares ses
 // and then delivered unauthenticated.
 func TestPushAuthenticationRequiresSigningKey(t *testing.T) {
 	for _, protocol := range []a2atype.TransportProtocol{a2atype.TransportProtocolJSONRPC, a2atype.TransportProtocolGRPC} {
+		params := a2aclient.ServiceParams{a2atype.SvcParamVersion: {string(a2atype.Version)}, "authorization": {"Bearer valid"}}
+		tenant := ""
+		if protocol == a2atype.TransportProtocolGRPC {
+			tenant = gatewayTestAgent
+		}
+		newRequest := func() *a2atype.SendMessageRequest {
+			return &a2atype.SendMessageRequest{Tenant: tenant, Message: &a2atype.Message{ID: "initial", Role: a2atype.MessageRoleUser, Parts: a2atype.ContentParts{a2atype.NewTextPart("hello")}},
+				Config: &a2atype.SendMessageConfig{ReturnImmediately: true, PushConfig: &a2atype.PushConfig{URL: "https://receiver", Tenant: gatewayTestAgent, Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}}}}
+		}
+
 		for _, streaming := range []bool{false, true} {
 			t.Run(fmt.Sprintf("Given no push signing key, when a %s client sends a message (stream=%t) whose push config asks for Bearer authentication, assert that it is rejected before registration or dispatch", protocol, streaming), func(t *testing.T) {
 				store := &gatewayTestStore{created: map[string]*apiv1.Session{}}
 				runtime := &gatewayTestRuntime{}
 				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
 				transport := newGatewayTestTransport(t, startCoreTestServer(t, gateway, nil), protocol)
-				params := a2aclient.ServiceParams{a2atype.SvcParamVersion: {string(a2atype.Version)}, "authorization": {"Bearer valid"}}
-				tenant := ""
-				if protocol == a2atype.TransportProtocolGRPC {
-					tenant = gatewayTestAgent
-				}
-				request := &a2atype.SendMessageRequest{Tenant: tenant, Message: &a2atype.Message{ID: "initial", Role: a2atype.MessageRoleUser, Parts: a2atype.ContentParts{a2atype.NewTextPart("hello")}},
-					Config: &a2atype.SendMessageConfig{ReturnImmediately: true, PushConfig: &a2atype.PushConfig{URL: "https://receiver", Tenant: gatewayTestAgent, Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}}}}
 
 				var err error
 				if streaming {
-					for _, streamErr := range transport.SendStreamingMessage(t.Context(), params, request) {
+					for _, streamErr := range transport.SendStreamingMessage(t.Context(), params, newRequest()) {
 						if streamErr != nil {
 							err = streamErr
 							break
 						}
 					}
 				} else {
-					_, err = transport.SendMessage(t.Context(), params, request)
+					_, err = transport.SendMessage(t.Context(), params, newRequest())
 				}
 
 				require.ErrorIs(t, err, a2atype.ErrInvalidParams)
@@ -528,11 +531,6 @@ func TestPushAuthenticationRequiresSigningKey(t *testing.T) {
 			store := &gatewayTestStore{created: map[string]*apiv1.Session{}}
 			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, nil, "")
 			transport := newGatewayTestTransport(t, startCoreTestServer(t, gateway, nil), protocol)
-			params := a2aclient.ServiceParams{a2atype.SvcParamVersion: {string(a2atype.Version)}, "authorization": {"Bearer valid"}}
-			tenant := ""
-			if protocol == a2atype.TransportProtocolGRPC {
-				tenant = gatewayTestAgent
-			}
 
 			_, err := transport.CreateTaskPushConfig(t.Context(), params, &a2atype.PushConfig{Tenant: tenant, TaskID: "task", URL: "https://receiver", Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}})
 
@@ -544,14 +542,8 @@ func TestPushAuthenticationRequiresSigningKey(t *testing.T) {
 			runtime := &gatewayTestRuntime{}
 			gateway := newTestGatewayWithPush(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "", sessionsvc.PushPolicy{Signed: true})
 			transport := newGatewayTestTransport(t, startCoreTestServer(t, gateway, nil), protocol)
-			params := a2aclient.ServiceParams{a2atype.SvcParamVersion: {string(a2atype.Version)}, "authorization": {"Bearer valid"}}
-			tenant := ""
-			if protocol == a2atype.TransportProtocolGRPC {
-				tenant = gatewayTestAgent
-			}
 
-			_, err := transport.SendMessage(t.Context(), params, &a2atype.SendMessageRequest{Tenant: tenant, Message: &a2atype.Message{ID: "initial", Role: a2atype.MessageRoleUser, Parts: a2atype.ContentParts{a2atype.NewTextPart("hello")}},
-				Config: &a2atype.SendMessageConfig{ReturnImmediately: true, PushConfig: &a2atype.PushConfig{URL: "https://receiver", Tenant: gatewayTestAgent, Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}}}})
+			_, err := transport.SendMessage(t.Context(), params, newRequest())
 
 			require.NoError(t, err)
 			require.NotNil(t, store.pushConfig)
