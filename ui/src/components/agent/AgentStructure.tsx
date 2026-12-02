@@ -57,7 +57,7 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
 
   const runtime = harnesses.data?.find((harness) => harness.name === spec.harnessRef.name)?.runtime;
   const sharedBy = templateName
-    ? (sameNamespaceAgents.data?.agents ?? []).filter(
+    ? (sameNamespaceAgents.data ?? []).filter(
         (other) => other.resource.spec.template.ref?.name === templateName,
       ).length
     : 0;

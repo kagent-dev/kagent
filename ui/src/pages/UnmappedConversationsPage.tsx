@@ -40,12 +40,8 @@ export function UnmappedConversationsPage() {
 
   const candidates = useMemo(() => {
     if (!agents.data || !conversations.data) return [];
-    const known = new Set(agents.data.agents.map((agent) => agent.ref));
-    const unreadable = new Set(agents.data.refused.map((entry) => entry.namespace));
-    return (conversations.data ?? []).filter((instance) => {
-      if (unreadable.has(instance.agent?.split("/")[0] ?? "")) return false;
-      return !instance.agent || !known.has(instance.agent);
-    });
+    const known = new Set(agents.data.map((agent) => agent.ref));
+    return (conversations.data ?? []).filter((instance) => !instance.agent || !known.has(instance.agent));
   }, [agents.data, conversations.data]);
 
   // An Agent omitted by an authorization-filtered list may still exist.

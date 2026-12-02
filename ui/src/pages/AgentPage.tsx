@@ -9,6 +9,7 @@ import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { AgentSchedules } from "@/components/agent/AgentSchedules";
 import { useAgentSchedules } from "@/components/agent/useAgentSchedules";
 import { AgentStructure, AgentStructureSkeleton } from "@/components/agent/AgentStructure";
+import { agentSurfaceRow } from "@/components/conversation/AgentContextAside";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
 import { useUrlState } from "@/router/useUrlState";
@@ -358,7 +359,7 @@ export function AgentPage() {
         data-testid="agent-surface"
         css={{
           display: "flex",
-          gap: theme.space(6),
+          ...agentSurfaceRow,
           // `flex-start` so the sticky rail keeps its own height and stays put on scroll.
           alignItems: "flex-start",
         }}
