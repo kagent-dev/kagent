@@ -67,6 +67,8 @@ export function harnessSpecFromDraft(draft: HarnessDraft, existing?: HarnessSpec
   }
   delete spec.workload;
   const image = draft.image.trim();
+  const workerPool = draft.workerPool.trim();
+  const existingPoolRef = existing?.substrate?.workerPoolRef;
   const workload = {
     ...(image ? { image } : {}),
     ...(overrides && draft.command.length > 0 ? { command: draft.command } : {}),
@@ -79,7 +81,8 @@ export function harnessSpecFromDraft(draft: HarnessDraft, existing?: HarnessSpec
     ...(Object.keys(workload).length > 0 ? { workload } : {}),
     substrate: {
       ...existing?.substrate,
-      workerPoolRef: { name: draft.workerPool.trim() },
+      // The form picks pools in the harness's namespace, so only an unchanged pool keeps its namespace.
+      workerPoolRef: existingPoolRef?.name === workerPool ? { ...existingPoolRef } : { name: workerPool },
       snapshotPolicy: { location: draft.snapshotLocation.trim() },
     },
   };
