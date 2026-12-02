@@ -2,6 +2,11 @@ import { useId, useState } from "react";
 import { Tooltip } from "antd";
 import { useTheme } from "@emotion/react";
 import { ChevronRight, ShieldAlert } from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { mcpServerTo } from "@/router/routes";
+import { backLinkState } from "@/router/backLink";
 import { DEFAULT_SERVER_KIND, type ToolRow, type ToolServerGroup as Group } from "./groupMcpTools";
 
 const ASKS_FIRST = "Asks before running";
@@ -63,7 +68,28 @@ export function ToolServerGroup({ group }: { group: Group }) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const iconLabel = serverIconLabel(group);
-  const mono = { fontFamily: theme.font.mono, fontSize: 12.5 };
+  const location = useLocation();
+  const back = backLinkState(location, "Agent");
+  const [namespace, ...nameParts] = group.server.split("/");
+  const serverRef = { namespace, name: nameParts.join("/"), groupKind: group.groupKind };
+  const serverTo = mcpServerTo(serverRef);
+  const toggleCss = {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.space(2),
+    alignSelf: "stretch",
+    font: "inherit",
+    color: theme.color.text,
+    textAlign: "left",
+    background: "none",
+    border: 0,
+    borderRadius: theme.radius.md,
+    cursor: "pointer",
+    "&:hover": { background: `${theme.color.text}14` },
+    "&:active": { background: `${theme.color.primary}33` },
+    "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: -2 },
+  } as const;
   // Ids and labels name the kind only when it is not the default, so the usual ones stay short.
   const id = group.kind === DEFAULT_SERVER_KIND ? group.server : `${group.kind}/${group.server}`;
 
@@ -77,7 +103,7 @@ export function ToolServerGroup({ group }: { group: Group }) {
         minWidth: 0,
       }}
     >
-      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
+      <div css={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: theme.space(2) }}>
         <button
           type="button"
           aria-expanded={open}
@@ -85,25 +111,7 @@ export function ToolServerGroup({ group }: { group: Group }) {
           aria-label={`Show tools for ${id}`}
           data-testid={`structure-tool-server-${id}-toggle`}
           onClick={() => setOpen((value) => !value)}
-          css={{
-            flex: 1,
-            minWidth: 0,
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: theme.space(2),
-            padding: `${theme.space(2)} ${theme.space(3)}`,
-            font: "inherit",
-            color: theme.color.text,
-            textAlign: "left",
-            background: "none",
-            border: 0,
-            borderRadius: theme.radius.md,
-            cursor: "pointer",
-            "&:hover": { background: `${theme.color.text}14` },
-            "&:active": { background: `${theme.color.primary}33` },
-            "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: -2 },
-          }}
+          css={[toggleCss, { padding: `${theme.space(2)} 0 ${theme.space(2)} ${theme.space(3)}` }]}
         >
           <ChevronRight
             size={16}
@@ -116,7 +124,27 @@ export function ToolServerGroup({ group }: { group: Group }) {
               "@media (prefers-reduced-motion: reduce)": { transition: "none" },
             }}
           />
-          <span css={{ ...mono, fontWeight: 600, wordBreak: "break-word" }}>{group.server}</span>
+        </button>
+        {/* A link cannot sit inside the toggle button, so the name is its sibling. */}
+        <ResourceLink
+          mono
+          to={serverTo}
+          state={back}
+          icon={resourceIcons.mcpServer}
+          tooltip="Open this MCP server"
+          data-testid={`structure-tool-server-${id}-link`}
+          css={{ fontSize: 12.5, fontWeight: 600 }}
+        >
+          {group.server}
+        </ResourceLink>
+        {/* Clicking the text beside the name toggles too; the chevron button is the keyboard control. */}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          onClick={() => setOpen((value) => !value)}
+          css={[toggleCss, { flex: 1, padding: `${theme.space(2)} ${theme.space(3)} ${theme.space(2)} 0` }]}
+        >
           {id !== group.server ? (
             <span css={{ color: theme.color.textMuted, fontSize: 12 }}>{group.kind}</span>
           ) : null}
@@ -134,32 +162,46 @@ export function ToolServerGroup({ group }: { group: Group }) {
           css={{
             listStyle: "none",
             margin: 0,
-            padding: `0 ${theme.space(3)} ${theme.space(2)} ${theme.space(9)}`,
-            display: "grid",
-            gap: theme.space(1),
+            padding: `0 ${theme.space(3)} ${theme.space(1)} ${theme.space(9)}`,
           }}
         >
           {group.rows.map((row) => (
             <li
               key={`${row.kind}:${row.name}`}
               data-testid={`structure-tool-row-${row.kind === "tool" ? row.name : row.kind}`}
-              css={{ display: "flex", alignItems: "center", gap: theme.space(2), minWidth: 0 }}
+              css={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: theme.space(2),
+                minWidth: 0,
+                padding: `${theme.space(2)} 0`,
+                "& + &": { borderTop: `1px solid ${theme.color.border}` },
+              }}
             >
-              <span
-                css={{
-                  ...mono,
-                  wordBreak: "break-word",
-                  ...(row.kind === "tool" ? {} : { fontFamily: "inherit", fontSize: 13 }),
-                }}
-              >
-                {rowName(row)}
+              {row.kind === "tool" ? (
+                <ResourceLink
+                  mono
+                  to={mcpServerTo(serverRef, row.name)}
+                  state={back}
+                  tooltip="Open this tool on its MCP server"
+                  data-testid={`structure-tool-link-${id}-${row.name}`}
+                  css={{ fontSize: 12.5 }}
+                >
+                  {row.name}
+                </ResourceLink>
+              ) : (
+                <span css={{ wordBreak: "break-word", fontSize: 13 }}>{rowName(row)}</span>
+              )}
+              {/* A fixed right-hand slot, so the shields line up down the list. */}
+              <span css={{ flexShrink: 0, display: "inline-flex", minWidth: 16 }}>
+                {row.requiresApproval ? (
+                  <ApprovalIcon
+                    label={row.kind === "all" ? "All of these ask first" : ASKS_FIRST}
+                    testId="structure-tool-approval"
+                  />
+                ) : null}
               </span>
-              {row.requiresApproval ? (
-                <ApprovalIcon
-                  label={row.kind === "all" ? "All of these ask first" : ASKS_FIRST}
-                  testId="structure-tool-approval"
-                />
-              ) : null}
             </li>
           ))}
         </ul>

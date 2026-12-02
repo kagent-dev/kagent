@@ -751,6 +751,40 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
 
 });
 
+test("agents: the structure links to the harness, the MCP server and a tool, and each leads back", async ({ page }) => {
+  const overview = agentPage(agents.sharedOnK8s);
+  await loadPage(page, overview);
+  await expectSettled(page);
+
+  await test.step("1. the harness opens its page, and back returns to the agent", async () => {
+    await page.getByTestId("agent-structure-harness-link").click();
+    await expect(page).toHaveURL(/\/harnesses\/kagent\/k8s-agent$/);
+    await page.getByTestId("harness-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("2. an MCP server opens its page, and back returns to the agent", async () => {
+    const tools = page.getByTestId("structure-tools").first();
+    await tools.getByTestId("structure-tools-toggle").click();
+    await tools.getByTestId("structure-tool-server-kagent/kagent-tool-server-link").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?/);
+    await page.getByTestId("mcp-server-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("3. a tool opens its server searched to that tool", async () => {
+    const tools = page.getByTestId("structure-tools").first();
+    await tools.getByTestId("structure-tools-toggle").click();
+    const server = tools.getByTestId("structure-tool-server-kagent/kagent-tool-server");
+    await server.getByTestId("structure-tool-server-kagent/kagent-tool-server-toggle").click();
+    await server.getByTestId("structure-tool-link-kagent/kagent-tool-server-k8s_get_pods").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?.*k8s_get_pods/);
+    await expect(page.getByTestId("mcp-server-search-term")).toContainText("k8s_get_pods");
+    await page.getByTestId("mcp-server-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+});
+
 test("agents: overview is the default tab, and every tab is reachable by click and by address", async ({ page }) => {
   await loadPage(page, agentPage(agents.sharedOnK8s));
   await expectSettled(page);

@@ -16,6 +16,8 @@ import {
 import { groupMcpTools } from "./groupMcpTools";
 import { ToolServerGroup } from "./ToolServerGroup";
 import { linkInk } from "@/components/common/linkStyles";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 
@@ -74,7 +76,19 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
         compact={compact}
         testId="structure-harness"
         kind="Harness"
-        name={<Mono>{`${namespace}/${spec.harnessRef.name}`}</Mono>}
+        name={
+          <ResourceLink
+            mono
+            to={buildPath(paths.harness, { namespace, name: spec.harnessRef.name })}
+            state={backLinkState(location, "Agent")}
+            icon={resourceIcons.harness}
+            tooltip="Open the Harness this agent runs on"
+            data-testid="agent-structure-harness-link"
+            css={{ fontSize: 12.5 }}
+          >
+            {`${namespace}/${spec.harnessRef.name}`}
+          </ResourceLink>
+        }
         description="Runs the agent. It owns the loop, tool calls and sandbox."
         badges={runtime ? <Pill tone="info">{RUNTIME_LABEL[runtime] ?? runtime}</Pill> : null}
       />
@@ -95,7 +109,7 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
           templateName ? (
             <Link
               to={buildPath(paths.agentTemplateDetail, { namespace, name: templateName })}
-              state={backLinkState(location, "Back to agent")}
+              state={backLinkState(location, "Agent")}
               data-testid="agent-template-link"
               css={[monoCss(theme), linkInk(theme), focusRing(theme)]}
             >
@@ -351,7 +365,7 @@ function TemplateLink({ namespace, name }: { namespace: string; name: string }) 
   return (
     <Link
       to={buildPath(paths.agentTemplateDetail, { namespace, name })}
-      state={backLinkState(location, "Back to agent")}
+      state={backLinkState(location, "Agent")}
       css={[{ fontSize: 13, justifySelf: "start" }, linkInk(theme), focusRing(theme)]}
     >
       Open template <span css={monoCss(theme)}>{`${namespace}/${name}`}</span>

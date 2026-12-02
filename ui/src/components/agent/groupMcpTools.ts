@@ -1,4 +1,4 @@
-import { referenceLabel, type McpToolBinding } from "@/api";
+import { bindingGroupKind, referenceLabel, type McpToolBinding } from "@/api";
 
 /** The kind the API assumes when a reference omits it. */
 export const DEFAULT_SERVER_KIND = "RemoteMCPServer";
@@ -19,6 +19,9 @@ export interface ToolServerGroup {
   /** Kind and label, so two servers of different kinds with one name stay apart. */
   key: string;
   kind: string;
+  /** The kind with its API group, as the MCP server page expects it. */
+  groupKind: string;
+  /** `namespace/name`. */
   server: string;
   rows: ToolRow[];
   /** How many named tools the agent lists for this server. */
@@ -41,13 +44,21 @@ export function groupMcpTools(
   bindings: readonly McpToolBinding[],
   namespace: string,
 ): ToolServerGroup[] {
-  const byServer = new Map<string, { kind: string; server: string; named: Map<string, boolean>; all?: boolean }>();
+  const byServer = new Map<
+    string,
+    { kind: string; groupKind: string; server: string; named: Map<string, boolean>; all?: boolean }
+  >();
 
   for (const binding of bindings) {
     const server = referenceLabel(binding.server, namespace);
     const kind = binding.server.kind ?? DEFAULT_SERVER_KIND;
     const key = `${kind}/${server}`;
-    const entry = byServer.get(key) ?? { kind, server, named: new Map<string, boolean>() };
+    const entry = byServer.get(key) ?? {
+      kind,
+      groupKind: bindingGroupKind(binding.server),
+      server,
+      named: new Map<string, boolean>(),
+    };
     const requires = binding.requireApproval === true;
     if (binding.tools?.length) {
       for (const tool of binding.tools) {
@@ -59,7 +70,7 @@ export function groupMcpTools(
     byServer.set(key, entry);
   }
 
-  return [...byServer].map(([key, { kind, server, named, all }]) => {
+  return [...byServer].map(([key, { kind, groupKind, server, named, all }]) => {
     const rows: ToolRow[] = [...named].map(([name, requiresApproval]) => ({
       kind: "tool",
       name,
@@ -75,6 +86,6 @@ export function groupMcpTools(
     const approval: ServerApproval =
       asking === 0 ? "none" : asking === rows.length ? "all" : "some";
     const otherAsks = named.size > 0 && all !== undefined ? all : undefined;
-    return { key, kind, server, rows, namedCount: named.size, askCount, freeCount, otherAsks, approval };
+    return { key, kind, groupKind, server, rows, namedCount: named.size, askCount, freeCount, otherAsks, approval };
   });
 }
