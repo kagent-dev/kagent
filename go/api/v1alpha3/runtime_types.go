@@ -44,6 +44,7 @@ type RuntimeSubstratePolicy struct {
 
 // WorkerPoolReference identifies a Substrate WorkerPool; an omitted namespace
 // means the owner's namespace.
+// +structType=atomic
 type WorkerPoolReference struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

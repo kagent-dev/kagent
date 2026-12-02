@@ -345,6 +345,7 @@ spec:
                     required:
                     - name
                     type: object
+                    x-kubernetes-map-type: atomic
                 required:
                 - snapshotPolicy
                 - workerPoolRef
