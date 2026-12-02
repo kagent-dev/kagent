@@ -112,7 +112,7 @@ func setupTestDB(t *testing.T) *pgxpool.Pool {
 	// shared pool connections are active.
 	_, err := sharedDB.Exec(context.Background(), `
 		TRUNCATE TABLE
-			push_signing_state,
+			push_signing_state, access_request, blocker_report,
 			scheduled_run,
 			tool, toolserver, memory,
 			session_share,
