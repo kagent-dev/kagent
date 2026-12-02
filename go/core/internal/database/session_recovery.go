@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -252,4 +253,19 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 		}
 	}
 	return clearSessionQuiescence(ctx, tx, session)
+}
+
+// ResumeRecoveryYields reports whether resume recovery must leave the session's
+// Actor alone: the session was deleted, no longer uses actorUID, has a lifecycle
+// operation, or has a live send dispatch, which resumes the Actor itself.
+func (c *Client) ResumeRecoveryYields(ctx context.Context, sessionID, actorUID string) (bool, error) {
+	yields, err := queryOne(ctx, c.db, `
+		SELECT state <> 'RUNTIME_STATE_READY' OR operation <> 'RUNTIME_OPERATION_NONE'
+		    OR COALESCE(dispatch_expires_at > clock_timestamp(), FALSE)
+		FROM session_record WHERE id = $1 AND actor_uid = $2 AND state <> 'RUNTIME_STATE_DELETED'
+	`, pgx.RowTo[bool], sessionID, actorUID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	return yields, err
 }

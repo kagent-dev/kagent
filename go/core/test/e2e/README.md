@@ -67,8 +67,10 @@ seconds. Session and Actor absence are verified through kagent APIs.
 `TestCanceledSendReleasesRuntimeCapacity` cancels a streaming send while the
 Actor restores and a unary send just after it becomes ready. Without another
 send, the same Actor must return to `SUSPENDED`: the controller finishes the
-interrupted resume and the runtime reports its idle wakeup. A third case retries
-immediately after cancellation and must produce exactly one completed turn. The
+interrupted resume and the runtime reports its idle wakeup. Two more cases retry
+immediately after a cancellation, once just after readiness and once during the
+restore while resume recovery may hold the Actor, and each must produce exactly
+one completed turn. The
 BYO test agent's opt-in `--block-message-id` holds only the selected message
 before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
 local runs, install with the same value, or the suspension waits exceed the

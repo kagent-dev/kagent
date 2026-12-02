@@ -19,6 +19,7 @@ from test_task_store import Runner, Storage, eventually, send
 
 from kagent.core import AsyncControllerClient, KAgentConfig
 from kagent.core._runtime_config import RuntimeConfig
+from kagent.core._runtime_env import IDLE_TIMEOUT_ENV
 from kagent.core.a2a import A2AServer, TelemetryRequestHandler
 from kagent.core.a2a._task_store import KAgentRequestHandler, KAgentTaskStore
 
@@ -104,7 +105,7 @@ async def test_ready_byo_serves_and_persists_message(adapter, agent, answer, mon
 
 
 @pytest.mark.asyncio
-async def test_readiness_wakeup_reports_idle_session(unused_tcp_port, tmp_path):
+async def test_readiness_wakeup_reports_idle_session(unused_tcp_port, tmp_path, monkeypatch):
     session_id = str(uuid4())
     identity = tmp_path / "name"
     identity.write_text(f"session-{session_id}")
@@ -117,7 +118,8 @@ async def test_readiness_wakeup_reports_idle_session(unused_tcp_port, tmp_path):
     handler = KAgentRequestHandler(
         agent_executor=Runner(), task_store=KAgentTaskStore(client, identity), agent_card=a2a.AgentCard()
     )
-    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port, idle_timeout=Duration(seconds=1))
+    monkeypatch.setenv(IDLE_TIMEOUT_ENV, "1s")
+    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port)
     try:
         async with A2AServer(handler, runtime).listen():
             async with httpx.AsyncClient(trust_env=False) as http:
@@ -132,7 +134,8 @@ async def test_readiness_wakeup_reports_idle_session(unused_tcp_port, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_absent_idle_timeout_leaves_reporting_disabled():
+async def test_absent_idle_timeout_leaves_reporting_disabled(monkeypatch):
+    monkeypatch.delenv(IDLE_TIMEOUT_ENV, raising=False)
     client = AsyncControllerClient("http://127.0.0.1:1")
     store = KAgentTaskStore(client)
     handler = KAgentRequestHandler(agent_executor=Runner(), task_store=store, agent_card=a2a.AgentCard())
@@ -144,11 +147,12 @@ async def test_absent_idle_timeout_leaves_reporting_disabled():
 
 
 @pytest.mark.asyncio
-async def test_local_task_store_serves_readiness_with_idle_timeout(unused_tcp_port):
+async def test_local_task_store_serves_readiness_with_idle_timeout(unused_tcp_port, monkeypatch):
+    monkeypatch.setenv(IDLE_TIMEOUT_ENV, "1s")
     handler = TelemetryRequestHandler(
         agent_executor=Runner(), task_store=InMemoryTaskStore(), agent_card=a2a.AgentCard()
     )
-    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port, idle_timeout=Duration(seconds=1))
+    runtime = RuntimeConfig(host="127.0.0.1", port=unused_tcp_port)
     async with A2AServer(handler, runtime).listen():
         async with httpx.AsyncClient(trust_env=False) as http:
             assert (await http.get("http://127.0.0.1:8081/readyz")).status_code == 200

@@ -18,6 +18,14 @@ CREATE INDEX session_quiescence_request_idx
 
 -- +goose Down
 
+-- Older controllers never expire a claim. Release claims mirrored onto task
+-- events so they can claim those pending requests themselves; their own claims
+-- stay untouched.
+UPDATE session_task_event e SET quiescence_executor_id = NULL
+FROM session s
+WHERE s.history_id = e.history_id
+  AND e.quiescence_executor_id = s.quiescence_executor_id;
+
 DROP INDEX session_quiescence_request_idx;
 ALTER TABLE session
     DROP CONSTRAINT session_quiescence_claim_check,

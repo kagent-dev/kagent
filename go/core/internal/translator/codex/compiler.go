@@ -86,7 +86,11 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(input.Harness); err != nil {
+		return nil, err
+	}
 	environment := append(providerEnvironment, mcp.environment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	for _, variable := range input.Harness.Spec.Env {
 		_, reserved := ownedEnvironment[variable.Name]
 		if reserved || strings.HasPrefix(variable.Name, mcpCredentialPrefix) {
@@ -106,9 +110,6 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	cfg.ControlPlaneURL = c.settings.GetControlPlaneUrl()
 	cfg.MaxContentLength = c.settings.MaxContentLength // Preserve unset versus unlimited.
 	cfg.LogLevel = c.settings.GetLogging().GetLevel()
-	if idle := c.settings.GetIdleTimeout().AsDuration(); idle > 0 {
-		cfg.IdleTimeoutMillis = idle.Milliseconds()
-	}
 	if traceConfig.Enabled || logConfig.Enabled {
 		cfg.Telemetry = &codexconfig.Telemetry{CaptureContent: telemetryConfig.Runtime.CaptureContent}
 		if traceConfig.Enabled {

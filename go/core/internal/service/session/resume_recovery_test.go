@@ -208,6 +208,36 @@ func TestResumeRecovery(t *testing.T) {
 		})
 	})
 
+	t.Run("Given a live send dispatch, when recovery is queued, assert that it leaves the resume to the send", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			actors := newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RESUMING)
+			fixture := newResumeFixture(t, actors)
+			fixture.store.reserveDispatch()
+
+			fixture.workflow.QueueResumeRecovery(t.Context(), resumeTestSession)
+			fixture.waitIdle(t)
+
+			require.Zero(t, actors.resumeCalls())
+			require.Zero(t, fixture.drops(t, conv.KagentSessionResumeDropReasonRetryBudgetExhausted))
+		})
+	})
+
+	t.Run("Given an in-flight resume, when the user retries the send, assert that recovery cancels its resume and stops", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			actors := newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RESUMING)
+			fixture := newResumeFixture(t, actors)
+			actors.onResume = func(ctx context.Context) {
+				fixture.store.reserveDispatch()
+				<-ctx.Done()
+			}
+
+			fixture.workflow.QueueResumeRecovery(t.Context(), resumeTestSession)
+			fixture.waitIdle(t)
+
+			require.Equal(t, 1, actors.resumeCalls(), "recovery must not retry after the send takes over")
+		})
+	})
+
 	t.Run("Given an in-flight resume, when the session cannot be read, assert that the resume continues", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			actors := newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RESUMING)
@@ -324,6 +354,7 @@ type resumeTestStore struct {
 
 	mu        sync.Mutex
 	operation apiv1.RuntimeOperation
+	dispatch  bool
 	readErr   error
 }
 
@@ -340,24 +371,24 @@ func (s *resumeTestStore) failReads(err error) {
 	s.readErr = err
 }
 
-func (s *resumeTestStore) GetSessionForRuntime(_ context.Context, id, actorUID string) (*apiv1.Session, error) {
+func (s *resumeTestStore) ResumeRecoveryYields(_ context.Context, _, actorUID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.readErr != nil {
-		return nil, s.readErr
+		return false, s.readErr
 	}
-	if s.deleted || actorUID != resumeTestUID {
-		return nil, database.ErrNotFound
-	}
-	state := apiv1.RuntimeState_RUNTIME_STATE_READY
 	operation := s.operation
 	if operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_UNSPECIFIED {
 		operation = apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE
 	}
-	if operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE {
-		state = apiv1.RuntimeState_RUNTIME_STATE_DELETING
-	}
-	return &apiv1.Session{Id: id, State: state, Operation: operation}, nil
+	return s.deleted || actorUID != resumeTestUID || s.dispatch || operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, nil
+}
+
+// reserveDispatch records a live send dispatch, as ReserveSessionDispatch does.
+func (s *resumeTestStore) reserveDispatch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dispatch = true
 }
 
 func (s *resumeTestStore) GetSessionGeneration(_ context.Context, id string) (*database.SessionGeneration, error) {

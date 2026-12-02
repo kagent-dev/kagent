@@ -431,6 +431,37 @@ func TestClaimSessionQuiescenceReviewFixes(t *testing.T) {
 		require.False(t, pending, "the active turn supersedes the unclaimed marker")
 	})
 
+	t.Run("Given an expired claim and a turn an older replica admitted, when a worker claims, assert that it clears the claim promptly and the turn can save", func(t *testing.T) {
+		client, session := readySessionFixture(t)
+		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
+		work, err := client.ClaimSessionQuiescence(t.Context())
+		require.NoError(t, err)
+		// An older replica cannot see a session-only claim and admits a turn.
+		// New controllers refuse that save, so stage it with the claim hidden.
+		_, err = client.db.Exec(t.Context(), `UPDATE session SET quiescence_executor_id = NULL, quiescence_executor_expires_at = NULL WHERE id = $1`, session.Id)
+		require.NoError(t, err)
+		task := newSessionTask(uuid.NewString(), "admitted by an older replica")
+		task.ContextID = session.ContextId
+		version, err := client.CreateRuntimeTask(t.Context(), session.Id, taskMutationHash("older replica"), task, "")
+		require.NoError(t, err)
+		_, err = client.db.Exec(t.Context(), `
+			UPDATE session SET quiescence_requested_at = clock_timestamp(), quiescence_executor_id = $2,
+			    quiescence_executor_expires_at = clock_timestamp() - INTERVAL '1 second'
+			WHERE id = $1
+		`, session.Id, work.ExecutorID)
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		_, err = client.ClaimSessionQuiescence(ctx)
+
+		require.ErrorIs(t, err, ErrNotFound, "the claim must not spin on the active turn")
+		require.Equal(t, quiescenceColumns{}, readQuiescenceColumns(t, client, session.Id))
+		task.Status = a2a.TaskStatus{State: a2a.TaskStateCompleted}
+		_, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("complete"), task, task, "")
+		require.NoError(t, err, "the cleared claim must not block the active turn")
+	})
+
 	t.Run("Given a leased session with an unclaimed older marker, when a worker claims, assert that another eligible session is claimed", func(t *testing.T) {
 		client := NewClient(setupTestDB(t), "public")
 		sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")

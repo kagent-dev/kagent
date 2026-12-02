@@ -5,26 +5,34 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
+	corev1 "k8s.io/api/core/v1"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
-func TestRuntimeConfigIdleTimeout(t *testing.T) {
+func TestRuntimeEnvironmentIdleTimeout(t *testing.T) {
 	for _, scenario := range []struct {
 		name    string
 		timeout *durationpb.Duration
-		want    *durationpb.Duration
+		want    []corev1.EnvVar
 	}{
-		{name: "Given no idle timeout default, when runtime config is built, assert that idle reporting is absent"},
-		{name: "Given a zero idle timeout default, when runtime config is built, assert that idle reporting is absent", timeout: durationpb.New(0)},
-		{name: "Given a five minute idle timeout default, when runtime config is built, assert that the runtime receives it", timeout: durationpb.New(5 * time.Minute), want: durationpb.New(5 * time.Minute)},
+		{name: "Given no idle timeout default, when runtime environment is built, assert that idle reporting is absent"},
+		{name: "Given a zero idle timeout default, when runtime environment is built, assert that idle reporting is absent", timeout: durationpb.New(0)},
+		{name: "Given a five minute idle timeout default, when runtime environment is built, assert that the runtime receives it", timeout: durationpb.New(5 * time.Minute), want: []corev1.EnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "300s"}}},
+		{name: "Given a fractional idle timeout default, when runtime environment is built, assert that it keeps sub-second precision", timeout: durationpb.New(1500 * time.Millisecond), want: []corev1.EnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "1.5s"}}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			runtime := translator.RuntimeConfig(&configv1.RuntimeDefaultsConfig{IdleTimeout: scenario.timeout}, "assistant", "team")
-			require.True(t, proto.Equal(scenario.want, runtime.GetIdleTimeout()), "idle timeout = %v, want %v", runtime.GetIdleTimeout(), scenario.want)
+			got := translator.RuntimeEnvironment(&configv1.RuntimeDefaultsConfig{IdleTimeout: scenario.timeout})
+
+			require.Equal(t, scenario.want, got)
+			for _, variable := range got {
+				parsed, err := time.ParseDuration(variable.Value)
+				require.NoError(t, err, "Go runtimes parse the value with time.ParseDuration")
+				require.Equal(t, scenario.timeout.AsDuration(), parsed)
+			}
 		})
 	}
 }

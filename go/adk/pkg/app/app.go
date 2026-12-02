@@ -18,6 +18,7 @@ import (
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 	runtimetaskstore "github.com/kagent-dev/kagent/go/adk/pkg/taskstore"
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -73,7 +74,8 @@ type AppConfig struct {
 	Flush     func(context.Context) error
 
 	// IdleTimeout is how long a woken session runtime may receive no work
-	// before it reports itself idle. Zero disables idle reporting.
+	// before it reports itself idle. Zero uses the controller-provided
+	// KAGENT_IDLE_TIMEOUT, and idle reporting is disabled when that is unset.
 	IdleTimeout time.Duration
 }
 
@@ -189,6 +191,9 @@ func (a *KAgentApp) Logger() *slog.Logger {
 
 // applyDefaults fills in zero-value fields with sensible defaults.
 func applyDefaults(cfg AppConfig) AppConfig {
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = env.RuntimeIdleTimeout.Get()
+	}
 	if cfg.Port == "" {
 		cfg.Port = defaultPort
 	}

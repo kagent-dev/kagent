@@ -2795,11 +2795,8 @@ type ADKRuntimeConfig struct {
 	TokenPropagation *TokenPropagationConfig `protobuf:"bytes,9,opt,name=token_propagation,json=tokenPropagation,proto3" json:"token_propagation,omitempty"`
 	Telemetry        *TelemetryConfig        `protobuf:"bytes,10,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
 	BuiltinTools     *BuiltinToolsConfig     `protobuf:"bytes,11,opt,name=builtin_tools,json=builtinTools,proto3" json:"builtin_tools,omitempty"`
-	// Absent disables idle reporting. Otherwise the runtime reports idle after
-	// waking for this long without receiving work.
-	IdleTimeout   *durationpb.Duration `protobuf:"bytes,12,opt,name=idle_timeout,json=idleTimeout,proto3" json:"idle_timeout,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ADKRuntimeConfig) Reset() {
@@ -2905,13 +2902,6 @@ func (x *ADKRuntimeConfig) GetTelemetry() *TelemetryConfig {
 func (x *ADKRuntimeConfig) GetBuiltinTools() *BuiltinToolsConfig {
 	if x != nil {
 		return x.BuiltinTools
-	}
-	return nil
-}
-
-func (x *ADKRuntimeConfig) GetIdleTimeout() *durationpb.Duration {
-	if x != nil {
-		return x.IdleTimeout
 	}
 	return nil
 }
@@ -3297,7 +3287,7 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
 	"version_id\x18\x04 \x01(\tR\tversionId\x12\x16\n" +
-	"\x06region\x18\x05 \x01(\tR\x06region\"\xcd\a\n" +
+	"\x06region\x18\x05 \x01(\tR\x06region\"\x83\a\n" +
 	"\x10ADKRuntimeConfig\x12J\n" +
 	"\x11control_plane_url\x18\x01 \x01(\tB\x1e\xbaH\x1b\xd8\x01\x01r\x162\x11^https?://[^/?#]+\x88\x01\x01R\x0fcontrolPlaneUrl\x12?\n" +
 	"\vgateway_url\x18\x02 \x01(\tB\x1e\xbaH\x1b\xd8\x01\x01r\x162\x11^https?://[^/?#]+\x88\x01\x01R\n" +
@@ -3312,9 +3302,7 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\ttelemetry\x18\n" +
 	" \x01(\v2!.kagent.config.v1.TelemetryConfigB\xf5\x01\xbaH\xf1\x01\xba\x01\xed\x01\n" +
 	"\"runtime.telemetry.service_identity\x12bruntime telemetry resource_attributes must not override compiled service.name or service.namespace\x1ac!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)R\ttelemetry\x12I\n" +
-	"\rbuiltin_tools\x18\v \x01(\v2$.kagent.config.v1.BuiltinToolsConfigR\fbuiltinTools\x12H\n" +
-	"\fidle_timeout\x18\f \x01(\v2\x19.google.protobuf.DurationB\n" +
-	"\xbaH\a\xaa\x01\x042\x02\b\x01R\vidleTimeoutB\a\n" +
+	"\rbuiltin_tools\x18\v \x01(\v2$.kagent.config.v1.BuiltinToolsConfigR\fbuiltinToolsB\a\n" +
 	"\x05_portB\x15\n" +
 	"\x13_max_content_length\"\x9f\x01\n" +
 	"\x12GitWorkspaceConfig\x12&\n" +
@@ -3441,12 +3429,11 @@ var file_kagent_config_v1_adk_proto_depIdxs = []int32{
 	43, // 54: kagent.config.v1.ADKRuntimeConfig.token_propagation:type_name -> kagent.config.v1.TokenPropagationConfig
 	44, // 55: kagent.config.v1.ADKRuntimeConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
 	45, // 56: kagent.config.v1.ADKRuntimeConfig.builtin_tools:type_name -> kagent.config.v1.BuiltinToolsConfig
-	42, // 57: kagent.config.v1.ADKRuntimeConfig.idle_timeout:type_name -> google.protobuf.Duration
-	58, // [58:58] is the sub-list for method output_type
-	58, // [58:58] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	57, // [57:57] is the sub-list for method output_type
+	57, // [57:57] is the sub-list for method input_type
+	57, // [57:57] is the sub-list for extension type_name
+	57, // [57:57] is the sub-list for extension extendee
+	0,  // [0:57] is the sub-list for field type_name
 }
 
 func init() { file_kagent_config_v1_adk_proto_init() }

@@ -229,7 +229,6 @@ func run(logLevel, host, port, configDir string) error {
 		Agent:            runnerConfig.Agent,
 		Telemetry:        runtimeTelemetry,
 		Flush:            providers.ForceFlush,
-		IdleTimeout:      runtime.GetIdleTimeout().AsDuration(),
 	}, executor)
 	if err != nil {
 		return fmt.Errorf("create app: %w", err)

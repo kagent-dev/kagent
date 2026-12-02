@@ -70,8 +70,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(input.Harness); err != nil {
+		return nil, err
+	}
 	environment := append([]corev1.EnvVar(nil), providerEnvironment...)
 	environment = append(environment, mcp.environment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	for _, variable := range input.Harness.Spec.Env {
 		if claudeconfig.OwnsEnvironment(variable.Name) {
 			return nil, translator.NewValidationError("Harness env %q conflicts with Claude-owned runtime configuration", variable.Name)
@@ -94,9 +98,6 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	config.ControlPlaneURL = c.settings.GetControlPlaneUrl()
 	config.MaxContentLength = c.settings.MaxContentLength // Preserve unset versus unlimited.
 	config.LogLevel = c.settings.GetLogging().GetLevel()
-	if idle := c.settings.GetIdleTimeout().AsDuration(); idle > 0 {
-		config.IdleTimeoutMillis = idle.Milliseconds()
-	}
 	if len(skills.Resources.Skills) != 0 || len(skills.Resources.Plugins) != 0 {
 		config.SkillResources = &skills.Resources
 	}

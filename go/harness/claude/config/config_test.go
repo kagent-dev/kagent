@@ -1,11 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kagent-dev/kagent/go/api/agentplugin"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -121,9 +121,21 @@ func TestParseValidates(t *testing.T) {
 	}
 }
 
-func TestConfigRejectsUnknownFields(t *testing.T) {
+func TestConfigIgnoresUnknownFields(t *testing.T) {
+	raw, err := json.Marshal(Production("claude-sonnet-4-6", "help"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := append(bytes.TrimSuffix(raw, []byte("}")), []byte(`,"future_setting":"30s"}`)...)
+	parsed, err := Parse(newer)
+	if err != nil {
+		t.Fatalf("Parse() rejected a field from a newer controller: %v", err)
+	}
+	if parsed.Model != "claude-sonnet-4-6" {
+		t.Fatalf("parsed model = %q", parsed.Model)
+	}
 	if _, err := Parse([]byte(`{"version":5,"surprise":true}`)); err == nil {
-		t.Fatal("Parse() accepted an unknown field")
+		t.Fatal("Parse() must still validate known fields")
 	}
 }
 
@@ -178,56 +190,5 @@ func TestParseAcceptsConfigWithoutRuntimeTelemetry(t *testing.T) {
 	}
 	if config.RuntimeTelemetry.CaptureLimit() != 0 {
 		t.Fatal("capture is enabled without a telemetry section")
-	}
-}
-
-func TestConfigIdleTimeout(t *testing.T) {
-	base := Production("claude-test", "help")
-	for _, scenario := range []struct {
-		name   string
-		millis int64
-		want   time.Duration
-	}{
-		{name: "Given a disabled idle timeout, when the config is parsed, assert that it is omitted and disabled", millis: 0, want: 0},
-		{name: "Given the minimum idle timeout, when the config is parsed, assert that it is accepted", millis: 1000, want: time.Second},
-		{name: "Given a five minute idle timeout, when the config is parsed, assert that it is accepted", millis: 300000, want: 5 * time.Minute},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			cfg := base
-			cfg.IdleTimeoutMillis = scenario.millis
-			raw, err := json.Marshal(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if serialized := strings.Contains(string(raw), "idle_timeout_millis"); serialized != (scenario.want > 0) {
-				t.Fatalf("idle timeout serialized = %v, want %v: %s", serialized, scenario.want > 0, raw)
-			}
-			parsed, err := Parse(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := parsed.IdleTimeout(); got != scenario.want {
-				t.Fatalf("IdleTimeout() = %v, want %v", got, scenario.want)
-			}
-		})
-	}
-	for _, scenario := range []struct {
-		name   string
-		millis int64
-	}{
-		{name: "Given a negative idle timeout, when the config is parsed, assert that it is rejected", millis: -1},
-		{name: "Given an idle timeout under one second, when the config is parsed, assert that it is rejected", millis: 999},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			cfg := base
-			cfg.IdleTimeoutMillis = scenario.millis
-			raw, err := json.Marshal(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Parse(raw); err == nil || !strings.Contains(err.Error(), "idle_timeout_millis") {
-				t.Fatalf("Parse() error = %v, want idle_timeout_millis rejection", err)
-			}
-		})
 	}
 }

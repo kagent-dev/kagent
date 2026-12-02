@@ -179,21 +179,14 @@ func (w *ActorWorkflow) resumeAttempt(ctx context.Context, sessionID string, dea
 	return nil
 }
 
-// yieldsResume reports whether recovery must leave the actor to a lifecycle
-// operation: the session is no longer idle, or no longer uses this actor.
+// yieldsResume reports whether recovery must leave the actor to its owner: a
+// lifecycle operation, a send that resumes it, or a session that moved on.
 func (w *ActorWorkflow) yieldsResume(ctx context.Context, sessionID, actorUID string) (bool, error) {
-	session, err := w.store.GetSessionForRuntime(ctx, sessionID, actorUID)
-	if errors.Is(err, database.ErrNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return !database.LifecycleIdle(session), nil
+	return w.store.ResumeRecoveryYields(ctx, sessionID, actorUID)
 }
 
 // resumeUnlessYielded calls ResumeActor and cancels it once a lifecycle
-// operation starts. A failed recheck leaves the resume running.
+// operation or a send takes over. A failed recheck leaves the resume running.
 func (w *ActorWorkflow) resumeUnlessYielded(ctx context.Context, generation *database.SessionGeneration, name string) (*ateapipb.Actor, bool, error) {
 	resumeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

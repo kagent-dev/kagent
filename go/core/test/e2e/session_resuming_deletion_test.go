@@ -117,6 +117,7 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 		{name: "Given a restoring actor, when a streaming send is canceled, assert that the actor suspends without another send", state: ateapipb.ActorState_ACTOR_STATE_RESUMING, streaming: true},
 		{name: "Given a just-ready actor, when a unary send is canceled, assert that the actor suspends without another send", state: ateapipb.ActorState_ACTOR_STATE_RUNNING},
 		{name: "Given a canceled send, when the user retries immediately, assert that exactly one turn completes", state: ateapipb.ActorState_ACTOR_STATE_RUNNING, immediateRetry: true},
+		{name: "Given a send canceled while restoring, when the user retries immediately, assert that exactly one turn completes", state: ateapipb.ActorState_ACTOR_STATE_RESUMING, immediateRetry: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()

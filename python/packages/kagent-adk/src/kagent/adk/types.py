@@ -83,7 +83,7 @@ from kagent.config.v1.adk_pb2 import (
 from kagent.config.v1.adk_pb2 import (
     ADKTokenExchangeConfig as TokenExchangeConfig,
 )
-from kagent.core._runtime_config import RuntimeConfig, optional_field
+from kagent.core._runtime_config import RuntimeConfig, optional_field, parse_contract
 from protovalidate import validate
 
 from kagent.adk._approval import make_approval_callback
@@ -305,8 +305,7 @@ def _build_tls_httpx_client_factory(
 
 
 def parse_config(value: dict | str) -> Config:
-    config = Parse(value, Config()) if isinstance(value, str) else ParseDict(value, Config())
-    validate(config)
+    config = parse_contract(value, Config())
     if config.HasField("workspace"):
         raise ValueError("Repository workspace sources require the Go ADK, Codex, or Claude runtime")
     return config

@@ -88,9 +88,6 @@ type Config struct {
 	MaxEventBytes        int                      `json:"max_event_bytes"`
 	MaxStderrBytes       int                      `json:"max_stderr_bytes"`
 	InterruptGraceMillis int                      `json:"interrupt_grace_millis"`
-	// IdleTimeoutMillis is how long a woken session runtime may receive no
-	// work before it reports itself idle. Zero disables idle reporting.
-	IdleTimeoutMillis int64 `json:"idle_timeout_millis,omitempty"`
 }
 
 // MCPServer is one compiler-owned direct remote server. Claude's strict MCP
@@ -126,18 +123,27 @@ func Production(model, instruction string) Config {
 	}
 }
 
+// Parse ignores unknown fields so a newer controller can add configuration
+// that this image predates; known fields are still validated.
 func Parse(b []byte) (Config, error) {
+	cfg, err := decode(b)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func decode(b []byte) (Config, error) {
 	var cfg Config
 	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return Config{}, fmt.Errorf("decode config: trailing JSON value")
-	}
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
 	}
 	return cfg, nil
 }
@@ -165,9 +171,6 @@ func (c Config) Validate() error {
 	}
 	if c.MaxEventBytes <= 0 || c.MaxStderrBytes <= 0 || c.InterruptGraceMillis <= 0 {
 		return fmt.Errorf("event, stderr, and interrupt grace limits must be positive")
-	}
-	if c.IdleTimeoutMillis < 0 || (c.IdleTimeoutMillis > 0 && c.IdleTimeout() < minIdleTimeout) {
-		return fmt.Errorf("idle_timeout_millis must be zero or at least %d", minIdleTimeout.Milliseconds())
 	}
 	if err := c.RuntimeTelemetry.Validate(); err != nil {
 		return err
@@ -237,12 +240,4 @@ func (c Config) MCPConfigJSON() ([]byte, error) {
 
 func (c Config) InterruptGrace() time.Duration {
 	return time.Duration(c.InterruptGraceMillis) * time.Millisecond
-}
-
-// minIdleTimeout is the shortest enabled idle timeout.
-const minIdleTimeout = time.Second
-
-// IdleTimeout returns the idle reporting timeout; zero disables it.
-func (c Config) IdleTimeout() time.Duration {
-	return time.Duration(c.IdleTimeoutMillis) * time.Millisecond
 }

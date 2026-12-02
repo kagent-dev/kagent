@@ -119,7 +119,7 @@ func main() {
 	}
 	executor := adka2a.NewExecutor(execConfig)
 
-	kagentApp, err := app.New(app.AppConfig{ControlPlaneURL: runtime.ControlPlaneUrl, MaxContentLength: runtime.MaxContentLength, IdleTimeout: runtime.GetIdleTimeout().AsDuration(),
+	kagentApp, err := app.New(app.AppConfig{ControlPlaneURL: runtime.ControlPlaneUrl, MaxContentLength: runtime.MaxContentLength,
 		AgentCard: a2atype.AgentCard{
 			Name:        "byo-parallel-agent",
 			Description: "A BYO agent that runs creative and technical writers in parallel",

@@ -227,10 +227,11 @@ config:
     # Limits for each agent runtime; Substrate requires both.
     cpu: "1"
     memory: 1Gi
-    # Suspend a session runtime that wakes without receiving work for this long.
-    # 0s disables idle reporting; nonzero values must be at least 1s. Existing
-    # sessions keep the setting of the revision they were created from.
-    idleTimeout: 300s
+    # Set idleTimeout to suspend a session runtime that wakes without receiving
+    # work for this long. It defaults to 300s; 0s disables it, and nonzero values
+    # must be at least 1s. It is not rendered by default, so the default config
+    # stays readable by releases that predate the setting.
+    # idleTimeout: 300s
     builtinTools:
       disableFileSearch: false
       bashVenvPath: ""

@@ -94,7 +94,7 @@ func run(ctx context.Context, check bool, getenv func(string) string, environmen
 	}
 	application, err := app.New(app.AppConfig{
 		AgentCard: card, Port: privatePort, AppName: card.Name, ControlPlaneURL: cfg.ControlPlaneURL, MaxContentLength: cfg.MaxContentLength,
-		IdleTimeout: cfg.IdleTimeout(), Logger: logging.FromContext(ctx), Telemetry: cfg.RuntimeTelemetry, Flush: providers.ForceFlush,
+		Logger: logging.FromContext(ctx), Telemetry: cfg.RuntimeTelemetry, Flush: providers.ForceFlush,
 		HandlerOpts: []a2asrv.RequestHandlerOption{a2asrv.WithExecutorContextInterceptor(startMetrics(providers.StartMetrics))},
 	}, exec)
 	if err != nil {

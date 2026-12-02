@@ -370,8 +370,9 @@ Chat shows a pending recovery and a lost runtime from the stored Session state.
 
 A canceled send can leave an Actor `RUNNING` with no turn.
 `config.runtimeDefaults.idleTimeout` (default `300s`, `0s` disables, otherwise
-`>= 1s`) is compiled into each runtime revision; existing sessions retain their
-pinned revision's setting.
+`>= 1s`) is compiled into each runtime revision as the `KAGENT_IDLE_TIMEOUT`
+environment variable rather than a config field, so images built before the
+setting still start; existing sessions retain their pinned revision's setting.
 
 On each `/readyz` probe, the runtime re-reads `/run/kagent/identity/name`
 (golden snapshots preserve memory across sessions and forks). Template-prep and

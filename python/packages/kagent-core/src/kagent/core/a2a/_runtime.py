@@ -16,6 +16,7 @@ from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 from opentelemetry.instrumentation.grpc import aio_server_interceptor, filters
 
 from kagent.core._runtime_config import RuntimeConfig, optional_field
+from kagent.core._runtime_env import idle_timeout_seconds
 from kagent.core.telemetry import current
 
 from ._config import get_a2a_max_content_length
@@ -68,7 +69,7 @@ class A2AServer:
         self._resources = resources
         self._lifespan = lifespan
         self._max_content_length = get_a2a_max_content_length(optional_field(runtime, "max_content_length"))
-        self._idle = _idle_monitor(handler, optional_field(runtime, "idle_timeout"))
+        self._idle = _idle_monitor(handler, idle_timeout_seconds())
 
     def run(self) -> None:
         asyncio.run(self._serve())
@@ -124,9 +125,9 @@ class A2AServer:
                 await server.stop(grace=5)
 
 
-def _idle_monitor(handler: DefaultRequestHandlerV2, timeout) -> IdleMonitor | None:
+def _idle_monitor(handler: DefaultRequestHandlerV2, timeout: float | None) -> IdleMonitor | None:
     """Enable idle reporting only for controller-backed session runtimes."""
     store = getattr(handler, "task_store", None)
     if timeout is None or not isinstance(store, KAgentTaskStore):
         return None
-    return store.enable_idle_reporting(timeout.ToTimedelta().total_seconds())
+    return store.enable_idle_reporting(timeout)

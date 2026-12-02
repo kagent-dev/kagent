@@ -165,20 +165,13 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 				return ErrNotFound
 			}
 			if state.Active {
-				// A newer turn supersedes unclaimed requests, as accepting it would.
-				// Clear both kinds so workers stop rediscovering this session, then
-				// check for another candidate.
+				// The runtime is running a turn, so the request is stale. Clear it,
+				// including an expired claim: during a rolling upgrade an older
+				// replica can admit a turn it cannot see the claim for, and the
+				// claim would otherwise block that turn's saves. The candidate query
+				// skips unexpired claims, so no attempt is still in flight.
 				superseded = true
-				if err := execSQL(ctx, tx, `
-					UPDATE session SET quiescence_requested_at = NULL
-					WHERE id = $1 AND quiescence_executor_id IS NULL
-				`, session.ID); err != nil {
-					return err
-				}
-				return execSQL(ctx, tx, `
-					UPDATE session_task_event SET quiescence_pending = FALSE
-					WHERE history_id = $1 AND quiescence_pending AND quiescence_executor_id IS NULL
-				`, session.HistoryID)
+				return clearSessionQuiescence(ctx, tx, session)
 			}
 			value, err := toSession(session)
 			if err != nil {

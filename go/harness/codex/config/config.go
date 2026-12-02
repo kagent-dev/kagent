@@ -50,9 +50,6 @@ type Config struct {
 	MaxFrameBytes        int                      `json:"max_frame_bytes"`
 	MaxStderrBytes       int                      `json:"max_stderr_bytes"`
 	InterruptGraceMillis int                      `json:"interrupt_grace_millis"`
-	// IdleTimeoutMillis is how long a woken session runtime may receive no
-	// work before it reports itself idle. Zero disables idle reporting.
-	IdleTimeoutMillis int64 `json:"idle_timeout_millis,omitempty"`
 }
 
 // Telemetry contains the compiler-owned native signal exporter settings.
@@ -98,18 +95,27 @@ func Production(model, instruction string) Config {
 	}
 }
 
+// Parse ignores unknown fields so a newer controller can add configuration
+// that this image predates; known fields are still validated.
 func Parse(data []byte) (Config, error) {
+	cfg, err := decode(data)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func decode(data []byte) (Config, error) {
 	var cfg Config
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return Config{}, fmt.Errorf("decode config: trailing JSON value")
-	}
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
 	}
 	return cfg, nil
 }
@@ -137,9 +143,6 @@ func (c Config) Validate() error {
 	}
 	if c.MaxFrameBytes <= 0 || c.MaxStderrBytes <= 0 || c.InterruptGraceMillis <= 0 {
 		return fmt.Errorf("frame, stderr, and interrupt grace limits must be positive")
-	}
-	if c.IdleTimeoutMillis < 0 || (c.IdleTimeoutMillis > 0 && c.IdleTimeout() < minIdleTimeout) {
-		return fmt.Errorf("idle_timeout_millis must be zero or at least %d", minIdleTimeout.Milliseconds())
 	}
 	if c.Provider.Name != "openai" && c.Provider.Name != "amazon-bedrock" {
 		return fmt.Errorf("unsupported Codex provider %q", c.Provider.Name)
@@ -223,12 +226,4 @@ func validateURL(raw string) error {
 
 func (c Config) InterruptGrace() time.Duration {
 	return time.Duration(c.InterruptGraceMillis) * time.Millisecond
-}
-
-// minIdleTimeout is the shortest enabled idle timeout.
-const minIdleTimeout = time.Second
-
-// IdleTimeout returns the idle reporting timeout; zero disables it.
-func (c Config) IdleTimeout() time.Duration {
-	return time.Duration(c.IdleTimeoutMillis) * time.Millisecond
 }
