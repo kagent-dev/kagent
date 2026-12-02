@@ -575,6 +575,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    env:
+      YARN_ENABLE_GLOBAL_CACHE: "false"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -584,7 +586,7 @@ jobs:
         with:
           node-version-file: ui/.nvmrc
 
-      # Before any cache step that shells out to yarn: the pinned version in
+      # Before anything runs yarn: the pinned version in
       # ui/package.json "packageManager" is Yarn 4, and without corepack the shim
       # on the runner is a different one that cannot read this lock file.
       - name: Enable Corepack
@@ -592,27 +594,24 @@ jobs:
         run: |
           corepack enable
           echo "COREPACK_HOME=$HOME/.cache/node/corepack" >> "$GITHUB_ENV"
-          echo "package-manager=$(jq -r .packageManager ui/package.json)" >> "$GITHUB_OUTPUT"
+          package_manager=$(jq -er .packageManager ui/package.json)
+          echo "package-manager=$package_manager" >> "$GITHUB_OUTPUT"
 
-      # Corepack downloads Yarn itself on first use. Restoring it first keeps the
-      # next step, which runs yarn, off the network.
+      # Corepack downloads Yarn itself on first use. Restoring it before anything
+      # runs yarn keeps that download off the network.
       - name: Cache Yarn release
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/node/corepack
           key: corepack-${{ runner.os }}-${{ steps.corepack.outputs.package-manager }}
 
-      # Yarn 4 keeps packages in a global cache outside the project, so ask it
-      # where rather than assuming ui/.yarn/cache.
-      - name: Locate Yarn cache
-        id: yarn-cache
-        working-directory: ./ui
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
-
+      # Yarn 4 defaults to a global cache outside the project, which the step
+      # below would not find and which never drops packages the lockfile no
+      # longer uses. A project cache is pruned on every install.
       - name: Cache Yarn downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.yarn-cache.outputs.dir }}
+          path: ui/.yarn/cache
           key: yarn-${{ runner.os }}-${{ hashFiles('ui/yarn.lock') }}
           restore-keys: yarn-${{ runner.os }}-
 
