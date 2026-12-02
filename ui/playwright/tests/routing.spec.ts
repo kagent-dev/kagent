@@ -72,6 +72,7 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
 
     // An Agent named `chat` keeps its own page.
     await loadPage(page, "/agents/default/chat");
+    await expect(page.getByTestId("agent-surface")).toBeVisible();
     await expect(page).toHaveURL(/\/agents\/default\/chat\?mock=ok$/);
   });
 
