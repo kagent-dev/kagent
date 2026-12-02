@@ -8,6 +8,7 @@ import { coreNavItems } from "@/components/Structure/navItems";
 import { env } from "@/env";
 import { paths } from "./routes";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
+import { AgentPageOrChatRedirect } from "./AgentPageOrChatRedirect";
 import type { AppExtensionConfig } from "@/appExtensions";
 import {
   applyNavOverrides,
@@ -23,7 +24,6 @@ import { HarnessEditPage, HarnessNewPage } from "@/pages/agents/HarnessNewPage";
 import { HarnessDetailsPage } from "@/pages/agents/HarnessDetailsPage";
 import { AgentNewConversationPage } from "@/pages/AgentNewConversationPage";
 import { UnmappedConversationsPage } from "@/pages/UnmappedConversationsPage";
-import { AgentPage } from "@/pages/AgentPage";
 import { AgentFormPage } from "@/pages/agents/AgentFormPage";
 import { AgentDetailsPage } from "@/pages/AgentDetailsPage";
 import { AgentConversationPage } from "@/pages/AgentConversationPage";
@@ -67,7 +67,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   // namespace, and the router takes the first match.
   { key: "agentsUnmapped", path: paths.agentsUnmapped, element: <UnmappedConversationsPage /> },
   { key: "agentNew", path: paths.agentNew, element: <AgentFormPage /> },
-  { key: "agent", path: paths.agent, element: <AgentPage /> },
+  { key: "agent", path: paths.agent, element: <AgentPageOrChatRedirect /> },
   { key: "agentEdit", path: paths.agentEdit, element: <AgentFormPage /> },
   { key: "agentNewConversation", path: paths.agentNewConversation, element: <AgentNewConversationPage /> },
   /* After the static `/agents/...` segments, which must win over this pattern. */
