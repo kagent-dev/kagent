@@ -412,28 +412,42 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 	pending := &ateapipb.Snapshot{Generation: 2, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING}}
 	actor := &ateapipb.Actor{Metadata: &ateapipb.ResourceMetadata{Uid: "original"}, Status: &ateapipb.ActorStatus{State: ateapipb.ActorState_ACTOR_STATE_SUSPENDED, Snapshots: []*ateapipb.Snapshot{pending, completed}}}
 	for _, test := range []struct {
-		name      string
-		change    func(*ateapipb.Actor)
-		wantError string
+		name             string
+		change           func(*ateapipb.Actor)
+		unavailableReads int
+		readErr          error
+		wantError        string
 	}{
 		{name: "upload completed", change: func(a *ateapipb.Actor) {
 			a.Status.Snapshots[0].DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/new"}}
 		}},
+		{name: "Given a pending upload, when a status read is unavailable, assert that suspension waits for completion", unavailableReads: 1, change: func(a *ateapipb.Actor) {
+			a.Status.Snapshots[0].DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/new"}}
+		}},
+		{name: "Given a pending upload, when a status read is denied, assert that suspension returns the error", readErr: status.Error(codes.PermissionDenied, "lookup denied"), wantError: "lookup denied"},
 		{name: "actor replaced", change: func(a *ateapipb.Actor) { a.Metadata.Uid = "replacement" }, wantError: "changed"},
 		{name: "actor crashed", change: func(a *ateapipb.Actor) { a.Status.State = ateapipb.ActorState_ACTOR_STATE_CRASHED }, wantError: "changed"},
 		{name: "generation changed", change: func(a *ateapipb.Actor) { a.Status.Snapshots[0].Generation++ }, wantError: "changed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			next := proto.CloneOf(actor)
-			test.change(next)
+			if test.change != nil {
+				test.change(next)
+			}
 			reads := 0
-			fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) { reads++; return next, nil }}
+			fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) {
+				reads++
+				if reads <= test.unavailableReads {
+					return nil, status.Error(codes.Unavailable, "lookup unavailable")
+				}
+				return next, test.readErr
+			}}
 			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 			got, err := client.SuspendActor(t.Context(), "team", "actor")
 			// Crash recovery depends on this: with no upload left in progress, a
 			// revert restores the snapshot admission settled against (applyRevert).
 			require.Equal(t, ateapipb.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS, fake.request.GetOptions().GetMode())
-			require.Equal(t, 1, reads)
+			require.Equal(t, 1+test.unavailableReads, reads)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, got)
@@ -445,7 +459,10 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 	}
 	t.Run("cancel pending upload", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) { cancel(); return actor, nil }}
+		fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) {
+			cancel()
+			return nil, status.Error(codes.Unavailable, "lookup unavailable")
+		}}
 		client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 		_, err := client.SuspendActor(ctx, "team", "actor")
 		cancel()

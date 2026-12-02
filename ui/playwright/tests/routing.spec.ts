@@ -1,5 +1,5 @@
 import { test, expect } from "../fixtures/test";
-import { agentChat, instances, loadPage, expectPageTitle, routes } from "../helpers/app";
+import { agentConversation, instances, loadPage, expectPageTitle, routes } from "../helpers/app";
 import { clickNav, expectNoShell, expectShell } from "../helpers/nav";
 
 /**
@@ -44,7 +44,7 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
 
   await test.step("4. a deep link renders that route on a cold load", async () => {
     // A full page load, not a client-side transition: this is the link someone
-    // pastes into chat, and the one a server that does not fall back to
+    // pastes into a message, and the one a server that does not fall back to
     // index.html would break.
     await loadPage(page, routes.substrate, { title: "Substrate" });
     await expectShell(page);
@@ -54,7 +54,7 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
   await test.step("5. a deep link with route params renders too", async () => {
     // Two params: the namespace and the AgentInstance id, which is how every agent
     // surface is addressed now.
-    await loadPage(page, agentChat(instances.ready));
+    await loadPage(page, agentConversation(instances.ready));
     // The agent surfaces carry no page heading — the rail names the agent instead —
     // so what proves the params reached the route is the rail being scoped to them.
     // The card shows the template, which is what a reader recognises the agent by,
@@ -62,10 +62,21 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
     await expect(page.getByTestId("agent-rail-identity")).toContainText(
       instances.ready.slice(0, 8),
     );
-    await expect(page.getByTestId("chat-panel")).toBeVisible();
+    await expect(page.getByTestId("conversation-panel")).toBeVisible();
   });
 
-  await test.step("6. an unknown path renders 404 inside the shell", async () => {
+  await test.step("6. an old /chat link opens the conversation", async () => {
+    await loadPage(page, `/agents/${instances.ready}/chat`);
+    await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation\\?mock=ok$`));
+    await expect(page.getByTestId("conversation-panel")).toBeVisible();
+
+    // An Agent named `chat` keeps its own page.
+    await loadPage(page, "/agents/default/chat");
+    await expect(page.getByTestId("agent-surface")).toBeVisible();
+    await expect(page).toHaveURL(/\/agents\/default\/chat\?mock=ok$/);
+  });
+
+  await test.step("7. an unknown path renders 404 inside the shell", async () => {
     await loadPage(page, "/no-such-page");
     // The address it tried, which is what a reader compares against the link they
     // followed — "that page does not exist" told them nothing they could act on.
@@ -83,7 +94,7 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
     await expectPageTitle(page, "Dashboard");
   });
 
-  await test.step("7. login renders standalone, outside the shell", async () => {
+  await test.step("8. login renders standalone, outside the shell", async () => {
     await loadPage(page, routes.login);
     await expect(page.getByTestId("login-page")).toBeVisible();
     await expectNoShell(page);
