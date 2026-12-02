@@ -286,6 +286,19 @@ func TestTaskWaitingOnAURLElicitation(t *testing.T) {
 			t.Fatalf("task = %#v, want a completed error", result)
 		}
 	})
+
+	t.Run("Given a task auth-required on an access request, when MCP reads it, assert that it is a completed result that is not an error", func(t *testing.T) {
+		waiting := &a2atype.Task{ID: testTaskID, ContextID: testSessionID, Status: a2atype.TaskStatus{
+			State:   a2atype.TaskStateAuthRequired,
+			Message: apia2a.NewAccessRequestMessage([]apia2a.AccessRequest{{ID: "req-1", Kind: "egress", Key: "https://api.github.com:443"}}),
+		}}
+
+		result := detailedTask("task-ref", waiting)
+
+		if result.Status != "completed" || result.Result == nil || result.Result.IsError || !strings.Contains(result.StatusMessage, "https://api.github.com:443") {
+			t.Fatalf("task = %#v, want a completed result naming the origin", result)
+		}
+	})
 }
 
 func TestTaskCapableToolCallReturnsDurableHandle(t *testing.T) {

@@ -31,13 +31,15 @@ operation.
 
 ## Request forms
 
-Version 1 supports three request kinds:
+Version 1 supports four request kinds:
 
 - **tool approval** identifies one or more pending tool calls. Each decision
   explicitly approves or rejects a call and may include a rejection reason.
 - **ask user** identifies one or more questions and returns an answer for each.
 - **URL elicitation** asks the person to open a URL outside the conversation,
   such as an MCP server's sign-in link (MCP URL mode elicitation).
+- **access request** names access that the agent reported as blocked. It takes
+  no decision. See [Waiting on access](#waiting-on-access).
 
 Requests and responses live in the A2A status message metadata under the
 extension URI key. The message also includes the extension URI in its `extensions`
@@ -161,6 +163,44 @@ it activated the extension:
   agent can continue.`
 
 The `hint` field of an activated payload holds that same string.
+
+## Waiting on access
+
+An agent calls `report_blocker` when access is denied. When the report joins
+an access request, the tool result has `status: "pending"`, the request `id`,
+its `kind`, and its `key`, such as `https://api.github.com:443`.
+
+A turn that gets at least one pending result, and would otherwise complete,
+ends `auth-required` (A2A in-task authorization). A failed or canceled turn
+keeps its state. Results with another status do not change the turn.
+
+The status message has the text `This task is waiting on access to <key>
+(request <id>). Grant access, then send a message to this task to continue.`
+and this payload. Each request occurs once:
+
+```json
+{
+  "type": "access_request",
+  "requests": [
+    {"id": "<uuid>", "kind": "egress", "key": "https://api.github.com:443"}
+  ]
+}
+```
+
+Every client gets the payload, whether or not it activated the extension. The
+person grants access out of band. Then any message to the same task continues
+it as a new turn in the same native conversation. A message can also redirect
+the agent without a grant. The harness adapters set this state; the control
+plane does not change it.
+
+Callers that cannot continue the task get a result, not an error:
+
+- the remote A2A tool returns `<agent> is waiting on access to <key> (request
+  <id>).` to the parent model;
+- `invoke_agent` returns the same text, and an MCP task completes without an
+  error;
+- a scheduled run stays running and times out at its deadline, unless someone
+  continues the task first.
 
 ## Configuring built-in questions
 

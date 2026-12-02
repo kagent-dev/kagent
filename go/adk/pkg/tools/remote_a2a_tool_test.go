@@ -585,3 +585,24 @@ func TestSecondPauseCancelTaskErrorIsLoggedAndIgnored(t *testing.T) {
 		t.Fatalf("expected CancelTask failure warning in logs, got %q", logBuf.String())
 	}
 }
+
+func TestProcessResultRelaysAChildWaitingOnAccess(t *testing.T) {
+	t.Run("Given a child task waiting on an access request, when the parent reads it, assert that the tool result names the wait and is not a failure", func(t *testing.T) {
+		s := &remoteA2AState{name: "worker"}
+		task := &a2atype.Task{ID: "child-task", ContextID: "child-context", Status: a2atype.TaskStatus{
+			State:   a2atype.TaskStateAuthRequired,
+			Message: apia2a.NewAccessRequestMessage([]apia2a.AccessRequest{{ID: "req-1", Kind: "egress", Key: "https://api.github.com:443"}}),
+		}}
+
+		ctx := adkagent.NewStrictContextMock(t.Context())
+		response, err := s.processResult(&ctx, "child-context", task, firstCall)
+
+		want := remoteA2AResponse{
+			Result:            "worker is waiting on access to https://api.github.com:443 (request req-1).",
+			SubagentSessionID: "child-context",
+		}
+		if err != nil || response.Result != want.Result || response.SubagentSessionID != want.SubagentSessionID || response.Error != "" || response.Status != "" {
+			t.Fatalf("response = %#v, err = %v; want %#v", response, err, want)
+		}
+	})
+}
