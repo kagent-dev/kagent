@@ -320,7 +320,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4)
+			expected = append(expected, 2, 3, 4, 5)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -342,6 +342,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 		t.Fatal("push signing state is missing")
 	}
 	execSQL(t, dsn, `INSERT INTO push_signing_state (issuer, last_activated_key_id) VALUES ('issuer', 'key')`)
+	if !testColumnExists(t, dsn, "session_task_event", "quiescence_claimed_at") || !testColumnExists(t, dsn, "session_task_event", "quiescence_reconcile_attempts") {
+		t.Fatal("quiescence claim reconciliation columns are missing")
+	}
 	if !testTableExists(t, dsn, "agent_definition") || testTableExists(t, dsn, "agent_template_harness_pair") {
 		t.Fatal("initial migration must create explicit Agent definitions without legacy pairs")
 	}
