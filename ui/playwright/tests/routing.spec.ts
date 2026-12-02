@@ -69,6 +69,10 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
     await loadPage(page, `/agents/${instances.ready}/chat`);
     await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation\\?mock=ok$`));
     await expect(page.getByTestId("conversation-panel")).toBeVisible();
+
+    // An Agent named `chat` keeps its own page.
+    await loadPage(page, "/agents/default/chat");
+    await expect(page).toHaveURL(/\/agents\/default\/chat\?mock=ok$/);
   });
 
   await test.step("7. an unknown path renders 404 inside the shell", async () => {
