@@ -63,7 +63,7 @@ export function HarnessesTab() {
 
 
   const agents = useAgentsAcrossNamespaces(namespaceDenied ? null : namespaces.data?.map(row => row.name));
-  const referenced = (harness: Harness) => (agents.data?.agents ?? []).filter(agent =>
+  const referenced = (harness: Harness) => (agents.data ?? []).filter(agent =>
     agent.namespace === harness.namespace && agent.resource.spec.harnessRef.name === harness.name);
 
   const invalidateTemplates = useInvalidateAgentTemplates();
@@ -116,7 +116,7 @@ export function HarnessesTab() {
             onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
             },
-            description: agents.error || !agents.data || agents.data.refused.length ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
+            description: agents.error || !agents.data ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
           }}
         />
       ),
