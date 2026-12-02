@@ -92,8 +92,7 @@ export function DashboardPage() {
   const allLoaded = resources.every(({ resource }) => resource.data !== undefined) && templatesListed;
   const anyFailed = failedReads.length > 0 || templates.error !== undefined;
   const isEmptyInstall = !anyFailed && allLoaded &&
-    definitions.data?.refused.length === 0 && !templates.data?.refused.length &&
-    definitions.data.agents.length === 0 && !templates.data?.templates.length;
+    definitions.data?.length === 0 && !templates.data?.length;
   // Until that is known the widgets stay in their loading state, so neither zeros nor
   // the getting-started view flash past.
   const deciding = !anyFailed && !allLoaded;
@@ -113,14 +112,13 @@ export function DashboardPage() {
   const agentRows = agents.error ? [] : (agents.data ?? []);
   const readyCount = agentRows.filter((row) => row.state === "ready").length;
   const agentsError = (namespaceDenied ? undefined : namespaces.error) ?? definitions.error;
-  const agentList = agentsError ? undefined : definitions.data?.agents;
+  const agentList = agentsError ? undefined : definitions.data;
   const readyAgents = agentList?.filter((agent) => agentRevisionState(agent) === "ready").length;
-  // A partial namespace refusal still returns a list, so say the count is short.
   const agentsHint = agentsError
     ? UNREADABLE
     : readyAgents === undefined
       ? undefined
-      : `${readyAgents} ready${definitions.data?.refused.length ? " · some namespaces unreadable" : ""}`;
+      : `${readyAgents} ready`;
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.

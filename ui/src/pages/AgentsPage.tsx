@@ -62,14 +62,14 @@ export function AgentsTab() {
   const invalidateAgents = useInvalidateAgents();
   // Referenced templates carry the description a shared-template Agent shows.
   const templateNamespaces = useMemo(
-    () => [...new Set((definitions.data?.agents ?? [])
+    () => [...new Set((definitions.data ?? [])
       .filter((agent) => agent.resource.spec.template.ref)
       .map((agent) => agent.namespace))],
     [definitions.data],
   );
   const templates = useAgentTemplatesAcrossNamespaces(templateNamespaces);
   const descriptions = useMemo(
-    () => new Map((definitions.data?.agents ?? []).map((agent) => [agent.ref, agentDescription(agent, templates.data?.templates)])),
+    () => new Map((definitions.data ?? []).map((agent) => [agent.ref, agentDescription(agent, templates.data)])),
     [definitions.data, templates.data],
   );
   const namespaceFailure = namespaceDenied ? undefined : namespaces.error;
@@ -84,11 +84,11 @@ export function AgentsTab() {
     return counts;
   }, [conversations.data]);
 
-  const agents = useMemo(() => definitions.data?.agents ?? [], [definitions.data]);
+  const agents = useMemo(() => definitions.data ?? [], [definitions.data]);
   // Only a complete, unfiltered read can say there are none; the namespace list must land
   // first, since the read over no namespaces answers empty at once.
   const showEmpty = !loadFailure && (namespaces.data !== undefined || namespaceDenied) &&
-    !view.isNarrowed && definitions.data?.refused.length === 0 && agents.length === 0;
+    !view.isNarrowed && agents.length === 0;
 
   const refreshThisTab = async () => {
     await Promise.all([definitions.refresh(), templates.refresh(), conversations.refresh()]);
@@ -99,14 +99,12 @@ export function AgentsTab() {
     [agents],
   );
 
-  // A namespace we could not read says nothing about its conversations, so those are not counted.
   const orphanedConversations = useMemo(() => {
     if (!readNamespaces || !definitions.data || !conversations.data) return 0;
     const known = new Set(agents.map((agent) => agent.ref));
-    const unreadable = new Set(definitions.data.refused.map((entry) => entry.namespace));
     return conversations.data.filter((instance) => {
       const namespace = instance.agent?.split("/")[0];
-      if (namespace && (!readNamespaces.includes(namespace) || unreadable.has(namespace))) return false;
+      if (namespace && !readNamespaces.includes(namespace)) return false;
       return !instance.agent || !known.has(instance.agent);
     }).length;
   }, [agents, conversations.data, definitions.data, readNamespaces]);
@@ -254,14 +252,6 @@ export function AgentsTab() {
           testId="agent-descriptions-error"
           title="Some agent descriptions could not be loaded"
           type="warning"
-        />
-      ) : templates.data?.refused.length ? (
-        <Alert
-          type="warning"
-          showIcon
-          title="Some agent descriptions could not be loaded"
-          description={templates.data.refused.map((entry) => `${entry.namespace}: ${entry.reason}`).join("; ")}
-          data-testid="agent-descriptions-error"
         />
       ) : null}
 

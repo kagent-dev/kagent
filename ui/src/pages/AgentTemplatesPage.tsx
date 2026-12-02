@@ -2,7 +2,7 @@ import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Alert, Space, Table, Tooltip, Typography } from "antd";
+import { Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
@@ -69,7 +69,7 @@ export function AgentTemplatesTab() {
     [mcpServers.data],
   );
 
-  const rows = useMemo(() => templates.data?.templates ?? [], [templates.data]);
+  const rows = useMemo(() => templates.data ?? [], [templates.data]);
 
   /*
    * Narrowed in the browser, because the service narrows nothing.
@@ -100,7 +100,7 @@ export function AgentTemplatesTab() {
   // the read never starts, and the namespace list alone answers.
   const listed = templates.data !== undefined || (!namespaceDenied && namespaces.data?.length === 0);
   const showEmpty = !loadFailure && listed && !view.isNarrowed &&
-    !templates.data?.refused.length && rows.length === 0;
+    rows.length === 0;
 
   const columns = useMemo<ColumnsType<AgentTemplate>>(
     () => [
@@ -240,21 +240,6 @@ export function AgentTemplatesTab() {
           }
         />
 
-        {/* Partial rather than all-or-nothing: a reader may be allowed six namespaces and
-            refused a seventh, and failing the whole list because of one would show them
-            nothing. Named rather than quietly shortening the list. */}
-        {templates.data?.refused.length ? (
-          <Alert
-            type="warning"
-            showIcon
-            data-testid="templates-refused"
-            title={`${templates.data.refused.length} namespace${templates.data.refused.length === 1 ? "" : "s"} could not be read`}
-            description={templates.data.refused
-              .map((entry) => `${entry.namespace}: ${entry.reason}`)
-              .join("; ")}
-          />
-        ) : null}
-
         {showEmpty ? (
           <QuickstartEmptyState
             testId="templates-empty"
@@ -270,7 +255,7 @@ export function AgentTemplatesTab() {
             // A failure has its own banner above; leaving the rows out keeps the table
             // from also claiming the namespace holds nothing.
             dataSource={loadFailure ? [] : filtered}
-            loading={namespaces.isLoading || templates.isLoading}
+            loading={templates.isLoading}
             onChange={listTableChange<AgentTemplate>(view)}
             pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
             locale={{

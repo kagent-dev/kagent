@@ -133,7 +133,7 @@ export function QuickstartPage() {
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
   const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
-  const agentListed = (name: string) => Boolean(agents.data?.agents.some((row) => row.namespace === NS && row.name === name));
+  const agentListed = (name: string) => Boolean(agents.data?.some((row) => row.namespace === NS && row.name === name));
 
   // A list the caller may not read falls back to the chart's model and leaves the check to the controller.
   const modelsDenied = isPermissionDenied(models.error);
