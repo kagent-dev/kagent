@@ -392,6 +392,22 @@ namespaces and nothing else there, so a shared worker namespace does not join
 `kubernetes.watchNamespaces`. With namespaced RBAC, the Helm chart grants
 read-only access to `workerpools` in each listed namespace outside `rbac.namespaces`.
 
+[Shared models and MCP servers](cross-namespace-references.md#target-controlled-access)
+decide for themselves which namespaces may use them, through
+`spec.allowedNamespaces`. WorkerPools can't do that: they belong to Substrate,
+so kagent can't add the field to them. Instead, the kagent installation lists
+the namespaces whose pools may be used, and that list applies to every
+namespace the installation watches.
+
+For example, if one installation watches `team-a` and `team-b` and lists both
+`team-a-workers` and `team-b-workers`, Harnesses in `team-a` can also use the
+pools in `team-b-workers`. If teams must not share pools, give each team its
+own kagent installation that watches only that team's namespaces and lists
+only that team's pool namespaces.
+
+Kubernetes RBAC decides who can create or edit Harnesses and SandboxTemplates,
+and so who can choose a pool.
+
 Substrate and persistence failures during preparation report
 `Ready=False` with reason `RuntimePreparationFailed`, rather than remaining
 silently pending. Status includes a safe error code. Raw backend error messages
