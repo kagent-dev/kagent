@@ -4,8 +4,9 @@ import { AgentPage } from "@/pages/AgentPage";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The `agent` route, which also catches old `/agents/:id/chat` links: those send
- * a UUID where the namespace goes, so an Agent named `chat` still opens.
+ * The `agent` route, which also catches `/agents/:id/chat` links from v1.0.x:
+ * those send a UUID where the namespace goes. An Agent named `chat` opens unless
+ * its namespace is also named like a UUID.
  */
 export function AgentPageOrChatRedirect() {
   const { namespace = "", name } = useParams();
