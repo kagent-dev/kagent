@@ -96,9 +96,9 @@ export function AgentTemplatesTab() {
 
   const namespaceFailure = namespaceDenied ? undefined : namespaces.error;
   const loadFailure = namespaceFailure ?? templates.error;
-  // Only a complete, unfiltered read can say there are none. With no namespaces to read
-  // the read never starts, and the namespace list alone answers.
-  const listed = templates.data !== undefined || (!namespaceDenied && namespaces.data?.length === 0);
+  // Only a complete, unfiltered read can say there are none. Until the namespaces land the
+  // read answers empty at once, so it can't be trusted yet.
+  const listed = (namespaces.data !== undefined || namespaceDenied) && templates.data !== undefined;
   const showEmpty = !loadFailure && listed && !view.isNarrowed &&
     rows.length === 0;
 

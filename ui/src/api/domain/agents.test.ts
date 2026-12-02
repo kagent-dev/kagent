@@ -41,6 +41,9 @@ describe("Agent readiness", () => {
   });
   it("keeps polling while a revision is on its way, and stops once it is ready or has failed", () => {
     expect(isAgentSettling(agent())).toBe(true);
+    const old = agent();
+    old.resource.metadata.creationTimestamp = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    expect(isAgentSettling(old)).toBe(false);
     expect(isAgentSettling(agent({ desiredRevision: "new", conditions: [{ type: "Ready", status: "False", reason: "ActorTemplatePending" }] }))).toBe(true);
     expect(isAgentSettling(agent({ latestSuccessfulRevision: "good", desiredRevision: "good" }))).toBe(false);
     expect(isAgentSettling(agent({ desiredRevision: "new", conditions: [{ type: "Compatible", status: "False", message: "Unsupported" }] }))).toBe(false);

@@ -74,6 +74,7 @@ export function DashboardPage() {
   const resources = [
     { label: "namespaces", resource: namespaces },
     { label: "agents", resource: definitions },
+    { label: "agent templates", resource: templates },
     { label: "conversations", resource: agents },
     { label: "model configurations", resource: models },
     { label: "MCP servers", resource: servers },
@@ -86,19 +87,18 @@ export function DashboardPage() {
   const failures = failedReads.filter(({ error }) => !isPermissionDenied(error));
   const isRefreshing = resources.some((entry) => entry.resource.isValidating);
 
-  // Empty only when every read answered in full with no agents and no templates. With no
-  // namespaces the template read never starts, and the namespace list alone answers.
-  const templatesListed = templates.data !== undefined || namespaces.data?.length === 0;
-  const allLoaded = resources.every(({ resource }) => resource.data !== undefined) && templatesListed;
-  const anyFailed = failedReads.length > 0 || templates.error !== undefined;
-  const isEmptyInstall = !anyFailed && allLoaded &&
+  // Empty only when namespaces, agents and templates all answered in full with no agents
+  // and no templates. The other reads don't hold that decision up.
+  const decided = [namespaces, definitions, templates].every((resource) => resource.data !== undefined);
+  const anyFailed = failedReads.length > 0;
+  const isEmptyInstall = !anyFailed && decided &&
     definitions.data?.length === 0 && !templates.data?.length;
   // Until that is known the widgets stay in their loading state, so neither zeros nor
   // the getting-started view flash past.
-  const deciding = !anyFailed && !allLoaded;
+  const deciding = !anyFailed && !decided;
 
   async function refreshAll(): Promise<void> {
-    await Promise.all([...resources, { resource: templates }].map(async ({ resource }) => {
+    await Promise.all(resources.map(async ({ resource }) => {
       try {
         await resource.refresh();
       } catch (error) {

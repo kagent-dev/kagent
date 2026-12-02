@@ -254,7 +254,6 @@ export function QuickstartPage() {
   const isChosen = (item: Item) => chosen[item.id] ?? item.preselected;
   const current = steps[step] as (typeof steps)[number] | undefined;
   const modelBlocksNext = current?.key === "model" && !modelChosen;
-  // Without a catalog no template can be made; templates that already exist still let the user go on.
   // Without a catalog nothing can be created, so only templates that already exist are listed.
   const shownTemplateItems = (catalog ? templateItems : templateItems.filter((item) => isPresent(item.status)))
     .slice()

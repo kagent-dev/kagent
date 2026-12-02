@@ -88,7 +88,7 @@ export function AgentsTab() {
   // Only a complete, unfiltered read can say there are none; the namespace list must land
   // first, since the read over no namespaces answers empty at once.
   const showEmpty = !loadFailure && (namespaces.data !== undefined || namespaceDenied) &&
-    !view.isNarrowed && agents.length === 0;
+    definitions.data !== undefined && !view.isNarrowed && agents.length === 0;
 
   const refreshThisTab = async () => {
     await Promise.all([definitions.refresh(), templates.refresh(), conversations.refresh()]);
