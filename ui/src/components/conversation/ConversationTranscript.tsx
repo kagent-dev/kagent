@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationTurnPhase, type Checkpoint } from "@/api";
+import {
+  isSendNotAccepted,
+  mayNeedRecovery,
+  type ConversationController,
+  type ConversationTurnPhase,
+  type Checkpoint,
+  type ConversationRecap,
+} from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { userTurnCount } from "./messageText";
+import { RecapCard } from "./RecapCard";
+import { useAwayRecap } from "./useAwayRecap";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
@@ -66,6 +76,10 @@ export function ConversationTranscript({
   isRecovering = false,
   checkpointsById,
   checkpointByMessage,
+  recap,
+  startedAt,
+  recapTarget,
+  onAway,
 }: {
   conversation: ConversationController;
   /** Suppresses replies, approvals, cancellation, and retry controls. */
@@ -97,6 +111,14 @@ export function ConversationTranscript({
   checkpointsById?: ReadonlyMap<string, Checkpoint>;
   /** Which boundary each message sits inside, for the messages that sit inside one. */
   checkpointByMessage?: ReadonlyMap<string, string>;
+  /** The conversation's stored recap, shown after the last message when the reader returns. */
+  recap?: ConversationRecap;
+  /** When the conversation began; the recap header says how much it covers. */
+  startedAt?: string;
+  /** Where activity counts as being in the conversation; the page passes the pane holding the composer too. */
+  recapTarget?: RefObject<HTMLElement | null>;
+  /** Called when the reader comes back from an absence. */
+  onAway?: () => void;
   /**
    * An `ask_user` answer has just gone.
    *
@@ -130,6 +152,8 @@ export function ConversationTranscript({
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
+  const turnCount = useMemo(() => userTurnCount(conversation.messages), [conversation.messages]);
+  const { show: showRecap, collapsed: recapCollapsed, toggle: toggleRecap } = useAwayRecap({ recap, turnCount, target: recapTarget ?? scrollRef, onAway });
   const [isAtBottom, setAtBottom] = useState(true);
   /** How far short of the end still counts as being at it. */
   const AT_BOTTOM_SLACK = 32;
@@ -307,7 +331,7 @@ export function ConversationTranscript({
     );
   }
 
-  const statusLabel = PHASE_LABEL[conversation.turnPhase];
+  const statusLabel = conversation.recapping ? "Recapping…" : PHASE_LABEL[conversation.turnPhase];
 
   return (
     <div
@@ -417,6 +441,8 @@ export function ConversationTranscript({
           return drawn;
         })
       )}
+
+      {showRecap && recap ? <RecapCard recap={recap} startedAt={startedAt} collapsed={recapCollapsed} onToggle={toggleRecap} /> : null}
 
       {statusLabel ? (
         <Tag
