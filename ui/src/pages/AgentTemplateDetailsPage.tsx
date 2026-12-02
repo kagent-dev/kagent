@@ -135,7 +135,7 @@ export function AgentTemplateDetailsPage() {
   const missing = template.error !== undefined && isNotFound(template.error);
 
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
-  const templateAgents = useMemo(() => (agents.data?.agents ?? []).filter(agent =>
+  const templateAgents = useMemo(() => (agents.data ?? []).filter(agent =>
     agent.resource.spec.template.ref?.name === name), [agents.data, name]);
 
   /** Leaves edit mode, discarding the draft. Asks first when there is one to lose. */

@@ -31,7 +31,7 @@ export function HarnessDetailsPage() {
   const harness = harnesses.data?.find((row) => row.namespace === namespace && row.name === name);
   const missing = Boolean(harnesses.data) && !harness;
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
-  const users = (agents.data?.agents ?? []).filter((agent) => agent.resource.spec.harnessRef.name === name);
+  const users = (agents.data ?? []).filter((agent) => agent.resource.spec.harnessRef.name === name);
 
   // The read is opaque by design; these are the fields the CRD defines today.
   const spec = harness?.resource.spec as Partial<HarnessSpec> | undefined;

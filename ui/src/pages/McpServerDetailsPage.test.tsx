@@ -30,7 +30,7 @@ const template: AgentTemplate = {
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
   useMcpServers: () => loaded(mockMcpServers),
-  useAgentTemplatesAcrossNamespaces: () => loaded({ templates: [template], refused: [] }),
+  useAgentTemplatesAcrossNamespaces: () => loaded([template]),
 }));
 
 function renderPage(search = "?kind=RemoteMCPServer.api.kagent.dev&tab=referenced-by") {

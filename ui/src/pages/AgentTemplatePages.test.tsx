@@ -59,7 +59,7 @@ vi.mock("@/api", async (importOriginal) => ({
   useAgentTemplate: (namespace?: string, name?: string) =>
     resource(namespace && name === EDITED.name ? EDITED : undefined),
   useInvalidateAgentTemplates: () => () => Promise.resolve(),
-  useAgentsAcrossNamespaces: () => resource({ agents: [] }),
+  useAgentsAcrossNamespaces: () => resource([]),
   useAgentConversations: () => resource({ all: [] }),
 }));
 vi.mock("@/components/form/saveToast", () => ({ toastSaved: api.toastSaved }));

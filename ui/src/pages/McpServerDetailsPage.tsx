@@ -102,7 +102,7 @@ export function McpServerDetailsPage() {
   const discovered = useMemo(() => server?.discoveredTools ?? [], [server]);
   const matchingTools = discovered.filter((tool) => toolMatches(tool, live));
 
-  const references: ReferenceRow[] = (templates.data?.templates ?? []).flatMap((template) => {
+  const references: ReferenceRow[] = (templates.data ?? []).flatMap((template) => {
     const bindings = template.resource.spec.tools ?? [];
     const groups = groupToolsByServer(bindings, serversByRef, template.namespace);
     const own = groups.find((group) => group.ref === server?.ref && group.groupKind === server?.groupKind);

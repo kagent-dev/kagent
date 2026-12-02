@@ -2,7 +2,7 @@ import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { Alert, Space, Table, Tooltip, Typography } from "antd";
+import { Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
@@ -73,7 +73,7 @@ export function AgentTemplatesTab() {
     [mcpServers.data],
   );
 
-  const rows = useMemo(() => templates.data?.templates ?? [], [templates.data]);
+  const rows = useMemo(() => templates.data ?? [], [templates.data]);
 
   /*
    * Narrowed in the browser, because the service narrows nothing.
@@ -281,21 +281,6 @@ export function AgentTemplatesTab() {
             </Space>
           }
         />
-
-        {/* Partial rather than all-or-nothing: a reader may be allowed six namespaces and
-            refused a seventh, and failing the whole list because of one would show them
-            nothing. Named rather than quietly shortening the list. */}
-        {templates.data?.refused.length ? (
-          <Alert
-            type="warning"
-            showIcon
-            data-testid="templates-refused"
-            title={`${templates.data.refused.length} namespace${templates.data.refused.length === 1 ? "" : "s"} could not be read`}
-            description={templates.data.refused
-              .map((entry) => `${entry.namespace}: ${entry.reason}`)
-              .join("; ")}
-          />
-        ) : null}
 
         <Table<AgentTemplate>
           data-testid="templates-table"

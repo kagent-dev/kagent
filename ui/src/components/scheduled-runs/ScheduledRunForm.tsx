@@ -52,7 +52,7 @@ export function ScheduledRunForm({ schedule, cancelTo, onSaved }: {
   const namespaceDenied = isPermissionDenied(namespaces.error);
   const agentNamespaces = namespaceDenied ? null : namespaces.data?.map((row) => row.name);
   const definitions = useAgentsAcrossNamespaces(schedule ? undefined : agentNamespaces);
-  const agents = definitions.data?.agents ?? [];
+  const agents = definitions.data ?? [];
   const config = schedule?.config;
   const [initial] = useState(() => draftFromSchedule(schedule));
   const [draft, setDraft] = useState(initial);
@@ -136,8 +136,6 @@ export function ScheduledRunForm({ schedule, cancelTo, onSaved }: {
     <Form layout="vertical" component="div" disabled={saving} onKeyDown={submitOnEnter}>
       {!schedule && <>
         {loadError && <Alert type="error" showIcon title="Could not load agents" description={loadError.message} />}
-        {definitions.data?.refused.map((entry) => <Alert key={entry.namespace} type="warning" showIcon
-          title={`Could not read agents in ${entry.namespace}`} description={entry.reason} />)}
       </>}
       <FieldRow>
         <FormField htmlFor="schedule-name-input" label="Schedule name" required={false} {...validation.field("name")}
