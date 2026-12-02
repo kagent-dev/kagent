@@ -496,6 +496,10 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 		}
 	}
 
+	// A child waiting on access is an answer the parent relays: no decision resumes it.
+	if wait := kagenta2a.ParseAccessRequestWait(task.Status.Message); wait != nil {
+		return remoteA2AResponse{Result: wait.Summary(s.name), SubagentSessionID: contextID}
+	}
 	state := a2a.BuildRemoteHitlState(task, s.name)
 	if state == nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned input_required without a valid HITL extension", "tool", s.name)

@@ -19,6 +19,8 @@ HITL_TYPE_TOOL_APPROVAL_REQUEST = "tool_approval_request"
 HITL_TYPE_ASK_USER_REQUEST = "ask_user_request"
 HITL_TYPE_TOOL_APPROVAL_RESPONSE = "tool_approval_response"
 HITL_TYPE_ASK_USER_RESPONSE = "ask_user_response"
+# A pause on access requests. Any message continues it, so it has no response type.
+HITL_TYPE_ACCESS_REQUEST = "access_request"
 
 
 class HitlTool(BaseModel):
@@ -67,6 +69,21 @@ class AskUserRequest(BaseModel):
     nested: NestedHitlRequest | None = None
 
 
+class AccessRequestRef(BaseModel):
+    """One access request a task waits on."""
+
+    id: str = Field(min_length=1)
+    kind: str = ""
+    key: str = ""
+
+
+class AccessRequestWait(BaseModel):
+    """Server → client: the access requests a task waits on. Any message continues it."""
+
+    type: Literal["access_request"] = HITL_TYPE_ACCESS_REQUEST
+    requests: list[AccessRequestRef] = Field(min_length=1)
+
+
 class ToolApproval(BaseModel):
     """One decision keyed by the opaque approval id from the request."""
 
@@ -111,6 +128,17 @@ def get_ask_user_request(message: Message | None) -> AskUserRequest | None:
         return None
     try:
         return AskUserRequest.model_validate(payload)
+    except ValidationError:
+        return None
+
+
+def get_access_request_wait(message: Message | None) -> AccessRequestWait | None:
+    """Parse an access request wait from an A2A Message."""
+    payload = get_hitl_payload(message)
+    if payload is None or payload.get("type") != HITL_TYPE_ACCESS_REQUEST:
+        return None
+    try:
+        return AccessRequestWait.model_validate(payload)
     except ValidationError:
         return None
 

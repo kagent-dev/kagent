@@ -331,11 +331,20 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 		}
 
 		structuredResultEmitted := false
+		var accessRequests []apia2a.AccessRequest
 		for event, err := range e.builtin.Execute(ctx, reqCtx) {
 			// Mark that a structured result has been emitted
 			if update, ok := event.(*a2atype.TaskArtifactUpdateEvent); ok && update.Artifact != nil &&
 				slices.ContainsFunc(update.Artifact.Parts, apia2a.IsStructuredOutputPart) {
 				structuredResultEmitted = true
+			}
+			// A turn that opened an access request waits on it instead of completing,
+			// so it needs no structured result yet.
+			if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok &&
+				err == nil && len(accessRequests) > 0 && update.Status.State == a2atype.TaskStateCompleted {
+				update.Status.State = a2atype.TaskStateAuthRequired
+				update.Status.Message = apia2a.NewAccessRequestMessage(accessRequests)
+				update.Status.Message.TaskID, update.Status.Message.ContextID = update.TaskID, update.ContextID
 			}
 			// If the event is a task status update event and the status is completed,
 			// but no structured result has been emitted, mark the status as failed with a message
@@ -366,6 +375,13 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 			// represent HITL, validation failures, or another runtime status.
 			stampStatusMessageTimeline(event)
 			canonicalizeADKEvent(event)
+			if update, ok := event.(*a2atype.TaskArtifactUpdateEvent); ok && update.Artifact != nil {
+				for _, part := range update.Artifact.Parts {
+					if request, ok := apia2a.PendingAccessRequest(part); ok {
+						accessRequests = append(accessRequests, request)
+					}
+				}
+			}
 			if endsTurn(event, err) {
 				e.flushTurnSpans(ctx)
 			}

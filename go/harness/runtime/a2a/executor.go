@@ -122,6 +122,8 @@ type executionSink struct {
 	compiled tracing.RuntimeTelemetry
 	// inferenceCalls and toolCalls count the agent's own calls in this segment.
 	inferenceCalls, toolCalls int64
+	// accessRequests are the access requests this segment's blocker reports joined.
+	accessRequests []apia2a.AccessRequest
 }
 
 var (
@@ -207,7 +209,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		}
 		// Identity is recorded before validation, so a rejected request still
 		// says which conversation and task it belonged to.
-		resuming := reqCtx != nil && reqCtx.StoredTask != nil && requiresInput(reqCtx.StoredTask.Status.State)
+		resuming := reqCtx != nil && parksTurn(reqCtx.StoredTask)
 		if reqCtx != nil {
 			invocation.SetAttributes(tracing.RequestIdentity(reqCtx.ContextID, string(reqCtx.TaskID), resuming)...)
 		}
@@ -408,6 +410,16 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		// Reap the runtime process and release the Actor's active-task slot before
 		// publishing a terminal state. A client may submit its next turn as soon
 		// as it observes this event.
+		if outcome.Failure == nil && len(sink.accessRequests) > 0 {
+			// Nothing is parked: a message to this task starts a new native turn.
+			result = tracing.Result{TaskState: string(a2atype.TaskStateAuthRequired)}
+			endInvocation()
+			message := apia2a.NewAccessRequestMessage(sink.accessRequests)
+			message.TaskID, message.ContextID = reqCtx.TaskID, reqCtx.ContextID
+			apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())
+			yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateAuthRequired, message), nil)
+			return
+		}
 		if outcome.Failure == nil {
 			result = tracing.Result{TaskState: string(a2atype.TaskStateCompleted)}
 			endInvocation()
@@ -512,6 +524,9 @@ func (s *executionSink) ToolResult(event runtime.ToolResult) error {
 		return err
 	}
 	s.endToolSpan(event)
+	if request, ok := apia2a.PendingAccessRequest(part); ok {
+		s.accessRequests = append(s.accessRequests, request)
+	}
 	return s.emitToolArtifact(part)
 }
 
@@ -825,7 +840,7 @@ func validateRequest(reqCtx *a2asrv.ExecutorContext) (runtime.Turn, error) {
 	if reqCtx.Message.Role != a2atype.MessageRoleUser {
 		return runtime.Turn{}, fmt.Errorf("harness runtime accepts only user messages")
 	}
-	if reqCtx.StoredTask != nil && requiresInput(reqCtx.StoredTask.Status.State) {
+	if parksTurn(reqCtx.StoredTask) {
 		approvalRequest, err := apia2a.ParseToolApprovalRequest(reqCtx.StoredTask.Status.Message)
 		if err != nil {
 			return runtime.Turn{}, err
@@ -876,8 +891,11 @@ func validateRequest(reqCtx *a2asrv.ExecutorContext) (runtime.Turn, error) {
 	return runtime.Turn{Prompt: text}, nil
 }
 
-func requiresInput(state a2atype.TaskState) bool {
-	return state == a2atype.TaskStateInputRequired || state == a2atype.TaskStateAuthRequired
+// parksTurn reports whether task waits on a parked native turn. An access wait
+// parks nothing, so a message to it starts a new turn.
+func parksTurn(task *a2atype.Task) bool {
+	return task != nil && (task.Status.State == a2atype.TaskStateInputRequired || task.Status.State == a2atype.TaskStateAuthRequired) &&
+		apia2a.ParseAccessRequestWait(task.Status.Message) == nil
 }
 
 func safeFailure(message string) string {

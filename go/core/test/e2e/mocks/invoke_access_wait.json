@@ -1,0 +1,171 @@
+{
+  "anthropic": [
+    {
+      "name": "claude_access_wait_report",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": [{"type": "text", "text": "Fetch the blocked origin."}]
+        },
+        "tool_names": ["mcp__kagent_actor__report_blocker"]
+      },
+      "response": {
+        "id": "msg_access_wait_report",
+        "type": "message",
+        "role": "assistant",
+        "content": [{
+          "type": "tool_use",
+          "id": "toolu_access_wait_report",
+          "name": "mcp__kagent_actor__report_blocker",
+          "input": {"target": "https://access-wait.example.com/data", "error": "Could not resolve host", "reason": "The task reads the blocked origin."}
+        }],
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "tool_use",
+        "usage": {"input_tokens": 12, "output_tokens": 5}
+      }
+    },
+    {
+      "name": "claude_access_wait_reported",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": [{"type": "tool_result", "tool_use_id": "toolu_access_wait_report"}]
+        }
+      },
+      "response": {
+        "id": "msg_access_wait_reported",
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "BLOCKER_REPORTED"}],
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 16, "output_tokens": 3}
+      }
+    },
+    {
+      "name": "claude_access_wait_continued",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": [{"type": "text", "text": "Continue without that origin."}]
+        }
+      },
+      "response": {
+        "id": "msg_access_wait_continued",
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "ACCESS_WAIT_CONTINUED"}],
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 20, "output_tokens": 3}
+      }
+    },
+    {
+      "name": "claude_access_wait_auxiliary",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": [{"type": "text", "text": ""}]
+        }
+      },
+      "response": {
+        "id": "msg_access_wait_auxiliary",
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "OK"}],
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 2, "output_tokens": 1}
+      }
+    }
+  ],
+  "openai_response": [
+    {
+      "name": "codex_access_wait_search",
+      "match": {"match_type": "contains", "input": "Fetch the blocked origin."},
+      "response": {
+        "id": "resp_access_wait_search",
+        "object": "response",
+        "created_at": 1677652292,
+        "model": "gpt-5.2-codex",
+        "output": [{
+          "id": "ts_access_wait_search",
+          "type": "tool_search_call",
+          "status": "completed",
+          "call_id": "search_access_wait",
+          "execution": "client",
+          "arguments": {"query": "mcp__kagent_actor report_blocker", "limit": 10}
+        }],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {"input_tokens": 12, "output_tokens": 7, "total_tokens": 19}
+      }
+    },
+    {
+      "name": "codex_access_wait_report",
+      "match": {"match_type": "contains", "input": "search_access_wait"},
+      "response": {
+        "id": "resp_access_wait_report",
+        "object": "response",
+        "created_at": 1677652293,
+        "model": "gpt-5.2-codex",
+        "output": [{
+          "id": "fc_access_wait_report",
+          "type": "function_call",
+          "status": "completed",
+          "call_id": "call_access_wait_report",
+          "namespace": "mcp__kagent_actor",
+          "name": "report_blocker",
+          "arguments": "{\"target\":\"https://access-wait.example.com/data\",\"error\":\"Could not resolve host\",\"reason\":\"The task reads the blocked origin.\"}"
+        }],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {"input_tokens": 16, "output_tokens": 7, "total_tokens": 23}
+      }
+    },
+    {
+      "name": "codex_access_wait_reported",
+      "match": {"match_type": "contains", "input": "is not granted to this agent"},
+      "response": {
+        "id": "resp_access_wait_reported",
+        "object": "response",
+        "created_at": 1677652294,
+        "model": "gpt-5.2-codex",
+        "output": [{
+          "id": "msg_access_wait_reported",
+          "type": "message",
+          "status": "completed",
+          "role": "assistant",
+          "content": [{"type": "output_text", "text": "BLOCKER_REPORTED", "annotations": []}]
+        }],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {"input_tokens": 16, "output_tokens": 3, "total_tokens": 19}
+      }
+    },
+    {
+      "name": "codex_access_wait_continued",
+      "match": {"match_type": "contains", "input": "Continue without that origin."},
+      "response": {
+        "id": "resp_access_wait_continued",
+        "object": "response",
+        "created_at": 1677652295,
+        "model": "gpt-5.2-codex",
+        "output": [{
+          "id": "msg_access_wait_continued",
+          "type": "message",
+          "status": "completed",
+          "role": "assistant",
+          "content": [{"type": "output_text", "text": "ACCESS_WAIT_CONTINUED", "annotations": []}]
+        }],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {"input_tokens": 20, "output_tokens": 3, "total_tokens": 23}
+      }
+    }
+  ]
+}
