@@ -16,6 +16,12 @@ describe("harness draft", () => {
     expect(harnessDraftIssues(draft)).toEqual([]);
     expect(harnessSpecFromDraft(draft, spec)).toEqual(spec);
   });
+  it("keeps the worker pool namespace only while the pool is unchanged", () => {
+    const shared: HarnessSpec = { ...spec, substrate: { ...spec.substrate, workerPoolRef: { name: "pool", namespace: "ate-workers" } } };
+    const draft = harnessDraftFromSpec(shared);
+    expect(harnessSpecFromDraft(draft, shared).substrate.workerPoolRef).toEqual({ name: "pool", namespace: "ate-workers" });
+    expect(harnessSpecFromDraft({ ...draft, workerPool: "local" }, shared).substrate.workerPoolRef).toEqual({ name: "local" });
+  });
   it("switching adapter drops the old one so exactly one remains", () => {
     const next = harnessSpecFromDraft({ ...harnessDraftFromSpec(spec), adapter: "codex" }, spec);
     expect(next.kagent).toBeUndefined();
