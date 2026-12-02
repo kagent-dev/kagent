@@ -10,14 +10,13 @@ ENV DO_NOT_TRACK=1
 
 WORKDIR /app/ui
 
-# Yarn 4, pinned to package.json's "packageManager" so the image and a developer
-# machine resolve the lockfile identically. Corepack, bundled with the Node image,
-# fetches it. `--immutable` fails the build if yarn.lock would have to change.
+# Yarn 4 is committed at the yarnPath in .yarnrc.yml, and the image's bundled
+# yarn hands off to it, so the build never downloads Yarn and the image and a
+# developer machine resolve the lockfile identically. `--immutable` fails the
+# build if yarn.lock would have to change.
 COPY package.json yarn.lock .yarnrc.yml ./
-RUN YARN_VERSION="$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"yarn@\([0-9.]*\)".*/\1/p' package.json)" \
-    && corepack enable \
-    && corepack prepare "yarn@${YARN_VERSION}" --activate \
-    && yarn install --immutable
+COPY .yarn/releases .yarn/releases
+RUN yarn install --immutable
 
 ### STAGE 2: Build
 FROM --platform=$BUILDPLATFORM deps AS builder

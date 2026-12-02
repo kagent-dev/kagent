@@ -587,25 +587,6 @@ jobs:
         with:
           node-version-file: ui/.nvmrc
 
-      # Before anything runs yarn: the pinned version in
-      # ui/package.json "packageManager" is Yarn 4, and without corepack the shim
-      # on the runner is a different one that cannot read this lock file.
-      - name: Enable Corepack
-        id: corepack
-        run: |
-          corepack enable
-          echo "COREPACK_HOME=$HOME/.cache/node/corepack" >> "$GITHUB_ENV"
-          package_manager=$(jq -er .packageManager ui/package.json)
-          echo "package-manager=$package_manager" >> "$GITHUB_OUTPUT"
-
-      # Corepack downloads Yarn itself on first use. Restoring it before anything
-      # runs yarn keeps that download off the network.
-      - name: Cache Yarn release
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/node/corepack
-          key: corepack-${{ runner.os }}-${{ steps.corepack.outputs.package-manager }}
-
       # Yarn 4 defaults to a global cache outside the project, which the step
       # below would not find and which never drops packages the lockfile no
       # longer uses. A project cache is pruned on every install.
@@ -616,6 +597,9 @@ jobs:
           key: yarn-${{ runner.os }}-${{ hashFiles('ui/yarn.lock') }}
           restore-keys: yarn-${{ runner.os }}-
 
+      # No Corepack: the Yarn release is committed at the yarnPath in
+      # ui/.yarnrc.yml, and the runner's own yarn hands off to it, so no step
+      # downloads Yarn. Corepack would fetch "packageManager" first.
       - name: Install dependencies
         working-directory: ./ui
         run: yarn install --immutable
