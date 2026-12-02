@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgvectorpgx "github.com/pgvector/pgvector-go/pgx"
 
@@ -172,7 +169,7 @@ func waitForPing(ctx context.Context, ping func(context.Context) error) error {
 			}
 			break
 		}
-		if !isTransientStartupError(err) {
+		if !IsUnavailable(err) {
 			return err
 		}
 		lastErr = err
@@ -184,17 +181,4 @@ func waitForPing(ctx context.Context, ping func(context.Context) error) error {
 		}
 	}
 	return fmt.Errorf("PostgreSQL unavailable after %s: %w", time.Since(start).Round(time.Millisecond), errors.Join(lastErr, ctx.Err()))
-}
-
-func isTransientStartupError(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "57P03" // cannot_connect_now
-	}
-	var dnsErr *net.DNSError
-	var netErr net.Error
-	return errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.As(err, &dnsErr) ||
-		pgconn.Timeout(err) ||
-		(errors.As(err, &netErr) && netErr.Timeout())
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,13 +35,29 @@ func TestConnectReportsRefusedConnectionAtDeadline(t *testing.T) {
 }
 
 func TestPostgresStartupRetry(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.AcceptTCP()
+		if err == nil {
+			_, _ = pgproto3.NewBackend(conn, conn).ReceiveStartupMessage()
+			_ = conn.SetLinger(0)
+			_ = conn.Close()
+		}
+	}()
+	resetErr := dbtest.LoginError(t, t.Context(), listener.Addr().String())
+	require.ErrorIs(t, resetErr, syscall.ECONNRESET)
+	refusedErr := dbtest.LoginError(t, t.Context(), dbtest.RefuseConnections(t))
+
 	scenarios := []struct {
 		name string
 		err  error
 	}{
-		{"Given PostgreSQL is initializing, when a ping returns 57P03 then succeeds, assert that startup continues", &pgconn.PgError{Code: "57P03"}},
-		{"Given DNS is unavailable, when a ping fails then resolves, assert that startup continues", &net.DNSError{IsNotFound: true}},
-		{"Given a slow network, when a ping times out then succeeds, assert that startup continues", os.ErrDeadlineExceeded},
+		{"Given PostgreSQL is initializing, when a ping returns 57P03 then succeeds, assert that startup continues", dbtest.LoginError(t, t.Context(), dbtest.RejectLogins(t, "57P03"))},
+		{"Given a proxy resets a login, when a later ping succeeds, assert that startup continues", resetErr},
+		{"Given DNS is unavailable, when a ping fails then resolves, assert that startup continues", dialLoginError(t, &net.DNSError{IsNotFound: true})},
+		{"Given a slow network, when a ping times out then succeeds, assert that startup continues", dialLoginError(t, os.ErrDeadlineExceeded)},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -64,7 +81,7 @@ func TestPostgresStartupRetry(t *testing.T) {
 			start := time.Now()
 			err := waitForPing(t.Context(), func(ctx context.Context) error {
 				if time.Now().Equal(start) {
-					return syscall.ECONNREFUSED
+					return refusedErr
 				}
 				<-ctx.Done()
 				return ctx.Err()
@@ -181,4 +198,15 @@ func testPoolConfig(t *testing.T, url string) *pgxpool.Config {
 	config, err := postgres.PoolConfig(url, "kagent_owner")
 	require.NoError(t, err)
 	return config
+}
+
+// dialLoginError lets pgx wrap a deterministic dial failure in its normal login path.
+func dialLoginError(t *testing.T, dialErr error) error {
+	t.Helper()
+	config, err := pgconn.ParseConfig("postgres://user@127.0.0.1/db?sslmode=disable")
+	require.NoError(t, err)
+	config.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, dialErr }
+	_, err = pgconn.ConnectConfig(t.Context(), config)
+	require.ErrorIs(t, err, dialErr)
+	return err
 }
