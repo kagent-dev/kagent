@@ -14,7 +14,7 @@ import {
 } from "@/api";
 import { isPermissionDenied } from "@/api/ApiError";
 import { runtimeConfig } from "@/api/runtimeConfig";
-import { CodeBlock } from "@/components/chat/CodeBlock";
+import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { inlineLink } from "@/components/common/linkStyles";
 import { ReadError } from "@/components/common/ReadError";
 import { ModelForm } from "@/components/model-form/ModelForm";
@@ -155,7 +155,6 @@ export function QuickstartPage() {
     // Guarded, not load-bearing: the selection below does not wait on the list.
     await invalidateModels().catch(() => {});
     setPickedModel(parseRef(payload.ref).name);
-    setModelFormOpen(false);
   }
 
   const harnessItem: Item = {
@@ -393,6 +392,7 @@ export function QuickstartPage() {
                     <div data-testid="quickstart-model-form" css={{ minWidth: 0 }}>
                       <ModelForm
                         onSubmit={createModel}
+                        onSaved={() => setModelFormOpen(false)}
                         submitLabel="Create model"
                         namespaceLocked
                         onCancel={modelNames.length > 0 ? () => setModelFormOpen(false) : undefined}
