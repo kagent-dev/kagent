@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import {
   apiClient, useAgentsAcrossNamespaces,
   useHarnessesAcrossNamespaces,
@@ -14,6 +15,9 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { useListView } from "@/components/table/useListView";
 import { buildPath, paths } from "@/router/routes";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
+import { backLinkState } from "@/router/backLink";
 import { useTheme } from "@emotion/react";
 import { Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -42,6 +46,7 @@ export function HarnessesTab() {
   const loadFailure = namespaceFailure ?? harnesses.error;
 
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
   const selectedNamespaces = view.selected("ns");
 
   const rows = harnesses.data ?? [];
@@ -81,7 +86,13 @@ export function HarnessesTab() {
       key: "name",
       render: (_: unknown, row: Harness) => (
         <Space orientation="vertical" size={0}>
-          <Text css={{ fontFamily: theme.font.mono }}>{row.name}</Text>
+          <RowLink
+            to={buildPath(paths.harness, { namespace: row.namespace, name: row.name })}
+            state={backLinkState(location, "Harnesses")}
+            data-testid={`harness-link-${row.name}`}
+          >
+            {row.name}
+          </RowLink>
           <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{row.namespace}</Text>
         </Space>
       ),
@@ -194,6 +205,7 @@ export function HarnessesTab() {
           }}
           pagination={false}
           size="small"
+          onRow={() => linkRow()}
         />
       )}
     </Space>

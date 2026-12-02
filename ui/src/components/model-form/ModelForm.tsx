@@ -95,7 +95,7 @@ interface ModelFormProps {
   allowProviderSelectionWhenIdentityLocked?: boolean;
   /** Keeps the draft in its starting namespace, for callers that need the model there. */
   namespaceLocked?: boolean;
-  /** Replaces the Cancel link to the models list, for a form embedded in another flow. */
+  /** Cancel's action; without it, Cancel links to the models list. */
   onCancel?: () => void;
 }
 
