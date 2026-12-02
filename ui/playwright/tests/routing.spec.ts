@@ -65,7 +65,13 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
     await expect(page.getByTestId("conversation-panel")).toBeVisible();
   });
 
-  await test.step("6. an unknown path renders 404 inside the shell", async () => {
+  await test.step("6. an old /chat link opens the conversation", async () => {
+    await loadPage(page, `/agents/${instances.ready}/chat`);
+    await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation\\?mock=ok$`));
+    await expect(page.getByTestId("conversation-panel")).toBeVisible();
+  });
+
+  await test.step("7. an unknown path renders 404 inside the shell", async () => {
     await loadPage(page, "/no-such-page");
     // The address it tried, which is what a reader compares against the link they
     // followed — "that page does not exist" told them nothing they could act on.
@@ -83,7 +89,7 @@ test("routing: in-app navigation, deep links, 404, and standalone routes", async
     await expectPageTitle(page, "Dashboard");
   });
 
-  await test.step("7. login renders standalone, outside the shell", async () => {
+  await test.step("8. login renders standalone, outside the shell", async () => {
     await loadPage(page, routes.login);
     await expect(page.getByTestId("login-page")).toBeVisible();
     await expectNoShell(page);

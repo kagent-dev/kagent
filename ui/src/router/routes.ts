@@ -48,6 +48,8 @@ export const paths = {
    * second instance rather than a second session under this one.
    */
   agentConversation: "/agents/:id/conversation",
+  /** The old address of `agentConversation`, kept so saved links still open. */
+  agentChat: "/agents/:id/chat",
 
   /*
    * Agent templates: the behaviour half an agent is cut from.

@@ -8,6 +8,7 @@ import { coreNavItems } from "@/components/Structure/navItems";
 import { env } from "@/env";
 import { paths } from "./routes";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
+import { ChatRedirect } from "./ChatRedirect";
 import type { AppExtensionConfig } from "@/appExtensions";
 import {
   applyNavOverrides,
@@ -71,6 +72,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   /* After the static `/agents/...` segments, which must win over this pattern. */
   { key: "agentDetail", path: paths.agentDetail, element: <AgentDetailsPage /> },
   { key: "agentConversation", path: paths.agentConversation, element: <AgentConversationPage /> },
+  { key: "agentChat", path: paths.agentChat, element: <ChatRedirect /> },
   { key: "harnessNew", path: paths.harnessNew, element: <HarnessNewPage /> },
   { key: "harnessEdit", path: paths.harnessEdit, element: <HarnessEditPage /> },
   { key: "agentTemplates", path: paths.agentTemplates, element: <Navigate to={`${paths.agents}?tab=templates`} replace /> },
