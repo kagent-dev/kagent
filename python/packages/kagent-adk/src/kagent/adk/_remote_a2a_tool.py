@@ -46,6 +46,7 @@ from kagent.core.a2a import (
     HITL_EXTENSION_HEADER,
     HITL_EXTENSION_URI,
     attach_hitl_extension,
+    get_access_request_wait,
 )
 
 from ._hitl import build_remote_hitl_state, get_remote_hitl_state, remote_hitl_hint
@@ -100,6 +101,15 @@ def _extract_text_from_task(task: Task) -> str:
             return "\n".join(texts)
 
     return ""
+
+
+def _access_wait_summary(task: Task, agent: str) -> Optional[str]:
+    """Describe the access requests a child task waits on, or None when it waits on something else."""
+    wait = get_access_request_wait(task.status.message if task.status else None)
+    if wait is None:
+        return None
+    items = [f"{r.key or f'request {r.id}'} (request {r.id})" for r in wait.requests]
+    return f"{agent} is waiting on access to {', '.join(items)}."
 
 
 def _extract_usage_from_task(task: Task) -> Optional[dict]:
@@ -355,6 +365,10 @@ class KAgentRemoteA2ATool(BaseTool):
         nobody is asked for, so the child task is cancelled best-effort and the
         failure is reported instead.
         """
+        # A child waiting on access is an answer the parent relays: no decision resumes it.
+        summary = _access_wait_summary(task, self.name)
+        if summary is not None:
+            return {"result": summary, "subagent_session_id": task.context_id or context_id}
         state = build_remote_hitl_state(task, self.name)
         if state is None:
             logger.error("Subagent %s returned input_required without a valid HITL extension", self.name)

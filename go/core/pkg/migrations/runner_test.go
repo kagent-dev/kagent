@@ -322,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6)
+			expected = append(expected, 2, 3, 4, 5, 6, 7)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -354,6 +354,12 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 		t.Fatal("push signing state is missing")
 	}
 	execSQL(t, dsn, `INSERT INTO push_signing_state (issuer, last_activated_key_id) VALUES ('issuer', 'key')`)
+	// Given all built-in migrations, when upgrading, assert that an access request, its report, and a report without a request persist.
+	execSQL(t, dsn, `INSERT INTO access_request (id, agent_uid, agent_namespace, agent_name, kind, key, opening_session_id, created_at)
+        VALUES ('00000000-0000-0000-0000-000000000010', 'agent-uid', 'default', 'agent', 'egress', 'https://api.github.com:443', '00000000-0000-0000-0000-000000000011', now())`)
+	execSQL(t, dsn, `INSERT INTO blocker_report (id, access_request_id, session_id, creator, target, action, error, reason, created_at)
+        VALUES ('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000011', 'user', 'target', 'curl target', 'error', 'reason', now()),
+               ('00000000-0000-0000-0000-000000000013', NULL, '00000000-0000-0000-0000-000000000011', 'user', 'pods/team-a', 'kubectl get pods -n team-a', 'error', 'reason', now())`)
 	if !testTableExists(t, dsn, "agent_definition") || testTableExists(t, dsn, "agent_template_harness_pair") {
 		t.Fatal("initial migration must create explicit Agent definitions without legacy pairs")
 	}
@@ -391,6 +397,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	// When rolling migrations down, assert that the new table is removed.
 	if testTableExists(t, dsn, "push_signing_state") {
 		t.Fatal("push signing state survived down migration")
+	}
+	if testTableExists(t, dsn, "access_request") || testTableExists(t, dsn, "blocker_report") {
+		t.Fatal("access request tables survived down migration")
 	}
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("second RunUp: %v", err)

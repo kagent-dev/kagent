@@ -290,4 +290,18 @@ func TestSynchronousAuthenticationResult(t *testing.T) {
 		require.NotContains(t, output.Text, link)
 		require.Equal(t, output.Text, result.Content[0].(*mcp.TextContent).Text)
 	})
+	t.Run("Given an agent waiting on an access request, when a synchronous caller reads its result, assert that it names the wait and is not an error", func(t *testing.T) {
+		task := &a2atype.Task{ID: testTaskID, ContextID: testSessionID, Status: a2atype.TaskStatus{
+			State:   a2atype.TaskStateAuthRequired,
+			Message: apia2a.NewAccessRequestMessage([]apia2a.AccessRequest{{ID: "req-1", Kind: "egress", Key: "https://api.github.com:443"}}),
+		}}
+		message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
+		task.History = []*a2atype.Message{message}
+		server := sessionServer(t, newSessionStore(readySession()), &turnGateway{tasks: []*a2atype.Task{task}})
+
+		result := callTool(t, server, invokeToolName, map[string]any{"session_id": testSessionID, "message_id": message.ID, "message": "hello"})
+
+		require.False(t, result.IsError)
+		require.Equal(t, "The agent is waiting on access to https://api.github.com:443 (request req-1).", result.Content[0].(*mcp.TextContent).Text)
+	})
 }
