@@ -1,3 +1,5 @@
+import { writeToolSearch } from "@/components/mcp/toolSearch";
+
 /**
  * Every route path in one place, so links are never hand-written strings and a
  * rename is a single edit.
@@ -17,17 +19,17 @@ export const paths = {
    * A conversation with this agent that does not exist yet.
    *
    * Addressed by the *agent* rather than by an instance, because there is no instance
-   * — that is the whole point. Clicking "New chat" used to call
+   * — that is the whole point. Clicking "New conversation" used to call
    * `CreateAgentInstance` and navigate to the result, so every visit that changed its
    * mind left a permanent empty conversation behind. The live cluster carries nine of
    * them, all unnamed, all with no messages, and each holding a prepared revision that
    * is not collected when the last instance referencing it goes.
    *
    * So the instance is created by the first message instead, and this route is where a
-   * reader waits in the meantime. It redirects to `agentChat` as soon as the create
+   * reader waits in the meantime. It redirects to `agentConversation` as soon as the create
    * returns.
    */
-  agentNewChat: "/agents/:namespace/:name/new",
+  agentNewConversation: "/agents/:namespace/:name/new",
   /*
    * Conversations that belong to no agent.
    *
@@ -47,7 +49,7 @@ export const paths = {
    * `contextId`, so a second conversation with the same template and harness is a
    * second instance rather than a second session under this one.
    */
-  agentChat: "/agents/:id/chat",
+  agentConversation: "/agents/:id/conversation",
 
   /*
    * Agent templates: the behaviour half an agent is cut from.
@@ -57,9 +59,13 @@ export const paths = {
    */
   agentTemplates: "/agent-templates",
   agentTemplateNew: "/agent-templates/new",
+  /** Not a route of its own: the prefix every harness page sits under, for the nav. */
+  harnesses: "/harnesses",
   harnessNew: "/harnesses/new",
   /** After `new`, whose single static segment must win over this pattern. */
   harnessEdit: "/harnesses/:namespace/:name/edit",
+  /** One harness, read-only. Two segments after `harnesses`, so `new` cannot match it. */
+  harness: "/harnesses/:namespace/:name",
   /*
    * One template, read first.
    *
@@ -77,8 +83,10 @@ export const paths = {
   modelNew: "/models/new",
   modelEdit: "/models/:namespace/:name/edit",
 
-  mcpServers: "/mcp",
-  mcpServerNew: "/mcp/new",
+  mcpServers: "/mcp-servers",
+  mcpServerNew: "/mcp-servers/new",
+  /** One MCP server and the tools it reports. */
+  mcpServer: "/mcp-servers/:namespace/:name",
 
   // One page for every policy kind, with a tab per kind.
   policies: "/policies",
@@ -121,8 +129,26 @@ export const paths = {
  */
 export const agentTemplatesTab = `${paths.agents}?tab=templates`;
 
+/** The harnesses tab of the agents page. */
+export const harnessesTab = `${paths.agents}?tab=harnesses`;
+
 /** The egress tab of the policies page. */
 export const egressPoliciesTab = `${paths.policies}?tab=egress`;
+
+/** The query parameter naming an MCP server's kind on its details page. */
+export const MCP_SERVER_KIND_PARAM = "kind";
+
+/**
+ * An MCP server's details page. The kind is in the query, since two kinds can share a
+ * namespace and name. `tool` opens it searched to exactly that tool.
+ */
+export function mcpServerTo(server: { namespace: string; name: string; groupKind: string }, tool?: string) {
+  const search = new URLSearchParams({ [MCP_SERVER_KIND_PARAM]: server.groupKind });
+  return {
+    pathname: buildPath(paths.mcpServer, server),
+    search: `?${tool ? writeToolSearch(search, { terms: [tool], exact: true }) : search}`,
+  };
+}
 
 export function buildPath(
   path: string,

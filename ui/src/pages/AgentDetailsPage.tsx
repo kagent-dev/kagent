@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Descriptions, Skeleton, Space, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import { useTheme } from "@emotion/react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import {
   NotReported,
@@ -18,7 +18,8 @@ import { AgentRail } from "@/components/agent/AgentRail";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { bareName, isNotFound, useAgent, useAgentInstance, useAgentInstances } from "@/api";
 import { buildPath } from "@/router/routes";
-import { linkInk } from "@/components/common/linkStyles";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { backLinkState } from "@/router/backLink";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 
 const { Paragraph, Text } = Typography;
@@ -32,7 +33,7 @@ const { Paragraph, Text } = Typography;
  *
  * ## Where this sits now
  *
- * Between an agent and its chat. The agent — the Agent definition —
+ * Between an agent and its conversation. The agent — the Agent definition —
  * lists its conversations; this is one of them, and it links back up to the agent
  * rather than to the whole agents list. That is item 3 of the review, and the whole
  * of it: navigation, not a filter. "Agents filtered by this template" was circular
@@ -53,7 +54,7 @@ export function AgentDetailsPage() {
   /*
    * The other conversations with this agent, for the rail beside the page.
    *
-   * Read here for the same reason the chat page reads them: the rail lists the
+   * Read here for the same reason the conversation page reads them: the rail lists the
    * siblings of this instance, and a rail fetching its own copy would be a second
    * request for rows this page already has reason to hold.
    */
@@ -77,7 +78,9 @@ export function AgentDetailsPage() {
 
   const agentNamespace = data?.agent?.split("/")[0];
   const agent = useAgent(agentNamespace, data?.agent ? bareName(data.agent) : undefined);
-  const egressRefs = agent.data?.resource.spec.egressPolicyRefs ?? [];
+  const agentSpec = agent.data?.resource.spec;
+  const egressRefs = agentSpec?.egressPolicyRefs ?? [];
+  const back = backLinkState(useLocation(), "Conversation details");
 
   // A 404 is a different answer from a failed request: the controller told us this
   // instance does not exist — or that it is not ours, which the API reports the same
@@ -112,13 +115,9 @@ export function AgentDetailsPage() {
           // therefore a test failure rather than a cosmetic one.
           span: 2,
           children: agentHref ? (
-            <Link
-              to={agentHref}
-              data-testid="instance-agent-link"
-              css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
-            >
+            <ResourceLink mono to={agentHref} data-testid="instance-agent-link">
               {data.agent}
-            </Link>
+            </ResourceLink>
           ) : (
             // Not a link and not a blank cell: an instance with no prepared revision
             // belongs to no Agent, which is a fact about the record rather than a
@@ -126,6 +125,42 @@ export function AgentDetailsPage() {
             <ValueOrNotReported value={undefined} />
           ),
         },
+        ...(agentSpec && agentNamespace
+          ? [
+              {
+                key: "template",
+                label: "Agent template",
+                span: 2,
+                children: agentSpec.template.ref ? (
+                  <ResourceLink
+                    mono
+                    to={buildPath(paths.agentTemplateDetail, { namespace: agentNamespace, name: agentSpec.template.ref.name })}
+                    state={back}
+                    data-testid="instance-template-link"
+                  >
+                    {agentSpec.template.ref.name}
+                  </ResourceLink>
+                ) : (
+                  <Text>Inline</Text>
+                ),
+              },
+              {
+                key: "harness",
+                label: "Harness",
+                span: 2,
+                children: (
+                  <ResourceLink
+                    mono
+                    to={buildPath(paths.harness, { namespace: agentNamespace, name: agentSpec.harnessRef.name })}
+                    state={back}
+                    data-testid="instance-harness-link"
+                  >
+                    {agentSpec.harnessRef.name}
+                  </ResourceLink>
+                ),
+              },
+            ]
+          : []),
         ...(data.agent
           ? [
               {
@@ -141,13 +176,14 @@ export function AgentDetailsPage() {
                 ) : (
                   <Space size={[12, 4]} wrap data-testid="instance-egress-policies">
                     {egressRefs.map((ref) => (
-                      <Link
+                      <ResourceLink
                         key={ref.name}
+                        mono
                         to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace ?? "", name: ref.name })}
-                        css={{ fontFamily: theme.font.mono, ...linkInk(theme) }}
+                        state={back}
                       >
                         {ref.name}
-                      </Link>
+                      </ResourceLink>
                     ))}
                   </Space>
                 ),
@@ -206,7 +242,7 @@ export function AgentDetailsPage() {
     // reaches for.
     <PageFrame
     >
-      {/* The same rail as the chat, which is the point of it: leaving a conversation
+      {/* The same rail as the conversation, which is the point of it: leaving a conversation
           to read the agent's record should not take away the list of conversations
           you navigate by. */}
       <div
@@ -219,7 +255,7 @@ export function AgentDetailsPage() {
            *
            * Stretched, each sidebar is as tall as the whole conversation — and a sticky
            * element as tall as its scroll container has nowhere to stick, so on a long
-           * chat both rails scrolled away with the page. At `flex-start` they keep
+           * conversation both rails scrolled away with the page. At `flex-start` they keep
            * their own height and stay put, which is the entire reason they are sticky.
            */
           alignItems: "flex-start",
