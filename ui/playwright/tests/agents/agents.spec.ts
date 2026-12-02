@@ -1,6 +1,6 @@
 import { test, expect } from "../../fixtures/test";
 import {
-  agentNewChat,
+  agentNewConversation,
   agentPage,
   agents,
   dataRows,
@@ -21,7 +21,12 @@ test("agents: an empty Harness selector offers Harness creation in place", async
   await page.getByRole("button", { name: "Create a harness" }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByTestId("harness-intro")).toBeVisible();
-  await expect(dialog(page).getByTestId("harness-create")).toBeDisabled();
+  // Create is held back beside a note until the required fields are filled.
+  await expect(dialog(page).getByTestId("harness-submit")).toHaveAttribute("aria-disabled", "true");
+  await expect(dialog(page).getByTestId("harness-blocked")).toBeVisible();
+  await dialog(page).getByTestId("harness-name").focus();
+  await dialog(page).getByTestId("harness-name").blur();
+  await expect(dialog(page).getByText("A name is required.")).toBeVisible();
 });
 
 test("agents: a harness made from the agent form is selected for the agent", async ({ page }) => {
@@ -34,8 +39,8 @@ test("agents: a harness made from the agent form is selected for the agent", asy
   await expect(form).toBeVisible();
   await expect(form.getByTestId("harness-namespace")).toContainText("kagent");
   await form.getByTestId("harness-name").fill("made-inline");
-  await expect(form.getByTestId("harness-worker-pool").locator("input")).toHaveValue("kagent-default");
-  await form.getByTestId("harness-create").click();
+  await expect(form.getByTestId("harness-worker-pool")).toContainText("kagent-default");
+  await form.getByTestId("harness-submit").click();
 
   await expect(anyDialog(page)).toBeHidden();
   await expect(page.getByTestId("agent-form-harness-ref")).toContainText("made-inline");
@@ -70,10 +75,10 @@ test("agents: the list is Agent resources with explicit template and harness sou
 
   await test.step("3. two Agents with identical refs are two rows with two addresses", async () => {
     await expect(page.getByTestId("agent-link-kagent-shared-brain")).toHaveAttribute(
-      "href", agentNewChat(agents.sharedOnK8s),
+      "href", agentNewConversation(agents.sharedOnK8s),
     );
     await expect(page.getByTestId("agent-link-kagent-shared-brain-twin")).toHaveAttribute(
-      "href", agentNewChat({ name: "shared-brain-twin", template: "", harness: "" }),
+      "href", agentNewConversation({ name: "shared-brain-twin", template: "", harness: "" }),
     );
   });
 
@@ -146,7 +151,10 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
   });
 
   await test.step("3. the pill removes exactly that filter", async () => {
-    await page.getByTestId("agents-filters-pill-ns-analytics").click();
+    // The pill itself is the remove button.
+    const pill = page.getByTestId("agents-filters-pill-ns-analytics");
+    await expect(pill).toHaveAccessibleName(/^Remove filter/);
+    await pill.click();
     await expect(dataRows(page)).toHaveCount(9);
     await expect(page).not.toHaveURL(/ns=analytics/);
   });
@@ -426,3 +434,54 @@ test("agents: an agent whose conversations cannot be read says so, and is not em
     await expect(missing).toContainText("keep running");
   });
 });
+
+/** Every tab of the agents page opens a row's details the same way. */
+for (const tab of [
+  { route: routes.agents, link: `agent-link-kagent-${agents.k8s.name}`, to: new RegExp(`/agents/kagent/${agents.k8s.name}/new$`) },
+  { route: routes.agentTemplates, link: `template-link-${agents.k8s.template}`, to: new RegExp(`/agent-templates/kagent/${agents.k8s.template}$`) },
+  { route: routes.harnesses, link: `harness-link-${agents.k8s.harness}`, to: new RegExp(`/harnesses/kagent/${agents.k8s.harness}$`) },
+]) {
+  test(`agents: a ${tab.route} row works as the link in its name`, async ({ page, context }) => {
+    await loadPage(page, tab.route, { title: "Agents" });
+    const name = page.getByTestId(tab.link);
+    const row = page.locator("tbody tr").filter({ has: name });
+    const cell = row.locator("td").nth(1);
+    await expect(row).toHaveClass(/link-table-row/, { timeout: 30_000 });
+
+    await test.step("the name is bold, not underlined", async () => {
+      await row.hover();
+      await expect(name).toHaveCSS("font-weight", "600");
+      await expect(name).toHaveCSS("text-decoration-line", "none");
+    });
+
+    await test.step("pressing the actions button does not press the row", async () => {
+      await page.mouse.move(0, 0);
+      await expect.poll(() => row.evaluate((el) => el.matches(":hover"))).toBe(false);
+      const resting = await background(cell);
+      await row.getByRole("button", { name: /^Actions for/ }).hover();
+      await expect.poll(() => background(cell)).not.toBe(resting);
+      const hovered = await background(cell);
+      await page.mouse.down();
+      try {
+        expect(await background(cell)).toBe(hovered);
+      } finally {
+        await page.mouse.up();
+      }
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("a modified click opens it in a new tab", async () => {
+      const opened = context.waitForEvent("page");
+      await cell.click({ modifiers: ["ControlOrMeta"] });
+      const tabPage = await opened;
+      await expect(tabPage).toHaveURL(tab.to);
+      await tabPage.close();
+      await expect(page).not.toHaveURL(tab.to);
+    });
+
+    await test.step("a plain click anywhere on the row opens it", async () => {
+      await cell.click();
+      await expect(page).toHaveURL(tab.to);
+    });
+  });
+}

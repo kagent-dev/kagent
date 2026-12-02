@@ -245,10 +245,14 @@ func (c *Client) SuspendActor(ctx context.Context, atespace, actorID string) (*a
 			return nil, fmt.Errorf("wait for Actor %s/%s durable snapshot: %w", atespace, actorID, ctx.Err())
 		case <-timer.C:
 		}
-		actor, err = c.ControlClient.GetActor(ctx, &ateapipb.GetActorRequest{Actor: actorRef(atespace, actorID)})
+		next, err := c.ControlClient.GetActor(ctx, &ateapipb.GetActorRequest{Actor: actorRef(atespace, actorID)})
+		if status.Code(err) == codes.Unavailable {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
+		actor = next
 	}
 }
 

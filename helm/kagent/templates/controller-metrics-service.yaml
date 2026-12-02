@@ -8,6 +8,13 @@ metadata:
     {{- include "kagent.controller.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.controller.metrics.service.type }}
+  {{- with .Values.controller.metrics.service.ipFamilyPolicy }}
+  ipFamilyPolicy: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.controller.metrics.service.ipFamilies }}
+  ipFamilies:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   ports:
     - name: {{ include "kagent.controller.metricsPortName" . }}
       port: {{ .Values.controller.metrics.service.port }}

@@ -1,14 +1,17 @@
 import { ReadError } from "@/components/common/ReadError";
+import { pillBorder } from "@/theme/theme";
 import { useMemo } from "react";
-import { Button, Space, Table, Tag, Typography } from "antd";
+import { Button, Empty, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Plus } from "lucide-react";
-import { useTheme } from "@emotion/react";
-import { Link } from "react-router-dom";
+import { keyframes, useTheme } from "@emotion/react";
+import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { Highlighted, ToolServerTools } from "@/components/mcp/ToolServerTools";
-import { paths } from "@/router/routes";
+import { Highlighted, ToolList } from "@/components/mcp/ToolList";
+import { mcpServerTo, paths } from "@/router/routes";
+import { backLinkState } from "@/router/backLink";
+import { RowLink } from "@/components/table/RowLink";
 import {
   apiClient,
   parseRef,
@@ -19,7 +22,7 @@ import {
   type ToolServerResponse,
 } from "@/api";
 import { RefreshButton } from "@/components/table/RefreshButton";
-import { clickableRow, useExpandedRows } from "@/components/table/rowClick";
+import { linkRow, useExpandedRows } from "@/components/table/rowClick";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import {
@@ -34,6 +37,9 @@ const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns", "kind"];
 const PAGE_SIZE = 25;
+
+// Grows from 0fr to 1fr, so the rows below slide down rather than jump.
+const unfold = keyframes({ from: { gridTemplateRows: "0fr", opacity: 0 }, to: { gridTemplateRows: "1fr", opacity: 1 } });
 
 /**
  * The kind, without the API group: `RemoteMCPServer.api.kagent.dev` → `RemoteMCPServer`.
@@ -109,6 +115,7 @@ export function McpServersPage() {
   // so refreshing the list alone leaves it counting a deregistered server's tools.
   const invalidateServers = useInvalidateMcpServers();
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
 
   const servers = useMemo(() => data ?? [], [data]);
 
@@ -159,9 +166,13 @@ export function McpServersPage() {
         sorter: byText<FilteredServer>((row) => parseRef(row.server.ref).name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <span css={{ fontFamily: theme.font.mono }}>
-            <Highlighted text={parseRef(row.server.ref).name} term={view.query} />
-          </span>
+          <RowLink
+            to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
+            state={backLinkState(location, "MCP servers")}
+            data-testid={`mcp-server-link-${parseRef(row.server.ref).name}`}
+          >
+            <Highlighted text={parseRef(row.server.ref).name} terms={[view.query]} />
+          </RowLink>
         ),
       },
       {
@@ -172,7 +183,7 @@ export function McpServersPage() {
         render: (_, row) => (
           <Highlighted
             text={parseRef(row.server.ref).namespace || "—"}
-            term={view.query}
+            terms={[view.query]}
           />
         ),
       },
@@ -187,7 +198,7 @@ export function McpServersPage() {
           const kind = shortKind(row.server.groupKind);
           const pill = {
             background: theme.color.infoBg,
-            borderColor: theme.color.infoBorder,
+            borderColor: pillBorder(theme.color.infoBorder, theme.color.infoBg),
             color: theme.color.infoText,
           };
           return <Tag css={pill}>{kind}</Tag>;
@@ -215,7 +226,7 @@ export function McpServersPage() {
           const { namespace, name } = parseRef(row.server.ref);
           return (
             <DeleteResourceButton
-              kind="tool server"
+              kind="MCP server"
               name={name}
               onDelete={() => apiClient.mcpServers.remove(namespace, name)}
               onDeleted={invalidateServers}
@@ -224,7 +235,7 @@ export function McpServersPage() {
         },
       },
     ],
-    [theme, view, isFiltering, invalidateServers],
+    [theme, view, isFiltering, invalidateServers, location],
   );
 
   const toolTotal = servers.reduce(
@@ -235,14 +246,9 @@ export function McpServersPage() {
   return (
     <PageFrame
       title="MCP servers"
-      description="Tool servers agents can call. Expand a server to see the tools it exposes."
+      description="MCP servers agents can call. Expand a server to see its tools."
       actions={
         <Space size={8}>
-          <RefreshButton
-            onRefresh={refresh}
-            what="Tool servers"
-            loading={isLoading}
-          />
           <Link to={paths.mcpServerNew}>
             <Button
               type="primary"
@@ -252,6 +258,12 @@ export function McpServersPage() {
               New Server
             </Button>
           </Link>
+          <RefreshButton
+            onRefresh={refresh}
+            what="MCP servers"
+            loading={isLoading}
+            iconOnly
+          />
         </Space>
       }
     >
@@ -320,19 +332,40 @@ export function McpServersPage() {
           expandable={{
             // Keying the panel on the query remounts it when the filter changes,
             // so an already-open row re-renders against the tools that matched.
+            // Keyed on the query, so an open row's clamped descriptions measure again.
             expandedRowRender: (row) => (
-              <ToolServerTools
-                key={view.query}
-                tools={row.tools}
-                highlight={view.query}
-              />
+              <div
+                data-testid="mcp-server-expanded"
+                css={{
+                  display: "grid",
+                  animation: `${unfold} 50ms ease-out`,
+                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+                }}
+              >
+                <div css={{ minHeight: 0, overflow: "hidden" }}>
+                  {row.tools.length ? (
+                    <ToolList
+                      key={view.query}
+                      tools={row.tools}
+                      highlight={[view.query]}
+                      toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
+                      linkState={backLinkState(location, "MCP servers")}
+                    />
+                  ) : (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      data-testid="tool-server-no-tools"
+                      description="This server has not reported any tools yet."
+                    />
+                  )}
+                </div>
+              </div>
             ),
-            // Controlled rather than `expandRowByClick`, so `clickableRow` can keep a
-            // click on the delete button from also unfolding the row's tools.
             expandedRowKeys: expanded.keys,
             onExpand: (open, row) => expanded.set(row.server.ref, open),
           }}
-          onRow={(row) => clickableRow(() => expanded.toggle(row.server.ref))}
+          // The row opens the server; only its expand cell unfolds the tools.
+          onRow={(row) => linkRow({ expand: () => expanded.toggle(row.server.ref) })}
           locale={{
             emptyText: isEmpty
               ? "No MCP servers yet."
