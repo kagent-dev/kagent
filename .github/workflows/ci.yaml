@@ -588,12 +588,31 @@ jobs:
       # ui/package.json "packageManager" is Yarn 4, and without corepack the shim
       # on the runner is a different one that cannot read this lock file.
       - name: Enable Corepack
-        run: corepack enable
+        id: corepack
+        run: |
+          corepack enable
+          echo "COREPACK_HOME=$HOME/.cache/node/corepack" >> "$GITHUB_ENV"
+          echo "package-manager=$(jq -r .packageManager ui/package.json)" >> "$GITHUB_OUTPUT"
+
+      # Corepack downloads Yarn itself on first use. Restoring it first keeps the
+      # next step, which runs yarn, off the network.
+      - name: Cache Yarn release
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/node/corepack
+          key: corepack-${{ runner.os }}-${{ steps.corepack.outputs.package-manager }}
+
+      # Yarn 4 keeps packages in a global cache outside the project, so ask it
+      # where rather than assuming ui/.yarn/cache.
+      - name: Locate Yarn cache
+        id: yarn-cache
+        working-directory: ./ui
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Yarn downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ui/.yarn/cache
+          path: ${{ steps.yarn-cache.outputs.dir }}
           key: yarn-${{ runner.os }}-${{ hashFiles('ui/yarn.lock') }}
           restore-keys: yarn-${{ runner.os }}-
 
