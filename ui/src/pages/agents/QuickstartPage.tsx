@@ -284,7 +284,7 @@ export function QuickstartPage() {
     const ok = await create(toCreate);
     // A failure keeps the reader here to see it; only a clean run moves on.
     if (!ok) return;
-    const target = agentItems.find((item) => isChosen(item));
+    const target = toCreate.find((item) => item.step === "agents") ?? agentItems.find((item) => isChosen(item) && isPresent(item.status));
     if (target) void navigate(buildPath(paths.agent, { namespace: NS, name: target.title }));
   }
 

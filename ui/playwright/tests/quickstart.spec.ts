@@ -136,6 +136,14 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     // Every template was there on arrival, so there is nothing left to create.
     await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
   });
+
+  await test.step("10. Create agent opens the agent it just made, not one that already existed", async () => {
+    await page.getByTestId("quickstart-next").click();
+    await expect(status(page, "platform-agent")).toHaveText("Already exists");
+    await item(page, "helm-agent").click();
+    await page.getByTestId("quickstart-create").click();
+    await expect(page).toHaveURL(/\/agents\/kagent\/helm-agent$/);
+  });
 });
 
 test("quickstart: the Model step sets the model of every template it creates", async ({ page }) => {
