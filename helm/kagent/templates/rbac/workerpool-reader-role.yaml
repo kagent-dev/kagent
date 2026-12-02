@@ -1,8 +1,11 @@
 {{- /*
 Read-only WorkerPool access in pool namespaces outside a namespaced RBAC scope.
-Cluster-scoped installs already read WorkerPools everywhere.
+Cluster-scoped installs already read WorkerPools everywhere. Names include the
+controller namespace because installations in other namespaces may share a pool
+namespace under the same release name.
 */ -}}
 {{- $rbacNamespaces := include "kagent.rbacNamespaces" . | fromJsonArray }}
+{{- $name := printf "%s-%s-workerpool-reader" (include "kagent.fullname" .) (include "kagent.namespace" .) }}
 {{- if $rbacNamespaces }}
 {{- range $namespace := (.Values.config.substrate.workerPoolNamespaces | default list | uniq | sortAlpha) }}
 {{- if not (has $namespace $rbacNamespaces) }}
@@ -10,7 +13,7 @@ Cluster-scoped installs already read WorkerPools everywhere.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "kagent.fullname" $ }}-workerpool-reader
+  name: {{ $name }}
   namespace: {{ $namespace }}
   labels:
     {{- include "kagent.labels" $ | nindent 4 }}
@@ -27,14 +30,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "kagent.fullname" $ }}-workerpool-reader
+  name: {{ $name }}
   namespace: {{ $namespace }}
   labels:
     {{- include "kagent.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "kagent.fullname" $ }}-workerpool-reader
+  name: {{ $name }}
 subjects:
 - kind: ServiceAccount
   name: {{ include "kagent.controller.serviceAccountName" $ | quote }}

@@ -46,7 +46,7 @@ tests:
         documentIndex: 1
       - equal:
           path: roleRef.name
-          value: RELEASE-NAME-workerpool-reader
+          value: RELEASE-NAME-NAMESPACE-workerpool-reader
         documentIndex: 1
       - equal:
           path: subjects[0]
@@ -54,6 +54,22 @@ tests:
             kind: ServiceAccount
             name: RELEASE-NAME-controller
             namespace: NAMESPACE
+        documentIndex: 1
+
+  - it: should not collide with a same-named release in another namespace sharing the pool namespace
+    release:
+      name: kagent
+      namespace: team-b
+    set:
+      rbac.namespaces: [team-b]
+      config.substrate.workerPoolNamespaces: [shared-workers]
+    asserts:
+      - equal:
+          path: metadata.name
+          value: kagent-team-b-workerpool-reader
+      - equal:
+          path: roleRef.name
+          value: kagent-team-b-workerpool-reader
         documentIndex: 1
 
   - it: should skip pool namespaces the RBAC scope already covers
