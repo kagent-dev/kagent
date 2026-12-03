@@ -41,10 +41,8 @@ const RUNTIME_LABEL: Record<string, string> = {
 /**
  * What an agent is made of, as a tree: the Harness that runs it, the template that
  * defines it, and the template's model, instructions, tools and sub-agents.
- *
- * `compact` drops the per-node descriptions and tightens spacing for narrow panels.
  */
-export function AgentStructure({ agent, compact = false }: { agent: Agent; compact?: boolean }) {
+export function AgentStructure({ agent }: { agent: Agent }) {
   const theme = useTheme();
   const location = useLocation();
   const { namespace } = agent;
@@ -68,11 +66,9 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
     <section
       aria-label="Agent structure"
       data-testid="agent-structure"
-      data-compact={compact || undefined}
       css={{ display: "grid", minWidth: 0 }}
     >
       <StructureNode
-        compact={compact}
         testId="structure-harness"
         kind="Harness"
         name={
@@ -94,13 +90,12 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
         aria-hidden
         css={{
           width: 2,
-          height: compact ? theme.space(2) : theme.space(4),
-          marginInlineStart: compact ? theme.space(5) : theme.space(7),
+          height: theme.space(4),
+          marginInlineStart: theme.space(7),
           background: theme.color.border,
         }}
       />
       <StructureNode
-        compact={compact}
         testId="structure-template"
         kind="Agent template"
         name={
@@ -130,7 +125,7 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
           ) : null
         }
       >
-        <ChildList compact={compact} indent>
+        <ChildList indent>
           {template.error ? (
             <Alert
               type="warning"
@@ -140,9 +135,9 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
               description={template.error.message}
             />
           ) : templateSpec ? (
-            <TemplateParts spec={templateSpec} namespace={namespace} depth={0} compact={compact} />
+            <TemplateParts spec={templateSpec} namespace={namespace} depth={0} />
           ) : (
-            <TemplatePartsSkeleton compact={compact} />
+            <TemplatePartsSkeleton />
           )}
         </ChildList>
       </StructureNode>
@@ -155,12 +150,10 @@ function TemplateParts({
   spec,
   namespace,
   depth,
-  compact,
 }: {
   spec: AgentTemplateSpec;
   namespace: string;
   depth: number;
-  compact: boolean;
 }) {
   const theme = useTheme();
   const bindings = spec.tools ?? [];
@@ -172,7 +165,6 @@ function TemplateParts({
   return (
     <>
       <StructureNode
-        compact={compact}
         child
         testId="structure-model"
         kind="Model"
@@ -200,7 +192,6 @@ function TemplateParts({
 
       {spec.systemPrompt ? (
         <StructureNode
-          compact={compact}
           child
           testId="structure-instructions"
           kind="Instructions"
@@ -211,7 +202,6 @@ function TemplateParts({
         </StructureNode>
       ) : (
         <StructureNode
-          compact={compact}
           child
           testId="structure-instructions"
           kind="Instructions"
@@ -235,7 +225,6 @@ function TemplateParts({
 
       {servers.length > 0 ? (
         <StructureNode
-          compact={compact}
           child
           testId="structure-tools"
           kind="Tools"
@@ -250,7 +239,6 @@ function TemplateParts({
         </StructureNode>
       ) : (
         <StructureNode
-          compact={compact}
           child
           testId="structure-tools"
           kind="Tools"
@@ -261,7 +249,6 @@ function TemplateParts({
 
       {subAgents.length > 0 ? (
         <StructureNode
-          compact={compact}
           child
           testId="structure-subagents"
           kind="Sub-agents"
@@ -269,7 +256,7 @@ function TemplateParts({
           description="Other agents this one can hand work to."
           defaultOpen={depth === 0}
         >
-          <ChildList compact={compact}>
+          <ChildList>
             {subAgents.map((subAgent) =>
               depth >= MAX_DEPTH ? (
                 <SubAgentLink
@@ -283,7 +270,6 @@ function TemplateParts({
                   subAgent={subAgent}
                   namespace={namespace}
                   depth={depth + 1}
-                  compact={compact}
                 />
               ),
             )}
@@ -308,16 +294,13 @@ function SubAgentNode({
   subAgent,
   namespace,
   depth,
-  compact,
 }: {
   subAgent: SubAgentToolBinding;
   namespace: string;
   depth: number;
-  compact: boolean;
 }) {
   return (
     <StructureNode
-      compact={compact}
       child
       testId={`structure-subagent-${subAgent.name}`}
       kind="Sub-agent"
@@ -325,7 +308,7 @@ function SubAgentNode({
       description={subAgent.description}
       badges={<SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />}
     >
-      <SubAgentBody subAgent={subAgent} namespace={namespace} depth={depth} compact={compact} />
+      <SubAgentBody subAgent={subAgent} namespace={namespace} depth={depth} />
     </StructureNode>
   );
 }
@@ -334,18 +317,16 @@ function SubAgentBody({
   subAgent,
   namespace,
   depth,
-  compact,
 }: {
   subAgent: SubAgentToolBinding;
   namespace: string;
   depth: number;
-  compact: boolean;
 }) {
   const template = useAgentTemplate(namespace, subAgent.templateRef.name);
   const spec = template.data?.resource.spec;
 
   return (
-    <ChildList compact={compact}>
+    <ChildList>
       {template.error ? (
         <Alert
           type="warning"
@@ -355,9 +336,9 @@ function SubAgentBody({
           description={template.error.message}
         />
       ) : spec ? (
-        <TemplateParts spec={spec} namespace={namespace} depth={depth} compact={compact} />
+        <TemplateParts spec={spec} namespace={namespace} depth={depth} />
       ) : (
-        <TemplatePartsSkeleton compact={compact} />
+        <TemplatePartsSkeleton />
       )}
     </ChildList>
   );
@@ -468,7 +449,7 @@ function Prompt({ text }: { text: string }) {
 }
 
 /** Placeholders the size of the three child nodes every template has, so the tree does not jump when the template lands. */
-function TemplatePartsSkeleton({ compact }: { compact: boolean }) {
+function TemplatePartsSkeleton() {
   const kinds: [string, string][] = [
     ["Model", "The language model that writes the answers."],
     ["Instructions", "What the agent is told before every conversation."],
@@ -479,7 +460,6 @@ function TemplatePartsSkeleton({ compact }: { compact: boolean }) {
       {kinds.map(([kind, description]) => (
         <StructureNode
           key={kind}
-          compact={compact}
           child
           kind={kind}
           name={<NamePlaceholder />}
@@ -509,13 +489,12 @@ function NamePlaceholder() {
 }
 
 /** The skeleton for the whole tree, before the Agent itself is read. */
-export function AgentStructureSkeleton({ compact = false }: { compact?: boolean }) {
+export function AgentStructureSkeleton() {
   const theme = useTheme();
   const placeholder = <NamePlaceholder />;
   return (
     <div data-testid="agent-structure-loading" css={{ display: "grid", minWidth: 0 }}>
       <StructureNode
-        compact={compact}
         kind="Harness"
         name={placeholder}
         description="Runs the agent. It owns the loop, tool calls and sandbox."
@@ -524,19 +503,18 @@ export function AgentStructureSkeleton({ compact = false }: { compact?: boolean 
         aria-hidden
         css={{
           width: 2,
-          height: compact ? theme.space(2) : theme.space(4),
-          marginInlineStart: compact ? theme.space(5) : theme.space(7),
+          height: theme.space(4),
+          marginInlineStart: theme.space(7),
           background: theme.color.border,
         }}
       />
       <StructureNode
-        compact={compact}
         kind="Agent template"
         name={placeholder}
         description="Defines what the agent does. Agents built from it share these settings."
       >
-        <ChildList compact={compact} indent>
-          <TemplatePartsSkeleton compact={compact} />
+        <ChildList indent>
+          <TemplatePartsSkeleton />
         </ChildList>
       </StructureNode>
     </div>
@@ -555,7 +533,6 @@ function StructureNode({
   children,
   defaultOpen = false,
   child = false,
-  compact,
   testId,
 }: {
   kind: string;
@@ -565,18 +542,16 @@ function StructureNode({
   children?: ReactNode;
   defaultOpen?: boolean;
   child?: boolean;
-  compact: boolean;
   testId?: string;
 }) {
   const theme = useTheme();
   const level = useContext(NestLevel);
   const bodyId = useId();
+  const nameId = useId();
   const [open, setOpen] = useState(defaultOpen);
   // A top-level node shows its children always (the template's parts); a child node toggles them.
   const expandable = child && children !== undefined;
-  const tick = compact ? TICK_COMPACT : TICK;
-  const tickTop = compact ? 16 : 24;
-  const padding = compact ? `${theme.space(2)} ${theme.space(3)}` : `${theme.space(3.5)} ${theme.space(4)}`;
+  const padding = `${theme.space(3.5)} ${theme.space(4)}`;
 
   // The toggle button covers the whole head, so the name can hold a link without nesting it in the button.
   const kindCss = {
@@ -628,6 +603,7 @@ function StructureNode({
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
+            aria-describedby={nameId}
             data-testid={testId ? `${testId}-toggle` : undefined}
             onClick={() => setOpen((value) => !value)}
             css={toggleCss}
@@ -637,10 +613,10 @@ function StructureNode({
         ) : (
           <span css={kindCss}>{kind}</span>
         )}
-        <span css={[layered, { fontWeight: 600, wordBreak: "break-word", color: theme.color.text }]}>{name}</span>
-        {compact ? null : (
-          <span css={[layered, { color: theme.color.textMuted, fontSize: 13 }]}>{description}</span>
-        )}
+        <span id={nameId} css={[layered, { fontWeight: 600, wordBreak: "break-word", color: theme.color.text }]}>
+          {name}
+        </span>
+        <span css={[layered, { color: theme.color.textMuted, fontSize: 13 }]}>{description}</span>
       </span>
       {badges ? (
         <span
@@ -694,18 +670,18 @@ function StructureNode({
                 background: theme.color.border,
               },
               "&::before": {
-                insetInlineStart: -tick - 1,
-                top: tickTop,
-                width: tick,
+                insetInlineStart: -TICK - 1,
+                top: TICK_TOP,
+                width: TICK,
                 height: 2,
               },
               "&::after": {
-                insetInlineStart: -tick - 1,
+                insetInlineStart: -TICK - 1,
                 top: `-${theme.space(2)}`,
                 bottom: -1,
                 width: 2,
               },
-              "&:last-child::after": { bottom: "auto", height: `calc(${theme.space(2)} + ${tickTop + 2}px)` },
+              "&:last-child::after": { bottom: "auto", height: `calc(${theme.space(2)} + ${TICK_TOP + 2}px)` },
             }
           : {}),
       }}
@@ -735,9 +711,7 @@ function StructureNode({
           css={
             expandable
               ? {
-                  padding: compact
-                    ? `0 ${theme.space(3)} ${theme.space(3)} ${theme.space(3)}`
-                    : `0 ${theme.space(4)} ${theme.space(3.5)} ${theme.space(11)}`,
+                  padding: `0 ${theme.space(4)} ${theme.space(3.5)} ${theme.space(11)}`,
                   "@media (max-width: 720px)": { paddingInlineStart: theme.space(4) },
                 }
               : undefined
@@ -753,23 +727,20 @@ function StructureNode({
 /** Room on the left for the connectors each child node draws. */
 function ChildList({
   children,
-  compact,
   indent = false,
 }: {
   children: ReactNode;
-  compact: boolean;
   indent?: boolean;
 }) {
   const theme = useTheme();
-  const tick = compact ? TICK_COMPACT : TICK;
   return (
     <div
       css={{
         display: "grid",
         gap: theme.space(2),
         minWidth: 0,
-        margin: indent ? `0 ${theme.space(compact ? 2 : 4)} ${theme.space(compact ? 2 : 4)} ${theme.space(compact ? 3 : 5)}` : 0,
-        paddingInlineStart: tick,
+        margin: indent ? `0 ${theme.space(4)} ${theme.space(4)} ${theme.space(5)}` : 0,
+        paddingInlineStart: TICK,
       }}
     >
       {children}
@@ -778,7 +749,7 @@ function ChildList({
 }
 
 const TICK = 14;
-const TICK_COMPACT = 10;
+const TICK_TOP = 24;
 
 type Tone = "info" | "warning" | "accent";
 

@@ -105,7 +105,7 @@ export function ToolServerGroup({ group }: { group: Group }) {
           type="button"
           aria-expanded={open}
           aria-controls={listId}
-          aria-label={`Show tools for ${id}`}
+          aria-label={`Show tools for ${id}, ${countText(group)}`}
           data-testid={`structure-tool-server-${id}-toggle`}
           onClick={() => setOpen((value) => !value)}
           css={[toggleCss, { padding: `${theme.space(2)} 0 ${theme.space(2)} ${theme.space(3)}` }]}

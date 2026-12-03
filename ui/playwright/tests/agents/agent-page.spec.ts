@@ -679,8 +679,8 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
   await test.step("1. the harness and the shared template head the tree", async () => {
     await expect(structure.getByTestId("structure-harness")).toContainText("kagent runtime");
     await expect(page.getByTestId("agent-template-link")).toHaveText("kagent/shared-brain");
-    // Three agents reference the template: this one, its fast-lane twin and its namesake twin.
-    await expect(page.getByTestId("agent-template-shared")).toHaveText("Shared by 3 agents");
+    // Two agents reference the template: this one and its namesake twin.
+    await expect(page.getByTestId("agent-template-shared")).toHaveText("Shared by 2 agents");
     await expect(page.getByTestId("agent-revision")).toHaveText("rev-shared-b…");
   });
 

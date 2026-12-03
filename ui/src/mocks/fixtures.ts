@@ -205,6 +205,14 @@ export const mockMcpServers: ToolServerResponse[] = [
     ],
   },
   {
+    ref: "kagent/ticket-tracker",
+    groupKind: "RemoteMCPServer.api.kagent.dev",
+    discoveredTools: [
+      { name: "ticket_create", description: "Open a ticket." },
+      { name: "ticket_search", description: "Search tickets." },
+    ],
+  },
+  {
     ref: "platform/grafana-mcp",
     groupKind: "RemoteMCPServer.api.kagent.dev",
     discoveredTools: [
@@ -917,6 +925,34 @@ export const mockAgentTemplates: AgentTemplate[] = [
     },
   },
   {
+    // Binds each server once: the Codex and Claude compilers reject a server bound twice.
+    ref: "kagent/shared-brain-fast",
+    namespace: "kagent",
+    name: "shared-brain-fast",
+    modelConfigRef: "kagent/default-model-config",
+    description: "One configuration, run on two different runtimes.",
+    resource: {
+      metadata: {
+        name: "shared-brain-fast",
+        namespace: "kagent",
+        labels: { "kagent.dev/runtime": "k8s-agent", "kagent.dev/tier": "shared" },
+      },
+      spec: {
+        modelConfig: { name: "default-model-config" },
+        description: "One configuration, run on two different runtimes.",
+        systemPrompt: "You are a general assistant.",
+        tools: [
+          {
+            mcp: {
+              server: { kind: "RemoteMCPServer", name: "ticket-tracker" },
+              tools: ["ticket_search"],
+            },
+          },
+        ],
+      },
+    },
+  },
+  {
     /*
      * The template behind the `analytics` conversation.
      *
@@ -977,7 +1013,7 @@ export const mockAgents: Agent[] = [
       { type: "Ready", status: "False", reason: "ActorTemplatePending", message: "waiting for the ActorTemplate golden snapshot" },
     ],
   }),
-  agent("kagent", "shared-brain-fast", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "fast-lane" } }),
+  agent("kagent", "shared-brain-fast", { template: { ref: { name: "shared-brain-fast" } }, harnessRef: { name: "fast-lane" } }),
   agent("kagent", "shared-brain", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
   // Same refs as `shared-brain`: still a separate agent with its own conversations.
   agent("kagent", "shared-brain-twin", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
