@@ -2672,6 +2672,16 @@ refinements:
     requirement_level: recommended
     stability: development
     unit: \u0027{session}\u0027
+  - brief: Number of session suspension attempts that failed.
+    id: kagent.session.quiescence.failed
+    instrument: counter
+    name: kagent.session.quiescence.failed
+    note: Each claimed suspension whose Substrate suspend fails adds one; the claim is retaken after its lease expires and fails again while the cause persists, so a steadily rising count points to a session that cannot suspend and refuses sends meanwhile. Controller shutdown and failures to record a successful suspension are excluded. Session and error identities are excluded; the error log names the session.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: \u0027{attempt}\u0027
   - attributes:
     - brief: Why a controller abandoned an interrupted actor resume.
       key: kagent.session.resume.drop_reason
@@ -6045,6 +6055,15 @@ registry:
     requirement_level: recommended
     stability: development
     unit: \u0027{session}\u0027
+  - brief: Number of session suspension attempts that failed.
+    instrument: counter
+    name: kagent.session.quiescence.failed
+    note: Each claimed suspension whose Substrate suspend fails adds one; the claim is retaken after its lease expires and fails again while the cause persists, so a steadily rising count points to a session that cannot suspend and refuses sends meanwhile. Controller shutdown and failures to record a successful suspension are excluded. Session and error identities are excluded; the error log names the session.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: \u0027{attempt}\u0027
   - attributes:
     - brief: Why a controller abandoned an interrupted actor resume.
       key: kagent.session.resume.drop_reason

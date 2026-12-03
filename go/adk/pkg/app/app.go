@@ -192,6 +192,7 @@ func (a *KAgentApp) Logger() *slog.Logger {
 // applyDefaults fills in zero-value fields with sensible defaults.
 func applyDefaults(cfg AppConfig) AppConfig {
 	if cfg.IdleTimeout == 0 {
+		// TODO(remove-legacy): see go/core/pkg/env/runtime.go; removable in release v1.2.x.
 		cfg.IdleTimeout = env.RuntimeIdleTimeout.Get()
 	}
 	if cfg.Port == "" {

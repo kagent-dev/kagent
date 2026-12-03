@@ -42,13 +42,16 @@ const (
 
 // QueueResumeRecovery finishes an actor resume that a canceled or failed
 // delivery interrupted after the router started it. It never replays the
-// message. Recovery is process-local, deduplicated per session, and best effort:
+// message. Recovery is process-local and deduplicated per session; a request
+// for a tracked session runs one more recovery after the current one, so a
+// send that fails while recovery yields to it is not lost. It is best effort:
 // a full queue, an exhausted budget, or a restart leaves the actor for the next
 // send to resume. Once the actor runs, its runtime reports the idle wakeup and
 // kagent suspends it.
 func (w *ActorWorkflow) QueueResumeRecovery(ctx context.Context, sessionID string) {
 	w.resumeMu.Lock()
 	if _, exists := w.resumePending[sessionID]; exists {
+		w.resumePending[sessionID] = true
 		w.resumeMu.Unlock()
 		return
 	}
@@ -58,16 +61,28 @@ func (w *ActorWorkflow) QueueResumeRecovery(ctx context.Context, sessionID strin
 		logging.FromContext(ctx).WarnContext(ctx, "resume recovery queue full", "session_id", sessionID)
 		return
 	}
-	w.resumePending[sessionID] = struct{}{}
+	w.resumePending[sessionID] = false
 	w.resumeMu.Unlock()
 	// A tracked request always has room in this buffer.
 	w.resumeRecoveries <- sessionID
 }
 
+// finishResumeRecovery stops tracking a session, or queues it once more when a
+// request arrived meanwhile. One more run covers any number of such requests
+// because each run rechecks the actor's current state.
 func (w *ActorWorkflow) finishResumeRecovery(sessionID string) {
 	w.resumeMu.Lock()
-	delete(w.resumePending, sessionID)
+	again := w.resumePending[sessionID]
+	if again {
+		w.resumePending[sessionID] = false
+	} else {
+		delete(w.resumePending, sessionID)
+	}
 	w.resumeMu.Unlock()
+	if again {
+		// The session still holds its slot in this buffer.
+		w.resumeRecoveries <- sessionID
+	}
 }
 
 func (w *ActorWorkflow) resumeRecoveryPending() int {

@@ -400,6 +400,13 @@ const (
 	KagentSessionQuiescenceClaimedDescription = "Number of session quiescence claims acquired."
 )
 
+// KagentSessionQuiescenceFailed: Number of session suspension attempts that failed.
+const (
+	KagentSessionQuiescenceFailed            = "kagent.session.quiescence.failed"
+	KagentSessionQuiescenceFailedUnit        = "{attempt}"
+	KagentSessionQuiescenceFailedDescription = "Number of session suspension attempts that failed."
+)
+
 // KagentSessionResumeAbandoned: Number of interrupted actor resumes a controller replica abandoned.
 const (
 	KagentSessionResumeAbandoned            = "kagent.session.resume.abandoned"

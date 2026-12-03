@@ -202,6 +202,10 @@ KAGENT_SESSION_QUIESCENCE_CLAIMED: Final = "kagent.session.quiescence.claimed"
 KAGENT_SESSION_QUIESCENCE_CLAIMED_UNIT: Final = "{session}"
 KAGENT_SESSION_QUIESCENCE_CLAIMED_DESCRIPTION: Final = "Number of session quiescence claims acquired."
 
+KAGENT_SESSION_QUIESCENCE_FAILED: Final = "kagent.session.quiescence.failed"
+KAGENT_SESSION_QUIESCENCE_FAILED_UNIT: Final = "{attempt}"
+KAGENT_SESSION_QUIESCENCE_FAILED_DESCRIPTION: Final = "Number of session suspension attempts that failed."
+
 KAGENT_SESSION_RESUME_ABANDONED: Final = "kagent.session.resume.abandoned"
 KAGENT_SESSION_RESUME_ABANDONED_UNIT: Final = "{resume}"
 KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (

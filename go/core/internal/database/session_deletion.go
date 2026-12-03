@@ -60,6 +60,7 @@ func beginSessionDeletion(ctx context.Context, tx pgx.Tx, row sessionRow, reason
 // admitForcedSessionDeletion checks work that force must not interrupt:
 // checkpoint snapshot copying, idle suspension under an unexpired lease, and
 // suspension claimed by an older controller, which has no lease.
+// TODO(remove-legacy): see mirrorQuiescenceClaim; removable in release v1.2.x.
 // It skips turn, dispatch, and runtime-cleanup checks. These are kagent work
 // records, not the Substrate actor state; RESUMING alone does not block deletion.
 // The caller holds the session lock. runtimeOperationNeeded checks other

@@ -384,9 +384,13 @@ post-turn suspension.
 
 On expiry with no local activity, the runtime calls Actor-authenticated
 `TaskStoreService.ReportIdle`. The controller requires a `READY` session with
-no lifecycle op, live dispatch, active turn, unpublished event, or creating
-checkpoint; it returns `OK` once requested (idempotently if already pending or
-claimed) and `ABORTED`/`FAILED_PRECONDITION` while busy. The runtime retries
+no lifecycle op, live dispatch, active turn, or creating checkpoint; it returns
+`OK` once requested (idempotently if already pending or claimed) and
+`ABORTED`/`FAILED_PRECONDITION` while busy. A turn whose result was saved but
+never settled (a failed `SettleTask`, or a runtime restart) is not busy: the
+report proves its work ended, so the controller publishes the result before
+requesting suspension, which also reopens sends. A turn that never saved its
+result still counts as active, so its runtime is not suspended. The runtime retries
 these and transient failures with jittered backoff (`1s` to `30s`) until `OK`, a
 terminal error such as `NOT_FOUND` or `PERMISSION_DENIED`, or new work. Unclaimed requests do not block sends: an
 accepted turn supersedes them, while a revoked dispatch leaves them for

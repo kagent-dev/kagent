@@ -238,6 +238,32 @@ func TestResumeRecovery(t *testing.T) {
 		})
 	})
 
+	t.Run("Given recovery yielding to a retried send, when that send also fails before recovery finishes, assert that recovery runs again and resumes the actor", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			actors := newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RESUMING)
+			fixture := newResumeFixture(t, actors)
+			first := true
+			actors.onResume = func(ctx context.Context) {
+				if !first {
+					return
+				}
+				first = false
+				fixture.store.reserveDispatch()
+				<-ctx.Done()
+				// The retried send fails and is revoked while recovery is still tracked.
+				fixture.store.revokeDispatch()
+				fixture.workflow.QueueResumeRecovery(t.Context(), resumeTestSession)
+			}
+
+			fixture.workflow.QueueResumeRecovery(t.Context(), resumeTestSession)
+			fixture.waitIdle(t)
+
+			require.Equal(t, 2, actors.resumeCalls())
+			require.Equal(t, ateapipb.ActorState_ACTOR_STATE_RUNNING, actors.currentState())
+			require.Zero(t, fixture.drops(t, conv.KagentSessionResumeDropReasonQueueFull))
+		})
+	})
+
 	t.Run("Given an in-flight resume, when the session cannot be read, assert that the resume continues", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			actors := newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RESUMING)
@@ -283,7 +309,7 @@ func TestResumeRecovery(t *testing.T) {
 			fixture := newResumeFixture(t, newResumeTestActors(ateapipb.ActorState_ACTOR_STATE_RUNNING))
 			fixture.workflow.resumeMu.Lock()
 			for i := range resumeRecoveryQueueSize {
-				fixture.workflow.resumePending[fmt.Sprintf("existing-%d", i)] = struct{}{}
+				fixture.workflow.resumePending[fmt.Sprintf("existing-%d", i)] = false
 			}
 			fixture.workflow.resumeMu.Unlock()
 
@@ -389,6 +415,13 @@ func (s *resumeTestStore) reserveDispatch() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dispatch = true
+}
+
+// revokeDispatch ends the live send dispatch, as RevokeSessionDispatch does.
+func (s *resumeTestStore) revokeDispatch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dispatch = false
 }
 
 func (s *resumeTestStore) GetSessionGeneration(_ context.Context, id string) (*database.SessionGeneration, error) {

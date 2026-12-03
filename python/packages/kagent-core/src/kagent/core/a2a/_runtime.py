@@ -69,6 +69,7 @@ class A2AServer:
         self._resources = resources
         self._lifespan = lifespan
         self._max_content_length = get_a2a_max_content_length(optional_field(runtime, "max_content_length"))
+        # TODO(remove-legacy): see kagent/core/_runtime_env.py; removable in release v1.2.x.
         self._idle = _idle_monitor(handler, idle_timeout_seconds())
 
     def run(self) -> None:

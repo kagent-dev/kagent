@@ -22,6 +22,20 @@ metrics:
       - ref: kagent.worker.trigger
         requirement_level: required
 
+  - name: kagent.session.quiescence.failed
+    requirement_level: recommended
+    instrument: counter
+    unit: "{attempt}"
+    brief: Number of session suspension attempts that failed.
+    note: >-
+      Each claimed suspension whose Substrate suspend fails adds one; the claim is
+      retaken after its lease expires and fails again while the cause persists, so
+      a steadily rising count points to a session that cannot suspend and refuses
+      sends meanwhile. Controller shutdown and failures to record a successful
+      suspension are excluded.
+      Session and error identities are excluded; the error log names the session.
+    stability: development
+
   - name: kagent.session.resume.abandoned
     requirement_level: recommended
     instrument: counter

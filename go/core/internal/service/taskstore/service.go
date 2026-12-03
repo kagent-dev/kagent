@@ -177,15 +177,13 @@ func (s *Service) SettleTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	// Publication is committed before waking local workers. The durable claim
 	// remains discoverable if this process exits before delivering the hint.
 	s.wakeQuiescence()
-	select {
-	case s.pushWake <- struct{}{}:
-	default:
-	}
+	s.wakePush()
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
 }
 
-// ReportIdle requests suspension of a runtime that woke without work. Busy
-// sessions return Aborted or FailedPrecondition so the runtime retries while idle.
+// ReportIdle requests suspension of a runtime that woke without work, first
+// publishing results it saved but never settled. Busy sessions return Aborted or
+// FailedPrecondition so the runtime retries while idle.
 func (s *Service) ReportIdle(ctx context.Context, input *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
 	if _, err := s.session(ctx, input.SessionId); err != nil {
 		return nil, err
@@ -194,13 +192,22 @@ func (s *Service) ReportIdle(ctx context.Context, input *runtimev1.TaskStoreServ
 		return nil, storageError(err)
 	}
 	// The request is durable; an existing unclaimed one also needs a worker.
+	// A published result may also owe a push notification.
 	s.wakeQuiescence()
+	s.wakePush()
 	return &runtimev1.TaskStoreServiceReportIdleResponse{}, nil
 }
 
 func (s *Service) wakeQuiescence() {
 	select {
 	case s.quiescenceWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) wakePush() {
+	select {
+	case s.pushWake <- struct{}{}:
 	default:
 	}
 }

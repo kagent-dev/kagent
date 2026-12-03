@@ -46,8 +46,9 @@ type TaskStoreServiceClient interface {
 	// Runtime pause/suspend and checkpoint snapshot readiness are independent.
 	SettleTask(ctx context.Context, in *TaskStoreServiceSettleTaskRequest, opts ...grpc.CallOption) (*TaskStoreServiceSettleTaskResponse, error)
 	// ReportIdle asks the control plane to suspend a session whose runtime woke
-	// without receiving work. OK means the suspension request is durably queued.
-	// Aborted and FailedPrecondition mean the session is busy; retry while idle.
+	// without receiving work. It also settles results the runtime saved but never
+	// settled. OK means the suspension request is durably queued. Aborted and
+	// FailedPrecondition mean the session is busy; retry while idle.
 	ReportIdle(ctx context.Context, in *TaskStoreServiceReportIdleRequest, opts ...grpc.CallOption) (*TaskStoreServiceReportIdleResponse, error)
 }
 
@@ -138,8 +139,9 @@ type TaskStoreServiceServer interface {
 	// Runtime pause/suspend and checkpoint snapshot readiness are independent.
 	SettleTask(context.Context, *TaskStoreServiceSettleTaskRequest) (*TaskStoreServiceSettleTaskResponse, error)
 	// ReportIdle asks the control plane to suspend a session whose runtime woke
-	// without receiving work. OK means the suspension request is durably queued.
-	// Aborted and FailedPrecondition mean the session is busy; retry while idle.
+	// without receiving work. It also settles results the runtime saved but never
+	// settled. OK means the suspension request is durably queued. Aborted and
+	// FailedPrecondition mean the session is busy; retry while idle.
 	ReportIdle(context.Context, *TaskStoreServiceReportIdleRequest) (*TaskStoreServiceReportIdleResponse, error)
 	mustEmbedUnimplementedTaskStoreServiceServer()
 }

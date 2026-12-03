@@ -5,10 +5,10 @@ package env
 // runtime images built before they existed reject unknown config fields, and
 // a Harness can pin such an image.
 //
-// TODO: once supported runtime images ignore unknown config fields (one release
-// after their parsers became tolerant), move each setting to a typed runtime
-// config field, read the field first with this variable as a fallback, then
-// remove the variable.
+// TODO(remove-legacy): pass each setting as a typed field in the runtime proto
+// config instead, once the previous release's runtime images parse that config
+// without erroring on unknown fields. Images from v1.1.x ignore unknown fields,
+// so removable in release v1.2.x.
 var (
 	RuntimeIdleTimeout = RegisterDurationVar("KAGENT_IDLE_TIMEOUT", 0, "How long a woken session runtime may receive no work before it reports itself idle. Unset or zero disables idle reporting. Set by the controller from config.runtimeDefaults.idleTimeout.", ComponentAgentRuntime)
 )

@@ -96,6 +96,11 @@ Tracked documentation must stand on its own without links to local plans.
 
 Preserve unrelated work in a dirty tree. Do not hand-edit generated outputs, add dependencies without need, or introduce compatibility behavior speculatively.
 
+Mark code kept only for upgrades from, or rollbacks to, an older release with
+`TODO(remove-legacy): <what to remove>; removable in release vX.Y.x.`, naming the
+first release that no longer needs it (usually the release after the one that
+ships the change). Search for `TODO(remove-legacy)` to remove legacy code no longer required for a release.
+
 ## 7. Testing and Validation
 
 - Before writing or changing Go behavior tests anywhere in this repository, use the

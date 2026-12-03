@@ -40,7 +40,8 @@ func (c *Client) SettleSessionTask(ctx context.Context, sessionID, taskID string
 }
 
 // publishSavedSessionResults publishes every result the runtime saved whose
-// cleanup acknowledgement was lost, so ending the runtime preserves them.
+// cleanup acknowledgement was lost, so ending or suspending the runtime
+// preserves them.
 func publishSavedSessionResults(ctx context.Context, tx pgx.Tx, session sessionRow) error {
 	type boundary struct {
 		TaskID   string
@@ -64,8 +65,8 @@ func publishSavedSessionResults(ctx context.Context, tx pgx.Tx, session sessionR
 }
 
 // settleSessionTask publishes one saved boundary under the session lock. Runtime
-// acknowledgement, confirmed actor deletion, or a confirmed crash must establish
-// cleanup first. It reports whether this call published the boundary.
+// acknowledgement (SettleTask or an idle report), confirmed actor deletion, or a
+// confirmed crash must establish cleanup first. It reports whether this call published the boundary.
 func settleSessionTask(ctx context.Context, tx pgx.Tx, session sessionRow, taskID string, version int64) (bool, error) {
 	type boundary struct {
 		Data            []byte

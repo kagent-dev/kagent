@@ -5,10 +5,10 @@ config fields, because runtime images built before they existed reject unknown
 config fields, and a Harness can pin such an image. Mirrors the Go registry in
 go/core/pkg/env/runtime.go.
 
-TODO: once supported runtime images ignore unknown config fields (one release
-after their parsers became tolerant), move each setting to a typed runtime config
-field, read the field first with the variable as a fallback, then remove the
-variable.
+TODO(remove-legacy): pass each setting as a typed field in the runtime proto
+config instead, once the previous release's runtime images parse that config
+without erroring on unknown fields. Images from v1.1.x ignore unknown fields, so
+removable in release v1.2.x.
 """
 
 import logging

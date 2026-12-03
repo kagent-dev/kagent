@@ -32,8 +32,13 @@ type SessionQuiescence struct {
 // ReportSessionIdle records that the runtime woke without receiving work. It
 // returns nil once suspension is durably requested, including when it already
 // was. ErrConflict means a lifecycle operation owns the session; ErrFailedPrecondition
-// means a dispatch, turn, unpublished result, or checkpoint is still in progress.
-// Both are retryable while the runtime stays idle.
+// means a dispatch, a turn without a saved result, or a checkpoint is still in
+// progress. Both are retryable while the runtime stays idle.
+//
+// The runtime reports idle only after all its work ended, so the report also
+// acknowledges results it saved but never settled, for example after SettleTask
+// failed or the runtime restarted. Publishing them here is what SettleTask would
+// have done; otherwise they block sends and suspension indefinitely.
 func (c *Client) ReportSessionIdle(ctx context.Context, sessionID string) error {
 	return c.withTx(ctx, func(tx pgx.Tx) error {
 		session, err := lockSession(ctx, tx, sessionID)
@@ -51,11 +56,14 @@ func (c *Client) ReportSessionIdle(ctx context.Context, sessionID string) error 
 		}
 		state, err := queryOne(ctx, tx, `
 			SELECT s.quiescence_requested_at IS NOT NULL
-			        OR EXISTS (SELECT 1 FROM session_task_event WHERE history_id = s.history_id AND quiescence_pending) AS requested,
+			        OR EXISTS (SELECT 1 FROM session_task_event WHERE history_id = s.history_id
+			            AND published AND quiescence_pending) AS requested,
 			    COALESCE(s.dispatch_expires_at > clock_timestamp(), FALSE)
-			        OR EXISTS (SELECT 1 FROM session_task WHERE history_id = s.history_id
-			            AND state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'))
-			        OR EXISTS (SELECT 1 FROM session_task_event WHERE history_id = s.history_id AND NOT published)
+			        OR EXISTS (SELECT 1 FROM session_task t WHERE t.history_id = s.history_id
+			            AND t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
+			            AND NOT EXISTS (SELECT 1 FROM session_task_event e WHERE e.history_id = t.history_id
+			                AND e.task_id = t.id AND NOT e.published
+			                AND e.expected_version IS NOT NULL AND e.quiescence_pending IS NOT NULL))
 			        OR EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = s.id AND state = 'CREATING') AS busy
 			FROM session s WHERE s.id = $1
 		`, pgx.RowToStructByName[admission], session.ID)
@@ -68,6 +76,9 @@ func (c *Client) ReportSessionIdle(ctx context.Context, sessionID string) error 
 		}
 		if state.Busy {
 			return fmt.Errorf("session has unsettled work: %w", ErrFailedPrecondition)
+		}
+		if err := publishSavedSessionResults(ctx, tx, session); err != nil {
+			return err
 		}
 		return requestSessionQuiescence(ctx, tx, session)
 	})
@@ -84,6 +95,8 @@ func requestSessionQuiescence(ctx context.Context, tx pgx.Tx, session sessionRow
 // HasPendingSessionQuiescence includes ready sessions temporarily blocked by
 // dispatch or checkpoint work, and claims whose lease expired. Unexpired claims
 // are excluded so workers do not poll while another worker suspends.
+// TODO(remove-legacy): see mirrorQuiescenceClaim for the task-event branch;
+// removable in release v1.2.x.
 func (c *Client) HasPendingSessionQuiescence(ctx context.Context) (bool, error) {
 	return queryOne(ctx, c.db, `
 		SELECT EXISTS (
@@ -105,6 +118,8 @@ func (c *Client) HasPendingSessionQuiescence(ctx context.Context) (bool, error) 
 // controllers, takes over expired leases, and never takes a claim held by an
 // older controller. The claim is mirrored onto a pending task boundary so older
 // controllers keep admission closed. ErrNotFound means no claimable work.
+//
+// TODO(remove-legacy): see mirrorQuiescenceClaim; removable in release v1.2.x.
 func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence, error) {
 	for {
 		var result *SessionQuiescence
@@ -206,6 +221,11 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 // a pending, claimed task event, which closes their send admission. It reuses
 // a pending boundary, or marks the latest settled boundary when none is pending.
 // A session without a settled boundary has no event to mark.
+//
+// TODO(remove-legacy): remove this mirror, the legacy task-event marker claims in
+// ClaimSessionQuiescence, and the older-controller claim checks in session
+// deletion, send admission, and HasPendingSessionQuiescence; removable in
+// release v1.2.x.
 func mirrorQuiescenceClaim(ctx context.Context, tx pgx.Tx, session sessionRow, work *SessionQuiescence) error {
 	tag, err := tx.Exec(ctx, `
 		UPDATE session_task_event SET quiescence_executor_id = $2

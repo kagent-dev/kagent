@@ -852,6 +852,8 @@ func readTaskMessages(ctx context.Context, db dbExecutor, historyID uuid.UUID, t
 // another unexpired dispatch. An expired suspension lease still blocks admission:
 // its SuspendActor may yet complete, and a worker takes the lease over. A writer may pass its own dispatch ID.
 // Callers hold the session lock so new execution and lifecycle claims cannot race.
+// TODO(remove-legacy): see mirrorQuiescenceClaim for the task-event claim check;
+// removable in release v1.2.x.
 func requireSettledRuntime(ctx context.Context, db dbExecutor, historyID uuid.UUID, dispatchID string) error {
 	type unsettled struct {
 		Suspending, Pending bool

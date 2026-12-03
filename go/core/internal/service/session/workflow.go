@@ -52,9 +52,12 @@ type ActorWorkflow struct {
 	meterProvider    metric.MeterProvider
 	resumeRecoveries chan string
 	// Tracks queued, waiting, and running resume recoveries on this replica.
-	resumeMu            sync.Mutex
-	resumePending       map[string]struct{}
+	resumeMu sync.Mutex
+	// resumePending maps each tracked session to whether another recovery was
+	// requested while it was tracked.
+	resumePending       map[string]bool
 	resumeRecoveryDrops metric.Int64Counter
+	quiescenceFailures  metric.Int64Counter
 }
 
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
@@ -69,8 +72,15 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 		otel.Handle(fmt.Errorf("create resume recovery counter: %w", err))
 		drops = noop.Int64Counter{}
 	}
+	failures, err := sessionMeter(provider).Int64Counter(conv.KagentSessionQuiescenceFailed,
+		metric.WithUnit(conv.KagentSessionQuiescenceFailedUnit), metric.WithDescription(conv.KagentSessionQuiescenceFailedDescription))
+	if err != nil {
+		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
+		failures = noop.Int64Counter{}
+	}
 	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider,
-		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]struct{}, resumeRecoveryQueueSize), resumeRecoveryDrops: drops}
+		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
+		resumeRecoveryDrops: drops, quiescenceFailures: failures}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's

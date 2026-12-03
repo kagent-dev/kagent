@@ -92,8 +92,9 @@ class TaskStoreServiceServicer:
 
     def ReportIdle(self, request, context):
         """ReportIdle asks the control plane to suspend a session whose runtime woke
-        without receiving work. OK means the suspension request is durably queued.
-        Aborted and FailedPrecondition mean the session is busy; retry while idle.
+        without receiving work. It also settles results the runtime saved but never
+        settled. OK means the suspension request is durably queued. Aborted and
+        FailedPrecondition mean the session is busy; retry while idle.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

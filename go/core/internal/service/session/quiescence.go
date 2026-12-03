@@ -100,6 +100,10 @@ func (w *ActorWorkflow) quiesceIdleSession(ctx context.Context, work *database.S
 	if err != nil {
 		// Keep admission closed. Once the lease expires, a worker takes the
 		// claim over and repeats the reentrant suspension.
+		if ctx.Err() == nil {
+			// Shutdown cancels suspensions without a failure.
+			w.quiescenceFailures.Add(ctx, 1)
+		}
 		logging.FromContext(ctx).ErrorContext(ctx, "runtime boundary outcome unknown", "session_id", work.Session.Id, "version", work.Version, "error", err)
 		return
 	}

@@ -208,6 +208,13 @@ Instrument: counter. Unit: `{session}`. Number of session quiescence claims acqu
 | --- | --- | --- |
 | `kagent.worker.trigger` | required |  |
 
+### `kagent.session.quiescence.failed`
+
+Instrument: counter. Unit: `{attempt}`. Number of session suspension attempts that failed. Each claimed suspension whose Substrate suspend fails adds one; the claim is retaken after its lease expires and fails again while the cause persists, so a steadily rising count points to a session that cannot suspend and refuses sends meanwhile. Controller shutdown and failures to record a successful suspension are excluded. Session and error identities are excluded; the error log names the session.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+
 ### `kagent.session.resume.abandoned`
 
 Instrument: counter. Unit: `{resume}`. Number of interrupted actor resumes a controller replica abandoned. An abandoned actor can stay RESUMING and hold runtime capacity until a later send resumes it. Count each queue refusal or exhausted retry budget once. Controller shutdown, deleted sessions, and actors that left RESUMING are excluded.

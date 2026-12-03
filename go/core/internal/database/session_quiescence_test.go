@@ -56,6 +56,49 @@ func TestReportSessionIdle(t *testing.T) {
 		require.ErrorIs(t, client.ReportSessionIdle(t.Context(), session.Id), ErrFailedPrecondition)
 	})
 
+	t.Run("Given a turn whose saved result was never settled, when the runtime reports idle, assert that the result is published, suspension is claimable, and sends reopen", func(t *testing.T) {
+		client, session := readySessionFixture(t)
+		task := newSessionTask(uuid.NewString(), "unsettled")
+		task.ContextID = session.ContextId
+		version, err := client.CreateRuntimeTask(t.Context(), session.Id, taskMutationHash("unsettled"), task, "")
+		require.NoError(t, err)
+		task.Status = a2a.TaskStatus{State: a2a.TaskStateCompleted}
+		_, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("complete"), task, task, "")
+		require.NoError(t, err)
+		// SettleTask failed, so the saved result blocks sends and suspension.
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrConflict)
+
+		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
+
+		public, err := client.GetSessionTask(t.Context(), session.Id, string(task.ID), nil)
+		require.NoError(t, err)
+		require.Equal(t, a2a.TaskStateCompleted, public.Status.State, "the idle report publishes the saved result")
+		work, err := client.ClaimSessionQuiescence(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, session.Id, work.Session.Id)
+		require.Equal(t, string(task.ID), work.TaskID)
+		require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, &SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/idle", Fidelity: testVolumesFidelity}))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+	})
+
+	t.Run("Given a turn that saved progress but no result, when the runtime reports idle, assert that it must retry and nothing is published", func(t *testing.T) {
+		client, session := readySessionFixture(t)
+		task := newSessionTask(uuid.NewString(), "progress")
+		task.ContextID = session.ContextId
+		version, err := client.CreateRuntimeTask(t.Context(), session.Id, taskMutationHash("progress"), task, "")
+		require.NoError(t, err)
+		task.Status = a2a.TaskStatus{State: a2a.TaskStateWorking}
+		_, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("working"), task, task, "")
+		require.NoError(t, err)
+
+		require.ErrorIs(t, client.ReportSessionIdle(t.Context(), session.Id), ErrFailedPrecondition)
+
+		public, err := client.GetSessionTask(t.Context(), session.Id, string(task.ID), nil)
+		require.NoError(t, err)
+		require.Equal(t, a2a.TaskStateWorking, public.Status.State)
+		require.Equal(t, quiescenceColumns{}, readQuiescenceColumns(t, client, session.Id))
+	})
+
 	t.Run("Given a pending request, when the runtime reports idle again, assert that it succeeds without moving the request time", func(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
@@ -408,7 +451,7 @@ func settledCompletionFixture(t *testing.T, client *Client) (*apiv1.Session, int
 	return session, version
 }
 
-func TestClaimSessionQuiescenceReviewFixes(t *testing.T) {
+func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 	t.Run("Given an active turn and an unclaimed older boundary marker, when a worker claims, assert that it returns promptly and clears the marker", func(t *testing.T) {
 		client := NewClient(setupTestDB(t), "public")
 		sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
