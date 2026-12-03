@@ -255,7 +255,8 @@ sources, runtimes, and checkpoints no longer retain them.
 
 Go ADK, Python ADK, Codex, Claude, and supported BYO images use this contract.
 Credentials and actor identity retain their separate delivery paths. Golden
-egress allows the control-plane origin with bootstrap authority; normal Session
+egress allows the control-plane origin with bootstrap authority and the
+revision's declared destinations without user credentials; normal Session
 egress uses runtime authority.
 
 Managed startup explicitly materializes the bootstrap bundle before loading files.
@@ -384,9 +385,10 @@ download cache or fall back to an in-runtime OCI pull.
 
 Package limits and path/symlink validation still apply. Build skill images from
 scratch with just package contents; arbitrary ORAS artifact layouts are not
-supported. Existing Git and S3 fetches remain runtime operations and retain
-their golden-runtime networking limitations. The Python ADK does not yet consume
-the `agent_plugins` runtime contract. BYO images must consume that contract to
+supported. Existing Git and S3 fetches remain runtime operations. Golden
+initialization grants their declared origins, so public sources can be
+materialized, while credentials remain unavailable until a Session runs. The
+Python ADK does not yet consume the `agent_plugins` runtime contract. BYO images must consume that contract to
 load these skills; the Go ADK BYO fixture does so.
 
 ### Runtime configuration
