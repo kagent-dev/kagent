@@ -51,13 +51,13 @@ function serverIconLabel(group: Group): string | undefined {
 function countText(group: Group): string {
   const { namedCount } = group;
   const hasAll = group.rows.some((row) => row.kind !== "tool");
-  if (namedCount === 0) return "All tools";
+  if (namedCount === 0) return "All of its tools";
   const named = `${namedCount} ${namedCount === 1 ? "tool" : "tools"}`;
   return hasAll ? `${named} and all others` : named;
 }
 
 function rowName(row: ToolRow): string {
-  if (row.kind === "all") return "All tools";
+  if (row.kind === "all") return "Every tool on this server, including ones added later.";
   if (row.kind === "allOther") return "All other tools";
   return row.name;
 }
@@ -86,8 +86,6 @@ export function ToolServerGroup({ group }: { group: Group }) {
     border: 0,
     borderRadius: theme.radius.md,
     cursor: "pointer",
-    "&:hover": { background: `${theme.color.text}14` },
-    "&:active": { background: `${theme.color.primary}33` },
     "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: -2 },
   } as const;
   // Ids and labels name the kind only when it is not the default, so the usual ones stay short.
@@ -99,7 +97,7 @@ export function ToolServerGroup({ group }: { group: Group }) {
       css={{
         border: `1px solid ${theme.color.border}`,
         borderRadius: theme.radius.md,
-        background: theme.color.bg,
+        background: theme.color.bgElevated,
         minWidth: 0,
       }}
     >

@@ -696,7 +696,7 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
     const mixed = tools.getByTestId("structure-tool-server-kagent/kagent-tool-server");
     const allAsk = tools.getByTestId("structure-tool-server-kagent/ticket-tracker");
     await expect(mixed).toContainText("3 tools");
-    await expect(allAsk).toContainText("All tools");
+    await expect(allAsk).toContainText("All of its tools");
 
     const toggle = mixed.getByTestId("structure-tool-server-kagent/kagent-tool-server-toggle");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -724,7 +724,9 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
     await expect(allAsk.getByTestId("structure-tool-server-approval")).toHaveAccessibleName("Every tool asks first");
     await allAsk.getByTestId("structure-tool-server-kagent/ticket-tracker-toggle").click();
     await expect(allAsk.getByRole("listitem")).toHaveCount(1);
-    await expect(allAsk.getByTestId("structure-tool-row-all")).toContainText("All tools");
+    await expect(allAsk.getByTestId("structure-tool-row-all")).toContainText(
+      "Every tool on this server, including ones added later.",
+    );
     await expect(allAsk.getByTestId("structure-tool-row-all").getByTestId("structure-tool-approval")).toBeVisible();
   });
 
@@ -745,7 +747,8 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
     await structure.getByTestId("structure-subagent-triage").getByTestId("structure-subagents-toggle").first().click();
     const deepest = structure.getByTestId("structure-subagent-link-cluster-checker");
     await expect(deepest).toBeVisible();
-    await expect(deepest.getByRole("link")).toHaveAttribute("href", `/agent-templates/kagent/${agents.k8s.template}`);
+    await expect(deepest.getByRole("link").first()).toHaveAttribute("href", `/agent-templates/kagent/${agents.k8s.template}`);
+    await expect(deepest.getByRole("link")).toHaveCount(1);
     await expect(structure.getByTestId("structure-subagent-cluster-checker")).toHaveCount(0);
   });
 
@@ -760,6 +763,13 @@ test("agents: the structure links to the harness, the MCP server and a tool, and
     await page.getByTestId("agent-structure-harness-link").click();
     await expect(page).toHaveURL(/\/harnesses\/kagent\/k8s-agent$/);
     await page.getByTestId("harness-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("1b. the model opens its page, and back returns to the agent", async () => {
+    await page.getByTestId("agent-structure-model-link").first().click();
+    await expect(page).toHaveURL(/\/models\/kagent\/default-model-config\/edit/);
+    await page.getByTestId("form-back-link").click();
     await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
   });
 
@@ -781,6 +791,13 @@ test("agents: the structure links to the harness, the MCP server and a tool, and
     await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?.*k8s_get_pods/);
     await expect(page.getByTestId("mcp-server-search-term")).toContainText("k8s_get_pods");
     await page.getByTestId("mcp-server-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("4. a sub-agent's template pill opens the template, and back returns to the agent", async () => {
+    await page.getByTestId("structure-subagent-note-taker-link").click();
+    await expect(page).toHaveURL(/\/agent-templates\/kagent\/note-taker$/);
+    await page.getByTestId("form-back-link").click();
     await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
   });
 });

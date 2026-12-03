@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { Alert, Button, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import {
   referenceLabel,
@@ -17,7 +17,6 @@ import { groupMcpTools } from "./groupMcpTools";
 import { ToolServerGroup } from "./ToolServerGroup";
 import { linkInk } from "@/components/common/linkStyles";
 import { ResourceLink } from "@/components/common/ResourceLink";
-import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 
@@ -81,7 +80,6 @@ export function AgentStructure({ agent, compact = false }: { agent: Agent; compa
             mono
             to={buildPath(paths.harness, { namespace, name: spec.harnessRef.name })}
             state={backLinkState(location, "Agent")}
-            icon={resourceIcons.harness}
             tooltip="Open the Harness this agent runs on"
             data-testid="agent-structure-harness-link"
             css={{ fontSize: 12.5 }}
@@ -169,6 +167,7 @@ function TemplateParts({
   const servers = bindings.flatMap((binding) => (binding.mcp ? [binding.mcp] : []));
   const subAgents = bindings.flatMap((binding) => (binding.subAgent ? [binding.subAgent] : []));
   const model = referenceLabel(spec.modelConfig, namespace);
+  const location = useLocation();
 
   return (
     <>
@@ -177,7 +176,25 @@ function TemplateParts({
         child
         testId="structure-model"
         kind="Model"
-        name={model ? <Mono>{model}</Mono> : <Muted>None</Muted>}
+        name={
+          spec.modelConfig?.name ? (
+            <ResourceLink
+              mono
+              to={buildPath(paths.modelEdit, {
+                namespace: spec.modelConfig.namespace || namespace,
+                name: spec.modelConfig.name,
+              })}
+              state={backLinkState(location, "Agent")}
+              tooltip="The ModelConfig that determines which LLM provider and model to use."
+              data-testid="agent-structure-model-link"
+              css={{ fontSize: 12.5 }}
+            >
+              {model}
+            </ResourceLink>
+          ) : (
+            <Muted>None</Muted>
+          )
+        }
         description="The language model that writes the answers."
       />
 
@@ -306,7 +323,7 @@ function SubAgentNode({
       kind="Sub-agent"
       name={subAgent.name}
       description={subAgent.description}
-      badges={<Pill tone="info">{`Template ${subAgent.templateRef.name}`}</Pill>}
+      badges={<SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />}
     >
       <SubAgentBody subAgent={subAgent} namespace={namespace} depth={depth} compact={compact} />
     </StructureNode>
@@ -329,7 +346,6 @@ function SubAgentBody({
 
   return (
     <ChildList compact={compact}>
-      <TemplateLink namespace={namespace} name={subAgent.templateRef.name} />
       {template.error ? (
         <Alert
           type="warning"
@@ -354,21 +370,45 @@ function SubAgentLink({ subAgent, namespace }: { subAgent: SubAgentToolBinding; 
     <div data-testid={`structure-subagent-link-${subAgent.name}`} css={{ display: "grid", gap: theme.space(0.5) }}>
       <Text css={{ fontWeight: 600 }}>{subAgent.name}</Text>
       <Text css={{ color: theme.color.textMuted, fontSize: 13 }}>{subAgent.description}</Text>
-      <TemplateLink namespace={namespace} name={subAgent.templateRef.name} />
+      <span css={{ justifySelf: "start" }}>
+        <SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />
+      </span>
     </div>
   );
 }
 
-function TemplateLink({ namespace, name }: { namespace: string; name: string }) {
+/** A sub-agent is a template used as a tool, so this pill names that template and opens it. */
+function SubAgentTemplatePill({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
   const theme = useTheme();
   const location = useLocation();
   return (
     <Link
-      to={buildPath(paths.agentTemplateDetail, { namespace, name })}
+      to={buildPath(paths.agentTemplateDetail, { namespace, name: subAgent.templateRef.name })}
       state={backLinkState(location, "Agent")}
-      css={[{ fontSize: 13, justifySelf: "start" }, linkInk(theme), focusRing(theme)]}
+      title="Open this sub-agent's template"
+      data-testid={`structure-subagent-${subAgent.name}-link`}
+      css={[
+        {
+          display: "inline-flex",
+          alignItems: "center",
+          gap: theme.space(1),
+          borderRadius: 999,
+          padding: `0 ${theme.space(2.5)}`,
+          fontSize: 12,
+          lineHeight: "20px",
+          fontWeight: 600,
+          whiteSpace: "nowrap",
+          background: theme.color.infoBg,
+          border: `1px solid ${theme.color.infoBorder}`,
+          "&&": { color: theme.color.infoText },
+          "&:hover": { filter: "brightness(0.97)", textDecoration: "underline" },
+          "&:active": { filter: "brightness(0.93)" },
+        },
+        focusRing(theme),
+      ]}
     >
-      Open template <span css={monoCss(theme)}>{`${namespace}/${name}`}</span>
+      {`Template ${subAgent.templateRef.name}`}
+      <ExternalLink size={12} aria-hidden css={{ flexShrink: 0 }} />
     </Link>
   );
 }
@@ -387,9 +427,14 @@ function Prompt({ text }: { text: string }) {
         css={{
           margin: 0,
           whiteSpace: "pre-wrap",
-          wordBreak: "break-word",
-          color: theme.color.textMuted,
-          fontSize: 13,
+          padding: `${theme.space(2.5)} ${theme.space(3)}`,
+          border: `1px solid ${theme.color.border}`,
+          borderRadius: theme.radius.md,
+          background: theme.color.bgElevated,
+          color: theme.color.text,
+          fontFamily: theme.font.mono,
+          fontSize: 12.5,
+          overflowWrap: "anywhere",
           ...(clamped
             ? {
                 display: "-webkit-box",
@@ -528,6 +573,27 @@ function StructureNode({
   const tickTop = compact ? 16 : 24;
   const padding = compact ? `${theme.space(2)} ${theme.space(3)}` : `${theme.space(3.5)} ${theme.space(4)}`;
 
+  // The toggle button covers the whole head, so the name can hold a link without nesting it in the button.
+  const kindCss = {
+    fontSize: 11,
+    letterSpacing: 0.8,
+    textTransform: "uppercase" as const,
+    fontWeight: 600,
+    color: theme.color.textMuted,
+  };
+  const layered = { position: "relative" as const, pointerEvents: "none" as const, "& a": { pointerEvents: "auto" as const } };
+  const toggleCss = {
+    justifySelf: "start",
+    padding: 0,
+    font: "inherit",
+    ...kindCss,
+    background: "none",
+    border: 0,
+    cursor: "pointer",
+    "&::before": { content: '""', position: "absolute", inset: 0, borderRadius: theme.radius.md },
+    "&:focus-visible": { outline: "none" },
+  } as const;
+
   const head = (
     <>
       <span
@@ -552,25 +618,29 @@ function StructureNode({
         ) : null}
       </span>
       <span css={{ flex: "1 1 200px", minWidth: 0, display: "grid", gap: 2 }}>
-        <span
-          css={{
-            fontSize: 11,
-            letterSpacing: 0.8,
-            textTransform: "uppercase",
-            fontWeight: 600,
-            color: theme.color.textMuted,
-          }}
-        >
-          {kind}
-        </span>
-        <span css={{ fontWeight: 600, wordBreak: "break-word", color: theme.color.text }}>{name}</span>
+        {expandable ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            data-testid={testId ? `${testId}-toggle` : undefined}
+            onClick={() => setOpen((value) => !value)}
+            css={toggleCss}
+          >
+            {kind}
+          </button>
+        ) : (
+          <span css={kindCss}>{kind}</span>
+        )}
+        <span css={[layered, { fontWeight: 600, wordBreak: "break-word", color: theme.color.text }]}>{name}</span>
         {compact ? null : (
-          <span css={{ color: theme.color.textMuted, fontSize: 13 }}>{description}</span>
+          <span css={[layered, { color: theme.color.textMuted, fontSize: 13 }]}>{description}</span>
         )}
       </span>
       {badges ? (
         <span
           css={{
+            ...layered,
             display: "flex",
             flexWrap: "wrap",
             gap: theme.space(1.5),
@@ -636,24 +706,20 @@ function StructureNode({
       }}
     >
       {expandable ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          data-testid={testId ? `${testId}-toggle` : undefined}
-          onClick={() => setOpen((value) => !value)}
+        <div
           css={[
             headCss,
             {
+              position: "relative",
               cursor: "pointer",
               "&:hover": { background: `${theme.color.text}14` },
               "&:active": { background: `${theme.color.primary}33` },
+              "&:has(button:focus-visible)": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: -2 },
             },
-            focusRing(theme),
           ]}
         >
           {head}
-        </button>
+        </div>
       ) : (
         <div css={headCss}>{head}</div>
       )}
