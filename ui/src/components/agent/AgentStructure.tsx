@@ -367,10 +367,15 @@ function SubAgentBody({
 function SubAgentLink({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
   const theme = useTheme();
   return (
-    <div data-testid={`structure-subagent-link-${subAgent.name}`} css={{ display: "grid", gap: theme.space(0.5) }}>
-      <Text css={{ fontWeight: 600 }}>{subAgent.name}</Text>
-      <Text css={{ color: theme.color.textMuted, fontSize: 13 }}>{subAgent.description}</Text>
-      <span css={{ justifySelf: "start" }}>
+    <div
+      data-testid={`structure-subagent-link-${subAgent.name}`}
+      css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", columnGap: theme.space(3), rowGap: theme.space(2) }}
+    >
+      <span css={{ flex: "1 1 200px", minWidth: 0, display: "grid", gap: theme.space(0.5) }}>
+        <Text css={{ fontWeight: 600 }}>{subAgent.name}</Text>
+        <Text css={{ color: theme.color.textMuted, fontSize: 13 }}>{subAgent.description}</Text>
+      </span>
+      <span css={{ marginInlineStart: "auto" }}>
         <SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />
       </span>
     </div>
