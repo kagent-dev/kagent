@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the live Playwright specs against the deployed UI image.
-# Waits for the toolchain install that the workflow starts in the background.
+# Waits for the toolchain install that the ui-e2e job starts in the background.
 set -euo pipefail
 
 status="$RUNNER_TEMP/live-ui-setup.status"
