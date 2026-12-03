@@ -291,8 +291,9 @@ func TestStoredToolImageBytes(t *testing.T) {
 // geminiAPIRecorder is a Gemini API model, so ADK blanks request DisplayNames before calling it.
 type geminiAPIRecorder struct{ requests []*adkmodel.LLMRequest }
 
-func (*geminiAPIRecorder) Name() string                       { return "recorder" }
-func (*geminiAPIRecorder) GetGoogleLLMVariant() genai.Backend { return genai.BackendGeminiAPI }
+func (*geminiAPIRecorder) Name() string                        { return "recorder" }
+func (*geminiAPIRecorder) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
+func (*geminiAPIRecorder) GetGoogleLLMVariant() genai.Backend  { return genai.BackendGeminiAPI }
 func (r *geminiAPIRecorder) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	r.requests = append(r.requests, req)
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {

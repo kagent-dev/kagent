@@ -188,6 +188,10 @@ func (m *BedrockModel) Name() string {
 	return m.Config.Model
 }
 
+func (m *BedrockModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 // NewBedrockModel creates a new Bedrock model instance using the Converse API.
 // Authentication uses AWS credentials (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, etc.)
 // or IAM roles via the standard AWS SDK credential chain.
