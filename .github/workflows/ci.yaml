@@ -106,45 +106,16 @@ jobs:
       - name: Create Kind cluster
         run: make create-kind-cluster
 
-      - name: Install Kagent
-        id: install-kagent
-        env:
-          OPENAI_API_KEY: fake
+      - name: Write test-e2e install values
         run: |
-          # Reuse Blacksmith's persistent layers and Go cache mounts. The Makefile
-          # otherwise selects a fresh local builder, discarding that cache.
-          BUILDX_BUILDER_NAME=$(docker buildx inspect | awk '$1 == "Name:" { print $2; exit }')
-          test -n "$BUILDX_BUILDER_NAME"
-          export BUILDX_BUILDER_NAME
-          make buildx-create
-          mkdir -p "$RUNNER_TEMP/runtime-images"
-          printf '%s\n' controller golang-adk claude-harness codex-harness byo-a2a sandbox-guest | xargs -P4 -n1 bash -c '
-            image="$1"
-            RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" \
-            DOCKER_BUILD_ARGS="--platform=linux/amd64 --push" \
-              make GIT_COMMIT=e2e BUILD_DATE=1970-01-01 "build-${image}"
-          ' _
-          # Resolve the guest on the runner: localhost:5001 is not reachable
-          # from the controller pod. Substrate rewrites registry pulls on workers.
-          GUEST_DIGEST=$(docker buildx imagetools inspect "localhost:5001/kagent-dev/kagent/sandbox-guest:${VERSION}" | awk '$1 == "Digest:" { print $2 }')
-          test -n "$GUEST_DIGEST"
-          make build-cli-local helm-release RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" RUNTIME_IMAGE_REPOSITORY=localhost:5001/kagent-dev/kagent
-          mkdir -p "$RUNNER_TEMP/release-charts"
-          tar -xzf "dist/kagent-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
-          tar -xzf "dist/kagent-crds-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
           openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/push-private-key.pem"
           kubectl create namespace kagent --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n kagent create secret generic e2e-push-signing --from-file=private-key.pem="$RUNNER_TEMP/push-private-key.pem" --dry-run=client -o yaml | kubectl apply -f -
-          cat > "$RUNNER_TEMP/kagent-values.yaml" <<EOF
-          registry: localhost:5001
-          tag: "${VERSION}"
-          imagePullPolicy: Always
+          cat > "$RUNNER_TEMP/kagent-e2e-values.yaml" <<EOF
           controller:
             push:
               signing:
                 secretName: e2e-push-signing
-            image:
-              pullPolicy: Always
             service:
               type: LoadBalancer
             # Check startup promptly across restart tests, keeping a 60s budget.
@@ -167,8 +138,6 @@ jobs:
               signingKeyActivationDelay: 5s
               allowHttp: true
               allowPrivateNetworks: true
-            sandboxes:
-              guestImage: "localhost:5001/kagent-dev/kagent/sandbox-guest@${GUEST_DIGEST}"
             telemetry:
               traces:
                 endpoint: http://e2e-otlp.kagent.svc.cluster.local:14317
@@ -184,16 +153,6 @@ jobs:
                   endpoint: http://e2e-otlp.kagent.svc.cluster.local:14317
           ui:
             replicas: 0
-          kagent-tools:
-            enabled: false
-          # The example Agent needs kagent-tools, and the e2e suites do not use it.
-          examples:
-            enabled: false
-          substrateWorkerPool:
-            create: true
-            replicas: 4
-            sandboxClass: ${{ matrix.sandbox_class }}
-            workerImage: ghcr.io/kagent-dev/substrate/ateworker-${{ matrix.sandbox_class }}:v${{ env.SUBSTRATE_VERSION }}
           EOF
           cat > "$RUNNER_TEMP/substrate-values.yaml" <<EOF
           # CI-only grants for cross-namespace model and MCP credential tests.
@@ -205,29 +164,18 @@ jobs:
           ateApi:
             extraArgs: [--template-resync-interval=250ms]
           EOF
-          cat > "$RUNNER_TEMP/atelet-values.yaml" <<EOF
-          atelet:
-            resources:
-              limits:
-                memory: 2Gi
-            extraArgs: [--localhost-registry-replacement=kind-registry:5000]
-          EOF
-          cat > "$RUNNER_TEMP/kagent-cli.yaml" <<EOF
-          install:
-            kagent:
-              repository: "${RUNNER_TEMP}/release-charts/"
-              version: "${VERSION}"
-              valuesFiles: ["${RUNNER_TEMP}/kagent-values.yaml"]
-            atelet:
-              valuesFiles: ["${RUNNER_TEMP}/atelet-values.yaml"]
-            substrate:
-              valuesFiles:
-                - "${RUNNER_TEMP}/substrate-values.yaml"
-                - "${GITHUB_WORKSPACE}/go/core/test/e2e/manifests/substrate-values.yaml"
-          EOF
-          ./go/core/bin/kagent-local --config "$RUNNER_TEMP/kagent-cli.yaml" install --namespace kagent
-          kubectl rollout status deployment/kagent-controller -n kagent --timeout=120s
-          kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=controller -n kagent --timeout=120s
+
+      - name: Install Kagent
+        id: install-kagent
+        uses: ./.github/actions/install-kagent
+        with:
+          images: controller golang-adk claude-harness codex-harness byo-a2a sandbox-guest
+          sandbox-class: ${{ matrix.sandbox_class }}
+          worker-replicas: "4"
+          kagent-values-file: ${{ runner.temp }}/kagent-e2e-values.yaml
+          substrate-values-files: >-
+            ${{ runner.temp }}/substrate-values.yaml
+            ${{ github.workspace }}/go/core/test/e2e/manifests/substrate-values.yaml
 
       - name: Verify Substrate CLI access after install
         working-directory: go
@@ -397,70 +345,27 @@ jobs:
           # Runs in the background while Install Kagent builds; live-ui-tests.sh waits on the status file.
           rm -f "$RUNNER_TEMP/live-ui-setup.status"
           {
-            yarn install --immutable && yarn playwright install --with-deps chromium
-            echo $? > "$RUNNER_TEMP/live-ui-setup.status"
+            status=0
+            yarn install --immutable && yarn playwright install --with-deps chromium || status=$?
+            echo "$status" > "$RUNNER_TEMP/live-ui-setup.status"
           } > "$RUNNER_TEMP/live-ui-setup.log" 2>&1 &
 
-      - name: Install Kagent
-        env:
-          OPENAI_API_KEY: fake
+      - name: Write ui-e2e install values
         run: |
-          BUILDX_BUILDER_NAME=$(docker buildx inspect | awk '$1 == "Name:" { print $2; exit }')
-          test -n "$BUILDX_BUILDER_NAME"
-          export BUILDX_BUILDER_NAME
-          make buildx-create
-          mkdir -p "$RUNNER_TEMP/runtime-images"
-          # helm-release packages a catalog with the built-in Claude and Codex harness digests.
-          printf '%s\n' controller golang-adk claude-harness codex-harness sandbox-guest ui | xargs -P4 -n1 bash -c '
-            image="$1"
-            RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" \
-            DOCKER_BUILD_ARGS="--platform=linux/amd64 --push" \
-              make GIT_COMMIT=e2e BUILD_DATE=1970-01-01 "build-${image}"
-          ' _
-          GUEST_DIGEST=$(docker buildx imagetools inspect "localhost:5001/kagent-dev/kagent/sandbox-guest:${VERSION}" | awk '$1 == "Digest:" { print $2 }')
-          test -n "$GUEST_DIGEST"
-          make build-cli-local helm-release RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" RUNTIME_IMAGE_REPOSITORY=localhost:5001/kagent-dev/kagent
-          mkdir -p "$RUNNER_TEMP/release-charts"
-          tar -xzf "dist/kagent-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
-          tar -xzf "dist/kagent-crds-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
-          cat > "$RUNNER_TEMP/kagent-values.yaml" <<EOF
-          registry: localhost:5001
-          tag: "${VERSION}"
-          imagePullPolicy: Always
-          controller:
-            image:
-              pullPolicy: Always
-          config:
-            sandboxes:
-              guestImage: "localhost:5001/kagent-dev/kagent/sandbox-guest@${GUEST_DIGEST}"
+          cat > "$RUNNER_TEMP/kagent-ui-values.yaml" <<EOF
           ui:
             service:
               type: LoadBalancer
-          kagent-tools:
-            enabled: false
-          examples:
-            enabled: false
-          substrateWorkerPool:
-            create: true
-            replicas: 1
-            sandboxClass: gvisor
-            workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v${{ env.SUBSTRATE_VERSION }}
           EOF
-          cat > "$RUNNER_TEMP/atelet-values.yaml" <<EOF
-          atelet:
-            extraArgs: [--localhost-registry-replacement=kind-registry:5000]
-          EOF
-          cat > "$RUNNER_TEMP/kagent-cli.yaml" <<EOF
-          install:
-            kagent:
-              repository: "${RUNNER_TEMP}/release-charts/"
-              version: "${VERSION}"
-              valuesFiles: ["${RUNNER_TEMP}/kagent-values.yaml"]
-            atelet:
-              valuesFiles: ["${RUNNER_TEMP}/atelet-values.yaml"]
-          EOF
-          ./go/core/bin/kagent-local --config "$RUNNER_TEMP/kagent-cli.yaml" install --namespace kagent
-          kubectl rollout status deployment/kagent-controller -n kagent --timeout=120s
+
+      - name: Install Kagent
+        uses: ./.github/actions/install-kagent
+        with:
+          # helm-release packages a catalog with the built-in Claude and Codex harness digests.
+          images: controller golang-adk claude-harness codex-harness sandbox-guest ui
+          sandbox-class: gvisor
+          worker-replicas: "1"
+          kagent-values-file: ${{ runner.temp }}/kagent-ui-values.yaml
 
       - name: Run live UI tests
         run: |

@@ -1,0 +1,97 @@
+name: Install Kagent for e2e
+description: Build images into the Kind registry, package the release charts and install kagent with one base values file
+inputs:
+  images:
+    description: Space-separated image targets to build (build-<name>)
+    required: true
+  sandbox-class:
+    description: Substrate worker sandbox class (gvisor or microvm)
+    required: true
+  worker-replicas:
+    description: Substrate worker pool replicas
+    required: true
+  kagent-values-file:
+    description: Job-specific kagent values, layered over the base values
+    required: true
+  substrate-values-files:
+    description: Space-separated Substrate values files, if any
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        OPENAI_API_KEY: fake
+        IMAGES: ${{ inputs.images }}
+        SANDBOX_CLASS: ${{ inputs.sandbox-class }}
+        WORKER_REPLICAS: ${{ inputs.worker-replicas }}
+        KAGENT_VALUES_FILE: ${{ inputs.kagent-values-file }}
+        SUBSTRATE_VALUES_FILES: ${{ inputs.substrate-values-files }}
+      run: |
+        # Reuse Blacksmith's persistent layers and Go cache mounts. The Makefile
+        # otherwise selects a fresh local builder, discarding that cache.
+        BUILDX_BUILDER_NAME=$(docker buildx inspect | awk '$1 == "Name:" { print $2; exit }')
+        test -n "$BUILDX_BUILDER_NAME"
+        export BUILDX_BUILDER_NAME
+        make buildx-create
+        mkdir -p "$RUNNER_TEMP/runtime-images"
+        # shellcheck disable=SC2086
+        printf '%s\n' $IMAGES | xargs -P4 -n1 bash -c '
+          image="$1"
+          RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" \
+          DOCKER_BUILD_ARGS="--platform=linux/amd64 --push" \
+            make GIT_COMMIT=e2e BUILD_DATE=1970-01-01 "build-${image}"
+        ' _
+        # Resolve the guest on the runner: localhost:5001 is not reachable
+        # from the controller pod. Substrate rewrites registry pulls on workers.
+        GUEST_DIGEST=$(docker buildx imagetools inspect "localhost:5001/kagent-dev/kagent/sandbox-guest:${VERSION}" | awk '$1 == "Digest:" { print $2 }')
+        test -n "$GUEST_DIGEST"
+        make build-cli-local helm-release RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" RUNTIME_IMAGE_REPOSITORY=localhost:5001/kagent-dev/kagent
+        mkdir -p "$RUNNER_TEMP/release-charts"
+        tar -xzf "dist/kagent-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
+        tar -xzf "dist/kagent-crds-${VERSION}.tgz" -C "$RUNNER_TEMP/release-charts"
+        cat > "$RUNNER_TEMP/kagent-base-values.yaml" <<EOF
+        registry: localhost:5001
+        tag: "${VERSION}"
+        imagePullPolicy: Always
+        controller:
+          image:
+            pullPolicy: Always
+        config:
+          sandboxes:
+            guestImage: "localhost:5001/kagent-dev/kagent/sandbox-guest@${GUEST_DIGEST}"
+        kagent-tools:
+          enabled: false
+        # The example Agent needs kagent-tools, and the e2e suites do not use it.
+        examples:
+          enabled: false
+        substrateWorkerPool:
+          create: true
+          replicas: ${WORKER_REPLICAS}
+          sandboxClass: ${SANDBOX_CLASS}
+          workerImage: ghcr.io/kagent-dev/substrate/ateworker-${SANDBOX_CLASS}:v${SUBSTRATE_VERSION}
+        EOF
+        cat > "$RUNNER_TEMP/atelet-values.yaml" <<EOF
+        atelet:
+          resources:
+            limits:
+              memory: 2Gi
+          extraArgs: [--localhost-registry-replacement=kind-registry:5000]
+        EOF
+        substrate_values=""
+        for f in $SUBSTRATE_VALUES_FILES; do substrate_values+="\"$f\", "; done
+        cat > "$RUNNER_TEMP/kagent-cli.yaml" <<EOF
+        install:
+          kagent:
+            repository: "${RUNNER_TEMP}/release-charts/"
+            version: "${VERSION}"
+            valuesFiles: ["${RUNNER_TEMP}/kagent-base-values.yaml", "${KAGENT_VALUES_FILE}"]
+          atelet:
+            valuesFiles: ["${RUNNER_TEMP}/atelet-values.yaml"]
+          substrate:
+            valuesFiles: [${substrate_values%, }]
+        EOF
+        ./go/core/bin/kagent-local --config "$RUNNER_TEMP/kagent-cli.yaml" install --namespace kagent
+        kubectl rollout status deployment/kagent-controller -n kagent --timeout=120s
+        kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=controller -n kagent --timeout=120s
