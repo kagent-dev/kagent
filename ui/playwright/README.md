@@ -216,8 +216,8 @@ Unlike `yarn test:pw`, this one **does** need a cluster, with the controller
 port-forwarded. The specs live in `playwright/live/`, and the coverage deliberately
 left out of it is in `DEFERRED.md`.
 
-CI runs `live/pages`, `live/substrate` and `live/schedules` on the gvisor `test-e2e`
-leg, before the Go suite, against the deployed UI image. Setting
+CI runs `live/pages`, `live/substrate` and `live/schedules` in the `ui-e2e` job,
+against the deployed UI image on its own gvisor cluster. Setting
 `KAGENT_E2E_UI_LOOP_LIVE_URL` points a live run at an app that is already running
 instead of starting the dev server.
 

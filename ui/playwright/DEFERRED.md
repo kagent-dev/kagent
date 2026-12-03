@@ -43,7 +43,7 @@ only a test keeps them agreeing.
 
 `live/agent-lifecycle.spec.ts` and `live/agent-template-skills.spec.ts` stay local-only.
 They need an `assistant` AgentTemplate and Harness and a model that really replies,
-which the `test-e2e` cluster does not have. The workflow names the three specs it runs.
+which the `ui-e2e` cluster does not have. The workflow names the three specs it runs.
 
 ## Not started by request
 
