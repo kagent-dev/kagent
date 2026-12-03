@@ -64,7 +64,7 @@ export function GettingStarted() {
           Start with the Quickstart, or see what kagent can do.
         </Typography.Text>
         <div css={{ marginTop: theme.space(3) }}>
-          <QuickstartButton primary large testId="dashboard-quickstart" />
+          <QuickstartButton primary large testId="dashboard-quickstart" from="Dashboard" />
         </div>
       </div>
 

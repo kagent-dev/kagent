@@ -1709,7 +1709,7 @@ function agentFor(namespace: string, name: string): Agent {
 }
 on(AgentService.method.listAgents, (input, call) => ({ agents: allAgents(call.seed).filter(agent => !input.namespace || agent.namespace === input.namespace).map(agentMessage) }));
 on(AgentService.method.getAgent, input => ({ agent: agentMessage(agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "")) }));
-function writeAgent(ref: {namespace: string; name: string} | undefined, value: JsonObject | undefined, previous?: Agent): Agent {
+function writeAgent(ref: {namespace: string; name: string} | undefined, value: JsonObject | undefined, seed: Seed, previous?: Agent): Agent {
   const namespace = requireNamespace(ref?.namespace ?? "");
   const name = requireOptionalName("agent", ref?.name);
   const resource = value as unknown as Agent["resource"];
@@ -1717,23 +1717,23 @@ function writeAgent(ref: {namespace: string; name: string} | undefined, value: J
   if (!name || !spec || !spec.template || Number(spec.template.inline !== undefined) + Number(spec.template.ref !== undefined) !== 1 || (spec.template.ref && !spec.template.ref.name) || !spec.harnessRef?.name) {
     throw new ConnectError("Choose exactly one inline or ref template source and a Harness reference", Code.InvalidArgument);
   }
-  const status = reconciledStatus(namespace, spec, previous);
+  const status = reconciledStatus(namespace, spec, seed, previous);
   return {ref: `${namespace}/${name}`, namespace, name, resource: {metadata: {...resource.metadata, namespace, name, generation: status?.observedGeneration}, spec, status}};
 }
 /**
  * What the controller reports once it has reconciled a written Agent (`controller/status.go`):
  * a missing ref fails ResolvedRefs and blocks later stages, and the last good revision survives.
  */
-function reconciledStatus(namespace: string, spec: Agent["resource"]["spec"], previous?: Agent): Agent["resource"]["status"] {
+function reconciledStatus(namespace: string, spec: Agent["resource"]["spec"], seed: Seed, previous?: Agent): Agent["resource"]["status"] {
   const generation = (previous?.resource.status?.observedGeneration ?? 0) + 1;
   const desiredRevision = `rev-${stableHash(JSON.stringify(spec))}`;
   const latest = previous?.resource.status?.latestSuccessfulRevision;
   const condition = (type: string, ok: boolean, reason: string, message: string) =>
     ({type, status: ok ? "True" : "False", reason, message});
   const accepted = condition("Accepted", true, "Accepted", "Agent explicitly selects its template and harness");
-  const missing = spec.template.ref && !allAgentTemplates().some(row => row.namespace === namespace && row.name === spec.template.ref?.name)
+  const missing = spec.template.ref && !allAgentTemplates(seed).some(row => row.namespace === namespace && row.name === spec.template.ref?.name)
     ? `AgentTemplate ${spec.template.ref.name} not found`
-    : !allHarnesses().some(row => row.namespace === namespace && row.name === spec.harnessRef.name)
+    : !allHarnesses(seed).some(row => row.namespace === namespace && row.name === spec.harnessRef.name)
       ? `Harness ${spec.harnessRef.name} not found` : undefined;
   if (missing) {
     return {observedGeneration: generation, desiredRevision, latestSuccessfulRevision: latest, conditions: [
@@ -1769,13 +1769,13 @@ function stableHash(text: string): string {
   return hash.toString(16).padStart(8, "0");
 }
 on(AgentService.method.createAgent, (input, call) => {
-  const agent = writeAgent(input.ref, input.resource?.value);
+  const agent = writeAgent(input.ref, input.resource?.value, call.seed);
   if (allAgents(call.seed).some(row => row.ref === agent.ref)) throw new ConnectError("Agent already exists", Code.AlreadyExists);
   return {agent: agentMessage(saveAgent(agent))};
 });
-on(AgentService.method.updateAgent, input => {
+on(AgentService.method.updateAgent, (input, call) => {
   const previous = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "");
-  const agent = writeAgent(input.ref, input.resource?.value, previous);
+  const agent = writeAgent(input.ref, input.resource?.value, call.seed, previous);
   return {agent: agentMessage(saveAgent(agent))};
 });
 on(AgentService.method.deleteAgent, input => {

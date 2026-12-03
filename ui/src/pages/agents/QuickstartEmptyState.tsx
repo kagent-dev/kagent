@@ -3,7 +3,8 @@ import { useTheme } from "@emotion/react";
 import { ArrowRight } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { backLinkState } from "@/router/backLink";
 import { paths } from "@/router/routes";
 
 /**
@@ -45,6 +46,7 @@ export function QuickstartButton({
   label = "View Quickstart",
   icon,
   testId,
+  from = "Agents",
   onNavigate,
 }: {
   primary?: boolean;
@@ -54,9 +56,12 @@ export function QuickstartButton({
   /** Shown before the label; a large button shows an arrow after it instead. */
   icon?: ReactNode;
   testId: string;
+  /** The page this button sits on, which the Quickstart's back button returns to. */
+  from?: string;
   onNavigate?: () => void;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   return (
     <InstantButtons>
       <Button
@@ -68,7 +73,7 @@ export function QuickstartButton({
         data-testid={testId}
         onClick={() => {
           onNavigate?.();
-          void navigate(paths.quickstart);
+          void navigate(paths.quickstart, { state: backLinkState(location, from) });
         }}
       >
         {label}

@@ -82,7 +82,7 @@ test("dashboard: an empty install leads to the Quickstart, and a failed one does
   await test.step("1. the figures give way to the getting-started view", async () => {
     await expect(gettingStarted).toBeVisible();
     await expect(page.getByTestId("dashboard-summary-grid")).toHaveCount(0);
-    await expect(page.getByTestId("dashboard-header-quickstart")).toHaveCount(0);
+    await expect(page.getByTestId("dashboard-header-quickstart")).toBeHidden();
     await expect(gettingStarted.getByRole("link")).toHaveCount(7);
     // The same docs page the sidebar links to.
     const docs = await page.getByTestId("sidebar-docs").getAttribute("href");

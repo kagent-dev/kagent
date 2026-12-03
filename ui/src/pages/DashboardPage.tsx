@@ -89,8 +89,9 @@ export function DashboardPage() {
 
   // Empty only when namespaces, agents and templates all answered in full with no agents
   // and no templates. The other reads don't hold that decision up.
-  const decided = [namespaces, definitions, templates].every((resource) => resource.data !== undefined);
-  const anyFailed = failedReads.length > 0;
+  const deciders = [namespaces, definitions, templates];
+  const decided = deciders.every((resource) => resource.data !== undefined);
+  const anyFailed = deciders.some((resource) => resource.error);
   const isEmptyInstall = !anyFailed && decided &&
     definitions.data?.length === 0 && !templates.data?.length;
   // Until that is known the widgets stay in their loading state, so neither zeros nor
@@ -137,10 +138,10 @@ export function DashboardPage() {
       description="Overview of agents, models, and recent activity."
       actions={
         <Space size={8}>
-          {/* An empty install offers the Quickstart in the page body instead. */}
-          {deciding || isEmptyInstall ? null : (
-            <QuickstartButton label="Quickstart" icon={<Rocket size={14} aria-hidden />} testId="dashboard-header-quickstart" />
-          )}
+          {/* An empty install offers the Quickstart in the page body instead; the hidden button keeps the header from shifting. */}
+          <span css={{ visibility: deciding || isEmptyInstall ? "hidden" : undefined }}>
+            <QuickstartButton label="Quickstart" icon={<Rocket size={14} aria-hidden />} testId="dashboard-header-quickstart" from="Dashboard" />
+          </span>
           <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />
         </Space>
       }

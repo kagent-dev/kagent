@@ -50,6 +50,8 @@ export const paths = {
    * second instance rather than a second session under this one.
    */
   agentConversation: "/agents/:id/conversation",
+  /** First steps for an empty install. A static segment, so it outranks `agentDetail`'s `/agents/:id`. */
+  quickstart: "/agents/quickstart",
 
   /*
    * Agent templates: the behaviour half an agent is cut from.
@@ -57,9 +59,6 @@ export const paths = {
    * Below the agents in the navigation because that is the order a reader meets
    * them — you come looking for an agent, and a template is what one is made of.
    */
-  /** First steps for an empty install. A static segment, so it outranks `agentDetail`'s `/agents/:id`. */
-  quickstart: "/agents/quickstart",
-
   agentTemplates: "/agent-templates",
   agentTemplateNew: "/agent-templates/new",
   /** Not a route of its own: the prefix every harness page sits under, for the nav. */

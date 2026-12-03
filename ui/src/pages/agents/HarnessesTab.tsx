@@ -192,7 +192,7 @@ export function HarnessesTab() {
           testId="harnesses-empty"
           icon={Container}
           title="No harnesses yet"
-          description="Create example harnesses with the Quickstart."
+          description="Create the example harness with the Quickstart."
         />
       ) : (
         <Table<Harness>

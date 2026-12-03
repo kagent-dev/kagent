@@ -12,8 +12,8 @@
  */
 
 /**
- * `empty` serves no fixtures and `fresh` only what the chart installs (its namespace, model,
- * tool server and harnesses, and no skills catalog). Under both, what the session creates is listed.
+ * `empty` serves no fixtures and `fresh` only what the chart installs by default (its namespace,
+ * model and tool server). Under both, what the session creates is listed. `?skills=off` removes the skills catalog.
  */
 export const MOCK_SCENARIOS = ["ok", "empty", "fresh", "error", "slow", "denied"] as const;
 

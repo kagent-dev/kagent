@@ -42,8 +42,9 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useBackLink } from "@/router/backLink";
 import { InstantButtons } from "./QuickstartEmptyState";
 import {
   agentName,
@@ -112,13 +113,38 @@ export function QuickstartPage() {
   const invalidateAgents = useInvalidateAgents();
   const invalidateModels = useInvalidateModels();
 
-  // What exists decides each step, so read it fresh on arrival rather than trust the cache.
+  // What exists decides each step, so the steps wait for a fresh read rather than trust the cache.
+  const [refreshed, setRefreshed] = useState(false);
   useEffect(() => {
-    void Promise.all([invalidateHarnesses(), invalidateTemplates(), invalidateAgents(), invalidateModels()]).catch(() => {});
+    void Promise.all([invalidateHarnesses(), invalidateTemplates(), invalidateAgents(), invalidateModels()])
+      .catch(() => {})
+      .finally(() => setRefreshed(true));
   }, [invalidateHarnesses, invalidateTemplates, invalidateAgents, invalidateModels]);
 
-  const [step, setStep] = useState(0);
-  const [pickedModel, setPickedModel] = useState<string>();
+  // The step and picked model live in the URL, so reload keeps them and browser Back steps back.
+  // Router state is carried along so the way back still leads to the page that opened the wizard.
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const step = Math.max(0, STEP_KEYS.indexOf(params.get("step") as StepKey));
+  const updateParams = (key: string, value: string | undefined, replace: boolean) =>
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (value === undefined) next.delete(key);
+      else next.set(key, value);
+      return next;
+    }, { replace, state: location.state });
+  const setStep = (next: number) => updateParams("step", next === 0 ? undefined : STEP_KEYS[next], false);
+  const setPickedModel = (name: string) => updateParams("model", name, true);
+  const back = useBackLink({ to: paths.agents, label: "Agents" });
+
+  const headingRef = useRef<HTMLElement>(null);
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    headingRef.current?.focus();
+  }, [step]);
+
   const [modelFormOpen, setModelFormOpen] = useState(false);
   // Banners the user closed on the Templates step; they come back on reload.
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
@@ -128,8 +154,9 @@ export function QuickstartPage() {
   const [busy, setBusy] = useState<string[]>([]);
 
   const reads = [harnesses, templates, agents];
-  const failed = reads.find((read) => read.error)?.error;
-  const loaded = reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
+  // A failed refresh keeps the last list, so only a read with nothing to show replaces the step.
+  const failed = reads.find((read) => read.error && read.data === undefined)?.error;
+  const loaded = refreshed && reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
   const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
@@ -139,6 +166,9 @@ export function QuickstartPage() {
   const modelsDenied = isPermissionDenied(models.error);
   const modelsFailed = models.error && !modelsDenied ? models.error : undefined;
   const modelNames = (models.data ?? []).map((row) => parseRef(row.ref)).filter((ref) => ref.namespace === NS).map((ref) => ref.name);
+  // A model named in the URL counts only once the list confirms it, unless the list can't be read.
+  const urlModel = params.get("model") ?? undefined;
+  const pickedModel = urlModel && (modelsDenied || modelNames.includes(urlModel)) ? urlModel : undefined;
   const showModelForm = modelFormOpen || (models.data !== undefined && modelNames.length === 0 && !pickedModel);
   const model = pickedModel
     ?? (modelsDenied || modelNames.includes(DEFAULT_MODEL_CONFIG) ? DEFAULT_MODEL_CONFIG : modelNames[0]);
@@ -283,7 +313,7 @@ export function QuickstartPage() {
     const ok = await create(toCreate);
     // A failure keeps the reader here to see it; only a clean run moves on.
     if (!ok) return;
-    const target = toCreate.find((item) => item.step === "agents") ?? agentItems.find((item) => isChosen(item) && isPresent(item.status));
+    const target = toCreate.find((item) => item.step === "agents") ?? agentItems.find((item) => isPresent(item.status));
     if (target) void navigate(buildPath(paths.agent, { namespace: NS, name: target.title }));
   }
 
@@ -296,8 +326,8 @@ export function QuickstartPage() {
       description="Four steps to a working agent. Pick what you want and kagent creates it."
       actions={
         <InstantButtons>
-          <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="quickstart-back" onClick={() => void navigate(paths.agents)}>
-            Back to agents
+          <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="quickstart-back" onClick={() => void navigate(back.to)}>
+            Back to {back.label.toLowerCase()}
           </Button>
         </InstantButtons>
       }
@@ -334,6 +364,8 @@ export function QuickstartPage() {
           ) : current?.key === "harness" ? (
             <StepPanel
               theme={theme}
+              headingRef={headingRef}
+              position={`Step ${step + 1} of ${steps.length}`}
               testId="quickstart-step-harness"
               icon={Container}
               title="Create example kagent Harness"
@@ -345,6 +377,8 @@ export function QuickstartPage() {
           ) : current?.key === "model" ? (
             <StepPanel
               theme={theme}
+              headingRef={headingRef}
+              position={`Step ${step + 1} of ${steps.length}`}
               testId="quickstart-step-model"
               icon={Cpu}
               title="Choose a model"
@@ -394,7 +428,7 @@ export function QuickstartPage() {
                         onSaved={() => setModelFormOpen(false)}
                         submitLabel="Create model"
                         namespaceLocked
-                        onCancel={modelNames.length > 0 ? () => setModelFormOpen(false) : undefined}
+                        onCancel={modelNames.length > 0 ? () => setModelFormOpen(false) : () => setStep(0)}
                       />
                     </div>
                   ) : null}
@@ -404,6 +438,8 @@ export function QuickstartPage() {
           ) : current?.key === "templates" ? (
             <StepPanel
               theme={theme}
+              headingRef={headingRef}
+              position={`Step ${step + 1} of ${steps.length}`}
               testId="quickstart-step-templates"
               icon={LayoutTemplate}
               title="Create example Agent Templates"
@@ -448,6 +484,8 @@ export function QuickstartPage() {
           ) : (
             <StepPanel
               theme={theme}
+              headingRef={headingRef}
+              position={`Step ${step + 1} of ${steps.length}`}
               testId="quickstart-step-agents"
               icon={Bot}
               title="Create example Agents"
@@ -479,10 +517,10 @@ export function QuickstartPage() {
                     type="primary"
                     data-testid="quickstart-create"
                     loading={working}
-                    disabled={!agentItems.some((item) => isChosen(item) && (isPending(item.status) || isPresent(item.status)))}
+                    disabled={toCreate.length === 0 && !agentItems.some((item) => isPresent(item.status))}
                     onClick={() => void createAndOpen()}
                   >
-                    {toCreate.length > 0 ? "Create agent" : "Go to agent"}
+                    {toCreate.length > 1 ? `Create ${toCreate.length} agents` : toCreate.length > 0 ? "Create agent" : "Go to agent"}
                   </Button>
                 ) : current && current.key !== "model" && !hideCreate ? (
                   <Button
@@ -523,9 +561,20 @@ export function QuickstartPage() {
   );
 }
 
+// The chart's example agent needs harnesses, which are off by default, so the command turns it off.
 const ENABLE_EXAMPLES_COMMAND =
-  "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true";
+  "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false";
 
+const STEP_KEYS: StepKey[] = ["harness", "model", "templates", "agents"];
+
+const visuallyHidden = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+} as const;
 
 function createLabel(step: StepKey, items: Item[]): string {
   if (items.length > 0 && items.every((item) => item.status.kind === "done")) return "Retry failed";
@@ -557,6 +606,8 @@ function Panel({ theme, testId, children }: { theme: Theme; testId: string; chil
 
 function StepPanel({
   theme,
+  headingRef,
+  position,
   testId,
   icon: Icon,
   title,
@@ -564,6 +615,10 @@ function StepPanel({
   children,
 }: {
   theme: Theme;
+  /** Focused on each step change, so keyboard focus never drops to the page. */
+  headingRef: RefObject<HTMLElement | null>;
+  /** "Step 2 of 4", read by screen readers only. */
+  position: string;
   testId: string;
   icon: LucideIcon;
   title: string;
@@ -590,7 +645,8 @@ function StepPanel({
           <Icon size={20} />
         </div>
         <div css={{ minWidth: 0 }}>
-          <Title level={4} css={{ margin: 0 }} data-testid="quickstart-step-title">
+          <Title ref={headingRef} tabIndex={-1} level={4} css={{ margin: 0, "&:focus": { outline: "none" } }} data-testid="quickstart-step-title">
+            <span css={visuallyHidden}>{position}: </span>
             {title}
           </Title>
           <Text css={{ color: theme.color.textMuted }}>{help}</Text>
@@ -701,8 +757,14 @@ function ItemRow({
   const { color } = theme;
   const testId = `quickstart-item-${item.title}`;
   const interactive = !disabled;
+  const id = useId();
+  const failure = item.status.kind === "done" && item.status.outcome.state === "failed" ? item.status.outcome.message : undefined;
+  const reason = item.status.kind === "unavailable" ? item.status.reason : undefined;
+  const describedBy = [`${id}-description`, `${id}-status`, failure || reason ? `${id}-note` : undefined].filter(Boolean).join(" ");
+  // A div, not a label: antd's Checkbox renders its own label. Its clicks stop at the span so they don't toggle twice.
   return (
-    <label
+    <div
+      onClick={interactive ? () => onToggle(!checked) : undefined}
       data-testid={testId}
       data-state={item.status.kind === "done" ? item.status.outcome.state : item.status.kind}
       css={{
@@ -725,18 +787,20 @@ function ItemRow({
           : {}),
       }}
     >
-      <Checkbox
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onToggle(event.target.checked)}
-        css={{ marginTop: 2 }}
-        aria-label={item.title}
-      />
+      <span onClick={(event) => event.stopPropagation()} css={{ marginTop: 2 }}>
+        <Checkbox
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => onToggle(event.target.checked)}
+          aria-label={item.title}
+          aria-describedby={describedBy}
+        />
+      </span>
       <div css={{ minWidth: 0, display: "grid", gap: 2 }}>
         <Text strong css={{ fontFamily: theme.font.mono, fontSize: 13, color: color.text }}>
           {item.title}
         </Text>
-        <Text css={{ color: color.textMuted }}>{item.description}</Text>
+        <Text id={`${id}-description`} css={{ color: color.textMuted }}>{item.description}</Text>
         {item.skill ? (
           <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 }}>
             <Tag css={{ marginInlineEnd: 0 }}>kagent skill</Tag>
@@ -744,27 +808,28 @@ function ItemRow({
             <Text css={{ color: color.textMuted, fontSize: 12 }}>{item.skill.summary}</Text>
           </div>
         ) : null}
-        {item.status.kind === "done" && item.status.outcome.state === "failed" ? (
-          <Text css={{ color: color.dangerText, fontSize: 12, wordBreak: "break-word" }} data-testid={`${testId}-error`}>
-            {item.status.outcome.message}
+        {failure !== undefined ? (
+          <Text id={`${id}-note`} css={{ color: color.dangerText, fontSize: 12, wordBreak: "break-word" }} data-testid={`${testId}-error`}>
+            {failure}
           </Text>
         ) : null}
-        {item.status.kind === "unavailable" ? (
-          <Text css={{ color: color.textMuted, fontSize: 12 }} data-testid={`${testId}-reason`}>
-            {item.status.reason}
+        {reason !== undefined ? (
+          <Text id={`${id}-note`} css={{ color: color.textMuted, fontSize: 12 }} data-testid={`${testId}-reason`}>
+            {reason}
           </Text>
         ) : null}
       </div>
-      <StatusBadge status={item.status} creating={creating} testId={`${testId}-status`} />
-    </label>
+      <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
+    </div>
   );
 }
 
 /** State as icon and text together, never colour alone. */
-function StatusBadge({ status, creating, testId }: { status: ItemStatus; creating: boolean; testId: string }) {
+function StatusBadge({ id, status, creating, testId }: { id: string; status: ItemStatus; creating: boolean; testId: string }) {
   const { color } = useTheme();
   const badge = (Icon: LucideIcon, text: string, ink: string) => (
     <span
+      id={id}
       data-testid={testId}
       css={{
         display: "inline-flex",
@@ -789,7 +854,7 @@ function StatusBadge({ status, creating, testId }: { status: ItemStatus; creatin
     if (status.outcome.state === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
     return badge(CircleX, "Could not create", color.dangerText);
   }
-  return <span data-testid={testId} />;
+  return <span id={id} data-testid={testId} />;
 }
 
 /** The step's last run: how many failed, and why when it was a refusal. */

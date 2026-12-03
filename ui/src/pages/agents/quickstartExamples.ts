@@ -8,7 +8,10 @@ import { DEFAULT_HARNESS_WORKER_POOL, type HarnessResource } from "@/api/domain/
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
 
-/** The chart's install namespace, default model (the Model step's preselection), tool server and kagent harness. */
+/**
+ * The chart's install namespace, default model (the Model step's preselection), tool server and kagent harness.
+ * These assume the documented release name `kagent` in namespace `kagent`; the UI has no setting for either.
+ */
 export const QUICKSTART_NAMESPACE = "kagent";
 export const DEFAULT_MODEL_CONFIG = "default-model-config";
 export const TOOL_SERVER = "kagent-tool-server";

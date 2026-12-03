@@ -23,11 +23,13 @@ const pickedModel = (page: Page) => page.getByTestId("quickstart-model-select").
 test("quickstart: a fresh install gets example templates and agents, and lands on the agent", async ({ page }) => {
   await loadPage(page, "/agents/quickstart", { scenario: "fresh", title: "Quickstart" });
 
-  await test.step("1. the chart's harness is already there, so the step skips it", async () => {
+  await test.step("1. the chart renders no harness by default, so the step creates it", async () => {
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
-    await expect(status(page, "kagent-default")).toHaveText("Already exists");
+    await expect(item(page, "kagent-default").getByRole("checkbox")).toBeChecked();
+    await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+    await page.getByTestId("quickstart-create").click();
+    await expect(status(page, "kagent-default")).toHaveText("Created");
     await expect(item(page, "kagent-default").getByRole("checkbox")).toBeDisabled();
-    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
   });
 
@@ -169,6 +171,16 @@ test("quickstart: the Model step sets the model of every template it creates", a
     await expect(status(page, "platform-kubernetes")).toHaveText("Already exists");
   });
 
+  await test.step("2b. reload keeps the step and model, and browser Back returns to the Model step", async () => {
+    await page.reload();
+    await expect(page.getByTestId("quickstart-template-model")).toHaveText("anthropic-model-config");
+    await page.goBack();
+    await expect(page.getByTestId("quickstart-step-model")).toBeVisible();
+    await expect(pickedModel(page)).toHaveAttribute("title", "anthropic-model-config");
+    await page.goForward();
+    await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
+  });
+
   await test.step("3. the templates it creates reference the picked model", async () => {
     await page.getByTestId("quickstart-create").click();
     await expect(status(page, "platform-helm")).toHaveText("Created");
@@ -218,9 +230,11 @@ test("quickstart: skills show where attached, and what cannot be created is said
 
   await test.step("2b. with skills off, there is no Create button and Next says why", async () => {
     await loadPage(page, "/agents/quickstart?skills=off", { scenario: "fresh", title: "Quickstart" });
+    await page.getByTestId("quickstart-create").click();
+    await expect(status(page, "kagent-default")).toHaveText("Created");
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
-    await expect(page.getByTestId("quickstart-enable-command")).toContainText("--set examples.enabled=true");
+    await expect(page.getByTestId("quickstart-enable-command")).toContainText("--set examples.platformAgent.enabled=false");
     await expect(item(page, "platform-helm")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
@@ -228,8 +242,19 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await expect(page.getByRole("tooltip")).toContainText("examples.enabled");
     // The banner has no close button, and the command copies.
     await expect(page.getByTestId("quickstart-no-skills").getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+    // Firefox can't grant clipboard reads, so record what the page writes instead.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (text: string) => {
+          (window as unknown as { copiedText?: string }).copiedText = text;
+        },
+      });
+    });
     await page.getByTestId("quickstart-enable-command-copy").click();
-    await expect(page.getByTestId("quickstart-enable-command-copy")).toHaveAccessibleName("Copied");
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { copiedText?: string }).copiedText))
+      .toContain("--set examples.enabled=true --set examples.platformAgent.enabled=false");
     await waitForCommandBlock(page);
   });
 

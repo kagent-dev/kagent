@@ -40,7 +40,10 @@ describe("Agent readiness", () => {
     expect(agentRevisionState(row)).toBe("preparing");
   });
   it("keeps polling while a revision is on its way, and stops once it is ready or has failed", () => {
-    expect(isAgentSettling(agent())).toBe(true);
+    const recent = agent();
+    recent.resource.metadata.creationTimestamp = new Date().toISOString();
+    expect(isAgentSettling(recent)).toBe(true);
+    expect(isAgentSettling(agent())).toBe(false);
     const old = agent();
     old.resource.metadata.creationTimestamp = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     expect(isAgentSettling(old)).toBe(false);

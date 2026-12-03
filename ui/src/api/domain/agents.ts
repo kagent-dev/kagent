@@ -78,7 +78,7 @@ export function isAgentSettling(agent: Agent): boolean {
   const state = agentRevisionState(agent);
   if (state === "notReported") {
     const created = Date.parse(agent.resource.metadata.creationTimestamp ?? "");
-    return Number.isNaN(created) || Date.now() - created < NOT_REPORTED_GRACE_MS;
+    return !Number.isNaN(created) && Date.now() - created < NOT_REPORTED_GRACE_MS;
   }
   return state === "preparing" || state === "updating";
 }

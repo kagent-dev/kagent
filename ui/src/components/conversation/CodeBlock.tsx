@@ -101,7 +101,7 @@ function frameStyles(theme: Theme, palette: MarkdownPalette) {
     overflow: hidden;
     background: ${palette.codeBg};
     /* The editor hides its caret, so focus shows on the frame. */
-    &:focus-within {
+    &:has([data-md-code-body]:focus-within) {
       outline: 2px solid ${theme.color.primaryText};
       outline-offset: 2px;
     }

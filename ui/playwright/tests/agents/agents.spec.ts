@@ -282,9 +282,11 @@ test("agents: an empty install points to the Quickstart, and it leads back", asy
     await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
   });
 
-  await test.step("3. the Quickstart links back to the agents page", async () => {
+  await test.step("3. the Quickstart links back to the tab that opened it", async () => {
     await page.getByTestId("quickstart-back").click();
-    await expect(page).toHaveURL(/\/agents$/);
+    await expect(page).toHaveURL(/\/agents\?.*tab=harnesses$/);
+    await expect(page.getByTestId("harnesses-empty")).toBeVisible();
+    await page.getByRole("tab", { name: "Agents" }).click();
     await expect(page.getByTestId("agents-empty")).toBeVisible();
   });
 

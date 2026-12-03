@@ -30,13 +30,10 @@ import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { DEFAULT_MODEL_CONFIG, SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
 
-/** What a fresh chart install has before anyone adds to it: `?mock=fresh` serves only these. */
+/** What a default chart install has before anyone adds to it: `?mock=fresh` serves only these. No harnesses, since `harnesses.enabled` defaults to false. */
 export const CHART_REFS: ReadonlySet<string> = new Set([
   "kagent/default-model-config",
   "kagent/kagent-tool-server",
-  "kagent/kagent-default",
-  "kagent/codex-default",
-  "kagent/claude-default",
 ]);
 
 export const mockModels: ModelConfig[] = [
