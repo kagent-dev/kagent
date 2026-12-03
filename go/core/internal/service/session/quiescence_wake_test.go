@@ -266,9 +266,10 @@ func TestQuiescenceCancellationRetainsClaim(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() {
-		done <- NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Hour, noop.NewMeterProvider()).Start(ctx)
-	}()
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Hour, noop.NewMeterProvider())
+	// Runtime work outlasting the shutdown grace is cut.
+	workflow.shutdownGrace = 100 * time.Millisecond
+	go func() { done <- workflow.Start(ctx) }()
 	require.Eventually(t, func() bool { return actors.entered.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 	cancel()
 	select {

@@ -289,7 +289,8 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		// /metrics nonResourceURL.
 		metricsOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
 	}
-	var gracefulShutdownTimeout *time.Duration
+	// Idle suspensions claimed at shutdown get a grace that fits inside this.
+	gracefulShutdownTimeout := new(sessionsvc.ManagerShutdownTimeout)
 	if opts.AnthropicSelfHostedSandboxes != nil {
 		// Finish bounded provisioning and metadata writes before releasing leadership.
 		gracefulShutdownTimeout = new(150 * time.Second)
