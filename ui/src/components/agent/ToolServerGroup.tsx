@@ -4,7 +4,6 @@ import { useTheme } from "@emotion/react";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
-import { resourceIcons } from "@/components/common/resourceIcons";
 import { mcpServerTo } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { DEFAULT_SERVER_KIND, type ToolRow, type ToolServerGroup as Group } from "./groupMcpTools";
@@ -128,7 +127,6 @@ export function ToolServerGroup({ group }: { group: Group }) {
           mono
           to={serverTo}
           state={back}
-          icon={resourceIcons.mcpServer}
           tooltip="Open this MCP server"
           data-testid={`structure-tool-server-${id}-link`}
           css={{ fontSize: 12.5, fontWeight: 600 }}
