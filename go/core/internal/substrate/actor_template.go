@@ -69,7 +69,7 @@ func ActorTemplateForRevision(spec *translator.Revision, revisionID translator.R
 	if err != nil {
 		return nil, fmt.Errorf("encode bootstrap descriptor: %w", err)
 	}
-	goldenPolicy, err := bootstrapEgressPolicy(spec.Namespace, spec.ControlPlaneURL)
+	goldenPolicy, err := bootstrapEgressPolicy(spec.Namespace, spec.ControlPlaneURL, spec.EgressDestinations)
 	if err != nil {
 		return nil, err
 	}

@@ -144,9 +144,11 @@ func policyHeaders(policy *ateapipb.EgressPolicy) (map[string]*ateapipb.Credenti
 	return headers, nil
 }
 
-// bootstrapEgressPolicy grants golden initialization only bootstrap authority.
-func bootstrapEgressPolicy(atespace, controlPlaneURL string) (*ateapipb.EgressPolicyTemplate, error) {
-	policy, err := ActorEgressPolicy(atespace, []string{controlPlaneURL}, nil, controlPlaneURL)
+// bootstrapEgressPolicy grants golden initialization bootstrap authority plus
+// the revision's declared destinations, so startup can materialize network-backed
+// skill and plugin sources. User credentials stay out of the golden actor.
+func bootstrapEgressPolicy(atespace, controlPlaneURL string, destinations []string) (*ateapipb.EgressPolicyTemplate, error) {
+	policy, err := ActorEgressPolicy(atespace, append(slices.Clone(destinations), controlPlaneURL), nil, controlPlaneURL)
 	if err != nil {
 		return nil, err
 	}

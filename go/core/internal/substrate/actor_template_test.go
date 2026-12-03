@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/kagent-dev/kagent/go/api/bootstrap"
+	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
 )
 
@@ -112,6 +113,47 @@ func TestActorTemplateForRevision(t *testing.T) {
 	require.NotContains(t, environment, "KAGENT_CONFIG_JSON")
 	require.NotContains(t, environment, "KAGENT_AGENT_CARD_JSON")
 	require.NotNil(t, template.GoldenEgressPolicy)
+}
+
+func TestActorTemplateGoldenEgressAllowsSkillSources(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		source v1alpha3.ArtifactSource
+		host   string
+	}{
+		{name: "git", source: v1alpha3.ArtifactSource{
+			Git:  &v1alpha3.GitArtifact{URL: "https://github.com/nexaflow-public/agent-skills", Commit: strings.Repeat("a", 40)},
+			Path: "skills/bmad/analyst",
+		}, host: "github.com"},
+		{name: "s3", source: v1alpha3.ArtifactSource{
+			Bucket: &v1alpha3.BucketArtifact{S3: v1alpha3.S3Object{Endpoint: "https://objects.example.com", Bucket: "skills", Key: "bmad.zip", VersionID: "v1"}},
+			Path:   "skills/bmad/analyst",
+		}, host: "objects.example.com"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled, err := translator.CompileSkillResources(&translator.TemplateConfiguration{Spec: v1alpha3.AgentTemplateSpec{
+				Skills: []v1alpha3.AgentTemplateSkill{{Name: "bmad-analyst", Source: test.source}},
+			}})
+			require.NoError(t, err)
+			spec := &translator.Revision{ControlPlaneURL: testControlPlaneURL, CPU: "1", Memory: "1Gi", Namespace: "agents", AgentName: "skills",
+				WorkerPoolName: "default", ConfigJSON: []byte(`{}`), EgressDestinations: compiled.Egress,
+				AgentCard: &a2apb.AgentCard{Name: "skills", Version: "v1", Capabilities: &a2apb.AgentCapabilities{},
+					SupportedInterfaces: []*a2apb.AgentInterface{{Url: "http://127.0.0.1:80", ProtocolBinding: "GRPC", ProtocolVersion: "1.0"}},
+					DefaultInputModes:   []string{"text"}, DefaultOutputModes: []string{"text"}},
+			}
+			revisionID, err := spec.Digest()
+			require.NoError(t, err)
+			bundle, err := spec.BootstrapBundle(revisionID)
+			require.NoError(t, err)
+			template, err := ActorTemplateForRevision(spec, revisionID, bundle)
+			require.NoError(t, err)
+			var hosts []string
+			for _, rule := range template.GetGoldenEgressPolicy().GetRules() {
+				hosts = append(hosts, rule.GetHttps().GetHostnames()...)
+			}
+			require.Contains(t, hosts, test.host, "golden initialization must allow the declared skill source")
+		})
+	}
 }
 
 func TestActorTemplateStampsTheRevisionOnTheResource(t *testing.T) {
@@ -270,7 +312,7 @@ func TestActorResources(t *testing.T) {
 }
 
 func TestGoldenEgressPolicyIsPartOfTemplateIdentity(t *testing.T) {
-	policy, err := bootstrapEgressPolicy("team-a", "https://controller.example")
+	policy, err := bootstrapEgressPolicy("team-a", "https://controller.example", nil)
 	require.NoError(t, err)
 	original := &ateapipb.ActorTemplate{GoldenEgressPolicy: policy}
 	for _, scenario := range []struct {
