@@ -127,7 +127,7 @@ config:
 
     # Content backstop for an installation with config.runtimeDefaults.telemetry.captureContent
     # off. Remove it from the pipelines when capture is on. It also drops the
-    # Go ADK tool payloads it writes regardless of capture (google/adk-go#1634).
+    # Go ADK legacy payload keys, which it writes only under the legacy schema.
     transform/genai_content:
       error_mode: ignore
       trace_statements:

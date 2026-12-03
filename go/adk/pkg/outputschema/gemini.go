@@ -37,6 +37,12 @@ func UsesSetModelResponse(model *configv1.ADKModelConfig) bool {
 			return true
 		}
 	}
+	return IsGeminiModelName(name)
+}
+
+// IsGeminiModelName applies Go ADK's Gemini name rule: the last path segment
+// starts with "gemini-", case ignored.
+func IsGeminiModelName(name string) bool {
 	name = name[strings.LastIndex(name, "/")+1:]
 	return strings.HasPrefix(strings.ToLower(name), "gemini-")
 }

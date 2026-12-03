@@ -124,6 +124,10 @@ func (m *OpenAIModel) Name() string {
 	return m.Config.Model
 }
 
+func (m *OpenAIModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 func (m *OpenAIModel) apiFormat() string {
 	if m.Config != nil && m.Config.APIFormat != "" {
 		return m.Config.APIFormat
