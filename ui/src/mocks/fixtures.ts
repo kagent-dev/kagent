@@ -548,10 +548,8 @@ export const mockAgentInstances: AgentInstance[] = [
     updatedAt: "2026-08-21T05:15:00Z",
   },
   /*
-   * One conversation with each of the two agents `shared-brain` is.
-   *
-   * Two distinct Agents reuse a template. Grouping instances by template would
-   * incorrectly merge their conversations.
+   * One conversation each for `shared-brain` and `shared-brain-mirror`, which share a
+   * template and Harness, and for `shared-brain-fast`. Grouping by template would merge them.
    */
   {
     id: "1d4f7a92-0c38-4e61-b25a-7f930e6c8b14",
@@ -588,6 +586,19 @@ export const mockAgentInstances: AgentInstance[] = [
     operation: "unspecified",
     createdAt: "2026-08-16T12:00:00Z",
     updatedAt: "2026-08-16T12:00:00Z",
+  },
+  {
+    id: "6e1a9d34-52b7-4c80-9f13-a4d7c0e8b625",
+
+    name: "Planning the migration",
+    creator: MOCK_INSTANCE_CREATOR,
+    agent: "kagent/shared-brain-mirror",
+    preparedRevision: "rev-shared-k8s",
+    a2aAuthority: "shared-brain-6e1a9d34.kagent.svc.cluster.local:8080",
+    state: "ready",
+    operation: "unspecified",
+    createdAt: "2026-08-18T10:00:00Z",
+    updatedAt: "2026-08-20T08:30:00Z",
   },
   {
     id: "2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0",
@@ -1015,7 +1026,8 @@ export const mockAgents: Agent[] = [
   }),
   agent("kagent", "shared-brain-fast", { template: { ref: { name: "shared-brain-fast" } }, harnessRef: { name: "fast-lane" } }),
   agent("kagent", "shared-brain", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
-  // Same refs as `shared-brain`: still a separate agent with its own conversations.
+  // `shared-brain-mirror` and `shared-brain-twin` have the same refs as `shared-brain`; only the mirror has a conversation.
+  agent("kagent", "shared-brain-mirror", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
   agent("kagent", "shared-brain-twin", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
   agent("kagent", "release-notes", {
     template: { inline: {

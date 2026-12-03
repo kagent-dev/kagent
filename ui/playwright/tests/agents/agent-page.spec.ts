@@ -42,6 +42,9 @@ const conversationsTab = (agent: Parameters<typeof agentPage>[0]) => `${agentPag
  *   `NotFound` would be worse than not listing it at all.
  */
 
+const sharedBrainConversation = "1d4f7a92-0c38-4e61-b25a-7f930e6c8b14";
+const mirrorConversation = "6e1a9d34-52b7-4c80-9f13-a4d7c0e8b625";
+
 test("agents: one agent lists its own conversations, and only its own", async ({
   page,
 }) => {
@@ -58,27 +61,23 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     await expect(page.getByTestId("structure-harness")).toContainText("kagent/k8s-agent");
   });
 
-  await test.step("3. it lists this pair's conversation and not its twin's", async () => {
+  await test.step("3. it lists its own conversation and not the mirror's", async () => {
     await page.getByRole("tab", { name: /Conversations/ }).click();
-    // The assertion the server-side filter exists for. `shared-brain` is two agents;
-    // each has exactly one conversation, and they are indistinguishable on
-    // everything but the harness. Narrowed on the template alone, both would appear
-    // here and the page would look perfectly reasonable.
+    // `shared-brain` and `shared-brain-mirror` share a template and Harness, each with one
+    // conversation. A template-only filter would list both here.
     await expect(dataRows(page)).toHaveCount(1);
-    await expect(rowNamed(page, "Drafting the runbook")).toHaveCount(1);
-    await expect(page.getByTestId("conversation-link-2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0")).toHaveCount(0);
+    await expect(page.getByTestId(`conversation-link-${sharedBrainConversation}`)).toHaveCount(1);
+    await expect(page.getByTestId(`conversation-link-${mirrorConversation}`)).toHaveCount(0);
   });
 
-  await test.step("4. the other agent cut from the same template has the other one", async () => {
-    await loadPage(page, conversationsTab(agents.sharedOnFastLane));
+  await test.step("4. the mirror lists only its own conversation", async () => {
+    await loadPage(page, conversationsTab(agents.sharedMirror));
     await expectSettled(page);
 
     await expect(dataRows(page)).toHaveCount(1);
     // By id, not text: the row's title becomes its first message once that is read.
-    await expect(page.getByTestId("conversation-link-2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0")).toHaveCount(1);
-    await expect(page.getByTestId("conversations-table")).not.toContainText(
-      "Drafting the runbook",
-    );
+    await expect(page.getByTestId(`conversation-link-${mirrorConversation}`)).toHaveCount(1);
+    await expect(page.getByTestId(`conversation-link-${sharedBrainConversation}`)).toHaveCount(0);
   });
 
   await test.step("5. its twin, with identical refs, lists none of them in its rail", async () => {
@@ -679,8 +678,8 @@ test("agents: the page shows the agent's structure, and sub-agents expand in pla
   await test.step("1. the harness and the shared template head the tree", async () => {
     await expect(structure.getByTestId("structure-harness")).toContainText("kagent runtime");
     await expect(page.getByTestId("agent-template-link")).toHaveText("kagent/shared-brain");
-    // Two agents reference the template: this one and its namesake twin.
-    await expect(page.getByTestId("agent-template-shared")).toHaveText("Shared by 2 agents");
+    // Three agents reference the template: this one, the mirror and the twin.
+    await expect(page.getByTestId("agent-template-shared")).toHaveText("Shared by 3 agents");
     await expect(page.getByTestId("agent-revision")).toHaveText("rev-shared-b…");
   });
 
