@@ -311,4 +311,4 @@ amendment to the convention rather than a reshuffle, and belongs in its own chan
 
 - **Stale save (`Aborted`).** The form shows a reload prompt when the server reports a stale `resourceVersion`. The mock refuses one, but the spec cannot write behind the form's back without a second page, which starts with fresh mock state.
 - **Server-side rejection text.** The mock applies the same rules as the form, so an `InvalidArgument` never reaches the form in mock mode. Covered against a cluster only.
-- **Actor JWT authoring.** Audiences and token lifetime are covered by unit tests, not by the spec.
+- **Actor JWT token lifetime.** The spec saves an Actor JWT rule with an audience but leaves the lifetime at its default; out-of-range lifetimes are covered by unit tests only.

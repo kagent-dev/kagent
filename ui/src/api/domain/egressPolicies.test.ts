@@ -3,11 +3,14 @@ import type { Agent } from "./agents";
 import type { SandboxTemplate } from "./sandboxTemplates";
 import {
   appliedState,
+  credentialSources,
   destinationProblems,
+  destinationRules,
   policyUsers,
   specProblems,
   type EgressAuthentication,
   type EgressDestination,
+  type EgressPolicy,
 } from "./egressPolicies";
 
 const secret = { name: "auth", key: "token" };
@@ -72,6 +75,59 @@ describe("destinationProblems", () => {
     ["a long lifetime", { audiences: ["api"], expirationSeconds: 3601 }],
   ])("refuses an Actor JWT with %s", (_name, actorJwt) => {
     expect(destinationProblems({ origin: "https://api.example.com", authentication: { header: "Authorization", actorJwt } })).not.toEqual([]);
+  });
+});
+
+// The rules cases from `TestEgressPolicyCEL` in `go/api/v1alpha3/egresspolicy_cel_test.go`.
+describe("destinationProblems with rules", () => {
+  const apiKey: EgressAuthentication = { header: "X-API-Key", secretKeyRef: secret };
+  const origin = "https://api.example.com";
+  const tooMany = Array.from({ length: 17 }, (_, n) => ({ header: `X-Key-${n}`, secretKeyRef: secret }));
+
+  it.each<[string, EgressDestination, boolean]>([
+    ["multiple headers", { origin, rules: [bearer, apiKey] }, false],
+    ["single-entry list", { origin, rules: [apiKey] }, false],
+    ["sixteen rules", { origin, rules: tooMany.slice(0, 16) }, false],
+    ["duplicate header ignoring case", { origin, rules: [bearer, { header: "authorization", secretKeyRef: secret }] }, true],
+    ["wildcard rules", { origin: "https://*.example.com", rules: [apiKey] }, true],
+    ["both auth fields", { origin, authentication: bearer, rules: [apiKey] }, true],
+    ["too many rules", { origin, rules: tooMany }, true],
+    ["protected header in list", { origin, rules: [apiKey, { header: "Host", secretKeyRef: secret }] }, true],
+    ["two credentials in one entry", { origin, rules: [{ ...apiKey, actorJwt: { audiences: ["service"] } }] }, true],
+    ["empty list", { origin, rules: [] }, true],
+  ])("%s", (_name, destination, reject) => {
+    expect(destinationProblems(destination).length > 0).toBe(reject);
+  });
+
+  it("names the repeated header once, on the rule that repeats it", () => {
+    expect(destinationProblems({ origin, rules: [bearer, apiKey, { header: "x-api-key", actorJwt: { audiences: ["api"] } }] })).toEqual([
+      "Another rule already sets the x-api-key header.",
+    ]);
+  });
+});
+
+describe("destinationRules", () => {
+  it("reads rules, then the deprecated authentication, then nothing", () => {
+    expect(destinationRules({ origin: "https://a.example.com", rules: [bearer] })).toEqual([bearer]);
+    expect(destinationRules({ origin: "https://a.example.com", authentication: bearer })).toEqual([bearer]);
+    expect(destinationRules({ origin: "https://a.example.com" })).toEqual([]);
+  });
+});
+
+describe("credentialSources", () => {
+  it("counts every rule of every destination, legacy authentication included", () => {
+    const policy = (destinations: EgressDestination[]): EgressPolicy => ({
+      ref: "kagent/p",
+      namespace: "kagent",
+      name: "p",
+      resource: { metadata: { name: "p", namespace: "kagent" }, spec: { destinations } },
+    });
+    expect(credentialSources(policy([{ origin: "https://a.example.com", rules: [{ header: "A", actorJwt: { audiences: ["a"] } }, bearer] }]))).toEqual([
+      "secret",
+      "actorJwt",
+    ]);
+    expect(credentialSources(policy([{ origin: "https://a.example.com", authentication: bearer }]))).toEqual(["secret"]);
+    expect(credentialSources(policy([{ origin: "https://a.example.com" }]))).toEqual([]);
   });
 });
 

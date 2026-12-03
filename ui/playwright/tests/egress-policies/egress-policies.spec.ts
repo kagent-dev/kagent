@@ -58,7 +58,8 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await expect(github).toContainText("Secret key");
     await expect(github.locator("td").nth(2)).toHaveText("2");
     await expect(github.locator("td").nth(4)).toHaveText("2");
-    await expect(rowNamed(page, "internal-tools")).toContainText("Actor JWT");
+    // internal-tools has two rules on one origin, one of each credential source.
+    await expect(rowNamed(page, "internal-tools")).toContainText("Secret key, Actor JWT");
     await expect(rowNamed(page, "package-mirrors")).toContainText("None");
   });
 
@@ -93,37 +94,53 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-form-name").fill(CREATED);
     await page.getByTestId("egress-destination-0-origin").fill("https://api.example.com");
     // Each option's fields sit on their own panel: Token lifetime belongs to Actor JWT only.
-    await page.getByTestId("egress-destination-0-auth").getByText("Actor JWT").click();
-    const jwt = page.getByRole("group", { name: "Actor JWT settings" });
+    // No second rule is offered until the first names a credential.
+    await expect(page.getByTestId("egress-destination-0-rules-add")).toHaveCount(0);
+    await page.getByTestId("egress-destination-0-rule-0-auth").getByText("Actor JWT").click();
+    const jwt = page.getByRole("group", { name: "Actor JWT settings for rule 1" });
     await expect(jwt.getByLabel("Header name")).toBeVisible();
     await expect(jwt.getByLabel("Token lifetime")).toBeVisible();
-    await page.getByTestId("egress-destination-0-auth").getByText("Secret key").click();
-    const secret = page.getByRole("group", { name: "Secret key settings" });
+    await page.getByTestId("egress-destination-0-rule-0-auth").getByText("Secret key").click();
+    const secret = page.getByRole("group", { name: "Secret key settings for rule 1" });
     await expect(secret.getByLabel("Key in secret")).toBeVisible();
     await expect(page.getByLabel("Token lifetime")).toHaveCount(0);
-    await page.getByTestId("egress-destination-0-header").fill("Cookie");
-    await page.getByTestId("egress-destination-0-secret-name").fill("example-credentials");
-    await page.getByTestId("egress-destination-0-secret-key").fill("token");
+    await page.getByTestId("egress-destination-0-rule-0-header").fill("Cookie");
+    await page.getByTestId("egress-destination-0-rule-0-secret-name").fill("example-credentials");
+    await page.getByTestId("egress-destination-0-rule-0-secret-key").fill("token");
     await expect(page.getByText("The Cookie header can't carry a credential.")).toBeVisible();
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
     await expect(page).toHaveURL(/\/policies\/egress\/new$/);
+
+    // A second rule may not set a header the first already sets, in any case.
+    await page.getByTestId("egress-destination-0-rule-0-header").fill("Authorization");
+    await page.getByTestId("egress-destination-0-rules-add").click();
+    await expect(page.getByTestId("egress-destination-0-rule-1-auth").getByRole("radio", { name: "None" })).toBeFocused();
+    await page.getByTestId("egress-destination-0-rule-1-auth").getByText("Actor JWT").click();
+    await page.getByTestId("egress-destination-0-rule-1-header").fill("authorization");
+    await page.getByTestId("egress-destination-0-rule-1-header").blur();
+    await expect(page.getByText("Another rule already sets the authorization header.")).toBeVisible();
 
     // A wildcard origin offers no credential source.
     await page.getByTestId("egress-destinations-add").click();
     await expect(page.getByTestId("egress-destination-1-origin")).toBeFocused();
     await page.getByTestId("egress-destination-1-origin").fill("https://*.example.org");
-    await expect(page.getByTestId("egress-destination-1-auth").getByRole("radio", { name: "Secret key" })).toBeDisabled();
+    await expect(page.getByTestId("egress-destination-1-rule-0-auth").getByRole("radio", { name: "Secret key" })).toBeDisabled();
+    await expect(page.getByTestId("egress-destination-1-rules-add")).toHaveCount(0);
   });
 
   await test.step("6. a valid policy is created and read back", async () => {
-    await page.getByTestId("egress-destination-0-header").fill("Authorization");
-    await page.getByTestId("egress-destination-0-prefix").fill("Bearer ");
+    await page.getByTestId("egress-destination-0-rule-0-prefix").fill("Bearer ");
+    await page.getByTestId("egress-destination-0-rule-1-header").fill("X-Actor-Token");
+    await page.getByTestId("egress-destination-0-rule-1-audiences-input").fill("api.example.com");
+    await page.getByTestId("egress-destination-0-rule-1-audiences-input").press("Enter");
     await page.getByTestId("egress-form-submit").click();
     await expect(page).toHaveURL(CREATED_URL);
 
+    // One table row per rule; the origin cell spans both.
     const destinations = page.getByTestId("egress-policy-destinations");
     await expect(rowNamed(page, "https://api.example.com")).toContainText("example-credentials/token");
     await expect(rowNamed(page, "https://api.example.com")).toContainText('"Bearer "');
+    await expect(rowNamed(page, "X-Actor-Token")).toContainText("api.example.com");
     await expect(destinations).toContainText("https://*.example.org");
     await expect(page.getByTestId("egress-policy-users")).toContainText("No agents or sandbox templates list this policy.");
   });

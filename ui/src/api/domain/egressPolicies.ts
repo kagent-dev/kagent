@@ -13,7 +13,10 @@ export interface EgressAuthentication {
 
 export interface EgressDestination {
   origin: string;
+  /** Deprecated in favour of `rules`; mutually exclusive with it. Read, never written. */
   authentication?: EgressAuthentication;
+  /** One credential per header, headers unique ignoring case. */
+  rules?: EgressAuthentication[];
 }
 
 export interface EgressPolicySpec {
@@ -40,6 +43,7 @@ export interface EgressPolicy {
 /** The CRD's limits, so the form and the server agree. */
 export const EGRESS_LIMITS = {
   destinations: 64,
+  rules: 16,
   originLength: 270,
   headerLength: 256,
   prefixLength: 256,
@@ -80,18 +84,56 @@ export const RESERVED_AUDIENCE = "kagent-runtime";
 
 export const isWildcardOrigin = (origin: string) => origin.includes("*");
 
+/** The credentials a destination sets: its rules, or the deprecated single authentication. */
+export function destinationRules(destination: EgressDestination): EgressAuthentication[] {
+  return destination.rules ?? (destination.authentication ? [destination.authentication] : []);
+}
+
 /** Why one destination would be rejected, in the order a reader fixes them. */
 export function destinationProblems(destination: EgressDestination): string[] {
-  const problems: string[] = [];
-  const { origin, authentication } = destination;
-  if (!origin) problems.push("Enter an origin.");
-  else if (origin.length > EGRESS_LIMITS.originLength || !EGRESS_ORIGIN.test(origin)) {
-    problems.push("Use a scheme and host, like https://api.example.com. No path, IP or user.");
-  }
-  if (!authentication) return problems;
+  const rules = destinationRules(destination);
+  return [
+    ...originProblems(destination.origin),
+    ...ruleListProblems(destination),
+    ...rules.flatMap((_, index) => ruleProblemsAt(rules, index)),
+  ];
+}
 
-  if (isWildcardOrigin(origin)) problems.push("A wildcard origin can't use authentication.");
-  const { header, prefix, secretKeyRef, actorJwt } = authentication;
+export function originProblems(origin: string): string[] {
+  if (!origin) return ["Enter an origin."];
+  if (origin.length > EGRESS_LIMITS.originLength || !EGRESS_ORIGIN.test(origin)) {
+    return ["Use a scheme and host, like https://api.example.com. No path, IP or user."];
+  }
+  return [];
+}
+
+/** Problems with a destination's rules as a whole, rather than with any one rule. */
+export function ruleListProblems(destination: EgressDestination): string[] {
+  const problems: string[] = [];
+  const { origin, authentication, rules } = destination;
+  if (authentication && rules) problems.push("Use rules or authentication, not both.");
+  if (rules?.length === 0) problems.push("Add at least one rule.");
+  if (rules && rules.length > EGRESS_LIMITS.rules) problems.push(`Use at most ${EGRESS_LIMITS.rules} rules.`);
+  if (destinationRules(destination).length > 0 && isWildcardOrigin(origin)) {
+    problems.push("A wildcard origin can't have rules.");
+  }
+  return problems;
+}
+
+/** Why the rule at `index` would be rejected, including a header an earlier rule already sets. */
+export function ruleProblemsAt(rules: readonly EgressAuthentication[], index: number): string[] {
+  const problems = ruleProblems(rules[index]);
+  const header = rules[index].header.toLowerCase();
+  if (header && rules.slice(0, index).some((rule) => rule.header.toLowerCase() === header)) {
+    problems.push(`Another rule already sets the ${rules[index].header} header.`);
+  }
+  return problems;
+}
+
+/** Why one rule would be rejected on its own. */
+export function ruleProblems(rule: EgressAuthentication): string[] {
+  const problems: string[] = [];
+  const { header, prefix, secretKeyRef, actorJwt } = rule;
   if (!header) problems.push("Enter a header name.");
   else if (header.length > EGRESS_LIMITS.headerLength || !HEADER_TOKEN.test(header)) {
     problems.push("The header name has characters that aren't allowed.");
@@ -151,15 +193,15 @@ export function specProblems(spec: EgressPolicySpec): string[] {
 
 export type CredentialSource = "secret" | "actorJwt";
 
-export function credentialSource(destination: EgressDestination): CredentialSource | undefined {
-  if (destination.authentication?.secretKeyRef) return "secret";
-  if (destination.authentication?.actorJwt) return "actorJwt";
+export function credentialSource(rule: EgressAuthentication): CredentialSource | undefined {
+  if (rule.secretKeyRef) return "secret";
+  if (rule.actorJwt) return "actorJwt";
   return undefined;
 }
 
 /** The credential sources a policy uses, in a fixed order. */
 export function credentialSources(policy: EgressPolicy): CredentialSource[] {
-  const used = new Set(policy.resource.spec.destinations.map(credentialSource));
+  const used = new Set(policy.resource.spec.destinations.flatMap(destinationRules).map(credentialSource));
   return (["secret", "actorJwt"] as const).filter((source) => used.has(source));
 }
 
