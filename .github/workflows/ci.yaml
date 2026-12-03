@@ -584,12 +584,6 @@ jobs:
         with:
           node-version-file: ui/.nvmrc
 
-      # Before any cache step that shells out to yarn: the pinned version in
-      # ui/package.json "packageManager" is Yarn 4, and without corepack the shim
-      # on the runner is a different one that cannot read this lock file.
-      - name: Enable Corepack
-        run: corepack enable
-
       - name: Cache Yarn downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -597,8 +591,15 @@ jobs:
           key: yarn-${{ runner.os }}-${{ hashFiles('ui/yarn.lock') }}
           restore-keys: yarn-${{ runner.os }}-
 
+      # Any yarn runs the release at the yarnPath in ui/.yarnrc.yml. Corepack
+      # is skipped because it downloads Yarn even when the release is committed.
+      # Keep Yarn's cache in ui/.yarn/cache, which the cache step saves and
+      # each install clears of packages yarn.lock no longer uses.
       - name: Install dependencies
         working-directory: ./ui
+        env:
+          YARN_ENABLE_GLOBAL_CACHE: "false"
+          YARN_ENABLE_MIRROR: "false"
         run: yarn install --immutable
 
       - name: Typecheck

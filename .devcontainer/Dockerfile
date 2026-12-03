@@ -43,8 +43,7 @@ RUN mkdir -p  $NVM_DIR \
     && ln -sf $NVM_DIR/versions/node/v$TOOLS_NODE_VERSION/bin/node /usr/bin/node \
     && ln -sf $NVM_DIR/versions/node/v$TOOLS_NODE_VERSION/bin/npm /usr/bin/npm \
     && ln -sf $NVM_DIR/versions/node/v$TOOLS_NODE_VERSION/bin/npx /usr/bin/npx \
-    && corepack enable \
-    && corepack prepare yarn@4.9.0 --activate
+    && corepack enable
 
 ### STAGE 2: build + tools (extends base to inherit Node.js and Python)
 FROM --platform=$BUILDPLATFORM base AS builder
