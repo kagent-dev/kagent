@@ -333,7 +333,7 @@ jobs:
           kubectl logs -n kagent -l ate.dev/worker-pool --all-containers --prefix --previous --tail=200 || true
 
   # The live UI specs run against a deployed UI here rather than in test-e2e, so
-  # their flakes and run time stay out of that job. Not a required check.
+  # their flakes and run time stay out of that job.
   ui-e2e:
     env:
       VERSION: v0.0.1-test
