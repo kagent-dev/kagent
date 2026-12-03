@@ -115,8 +115,8 @@ const (
 // result and the answers to its input requests, with the URL elicitation
 // accepted. It is only used once the person confirmed the call.
 type urlElicitationContinuation struct {
-	RequestState   string                          `json:"request_state,omitempty"`
-	InputResponses map[string]*mcpsdk.ElicitResult `json:"input_responses"`
+	RequestState   string                  `json:"request_state,omitempty"`
+	InputResponses mcpsdk.InputResponseMap `json:"input_responses"`
 }
 
 type continuationKey struct{}
@@ -125,10 +125,7 @@ type continuationKey struct{}
 func (c *urlElicitationContinuation) apply(call *mcpsdk.ClientRequest[mcpsdk.Params], params *mcpsdk.CallToolParams) *mcpsdk.ClientRequest[mcpsdk.Params] {
 	retry := *params
 	retry.RequestState = c.RequestState
-	retry.InputResponses = make(mcpsdk.InputResponseMap, len(c.InputResponses))
-	for id, response := range c.InputResponses {
-		retry.InputResponses[id] = response
-	}
+	retry.InputResponses = c.InputResponses
 	return &mcpsdk.ClientRequest[mcpsdk.Params]{Session: call.Session, Params: &retry}
 }
 
@@ -193,7 +190,7 @@ func inputRequiredMiddleware(server string) mcpsdk.Middleware {
 func answerInputRequests(result *mcpsdk.CallToolResult) (*urlElicitationContinuation, *mcpsdk.ElicitParams, error) {
 	continuation := &urlElicitationContinuation{
 		RequestState:   result.RequestState,
-		InputResponses: make(map[string]*mcpsdk.ElicitResult, len(result.InputRequests)),
+		InputResponses: make(mcpsdk.InputResponseMap, len(result.InputRequests)),
 	}
 	var elicitation *mcpsdk.ElicitParams
 	for _, id := range slices.Sorted(maps.Keys(result.InputRequests)) {

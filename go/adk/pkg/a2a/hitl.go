@@ -763,7 +763,8 @@ func processDirectApproval(req *apia2a.ToolApprovalRequest, message *a2atype.Mes
 	return parts, nil
 }
 
-// processNestedAskUser: client returns nested.tools[0].id; parent FunctionResponse uses request.id.
+// processNestedAskUser: client answers request.id, as for a direct ask_user;
+// the child gets its answer under nested.tools[0].id.
 func processNestedAskUser(req *apia2a.AskUserRequest, message *a2atype.Message) ([]*a2atype.Part, error) {
 	nested := req.Nested
 	if nested.TaskID == "" || nested.SubagentName == "" {
@@ -774,7 +775,7 @@ func processNestedAskUser(req *apia2a.AskUserRequest, message *a2atype.Message) 
 	}
 	resp := GetAskUserResponse(message)
 	childID := nested.Tools[0].ID
-	if resp == nil || resp.ID != childID || len(resp.Answers) == 0 {
+	if resp == nil || resp.ID != req.ID || len(resp.Answers) == 0 {
 		return nil, fmt.Errorf("nested ask_user response has invalid correlation")
 	}
 	if req.ID == "" {

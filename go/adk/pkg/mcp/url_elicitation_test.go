@@ -347,7 +347,7 @@ func TestAnswerInputRequests(t *testing.T) {
 		require.Equal(t, "s", continuation.RequestState)
 		actions := map[string]string{}
 		for id, response := range continuation.InputResponses {
-			actions[id] = response.Action
+			actions[id] = response.(*mcpsdk.ElicitResult).Action
 		}
 		require.Equal(t, map[string]string{"a": "decline", "b": "accept", "d": "decline"}, actions)
 

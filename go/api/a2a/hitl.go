@@ -297,7 +297,7 @@ func ValidateElicitationURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("URL elicitation URL is invalid: %w", err)
 	}
-	if parsed.Host == "" || parsed.User != nil {
+	if parsed.Hostname() == "" || parsed.User != nil {
 		return fmt.Errorf("URL elicitation URL needs a host and no user info")
 	}
 	switch parsed.Scheme {

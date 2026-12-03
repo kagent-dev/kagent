@@ -201,6 +201,7 @@ func TestValidateElicitationURL(t *testing.T) {
 		{"data:text/html,hi", false},
 		{"https://github.com@evil.example/s", false},
 		{"https:///no-host", false},
+		{"https://:443/continue", false},
 		{"", false},
 	} {
 		err := ValidateElicitationURL(test.url)

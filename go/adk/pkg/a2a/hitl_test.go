@@ -338,10 +338,22 @@ func TestBuildResumeHITLMessageNestedAskUser(t *testing.T) {
 			},
 		}),
 	}}
-	incoming := hitlDecisionMessage(&apia2a.AskUserResponse{
-		Type: HITLTypeAskUserResponse, ID: "child-confirm",
-		Answers: []apia2a.AskUserAnswer{{Answer: []string{"default"}}},
-	})
+	answer := func(id string) *a2atype.Message {
+		return hitlDecisionMessage(&apia2a.AskUserResponse{
+			Type: HITLTypeAskUserResponse, ID: id,
+			Answers: []apia2a.AskUserAnswer{{Answer: []string{"default"}}},
+		})
+	}
+	if err := apia2a.ValidateHITLDecision(stored, answer("child-confirm")); err == nil {
+		t.Fatal("ValidateHITLDecision() accepted the child ID")
+	}
+	if _, err := BuildResumeHITLMessage(stored, answer("child-confirm")); err == nil {
+		t.Fatal("BuildResumeHITLMessage() accepted the child ID")
+	}
+	incoming := answer("parent-confirm")
+	if err := apia2a.ValidateHITLDecision(stored, incoming); err != nil {
+		t.Fatalf("ValidateHITLDecision() error = %v", err)
+	}
 	resume, err := BuildResumeHITLMessage(stored, incoming)
 	if err != nil {
 		t.Fatalf("BuildResumeHITLMessage() error = %v", err)
@@ -354,6 +366,9 @@ func TestBuildResumeHITLMessageNestedAskUser(t *testing.T) {
 	state := ParseRemoteHitlState(confirmation.Payload.(map[string]any))
 	if state == nil || state.AskUserResponse == nil || len(state.AskUserResponse.Answers) != 1 {
 		t.Fatalf("nested confirmation payload = %#v", confirmation.Payload)
+	}
+	if state.AskUserRequest.ID != "child-confirm" || state.AskUserResponse.ID != "child-confirm" {
+		t.Fatalf("forwarded IDs = %q, %q, want child-confirm", state.AskUserRequest.ID, state.AskUserResponse.ID)
 	}
 }
 
