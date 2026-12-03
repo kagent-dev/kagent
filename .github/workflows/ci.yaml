@@ -428,7 +428,8 @@ jobs:
           export BUILDX_BUILDER_NAME
           make buildx-create
           mkdir -p "$RUNNER_TEMP/runtime-images"
-          printf '%s\n' controller golang-adk sandbox-guest ui | xargs -P4 -n1 bash -c '
+          # helm-release packages a catalog with the built-in Claude and Codex harness digests.
+          printf '%s\n' controller golang-adk claude-harness codex-harness sandbox-guest ui | xargs -P4 -n1 bash -c '
             image="$1"
             RUNTIME_IMAGE_METADATA_DIR="$RUNNER_TEMP/runtime-images" \
             DOCKER_BUILD_ARGS="--platform=linux/amd64 --push" \
