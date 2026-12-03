@@ -20,14 +20,15 @@ spec:
     ref: {name: coding-agent}
   harnessRef: {name: codex}
   workspace:
-    git:
-      url: https://github.com/org/repo.git
-      ref: 0123456789abcdef0123456789abcdef01234567
-      credentialRef: {name: github-git, key: authorization}
+    repositories:
+      - url: https://github.com/org/repo.git
+        ref: 0123456789abcdef0123456789abcdef01234567
+        credentialRef: {name: github-git, key: authorization}
 ```
 
-The same `workspace` value can be placed on `SandboxTemplate.spec`. Omitting it
-or setting `workspace: {}` selects an empty initial workspace.
+The same `spec.workspace.repositories` list applies to SandboxTemplates. It
+currently accepts at most one repository, which becomes the working directory at
+`/data/workspace`. An omitted or empty list selects an empty initial workspace.
 
 Repository selection belongs to the concrete Agent. AgentTemplates contain reusable
 behavior and have no workspace field, including when used inline. Several Agents

@@ -16,6 +16,10 @@ import (
 
 func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace string) {
 	t.Helper()
+	repositories := func(items ...any) map[string]any {
+		return map[string]any{"repositories": items}
+	}
+	publicRepo := map[string]any{"url": "https://github.com/org/repo.git", "ref": "main"}
 	for _, resource := range []struct {
 		kind   string
 		object ctrlclient.Object
@@ -26,18 +30,20 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 		for _, test := range []struct {
 			name      string
 			workspace map[string]any
-			invalid   bool
+			wantError string
 		}{
-			{"omitted", nil, false},
-			{"empty", map[string]any{}, false},
-			{"git", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "git-auth", "key": "authorization"}}}, false},
-			{"missing-ref", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git"}}, true},
-			{"http", map[string]any{"git": map[string]any{"url": "http://github.com/org/repo.git", "ref": "main"}}, true},
-			{"credential-url", map[string]any{"git": map[string]any{"url": "https://token@github.com/org/repo.git", "ref": "main"}}, true},
-			{"ref-option", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "--option"}}, true},
-			{"empty-secret-name", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "", "key": "authorization"}}}, true},
-			{"empty-secret-key", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": ""}}}, true},
-			{"optional-secret", map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": "authorization", "optional": true}}}, true},
+			{"omitted", nil, ""},
+			{"empty", map[string]any{}, ""},
+			{"empty-list", map[string]any{"repositories": []any{}}, ""},
+			{"two-repositories", repositories(publicRepo, map[string]any{"url": "https://github.com/org/other.git", "ref": "main"}), "spec.workspace.repositories: Too many"},
+			{"one-repository", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "git-auth", "key": "authorization"}}), ""},
+			{"missing-ref", repositories(map[string]any{"url": "https://github.com/org/repo.git"}), "spec.workspace.repositories[0].ref"},
+			{"http", repositories(map[string]any{"url": "http://github.com/org/repo.git", "ref": "main"}), "spec.workspace.repositories[0].url"},
+			{"credential-url", repositories(map[string]any{"url": "https://token@github.com/org/repo.git", "ref": "main"}), "spec.workspace.repositories[0].url"},
+			{"ref-option", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "--option"}), "spec.workspace.repositories[0].ref"},
+			{"empty-secret-name", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "", "key": "authorization"}}), "spec.workspace.repositories[0].credentialRef"},
+			{"empty-secret-key", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": ""}}), "spec.workspace.repositories[0].credentialRef"},
+			{"optional-secret", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": "authorization", "optional": true}}), "spec.workspace.repositories[0].credentialRef"},
 		} {
 			t.Run(resource.kind+"/"+test.name, func(t *testing.T) {
 				data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(resource.object)
@@ -50,8 +56,8 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 					require.NoError(t, unstructured.SetNestedMap(object.Object, test.workspace, "spec", "workspace"))
 				}
 				err = cl.Create(t.Context(), object, &ctrlclient.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
-				if test.invalid {
-					require.Error(t, err)
+				if test.wantError != "" {
+					require.ErrorContains(t, err, test.wantError)
 					return
 				}
 				require.NoError(t, err)
@@ -78,7 +84,7 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 			object := &unstructured.Unstructured{Object: data}
 			object.SetAPIVersion(GroupVersion.String())
 			object.SetKind(resource.kind)
-			require.NoError(t, unstructured.SetNestedMap(object.Object, map[string]any{"git": map[string]any{"url": "https://github.com/org/repo.git", "ref": "main"}}, resource.path...))
+			require.NoError(t, unstructured.SetNestedMap(object.Object, repositories(publicRepo), resource.path...))
 			err = cl.Create(t.Context(), object, &ctrlclient.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
 			require.ErrorContains(t, err, "unknown field")
 			require.ErrorContains(t, err, "workspace")

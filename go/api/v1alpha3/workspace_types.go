@@ -8,9 +8,13 @@ import corev1 "k8s.io/api/core/v1"
 // WorkspaceSpec selects the initial files captured in the prepared runtime.
 // An empty object selects an empty workspace.
 type WorkspaceSpec struct {
-	// Git initializes /data/workspace before golden readiness.
+	// Repositories selects the Git repositories to check out during preparation.
+	// Currently, at most one repository is supported. It is checked out directly
+	// into /data/workspace. An empty list leaves the workspace empty.
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=1
 	// +optional
-	Git *GitWorkspaceSource `json:"git,omitempty"`
+	Repositories []GitWorkspaceSource `json:"repositories,omitempty"`
 }
 
 // GitWorkspaceSource prepares one repository. New instances reuse the prepared

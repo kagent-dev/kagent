@@ -160,7 +160,7 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 	}
 	input.AgentName = agent.Name
 	selectedWorkspace := agent.Spec.Workspace
-	if selectedWorkspace != nil && selectedWorkspace.Git != nil && harnessType(harness) == HarnessTypeBYO {
+	if selectedWorkspace != nil && len(selectedWorkspace.Repositories) > 0 && harnessType(harness) == HarnessTypeBYO {
 		return nil, NewValidationError("BYO Harnesses do not support workspace sources")
 	}
 	workspace, goldenAccess, err := CompileWorkspace(c.ctx, c.collections.Secrets, agent.Namespace, selectedWorkspace)

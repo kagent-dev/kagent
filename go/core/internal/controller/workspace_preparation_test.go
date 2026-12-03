@@ -32,10 +32,10 @@ func TestWorkspaceSecretUpdatesPreservePreparedAgent(t *testing.T) {
 		runtime.Spec.Workload.Image = new("example.com/kagent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 		runtime.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}}
 		agent := testAgent(behavior, runtime)
-		agent.Spec.Workspace = &kagentv1alpha3.WorkspaceSpec{Git: &kagentv1alpha3.GitWorkspaceSource{
+		agent.Spec.Workspace = &kagentv1alpha3.WorkspaceSpec{Repositories: []kagentv1alpha3.GitWorkspaceSource{{
 			URL: "https://github.com/org/private.git", Ref: "main",
 			CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "repo"}, Key: "authorization"},
-		}}
+		}}}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "repo"}, Data: map[string][]byte{"authorization": []byte("invalid-token")}}
 		secrets := krt.NewStaticCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
 		agents := krt.NewStaticCollection(nil, []*kagentv1alpha3.Agent{agent}, opts.WithName("Agents")...)
@@ -82,7 +82,7 @@ func TestWorkspaceSecretUpdatesPreservePreparedAgent(t *testing.T) {
 
 		// A different source must not borrow the previous preparation's readiness.
 		changed := agent.DeepCopy()
-		changed.Spec.Workspace.Git.Ref = "release"
+		changed.Spec.Workspace.Repositories[0].Ref = "release"
 		agents.UpdateObject(changed)
 		synctest.Wait()
 		updated = states.GetKey(initial.ResourceName())
@@ -95,10 +95,10 @@ func TestWorkspaceSecretUpdatesPreservePreparedSandbox(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		opts := krt.NewOptionsBuilder(t.Context().Done(), "sandbox-workspace", nil)
 		template := sandboxTestTemplate()
-		template.Spec.Workspace = &kagentv1alpha3.WorkspaceSpec{Git: &kagentv1alpha3.GitWorkspaceSource{
+		template.Spec.Workspace = &kagentv1alpha3.WorkspaceSpec{Repositories: []kagentv1alpha3.GitWorkspaceSource{{
 			URL: "https://git.example/repo", Ref: "main",
 			CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "git"}, Key: "authorization"},
-		}}
+		}}}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "git"}, Data: map[string][]byte{"authorization": []byte("old")}}
 		secrets := krt.NewStaticCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
 		templates := krt.NewStaticCollection(nil, []*kagentv1alpha3.SandboxTemplate{template}, opts.WithName("Templates")...)
@@ -131,7 +131,7 @@ func TestWorkspaceSecretUpdatesPreservePreparedSandbox(t *testing.T) {
 		require.True(t, states.states.GetKey(initial.ResourceName()).Golden.ready())
 
 		changed := template.DeepCopy()
-		changed.Spec.Workspace.Git.Ref = "release"
+		changed.Spec.Workspace.Repositories[0].Ref = "release"
 		templates.UpdateObject(changed)
 		synctest.Wait()
 		updated = states.states.GetKey(initial.ResourceName())

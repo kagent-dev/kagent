@@ -19,10 +19,13 @@ import (
 // CompileWorkspace resolves the selected source and its preparation-only access.
 // Secret values never enter the compiled inputs.
 func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Secret], namespace string, selected *v1alpha3.WorkspaceSpec) (*configv1.GitWorkspaceConfig, egress.Access, error) {
-	if selected == nil || selected.Git == nil {
+	if selected == nil || len(selected.Repositories) == 0 {
 		return nil, egress.Access{}, nil
 	}
-	source := selected.Git
+	if len(selected.Repositories) > 1 {
+		return nil, egress.Access{}, NewValidationError("workspace.repositories supports at most one repository")
+	}
+	source := selected.Repositories[0]
 	config := &configv1.GitWorkspaceConfig{Url: source.URL, Ref: source.Ref, Authorization: source.CredentialRef != nil}
 	if err := workspace.Validate(config); err != nil {
 		return nil, egress.Access{}, NewValidationError("invalid workspace: %v", err)

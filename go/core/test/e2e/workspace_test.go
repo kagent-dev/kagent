@@ -39,8 +39,11 @@ const (
 	anonymousWorkspaceAuthorization = "Basic Og=="
 )
 
-func workspaceFixture() *v1alpha3.WorkspaceSpec {
-	return &v1alpha3.WorkspaceSpec{Git: &v1alpha3.GitWorkspaceSource{URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit}}
+func workspaceFixture(credential *corev1.Secret) *v1alpha3.WorkspaceSpec {
+	return &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{
+		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit,
+		CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: credential.Name}, Key: "authorization"},
+	}}}
 }
 
 //go:embed mocks/workspace.json
@@ -68,9 +71,8 @@ func TestSessionWorkspaceSource(t *testing.T) {
 		secret := createWorkspaceCredential(t, kube, template.Namespace, authorization)
 		agent := &v1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Name: template.Name, Namespace: template.Namespace}, Spec: v1alpha3.AgentSpec{
 			Template:   v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: template.Name}},
-			HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: workspaceFixture(),
+			HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: workspaceFixture(secret),
 		}}
-		agent.Spec.Workspace.Git.CredentialRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret.Name}, Key: "authorization"}
 		require.NoError(t, kube.Create(t.Context(), agent))
 		t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), agent))) })
 		key := ctrlclient.ObjectKeyFromObject(agent)
@@ -227,8 +229,7 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	require.NoError(t, kube.Get(f.ctx, key, template))
 	secret := createWorkspaceCredential(t, kube, template.Namespace, invalidWorkspaceAuthorization)
 	before := template.DeepCopy()
-	template.Spec.Workspace = workspaceFixture()
-	template.Spec.Workspace.Git.CredentialRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret.Name}, Key: "authorization"}
+	template.Spec.Workspace = workspaceFixture(secret)
 	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(before)))
 	require.Eventually(t, func() bool {
 		require.NoError(t, kube.Get(f.ctx, key, template))
