@@ -27,10 +27,11 @@ func canonicalStoredGrants(grants egress.Access) (egress.Access, error) {
 }
 
 // GetRuntimeEgressPolicy merges pinned inputs with the active source UID's grants
-// in one database snapshot. Missing/deleting revisions and malformed inputs fail
-// closed. Retired or replaced identities contribute no grants. Older revisions
-// retain their pinned base and only the grants compatible with it.
-func (c *Client) GetRuntimeEgressPolicy(ctx context.Context, revision string) (egress.Access, error) {
+// in one database snapshot. The instance must pin revision as prepared or upgrade
+// target. Missing/deleting revisions and malformed inputs fail closed. Retired or
+// replaced identities contribute no grants. Older revisions retain their pinned
+// base and only the grants compatible with it.
+func (c *Client) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, error) {
 	type policyInputs struct {
 		EgressDestinations      []string
 		Credentials             []egress.Credential
@@ -42,24 +43,26 @@ func (c *Client) GetRuntimeEgressPolicy(ctx context.Context, revision string) (e
   SELECT r.egress_destinations, r.credentials, r.token_passthrough_targets,
     COALESCE(ad.grant_destinations, sd.grant_destinations, '{}') AS grant_destinations,
     COALESCE(ad.grant_credentials, sd.grant_credentials, '[]') AS grant_credentials
-  FROM runtime_revision r
+  FROM runtime_instance i
+  JOIN runtime_revision r ON r.revision = $2
   LEFT JOIN agent_revision a ON r.kind = 'agent' AND a.revision = r.revision
   LEFT JOIN sandbox_revision s ON r.kind = 'sandbox' AND s.revision = r.revision
   LEFT JOIN agent_definition ad ON ad.namespace = r.namespace AND ad.agent_uid = a.agent_uid AND ad.retired_at IS NULL
   LEFT JOIN sandbox_template_definition sd ON sd.namespace = r.namespace AND sd.sandbox_template_uid = s.sandbox_template_uid AND sd.retired_at IS NULL
-  WHERE r.revision = $1 AND r.deleted_at IS NULL
+  WHERE i.id = $1 AND r.deleted_at IS NULL
+    AND (i.prepared_revision = $2 OR i.target_revision = $2)
     AND (a.revision IS NOT NULL OR s.revision IS NOT NULL)
- `, pgx.RowToStructByName[policyInputs], revision)
+ `, pgx.RowToStructByName[policyInputs], instanceID, revision)
 	if err != nil {
-		return egress.Access{}, fmt.Errorf("get runtime egress policy %s: %w", revision, notFoundOr(err))
+		return egress.Access{}, fmt.Errorf("get runtime egress policy for %s at %s: %w", instanceID, revision, notFoundOr(err))
 	}
 	base, err := egress.CanonicalAccess(row.EgressDestinations, row.Credentials, row.TokenPassthroughTargets)
 	if err != nil {
-		return egress.Access{}, fmt.Errorf("decode runtime egress base %s: %w", revision, err)
+		return egress.Access{}, fmt.Errorf("decode runtime egress base for %s at %s: %w", instanceID, revision, err)
 	}
 	grants, err := egress.CanonicalAccess(row.GrantDestinations, row.GrantCredentials, nil)
 	if err != nil {
-		return egress.Access{}, fmt.Errorf("decode runtime egress grants %s: %w", revision, err)
+		return egress.Access{}, fmt.Errorf("decode runtime egress grants for %s at %s: %w", instanceID, revision, err)
 	}
 	return egress.EffectiveAccess(base, grants)
 }

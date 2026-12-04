@@ -6,10 +6,10 @@ import (
 	"slices"
 )
 
-// PolicyStore reads effective policy from persisted revision inputs and source grants.
-// A missing or malformed policy is an error, never permission to retain old access.
+// PolicyStore reads a runtime instance's effective policy at a revision it pins. A
+// missing or malformed policy is an error, never permission to retain old access.
 type PolicyStore interface {
-	GetRuntimeEgressPolicy(context.Context, string) (Access, error)
+	GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (Access, error)
 }
 
 // EffectiveAccess retains the base and all grants compatible with this revision.

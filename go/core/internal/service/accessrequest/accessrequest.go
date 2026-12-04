@@ -82,7 +82,7 @@ func (s *Service) Report(ctx context.Context, in Input) (Result, error) {
 	if target == "" {
 		return Result{}, serviceerrors.NewInvalidArgument("target is required", nil)
 	}
-	finding, err := s.egress.Triage(ctx, target, session.PreparedRevision)
+	finding, err := s.egress.Triage(ctx, target, session.Id, session.PreparedRevision)
 	if err != nil {
 		return Result{}, serviceerrors.NewInternal("Failed to triage the report", err)
 	}

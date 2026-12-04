@@ -33,6 +33,7 @@ func TestSessionUpgrade(t *testing.T) {
 		require.Equal(t, "actor-uid", actor.GetMetadata().GetUid())
 		require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, actor.GetStatus().GetState())
 		require.Equal(t, "revision-2", fixture.actors.policyRevision, "egress follows the upgraded revision")
+		require.Equal(t, fixture.session.Id, fixture.actors.policyInstance, "egress is keyed by the Session's instance")
 	})
 
 	t.Run("Given a Session on its Agent's latest revision, when it is upgraded again, assert that the Actor is not touched", func(t *testing.T) {
