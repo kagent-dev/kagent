@@ -23,12 +23,15 @@ import { Alert, Button, Checkbox, Input, Radio, Space } from "antd";
 import { useTheme } from "@emotion/react";
 import { Check, ShieldAlert, X } from "lucide-react";
 import type { PendingRequest, ToolApprovalDecision } from "@/api";
+import type { URLElicitationAction } from "@/api/conversation/hitl";
+import { URLElicitationLink, URLElicitationPrompt } from "./URLElicitationPrompt";
 
 export function AskUserPrompt({
   request,
   isBusy,
   onAnswer,
   onToolApproval,
+  onURLElicitation,
   onDismiss,
   onAnswered,
 }: {
@@ -37,6 +40,7 @@ export function AskUserPrompt({
   isBusy: boolean;
   onAnswer: (answers: readonly string[][]) => void;
   onToolApproval: (decisions: readonly ToolApprovalDecision[]) => void;
+  onURLElicitation?: (action: URLElicitationAction) => void;
   onDismiss: () => void;
   /**
    * The answer has gone, and the caret belongs somewhere else now.
@@ -132,6 +136,19 @@ export function AskUserPrompt({
     </Button>
   );
 
+  if (request.kind === "url_elicitation") {
+    return (
+      <URLElicitationPrompt
+        key={`${request.taskId}:${request.requestId}`}
+        request={request}
+        isBusy={isBusy}
+        onDecision={onURLElicitation}
+        onDismiss={onDismiss}
+        onAnswered={onAnswered}
+      />
+    );
+  }
+
   if (request.kind === "tool_approval") {
     const title = request.askedBy
       ? `${request.askedBy} is asking permission to run ${request.tools.length === 1 ? "a tool" : "tools"}`
@@ -183,7 +200,7 @@ export function AskUserPrompt({
                           disabled={isSent || isBusy}
                           onClick={() => setToolDecision(tool.id, true)}
                         >
-                          Allow
+                          {tool.urlElicitation ? "Completed" : "Allow"}
                         </Button>
                         <Button
                           size="small"
@@ -193,11 +210,12 @@ export function AskUserPrompt({
                           disabled={isSent || isBusy}
                           onClick={() => setToolDecision(tool.id, false)}
                         >
-                          Deny
+                          {tool.urlElicitation ? "Decline" : "Deny"}
                         </Button>
                       </Space>
                     ) : null}
                   </div>
+                  {tool.urlElicitation ? <URLElicitationLink request={tool.urlElicitation} /> : null}
                   {decision === false ? (
                     <Input.TextArea
                       data-testid={`conversation-approval-reason-${tool.id}`}
@@ -249,7 +267,7 @@ export function AskUserPrompt({
                         disabled={isSent || isBusy}
                         onClick={approveTools}
                       >
-                        Approve
+                        {request.tools[0].urlElicitation ? "I've completed this" : "Approve"}
                       </Button>
                       <Button
                         danger

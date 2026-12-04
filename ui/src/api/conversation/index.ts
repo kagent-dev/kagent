@@ -53,6 +53,7 @@ export { conversationKey } from "./types";
 export type {
   ConversationClient,
   ConversationAskUserPart,
+  ConversationURLElicitationPart,
   ConversationRef,
   ConversationDataPart,
   ConversationEvent,

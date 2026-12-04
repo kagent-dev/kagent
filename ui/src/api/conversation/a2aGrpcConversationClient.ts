@@ -68,6 +68,7 @@ import {
   readAskUserResponse,
   readHitlRequest,
   readToolApprovalResponse,
+  readURLElicitationResponse,
   type PendingRequest,
 } from "./hitl";
 import { fileNameFromUrl, isHttpUrl, LinkFile, mediaTypeOf } from "./attachments";
@@ -980,11 +981,19 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
     string,
     Extract<PendingRequest, { kind: "ask_user" }>
   >();
+  const pendingURLRequests = new Map<
+    string,
+    Extract<PendingRequest, { kind: "url_elicitation" }>
+  >();
   const hasCompleteTimeline = [...task.history, ...(task.status?.message ? [task.status.message] : []), ...task.artifacts]
     .every((entry) => timelinePosition(entry.metadata) !== undefined);
 
   const push = (message: A2AMessage) => {
     const request = readHitlRequest(task.id, message.metadata, message.extensions);
+    if (request?.kind === "url_elicitation") {
+      pendingURLRequests.set(request.requestId, request);
+      return;
+    }
     if (request?.kind === "tool_approval") {
       // The request's TextPart is descriptive protocol fallback. While pending the
       // actionable card renders from task state; once answered the response below
@@ -1004,7 +1013,18 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
     const decisions = readToolApprovalResponse(message.metadata, message.extensions);
     const answer = readAskUserResponse(message.metadata, message.extensions);
     const question = answer ? pendingQuestions.get(answer.requestId) : undefined;
-    const parts: ConversationPart[] = decisions
+    const urlResponse = readURLElicitationResponse(message.metadata, message.extensions);
+    const urlRequest = urlResponse ? pendingURLRequests.get(urlResponse.requestId) : undefined;
+    const parts: ConversationPart[] = urlResponse
+      ? [{
+          kind: "url_elicitation",
+          interaction: {
+            ...urlResponse,
+            server: urlRequest?.server,
+            askedBy: urlRequest?.askedBy,
+          },
+        }]
+      : decisions
       ? [
           {
             kind: "tool_approval",
@@ -1029,6 +1049,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
       : toParts(message.parts, message.role);
     if (decisions) pendingApproval = undefined;
     if (answer) pendingQuestions.delete(answer.requestId);
+    if (urlResponse) pendingURLRequests.delete(urlResponse.requestId);
     if (parts.length === 0) return;
     const identity =
       message.messageId || JSON.stringify(message.parts.map((part) => part.content));
@@ -1072,7 +1093,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
   const openingCount = messages.length;
   const answerAt: number[] = [];
   for (const message of task.history) {
-    if (isAskUserResponse(message)) answerAt.push(messages.length);
+    if (isInputResponse(message)) answerAt.push(messages.length);
     push(message);
   }
   if (task.status?.message) push(task.status.message);
@@ -1142,10 +1163,10 @@ function timelinePosition(metadata: JsonObject | undefined): string | undefined 
   return metadataString(metadata, A2A_METADATA.timelinePosition);
 }
 
-/** Whether a reader's turn is answering an `ask_user` rather than opening a task. */
-function isAskUserResponse(message: A2AMessage): boolean {
+/** Whether a reader's turn answers a question or URL interaction. */
+function isInputResponse(message: A2AMessage): boolean {
   const carried = (message.metadata as Record<string, unknown> | undefined)?.[
     HITL_EXTENSION_URI
   ] as { type?: unknown } | undefined;
-  return carried?.type === "ask_user_response";
+  return carried?.type === "ask_user_response" || carried?.type === "url_elicitation_response";
 }

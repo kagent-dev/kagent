@@ -32,6 +32,7 @@ const conversation = {
   dismissQuestion: vi.fn(),
   answerQuestion: vi.fn(),
   answerToolApproval: vi.fn(),
+  answerURLElicitation: vi.fn(),
   retry: vi.fn(),
 } as unknown as ConversationController;
 

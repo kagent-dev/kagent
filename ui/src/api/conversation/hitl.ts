@@ -2,7 +2,7 @@
  * The human-in-the-loop extension: how an agent asks the reader something.
  *
  * A2A carries this as a *message extension* rather than as a part or a state, and
- * the whole of it is one URI, one metadata key and two payload shapes. Reading and
+ * the whole of it is one URI, one metadata key and typed payloads. Reading and
  * writing them is here, apart from the transport, because every one of the ways to
  * get this wrong is silent — a build that misses one appears to work and answers
  * nothing.
@@ -53,6 +53,25 @@ export interface HitlTool {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  urlElicitation?: URLElicitationDetails;
+}
+
+export type URLElicitationAction = "accept" | "decline" | "cancel";
+
+export interface URLElicitationDetails {
+  server: string;
+  url: string;
+  message?: string;
+}
+
+export interface URLElicitationResponse {
+  requestId: string;
+  action: URLElicitationAction;
+}
+
+export interface URLElicitationRecord extends URLElicitationResponse {
+  server?: string;
+  askedBy?: string;
 }
 
 /** One human decision for a requested tool invocation. */
@@ -85,16 +104,14 @@ export interface AskUserResponse {
   answers: string[][];
 }
 
-/**
- * What the agent is waiting for.
- *
- * `unknown` is a real member and not a failure: this extension already carries two
- * request types and will carry more, and a build that met a third one and rendered
- * nothing would look like a stalled agent. It is shown as "the agent is waiting for
- * something this build does not understand", which is true and actionable — the
- * reader can still give it up.
- */
+/** Unsupported requests remain visible and can be dismissed. */
 export type PendingRequest =
+  | (URLElicitationDetails & {
+      kind: "url_elicitation";
+      taskId: string;
+      requestId: string;
+      askedBy?: string;
+    })
   | {
       kind: "ask_user";
       taskId: string;
@@ -141,6 +158,14 @@ export function readHitlRequest(
 
   const askedBy = nestedSubagent(payload.nested);
 
+  if (payload.type === "url_elicitation_request") {
+    const details = readURLElicitation(payload);
+    if (!details || typeof payload.id !== "string" || !payload.id) {
+      return { kind: "unknown", taskId };
+    }
+    return { kind: "url_elicitation", taskId, requestId: payload.id, ...details, askedBy };
+  }
+
   if (payload.type === "ask_user_request") {
     const requestId = typeof payload.id === "string" ? payload.id : "";
     // The runtime refuses its own request without an id, and so does this: a
@@ -162,7 +187,7 @@ export function readHitlRequest(
     // authorizing (see the extension's identifier model).
     const nested = isObject(payload.nested) ? payload.nested : undefined;
     const tools = readTools(nested?.tools ?? payload.tools);
-    if (tools.length === 0) return { kind: "unknown", taskId };
+    if (!tools || tools.length === 0) return { kind: "unknown", taskId };
     return {
       kind: "tool_approval",
       taskId,
@@ -313,13 +338,92 @@ function readQuestions(value: unknown): HitlQuestion[] {
   }));
 }
 
-function readTools(value: unknown): HitlTool[] {
+function readTools(value: unknown): HitlTool[] | undefined {
   if (!Array.isArray(value)) return [];
-  return value.filter(isObject).map((entry) => ({
-    id: typeof entry.id === "string" ? entry.id : "",
-    name: typeof entry.name === "string" ? entry.name : "",
-    args: isObject(entry.args) ? entry.args : {},
-  }));
+  const tools: HitlTool[] = [];
+  for (const entry of value.filter(isObject)) {
+    const urlElicitation = entry.url_elicitation === undefined
+      ? undefined
+      : readURLElicitation(entry.url_elicitation);
+    if (entry.url_elicitation !== undefined && !urlElicitation) return undefined;
+    tools.push({
+      id: typeof entry.id === "string" ? entry.id : "",
+      name: typeof entry.name === "string" ? entry.name : "",
+      args: isObject(entry.args) ? entry.args : {},
+      ...(urlElicitation ? { urlElicitation } : {}),
+    });
+  }
+  return tools;
+}
+
+function readURLElicitation(value: unknown): URLElicitationDetails | undefined {
+  if (!isObject(value) || typeof value.server !== "string" || !value.server.trim()) {
+    return undefined;
+  }
+  const url = safeElicitationURL(value.url);
+  if (!url) return undefined;
+  return {
+    server: value.server,
+    url,
+    message: typeof value.message === "string" ? value.message : undefined,
+  };
+}
+
+export function safeElicitationURL(value: unknown): string | undefined {
+  if (typeof value !== "string" || Array.from(value).some(
+    (character) => character.charCodeAt(0) <= 32 || character === "\\",
+  )) return undefined;
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(value)?.[1];
+  if (!authority || authority.includes("@")) return undefined;
+  try {
+    const parsed = new URL(value);
+    if (!parsed.hostname || parsed.username || parsed.password) return undefined;
+    if (parsed.protocol === "https:") return value;
+    if (parsed.protocol !== "http:") return undefined;
+    const host = authority.startsWith("[")
+      ? authority.slice(0, authority.indexOf("]") + 1)
+      : authority.split(":")[0];
+    // WHATWG normalizes abbreviated IPv4, so loopback checks also need the supplied host.
+    const ipv4 = host.split(".");
+    const loopbackIPv4 = ipv4.length === 4
+      && ipv4[0] === "127"
+      && ipv4.every((part) => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255);
+    const loopbackIPv6 = host.startsWith("[") && (parsed.hostname === "[::1]"
+      || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/i.test(parsed.hostname));
+    return host === "localhost" || loopbackIPv4 || loopbackIPv6 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function urlElicitationAnswer(
+  requestId: string,
+  action: URLElicitationAction,
+): Record<string, unknown> {
+  return {
+    [HITL_EXTENSION_URI]: { type: "url_elicitation_response", id: requestId, action },
+  };
+}
+
+export function readURLElicitationResponse(
+  metadata: Metadata,
+  extensions: readonly string[] | undefined,
+): URLElicitationResponse | undefined {
+  if (!extensions?.includes(HITL_EXTENSION_URI)) return undefined;
+  const payload = metadata?.[HITL_EXTENSION_URI];
+  if (!isObject(payload)
+    || payload.type !== "url_elicitation_response"
+    || typeof payload.id !== "string"
+    || !payload.id) return undefined;
+  if (payload.action !== "accept" && payload.action !== "decline" && payload.action !== "cancel") {
+    return undefined;
+  }
+  return { requestId: payload.id, action: payload.action };
+}
+
+export function urlElicitationText(action: URLElicitationAction, server?: string): string {
+  const label = { accept: "Completed", decline: "Declined", cancel: "Canceled" }[action];
+  return `${label} external interaction${server ? ` for ${server}` : ""}.`;
 }
 
 /** Which subagent asked, when the request came from one. */
