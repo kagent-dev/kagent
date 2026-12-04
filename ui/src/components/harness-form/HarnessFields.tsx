@@ -1,12 +1,16 @@
 import { Alert, Input, Select } from "antd";
 import { useTheme } from "@emotion/react";
-import { DEFAULT_HARNESS_WORKER_POOL, HARNESS_ADAPTERS, type HarnessAdapter } from "@/api/domain/harnesses";
+import {
+  DEFAULT_HARNESS_WORKER_POOL,
+  HARNESS_ADAPTERS,
+  type HarnessAdapter,
+} from "@/api/domain/harnesses";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormField } from "@/components/form/FormField";
 import { ListInput } from "@/components/form/ListInput";
 import type { FieldValidation } from "@/components/form/useSubmitValidation";
 import { ResourceSelect } from "@/components/form/ResourceSelect";
-import { HARNESS_ADAPTER_LABELS, adapterSupportsCommand, type HarnessDraft, type HarnessDraftField } from "./harnessDraft";
+import { HARNESS_ADAPTER_LABELS, type HarnessDraft, type HarnessDraftField } from "./harnessDraft";
 
 /** What a Harness is, for the pages and dialogs that create one. */
 export function HarnessIntro() {
@@ -86,42 +90,40 @@ export function HarnessFields({
         />
       </FormField>
 
-      {adapterSupportsCommand(draft.adapter) && (
-        <FieldRow>
-          <FormField
-            label="Command"
-            required={byo}
-            htmlFor="harness-command"
-            {...fieldFor("command")}
-            extra={byo ? "Required for bring-your-own images." : "Overrides the image entrypoint."}
-          >
-            <ListInput
-              id="harness-command"
-              split="spaces"
-              data-testid="harness-command"
-              value={draft.command}
-              onChange={(value) => set("command", value)}
-              placeholder="/app/server"
-            />
-          </FormField>
+      <FieldRow>
+        <FormField
+          label="Command"
+          required={byo}
+          htmlFor="harness-command"
+          {...fieldFor("command")}
+          extra={byo ? "Required for bring-your-own images." : "Overrides the image entrypoint."}
+        >
+          <ListInput
+            id="harness-command"
+            split="spaces"
+            data-testid="harness-command"
+            value={draft.command}
+            onChange={(value) => set("command", value)}
+            placeholder="/app/server"
+          />
+        </FormField>
 
-          <FormField
-            label="Arguments"
-            required={false}
-            htmlFor="harness-args"
-            extra="Replaces the image arguments."
-          >
-            <ListInput
-              id="harness-args"
-              split="spaces"
-              data-testid="harness-args"
-              value={draft.args}
-              onChange={(value) => set("args", value)}
-              placeholder="--port=8080"
-            />
-          </FormField>
-        </FieldRow>
-      )}
+        <FormField
+          label="Arguments"
+          required={false}
+          htmlFor="harness-args"
+          extra="Replaces the image arguments."
+        >
+          <ListInput
+            id="harness-args"
+            split="spaces"
+            data-testid="harness-args"
+            value={draft.args}
+            onChange={(value) => set("args", value)}
+            placeholder="--port=8080"
+          />
+        </FormField>
+      </FieldRow>
 
       <FieldRow>
       <FormField
