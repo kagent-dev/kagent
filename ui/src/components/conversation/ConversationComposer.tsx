@@ -23,6 +23,7 @@ export type ConversationComposerHandle = { focus: () => void };
 
 // Below this content width (28rem) the buttons get their own row under the text.
 const NARROW_WIDTH = 448;
+const SEND_TOOLTIP = "Send — press Enter, or Shift+Enter for a new line";
 
 /** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -379,30 +380,34 @@ export function ConversationComposer({
               />
             </Tooltip>
           ) : null}
+          {/* Icon only when narrow, so every button fits on one row; the tooltip names it then. */}
           {isStreaming && onCancel ? (
-            <Button
-              data-testid="conversation-cancel"
-              aria-label="Stop"
-              icon={<Square size={14} />}
-              onClick={() => void onCancel()}
-            >
-              {narrow ? null : "Stop"}
-            </Button>
+            <Tooltip title={narrow ? "Stop" : undefined}>
+              <Button
+                data-testid="conversation-cancel"
+                aria-label="Stop"
+                icon={<Square size={14} />}
+                onClick={() => void onCancel()}
+              >
+                {narrow ? null : "Stop"}
+              </Button>
+            </Tooltip>
           ) : (
-            // Icon only when narrow, so every button fits on one row.
-            <Button
-              type="primary"
-              data-testid="conversation-send"
-              aria-label="Send"
-              icon={<Send size={14} />}
-              disabled={disabled || (draft.trim() === "" && files.length === 0)}
-              // Opaque for the same reason as the box: a faded primary button reads as a
-              // page still settling rather than a control waiting for input.
-              css={{ "&:disabled": { opacity: 1 } }}
-              onClick={() => void submit()}
-            >
-              {narrow ? null : "Send"}
-            </Button>
+            <Tooltip title={narrow ? SEND_TOOLTIP : undefined}>
+              <Button
+                type="primary"
+                data-testid="conversation-send"
+                aria-label="Send"
+                icon={<Send size={14} />}
+                disabled={disabled || (draft.trim() === "" && files.length === 0)}
+                // Opaque for the same reason as the box: a faded primary button reads as a
+                // page still settling rather than a control waiting for input.
+                css={{ "&:disabled": { opacity: 1 } }}
+                onClick={() => void submit()}
+              >
+                {narrow ? null : "Send"}
+              </Button>
+            </Tooltip>
           )}
         </Space>
       </div>
