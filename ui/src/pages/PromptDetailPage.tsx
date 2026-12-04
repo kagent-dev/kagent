@@ -1,13 +1,15 @@
 import { useMemo } from "react";
 import { Alert, Button, Empty, Skeleton, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { Pencil } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { Copy, Pencil } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { PromptFragment } from "@/components/prompts/PromptFragment";
 import { buildPath, paths } from "@/router/routes";
-import { isNotFound, usePrompt } from "@/api";
+import { apiClient, isNotFound, useInvalidatePrompts, usePrompt } from "@/api";
 import { RefreshButton } from "@/components/table/RefreshButton";
+import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 
@@ -26,6 +28,8 @@ export function PromptDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const { data, isLoading, error, refresh } = usePrompt(namespace, name);
   const back = useGoBack({ to: paths.prompts, label: "Libraries" });
+  const navigate = useNavigate();
+  const invalidatePrompts = useInvalidatePrompts();
 
   // A 404 is a different answer from a failed request: the cluster told us this
   // library does not exist. Retrying would be pointless, so that branch offers a
@@ -54,15 +58,33 @@ export function PromptDetailPage() {
           : undefined
       }
       actions={
-        <Space size={8}>
-          {data && namespace && name ? (
-            <Link to={buildPath(paths.promptEdit, { namespace, name })}>
-              <Button icon={<Pencil size={14} />} data-testid="prompt-edit">
-                Edit
-              </Button>
-            </Link>
-          ) : null}
+        <Space size={8} wrap>
           <BackButton back={back} testId="prompt-back" />
+          {data && namespace && name ? (
+            <>
+              <Link to={copyPath(paths.promptNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="prompt-copy">
+                  New prompt library from this
+                </Button>
+              </Link>
+              <DeleteResourceButton
+                kind="prompt library"
+                name={name}
+                outlined
+                label="Delete"
+                onDelete={() => apiClient.prompts.remove(namespace, name)}
+                onDeleted={async () => {
+                  await invalidatePrompts().catch(() => {});
+                  await navigate(paths.prompts);
+                }}
+              />
+              <Link to={buildPath(paths.promptEdit, { namespace, name })}>
+                <Button type="primary" icon={<Pencil size={14} />} data-testid="prompt-edit">
+                  Edit
+                </Button>
+              </Link>
+            </>
+          ) : null}
           <RefreshButton
             onRefresh={refresh}
             what="Prompt library"

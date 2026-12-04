@@ -225,6 +225,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await expect(page.getByTestId("schedule-meta")).toContainText(
       "Custom: 0 9-17 * * 1-5",
     );
+    await expect(page.getByRole("link", { name: "New schedule from this" })).toHaveAttribute("href", `/schedules/new?from=${SEEDED}`);
   });
 
   await test.step("9. pausing suppresses the cron, and Run still invokes it by hand", async () => {

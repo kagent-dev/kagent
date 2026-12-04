@@ -334,6 +334,8 @@ test("prompts: a library is created, read, changed and deleted", async ({
     // call sites, and a form reached one way and not the other is the shape of the
     // original defect.
     await rowNamed(page, "shared-fragments").getByRole("link").first().click();
+    await expect(page.getByRole("link", { name: "New prompt library from this" })).toHaveAttribute("href", "/prompts/new?from=kagent%2Fshared-fragments");
+    await expect(page.getByTestId("delete-shared-fragments")).toHaveText("Delete");
     await page.getByTestId("prompt-edit").click();
     await expect(page).toHaveURL(/\/prompts\/kagent\/shared-fragments\/edit$/);
 

@@ -55,6 +55,7 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     // three buttons repeating rail entries were a band across the top saying nothing.
     await expect(page.getByTestId("agent-rail-identity")).toContainText("shared-brain");
     await expect(page.getByTestId("agent-identity")).toContainText("k8s-agent");
+    await expect(page.getByTestId("agent-identity").getByRole("link", { name: "New agent from this" })).toHaveAttribute("href", /^\/agents\/new\?from=/);
   });
 
   await test.step("3. it lists this pair's conversation and not its twin's", async () => {

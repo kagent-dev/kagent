@@ -126,6 +126,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await expect(rowNamed(page, "https://api.example.com")).toContainText('"Bearer "');
     await expect(destinations).toContainText("https://*.example.org");
     await expect(page.getByTestId("egress-policy-users")).toContainText("No agents or sandbox templates list this policy.");
+    await expect(page.getByRole("link", { name: "New egress policy from this" })).toHaveAttribute("href", `/policies/egress/new?from=kagent%2F${CREATED}`);
   });
 
   await test.step("7. an agent attaches the policy from its own namespace", async () => {

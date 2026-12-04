@@ -198,6 +198,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // a submit button says the values on it are provisional, and they are the cluster's.
     await expect(page.getByTestId("template-submit")).toHaveCount(0);
     await expect(page.getByTestId("template-edit")).toBeVisible();
+    await expect(page.getByRole("link", { name: "New agent template from this" })).toHaveAttribute("href", `/agent-templates/new?from=kagent%2F${CREATED}`);
 
     // The model value is itself the link; it opens the model and back returns here.
     await expect(page.getByTestId("template-form-model-link")).toHaveText("kagent/default-model-config");
@@ -371,7 +372,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // destructive action a reader only reaches by scrolling past everything else reads
     // as a footnote.
     const deleteButton = page.getByTestId(`delete-${CREATED}`);
-    await expect(deleteButton).toContainText("Delete template");
+    await expect(deleteButton).toHaveText("Delete");
     await deleteButton.click();
 
     // Existing revisions survive deletion; future configuration needs this reference.

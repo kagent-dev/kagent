@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Card, Skeleton, Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Pencil } from "lucide-react";
+import { Copy, Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
@@ -43,6 +43,7 @@ import {
 import { RenameConversationButton } from "@/components/agent-instances/RenameConversationButton";
 import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView, type SortState } from "@/components/table/useListView";
 import { clickableRow } from "@/components/table/rowClick";
@@ -493,8 +494,8 @@ export function AgentPage() {
             // Here rather than under the agent panel, which folds away on narrower windows.
             actions={agent ? (
               <Space size={8} wrap>
-                  <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
-                    <Button icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
+                  <Link to={copyPath(paths.agentNew, agent)}>
+                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
                   </Link>
                   <DeleteResourceButton kind="agent" name={agent.name} label="Delete agent" outlined
                     onDelete={removeAgent}
@@ -505,6 +506,9 @@ export function AgentPage() {
                     }}
                     description="Stops new conversations. Existing conversations keep their prepared revisions. Agent templates and harnesses are preserved."
                   />
+                  <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
+                    <Button type="primary" icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
+                  </Link>
                 </Space>
             ) : null}
           />

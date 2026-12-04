@@ -2,7 +2,7 @@ import { useTheme } from "@emotion/react";
 import { useMemo, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { DataPill } from "@/components/form/DataPill";
-import { ArrowLeft, CalendarClock, ChevronsDownUp, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
+import { ArrowLeft, CalendarClock, ChevronsDownUp, Copy, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { invoke } from "@/api/operations";
@@ -157,6 +157,8 @@ function ScheduledRunDetails({ id }: { id: string }) {
      before Refresh, and Delete not beside it at all. */
   const controls = <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2), justifyContent: "flex-end" }}>
     <Link to={paths.scheduledRuns}><Button data-testid="schedule-back" icon={<ArrowLeft size={14} />}>Back</Button></Link>
+    {schedule && <Link to={copyIdPath(paths.scheduledRunNew, id)}>
+      <Button data-testid="schedule-copy" icon={<Copy size={14} />}>New schedule from this</Button></Link>}
     <Button data-testid="schedule-edit" icon={<Pencil size={14} />} disabled={disabled}
       onClick={() => void navigate(buildPath(paths.scheduledRunEdit, { id }))}>Edit</Button>
     {/* One control, two labels: it is the same toggle whichever way it reads, so a
