@@ -1,5 +1,6 @@
 import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { isNotFound } from "@/api/ApiError";
 import { invoke } from "@/api/operations";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { BackLink } from "@/components/form/BackLink";
@@ -22,7 +23,10 @@ export function ScheduledRunNewPage() {
   const source = useApiResource(from ? ["scheduledRuns.get", from] : null, () =>
     invoke("scheduledRuns.get", { scheduledRunId: from ?? "" }),
   );
-  const copyOf = source.data?.scheduledRun;
+  const run = source.data?.scheduledRun;
+  // The read also returns deleted schedules, which are not there to copy.
+  const copyOf = run?.deletedAt ? undefined : run;
+  const notFound = isNotFound(source.error) || Boolean(run?.deletedAt);
   const waiting = Boolean(from) && !source.error && !source.data;
   const mountedBlank = useMountedBlank(from, !waiting, Boolean(copyOf));
 
@@ -33,7 +37,17 @@ export function ScheduledRunNewPage() {
         title="Create schedule"
         description="Run an agent automatically. Each execution starts a new conversation."
       >
-        {from && <CopyNotice kind="schedule" from={{ name: copyOf?.config?.name || from }} notFound={Boolean(source.data) && !copyOf} error={source.error?.message} loaded={Boolean(copyOf)} mountedBlank={mountedBlank} testId="schedule-copy" />}
+        {from && (
+          <CopyNotice
+            kind="schedule"
+            from={{ name: copyOf?.config?.name || from }}
+            notFound={notFound}
+            error={source.error?.message}
+            loaded={Boolean(copyOf)}
+            mountedBlank={mountedBlank}
+            testId="schedule-copy"
+          />
+        )}
         {waiting ? (
           <Skeleton active paragraph={{ rows: 8 }} />
         ) : (
