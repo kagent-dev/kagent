@@ -86,7 +86,7 @@ export function AgentNewConversationPage() {
       await conversations.refresh();
       // Sent by the conversation page on arrival; see this file's note on why it is not sent here.
       handOffFirstMessage(created.id, { text, files });
-      navigate(buildPath(paths.agentConversation, { id: created.id }), { replace: true, viewTransition: true });
+      navigate(buildPath(paths.agentConversation, { id: created.id }), { replace: true });
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause : new Error(String(cause)));
       setCreating(false);

@@ -34,7 +34,7 @@ import { useCheckpoints } from "@/api/hooks/useCheckpoints";
 import type { AgentInstance, Checkpoint } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
-import { handOffFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
+import { handOffFirstMessage, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";
 import { isMockMode } from "@/api/config";
@@ -389,6 +389,12 @@ export function AgentConversationPage() {
    * is refused while the first is in flight.
    */
   const firstMessage = useRef<FirstMessage | undefined>(undefined);
+  // Its text stays in the box until it shows in the transcript, so arriving never clears what was typed.
+  const [arrivedWith] = useState(() => ({ id, text: id ? peekFirstMessage(id)?.text : undefined }));
+  const pendingText =
+    arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError
+      ? arrivedWith.text
+      : undefined;
   useEffect(() => {
     if (!id) return;
     firstMessage.current ??= takeFirstMessage(id);
@@ -723,6 +729,7 @@ export function AgentConversationPage() {
               // the box is how the question is answered — the answer names the parked
               // turn and resumes it.
               disabled={!canSend}
+              pendingText={pendingText}
             />
 
           </div>

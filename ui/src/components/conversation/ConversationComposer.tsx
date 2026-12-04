@@ -64,11 +64,12 @@ export function ConversationComposer({
   onCheckpoint,
   canCheckpoint = false,
   isCheckpointing = false,
-  disabled = false,
+  disabled: disabledProp = false,
   variant = "docked",
   autoFocus = false,
   canAttach,
   keepDraftOnSend = false,
+  pendingText,
   ref,
 }: {
   send: (text: string, files: File[]) => Promise<void>;
@@ -112,6 +113,8 @@ export function ConversationComposer({
   canAttach?: boolean;
   /** Leave the text in the box after Send, for a page that navigates away once sent. */
   keepDraftOnSend?: boolean;
+  /** Text sent from another page and not yet delivered: shown in the disabled box until it clears. */
+  pendingText?: string;
   /**
    * A way back to the caret for whatever took it.
    *
@@ -123,6 +126,7 @@ export function ConversationComposer({
   ref?: Ref<ConversationComposerHandle>;
 }) {
   const theme = useTheme();
+  const disabled = disabledProp || pendingText !== undefined;
   const [draft, setDraft] = useState("");
   // One state so a staging pass sets the files and its error together.
   const [staged, setStaged] = useState<{ files: File[]; error?: string }>({ files: [] });
@@ -135,6 +139,14 @@ export function ConversationComposer({
   const narrow = useNarrow(surfaceRef);
   // Attach sits after the field when stacked, so tab order follows the layout.
   const layoutStacked = stacked || narrow;
+  // Once pending text is delivered the box is empty and enabled again: unstack it and give the caret back.
+  const wasPending = useRef(pendingText !== undefined);
+  useLayoutEffect(() => {
+    if (pendingText !== undefined || !wasPending.current) return;
+    wasPending.current = false;
+    setStacked(false);
+    inputRef.current?.focus();
+  }, [pendingText]);
   const stagedRef = useRef<HTMLDivElement>(null);
   // Keep keyboard focus in place: the next chip, else the message box.
   const removeFile = (file: File, index: number) => {
@@ -263,7 +275,6 @@ export function ConversationComposer({
           background: theme.color.bgElevated,
           border: `1px solid ${theme.color.borderStrong}`,
           cursor: disabled ? "not-allowed" : "text",
-          viewTransitionName: "conversation-composer",
           transition: "border-color 80ms ease, box-shadow 80ms ease",
           boxShadow: variant === "inviting" ? `0 10px 36px -18px ${theme.color.primary}99` : undefined,
           "&:hover": disabled ? undefined : { borderColor: theme.color.borderHover },
@@ -281,7 +292,7 @@ export function ConversationComposer({
           ref={inputRef}
           autoFocus={autoFocus}
           data-testid="conversation-input"
-          value={draft}
+          value={pendingText ?? draft}
           onChange={(event) => {
             setDraft(event.target.value);
             if (!event.target.value) setStacked(false);
