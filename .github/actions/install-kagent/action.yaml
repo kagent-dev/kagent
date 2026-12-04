@@ -31,7 +31,7 @@ runs:
       run: |
         # Reuse Blacksmith's persistent layers and Go cache mounts. The Makefile
         # otherwise selects a fresh local builder, discarding that cache.
-        BUILDX_BUILDER_NAME=$(docker buildx inspect | awk '$1 == "Name:" { print $2; exit }')
+        BUILDX_BUILDER_NAME=$(docker buildx inspect | awk '$1 == "Name:" && !n { print $2; n = 1 }')
         test -n "$BUILDX_BUILDER_NAME"
         export BUILDX_BUILDER_NAME
         make buildx-create
