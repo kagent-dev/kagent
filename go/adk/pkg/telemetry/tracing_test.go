@@ -166,6 +166,36 @@ func TestInitDisabledPreservesProvider(t *testing.T) {
 	}
 }
 
+func TestInitPinsADKTelemetrySchema(t *testing.T) {
+	schemaVariable := env.ADKTelemetrySchemaVersionOptIn.Name()
+	for _, scenario := range []struct {
+		name     string
+		override *string
+		want     string
+	}{
+		{name: "no operator value", want: "otel_semconv_1_44"},
+		{name: "an operator value", override: new("otel_semconv_1_36"), want: "otel_semconv_1_36"},
+		{name: "an empty operator value", override: new(""), want: ""},
+	} {
+		t.Run("Given "+scenario.name+", when the runtime boots, assert that ADK reads the expected schema", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_EXPORTER", "none")
+			t.Setenv("OTEL_METRICS_EXPORTER", "none")
+			t.Setenv("OTEL_LOGS_EXPORTER", "none")
+			t.Setenv(env.OTELGenAICaptureMessageContent.Name(), "")
+			t.Setenv(schemaVariable, "")
+			if scenario.override == nil {
+				require.NoError(t, os.Unsetenv(schemaVariable))
+			} else {
+				t.Setenv(schemaVariable, *scenario.override)
+			}
+			providers, err := Init(t.Context(), tracing.RuntimeTelemetry{Runtime: tracing.RuntimeADKGo, AgentName: "unused", AgentNamespace: "unused"})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, providers.Shutdown(context.Background())) })
+			require.Equal(t, scenario.want, os.Getenv(schemaVariable))
+		})
+	}
+}
+
 func exporter(enabled bool) string {
 	if enabled {
 		return "otlp"
@@ -208,12 +238,13 @@ func TestADKContentCapture(t *testing.T) {
 
 			captureVariable := env.OTELGenAICaptureMessageContent.Name()
 			require.NoError(t, os.Unsetenv(captureVariable))
+			require.NoError(t, os.Unsetenv(env.ADKTelemetrySchemaVersionOptIn.Name()))
 			if scenario.override != nil {
 				t.Setenv(captureVariable, *scenario.override)
 			}
 			var mu sync.Mutex
 			var spans []*tracepb.Span
-			var logCount int
+			var eventNames []string
 			var logPayloads string
 			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				data, err := io.ReadAll(r.Body)
@@ -242,7 +273,9 @@ func TestADKContentCapture(t *testing.T) {
 					}
 					for _, resource := range request.ResourceLogs {
 						for _, scope := range resource.ScopeLogs {
-							logCount += len(scope.LogRecords)
+							for _, record := range scope.LogRecords {
+								eventNames = append(eventNames, record.EventName)
+							}
 						}
 					}
 					encoded, err := protojson.Marshal(&request)
@@ -282,18 +315,25 @@ func TestADKContentCapture(t *testing.T) {
 
 			mu.Lock()
 			defer mu.Unlock()
-			var modelSpans []*tracepb.Span
+			var modelSpans, rootSpans []*tracepb.Span
 			for _, span := range spans {
 				if strings.HasPrefix(span.Name, "generate_content") {
 					modelSpans = append(modelSpans, span)
 				}
+				if len(span.ParentSpanId) == 0 {
+					rootSpans = append(rootSpans, span)
+				}
 			}
+			require.Len(t, rootSpans, 1)
+			require.Equal(t, "invoke_workflow capture_test", rootSpans[0].Name, "the pinned ADK schema names the root span invoke_workflow")
 			require.Len(t, modelSpans, 1, "the model span must exist even when content capture is off")
 			attributes := map[string]string{}
+			structured := map[string]bool{}
 			for _, attr := range modelSpans[0].Attributes {
 				encoded, err := protojson.Marshal(attr.Value)
 				require.NoError(t, err)
 				attributes[attr.Key] = string(encoded)
+				structured[attr.Key] = attr.Value.GetArrayValue() != nil
 			}
 			for key, content := range map[string]string{
 				"gen_ai.input.messages": "What is 2+2?", "gen_ai.output.messages": "The answer is 4.",
@@ -301,12 +341,13 @@ func TestADKContentCapture(t *testing.T) {
 			} {
 				if scenario.wantSpans {
 					require.Contains(t, attributes[key], content, key)
+					require.True(t, structured[key], "the pinned ADK schema records %s as a structured value", key)
 				} else {
 					require.NotContains(t, attributes, key)
 				}
 				require.Equal(t, scenario.wantLogs, strings.Contains(logPayloads, content), "log capture of %s", key)
 			}
-			require.Equal(t, 1, logCount, "ADK emits one inference details event even when its content is redacted")
+			require.Equal(t, []string{"gen_ai.client.inference.operation.details"}, eventNames, "the pinned ADK schema emits one inference details event per model call, even when its content is redacted")
 		})
 	}
 }
