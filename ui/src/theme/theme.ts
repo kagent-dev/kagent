@@ -43,6 +43,8 @@ const darkColor = {
   border: "#433c50",
   // A label cell or header strip: a neutral step over whatever surface it sits on.
   surfaceSubtle: "rgba(249, 250, 251, 0.1)",
+  // An expanded row's content: sunk below its row, and darker than the row but not the page.
+  surfaceRecessed: "#0f0d14",
   // Menus, popups and dialogs: a step above cards (1.2:1 on a table), ringed at 2:1 against it and 2.4:1 on a table.
   bgOverlay: "#2a2535",
   borderOverlay: "#575068",
@@ -144,6 +146,8 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   // 1.65:1 on the page, 1.6:1 on the nav.
   border: "#c6bed3",
   surfaceSubtle: "rgba(21, 25, 39, 0.05)",
+  // Sunk below its white row: a neutral grey, so it never reads as the lavender row hover.
+  surfaceRecessed: "#e2e2e7",
   // White on the page, so the shadow does the lifting and the ring stays quiet (1.5:1).
   bgOverlay: "#ffffff",
   borderOverlay: "#d6d0e0",

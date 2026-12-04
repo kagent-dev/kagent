@@ -241,7 +241,22 @@ export function McpServerDetailsPage() {
   ) : !matchingTools.length ? (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} data-testid="mcp-server-tools-no-match" description="No tools match this search." />
   ) : (
-    <ToolList tools={matchingTools} highlight={highlight} toolTo={toolTo} linkState={linkState} onSelect={onSelectTool} />
+    <ToolList
+      columns
+      tools={matchingTools}
+      highlight={highlight}
+      toolTo={toolTo}
+      linkState={linkState}
+      onSelect={onSelectTool}
+      // The list is this tab's content, so it sits on a table-like surface.
+      css={{
+        "--tool-list-inset": theme.space(4),
+        background: theme.color.bgElevated,
+        border: `1px solid ${theme.color.border}`,
+        borderRadius: theme.radius.lg,
+        overflow: "hidden",
+      }}
+    />
   );
 
   const referencedByTab = (

@@ -3,7 +3,7 @@ import { pillBorder } from "@/theme/theme";
 import { useMemo } from "react";
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus, Wrench } from "lucide-react";
+import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus } from "lucide-react";
 import { keyframes, useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -14,7 +14,6 @@ import { Highlighted, ToolList } from "@/components/mcp/ToolList";
 import { mcpServerReferencesTo, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { RowLink } from "@/components/table/RowLink";
-import { linkInk } from "@/components/common/linkStyles";
 import {
   apiClient,
   parseRef,
@@ -104,6 +103,9 @@ function filterServers(
  * covers every row. The note under the table says so, and `playwright/DEFERRED.md`
  * records the API change the RPC needs.
  */
+// Where the Name column's text starts: the 52px expand column plus the cell's 16px padding.
+const NAME_INSET = 68;
+
 export function McpServersPage() {
   const theme = useTheme();
   const expanded = useExpandedRows();
@@ -231,9 +233,10 @@ export function McpServersPage() {
               kind="MCP server"
               namespace={server.namespace}
               name={server.name}
+              detailsTo={mcpServerTo(server)}
+              detailsState={state}
               copyTo={copyPath(paths.mcpServerNew, server)}
               links={[
-                { key: "tools", label: "View tools", icon: <Wrench size={14} />, to: mcpServerTo(server), state, testId: "row-tools" },
                 { key: "references", label: "View what references this", icon: <Link2 size={14} />, to: mcpServerReferencesTo(server), state, testId: "row-references" },
               ]}
               remove={{ onDelete: () => apiClient.mcpServers.remove(server.namespace, server.name), onDeleted: invalidateServers }}
@@ -347,6 +350,8 @@ export function McpServersPage() {
 
         <Table<FilteredServer>
           data-testid="mcp-servers-table"
+          // The open row's tool list runs edge to edge, its text lined up with the Name column.
+          css={{ "& .ant-table-expanded-row > .ant-table-cell": { padding: 0, "--tool-list-inset": `${NAME_INSET}px` } }}
           rowKey={(row) => row.server.ref}
           columns={columns}
           // A failure already has its own message above. Leaving rows out of the
@@ -373,14 +378,11 @@ export function McpServersPage() {
                   <Link
                     to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
                     state={backLinkState(location, "MCP servers")}
-                    data-testid="mcp-server-open-details"
-                    css={{
-                      "&&": { ...linkInk(theme), "&:hover, &:active": { textDecoration: "underline" } },
-                      display: "inline-flex", alignItems: "center", gap: 4, marginBlockEnd: theme.space(2),
-                      "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 2 },
-                    }}
+                    css={{ display: "inline-block", margin: `${theme.space(4)} 0 ${theme.space(4)} ${NAME_INSET}px` }}
                   >
-                    Open details<ArrowRight size={14} />
+                    <Button icon={<ArrowRight size={16} />} iconPlacement="end" data-testid="mcp-server-open-details">
+                      View details
+                    </Button>
                   </Link>
                   {row.tools.length ? (
                     <ToolList
@@ -389,6 +391,7 @@ export function McpServersPage() {
                       highlight={[view.query]}
                       toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
                       linkState={backLinkState(location, "MCP servers")}
+                      columns
                     />
                   ) : (
                     <Empty

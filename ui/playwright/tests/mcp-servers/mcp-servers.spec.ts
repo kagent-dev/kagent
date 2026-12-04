@@ -144,10 +144,12 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
 
-  await test.step("4b2. a row's menu offers copy, its tools, what references it and delete, and no edit", async () => {
+  await test.step("4b2. a row's menu leads with its details, then copy, what references it and delete, and no edit", async () => {
     await page.getByTestId("row-actions-platform/grafana-mcp").click();
     await expect(page.getByTestId("row-copy-platform/grafana-mcp")).toBeVisible();
-    await expect(page.getByTestId("row-tools-platform/grafana-mcp")).toBeVisible();
+    const first = page.locator(".ant-dropdown:visible").getByRole("menuitem").first();
+    await expect(first).toContainText("View details");
+    await expect(page.getByTestId("row-details-platform/grafana-mcp")).toBeVisible();
     await expect(page.getByTestId("row-references-platform/grafana-mcp")).toHaveText("View what references this");
     await expect(page.getByTestId("row-delete-platform/grafana-mcp")).toBeVisible();
     await expect(page.getByTestId("row-edit-platform/grafana-mcp")).toHaveCount(0);

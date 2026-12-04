@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useTheme } from "@emotion/react";
 import { Button, Dropdown } from "antd";
-import { Copy, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ArrowRight, Copy, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Link, useNavigate, type To } from "react-router-dom";
 import {
   extensionRowActions,
@@ -55,6 +55,8 @@ export function RowActionsMenu({
   kind,
   namespace,
   name,
+  detailsTo,
+  detailsState,
   editTo,
   editState,
   editLabel = "Edit",
@@ -66,6 +68,9 @@ export function RowActionsMenu({
   /** Left out for a resource without one; the row's test ids then use the name alone. */
   namespace?: string;
   name: string;
+  /** First item, for a row whose own click does something other than open it. */
+  detailsTo?: To;
+  detailsState?: unknown;
   /** Left out when the resource cannot be edited. */
   editTo?: string;
   /** Router state for the edit page, such as where its Back button leads. */
@@ -97,6 +102,7 @@ export function RowActionsMenu({
     });
   // Where each link item goes, by menu key.
   const linkTargets: Record<string, { to: To; state?: unknown }> = { copy: { to: copyTo } };
+  if (detailsTo) linkTargets.details = { to: detailsTo, state: detailsState };
   if (editTo) linkTargets.edit = { to: editTo, state: editState };
   for (const link of links) linkTargets[`link:${link.key}`] = { to: link.to, state: link.state };
   for (const { action, to } of extensionActions) if (to) linkTargets[`extension:${action.id}`] = { to };
@@ -106,6 +112,9 @@ export function RowActionsMenu({
         trigger={["click"]}
         menu={{
           items: [
+            ...(detailsTo
+              ? [{ key: "details", label: linkLabel(detailsTo, "View details", `row-details-${id}`, detailsState), icon: <ArrowRight size={14} /> }]
+              : []),
             ...(editTo
               ? [{ key: "edit", label: linkLabel(editTo, `${editLabel} ${kind}`, `row-edit-${id}`, editState), icon: <Pencil size={14} /> }]
               : []),

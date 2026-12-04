@@ -221,6 +221,17 @@ export function GlobalStyles() {
         .ant-table-wrapper .ant-table-row-expand-icon-expanded::before {
           transform: rotate(90deg);
         }
+        /* No column dividers in headers: a hovered column's tint already marks it, and antd's
+           short divider looked broken against that tint. !important beats antd's long :not() chain. */
+        .ant-table-wrapper .ant-table-thead > tr > th::before {
+          display: none !important;
+        }
+        /* An expanded row's content sits a level below its row. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > .ant-table-cell,
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:hover > .ant-table-cell {
+          background: ${c.surfaceRecessed};
+          box-shadow: inset 0 8px 8px -8px rgba(21, 25, 39, 0.16);
+        }
         .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon {
           color: ${c.text};
         }
