@@ -38,6 +38,7 @@ export function ModelNewPage() {
 
   const draft = from && source.data ? modelDraftFrom(source.data) : undefined;
   // A key typed into the source lives in a Secret named after it and deleted with it, so a copy asks for its own.
+  // Ollama never stores one, so a same-named Secret there is the reader's own.
   const ownsKey = draft?.authType === "secret" && draft.provider !== OLLAMA_PROVIDER && draft.apiKeySecret === from?.name;
   const initial = draft && {
     ...draft,

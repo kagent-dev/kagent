@@ -33,7 +33,7 @@ export function ScheduledRunNewPage() {
         title="Create schedule"
         description="Run an agent automatically. Each execution starts a new conversation."
       >
-        {from && <CopyNotice kind="schedule" from={{ namespace: "", name: copyOf?.config?.name || from }} error={source.error?.message} loaded={Boolean(copyOf)} mountedBlank={mountedBlank} testId="schedule-copy" />}
+        {from && <CopyNotice kind="schedule" from={{ name: copyOf?.config?.name || from }} notFound={Boolean(source.data) && !copyOf} error={source.error?.message} loaded={Boolean(copyOf)} mountedBlank={mountedBlank} testId="schedule-copy" />}
         {waiting ? (
           <Skeleton active paragraph={{ rows: 8 }} />
         ) : (

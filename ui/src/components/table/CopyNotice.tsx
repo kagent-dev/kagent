@@ -11,7 +11,8 @@ export function CopyNotice({
   testId,
 }: {
   kind: string;
-  from?: { namespace: string; name: string };
+  /** A source without a namespace, such as a schedule, leaves it out. */
+  from?: { namespace?: string; name: string };
   error?: string;
   /** The source was looked for and is not there. */
   notFound?: boolean;
