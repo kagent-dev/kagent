@@ -1,6 +1,6 @@
 import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { isNotFound } from "@/api/ApiError";
+import { isApiError, isNotFound } from "@/api/ApiError";
 import { invoke } from "@/api/operations";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { BackLink } from "@/components/form/BackLink";
@@ -26,7 +26,11 @@ export function ScheduledRunNewPage() {
   const run = source.data?.scheduledRun;
   // The read also returns deleted schedules, which are not there to copy.
   const copyOf = run?.deletedAt ? undefined : run;
-  const notFound = isNotFound(source.error) || Boolean(run?.deletedAt);
+  // A malformed id fails validation (400) rather than the lookup, but means the same to the reader.
+  const notFound =
+    isNotFound(source.error) ||
+    (isApiError(source.error) && source.error.status === 400) ||
+    (Boolean(source.data) && !copyOf);
   const waiting = Boolean(from) && !source.error && !source.data;
   const mountedBlank = useMountedBlank(from, !waiting, Boolean(copyOf));
 
