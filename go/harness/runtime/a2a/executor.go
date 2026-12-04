@@ -629,11 +629,12 @@ func pendingInputMessage(reqCtx *a2asrv.ExecutorContext, request runtime.InputRe
 		if err := apia2a.ValidateElicitationURL(request.URL); err != nil {
 			return nil, err
 		}
-		message := taskMessage(reqCtx, fmt.Sprintf("%s asks you to open a link to continue. %s", request.Server, request.URL))
-		if err := apia2a.AttachHITL(message, apia2a.URLElicitationRequest{
+		payload := apia2a.URLElicitationRequest{
 			Type: apia2a.HITLTypeURLElicitationRequest, ID: request.ID, Server: request.Server,
 			Message: request.Message, URL: request.URL, ElicitationID: request.ElicitationID,
-		}); err != nil {
+		}
+		message := taskMessage(reqCtx, apia2a.URLElicitationText(payload, true))
+		if err := apia2a.AttachHITL(message, payload); err != nil {
 			return nil, err
 		}
 		return message, nil

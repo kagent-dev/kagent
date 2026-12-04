@@ -150,13 +150,13 @@ it activated the extension:
 
 - an `ask_user` pause renders its questions, joined with `; `;
 - a URL elicitation renders, for a client that activated the extension,
-  `<server> asks: <message> <url>`, or `<server> asks you to open a link to
-  continue. <url>` without a message, so a client that does not know
+  `<server> asks you to open a link to continue. <url>`, so a client that does not know
   `url_elicitation_request` still shows the link and which configured server
   asked; for any other client, which
   may hand the text to a model, it renders `<server> asks you to open a link to
   continue.`, without the URL or the server's message; in a tool approval, that
-  text is the waiting tool's hint;
+  text is the waiting tool's hint. Server-authored prose is excluded from status
+  text, and internationalized host names carry their ASCII form and a warning;
 - any other pause renders the hints its tools supplied, followed by the tool
   names in parentheses: `Deleting this file requires approval (delete_file,
   restart_pod)`;
@@ -204,10 +204,17 @@ without human input.
 | Harness adapter | Translate public request/response data to native pause/resume state |
 | Remote A2A tool | Preserve child task/context IDs for nested continuation |
 
-The kagent Go harness maps the contract to ADK confirmations. Remote A2A tools in
-the Go and Python ADKs can retain a child continuation when a subagent requests
-input; a subagent's URL elicitation is not forwarded yet and fails the parent's
-call.
+The kagent Go harness maps the contract to ADK confirmations. Its remote A2A tool
+relays child URL requests using nested task and request correlation. The parent's
+client answers the parent request ID; `nested.request_id` identifies the child's
+HITL request, which receives the forwarded response. This extension field is
+distinct from MCP's `elicitationId` and does not represent a tool invocation.
+The status text names the configured subagent, not the server identity reported
+by that child. A child request that cannot be relayed cancels the child's task.
+Python parents do not relay child URL requests.
+
+Native harnesses cancel a URL request when the caller has not activated the HITL
+extension, so the link cannot enter a calling agent's model context.
 
 The Go harness pauses on a URL elicitation that an MCP server sends in one of
 two ways:

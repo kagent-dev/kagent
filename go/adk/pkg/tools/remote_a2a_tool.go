@@ -498,7 +498,8 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 
 	state := a2a.BuildRemoteHitlState(task, s.name)
 	if state == nil {
-		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned input_required without a valid HITL extension", "tool", s.name)
+		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned input_required without a valid HITL extension, canceling its task", "tool", s.name, "task_id", task.ID)
+		s.cancelChildTask(ctx, task.ID)
 		return remoteA2AResponse{
 			Error:             fmt.Sprintf("Remote agent '%s' requested input without a valid HITL extension.", s.name),
 			Status:            "failed",
@@ -526,17 +527,32 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 		}
 	}
 
+	if state.URLElicitationRequest != nil && !kagenta2a.HITLActive(ctx) {
+		return s.refuseURLElicitation(ctx, task, contextID)
+	}
+
 	hint := a2a.RemoteHitlHint(state)
 	logging.FromContext(ctx).InfoContext(ctx, "subagent returned input_required, requesting confirmation from parent",
 		"tool", s.name, "task_id", task.ID)
 
 	if err := ctx.RequestConfirmation(hint, state.ToMap()); err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "failed to request confirmation", "tool", s.name, "error", err)
+		s.cancelChildTask(ctx, task.ID)
+		return remoteA2AResponse{Error: "Unable to relay the remote agent's input request.", Status: "failed", SubagentSessionID: contextID}
 	}
 	return remoteA2AResponse{
 		Status:            "pending",
 		WaitingFor:        "subagent_approval",
 		Subagent:          s.name,
+		SubagentSessionID: contextID,
+	}
+}
+
+func (s *remoteA2AState) refuseURLElicitation(ctx adkagent.Context, task *a2atype.Task, contextID string) remoteA2AResponse {
+	s.cancelChildTask(ctx, task.ID)
+	return remoteA2AResponse{
+		Error:             fmt.Sprintf("Remote agent '%s' needs the person to open a link, and this conversation's client cannot show one: the person has to use a client that supports the HITL extension.", s.name),
+		Status:            "failed",
 		SubagentSessionID: contextID,
 	}
 }
