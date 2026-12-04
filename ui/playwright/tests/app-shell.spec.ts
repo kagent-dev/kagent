@@ -73,26 +73,26 @@ test("app shell: chrome, navigation entries, and where creation lives", async ({
         route: routes.agents,
         title: "Agents",
         testId: "agents-new-template",
-        form: "Create agent template",
+        form: "New agent template",
       },
-      { route: routes.models, title: "Models", testId: "models-new", form: "Create model" },
+      { route: routes.models, title: "Models", testId: "models-new", form: "New model" },
       {
         route: routes.mcpServers,
         title: "MCP servers",
         testId: "mcp-servers-new",
-        form: "Create MCP server",
+        form: "New MCP server",
       },
       {
         route: routes.prompts,
         title: "Prompts",
         testId: "prompts-new",
-        form: "Create prompt library",
+        form: "New prompt library",
       },
     ] as const;
 
     for (const { route, title, testId, form } of creates) {
       await loadPage(page, route, { title });
-      // The agents page puts its three creates behind one "Create" button.
+      // The agents page puts its three creates behind one "New" button.
       if (route === routes.agents) {
         await expect(page.getByTestId("agents-create")).toBeVisible();
         await page.getByTestId("agents-create").click();

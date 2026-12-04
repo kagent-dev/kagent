@@ -3,7 +3,7 @@ export const egressCopy = {
   page: {
     title: "Policies",
     tab: "Egress Policies",
-    createButton: "Create egress policy",
+    createButton: "New egress policy",
     notFoundHint: "which hosts agents can reach",
   },
   concepts: {
@@ -72,7 +72,7 @@ export const egressCopy = {
     notReported: "Not reported yet",
   },
   form: {
-    newTitle: "Create egress policy",
+    newTitle: "New egress policy",
     newDescription: "Let agents and sandboxes reach more HTTP(S) hosts.",
     editTitle: (name: string) => `Edit ${name}`,
     editDescription: "Saving replaces this policy's destinations.",

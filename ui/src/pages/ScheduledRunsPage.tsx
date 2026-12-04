@@ -40,7 +40,7 @@ export function ScheduledRunsPage() {
   return <PageFrame title="Schedules" description="Run an agent automatically. Each execution starts a new conversation."
     actions={<Space size={8}>
       <Link to={paths.scheduledRunNew}>
-        <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">Create schedule</Button>
+        <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">New schedule</Button>
       </Link>
       <RefreshButton onRefresh={runs.refresh} what="Schedules" loading={runs.isValidating} iconOnly /></Space>}>
     <Space orientation="vertical" css={{ display: "flex", ...linkStyles(theme) }} size="middle">

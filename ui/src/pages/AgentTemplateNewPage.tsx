@@ -43,7 +43,7 @@ export function AgentTemplateNewPage() {
   const mountedBlank = useMountedBlank(from && `${from.namespace}/${from.name}`, !from || loaded || copyFailed, loaded);
   if (from && !source.data && !copyFailed)
     return (
-      <PageFrame title="Create agent template">
+      <PageFrame title="New agent template">
         <Skeleton active paragraph={{ rows: 8 }} />
       </PageFrame>
     );
@@ -120,7 +120,7 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
   return (
     <>
       <BackLink to={agentTemplatesTab} resource="Templates" />
-      <PageFrame title="Create agent template">
+      <PageFrame title="New agent template">
         <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 860 }}>
           {copyNotice}
           <AgentTemplateForm

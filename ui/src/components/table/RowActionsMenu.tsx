@@ -106,7 +106,7 @@ export function RowActionsMenu({
             ...(editTo
               ? [{ key: "edit", label: linkLabel(editTo, `${editLabel} ${kind}`, `row-edit-${id}`), icon: <Pencil size={14} /> }]
               : []),
-            { key: "copy", label: linkLabel(copyTo, `Create new ${kind} from this`, `row-copy-${id}`), icon: <Copy size={14} /> },
+            { key: "copy", label: linkLabel(copyTo, `New ${kind} from this`, `row-copy-${id}`), icon: <Copy size={14} /> },
             ...links.map((link) => ({ key: `link:${link.key}`, label: linkLabel(link.to, link.label, `${link.testId}-${id}`, link.state), icon: link.icon })),
             // Prefixed, so an extension's id can never collide with the built-in keys.
             ...extensionActions.map(({ action, to }) => {

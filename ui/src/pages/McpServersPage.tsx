@@ -268,7 +268,7 @@ export function McpServersPage() {
               icon={<Plus size={14} />}
               data-testid="mcp-servers-new"
             >
-              Create MCP server
+              New MCP server
             </Button>
           </Link>
           <RefreshButton

@@ -23,7 +23,7 @@ export function HarnessNewPage() {
   return (
     <>
       <BackLink to={harnessesTab} resource="Harnesses" />
-      <PageFrame title="Create harness">
+      <PageFrame title="New harness">
         <div css={{ maxWidth: 720 }}>
           <HarnessIntro />
           {/* A source that cannot be had still leaves a form to fill in: the alert says why it is blank. */}

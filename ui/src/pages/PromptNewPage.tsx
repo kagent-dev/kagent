@@ -41,7 +41,7 @@ export function PromptNewPage() {
     <>
       <BackLink to={paths.prompts} resource="Prompts" />
       <PageFrame
-        title="Create prompt library"
+        title="New prompt library"
         description="A library is a named bag of prompt fragments agents can include by key."
       >
         {from && <CopyNotice kind="prompt library" from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="prompt-copy" />}

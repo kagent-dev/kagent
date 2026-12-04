@@ -72,7 +72,7 @@ export function AgentsLandingPage() {
             data-testid="agents-create"
             onClick={() => setCreating(true)}
           >
-            Create
+            New
           </Button>
         </Space>
       }
@@ -80,7 +80,7 @@ export function AgentsLandingPage() {
       <AgentConcepts />
 
       <Modal
-        title="Create"
+        title="New"
         open={creating}
         footer={null}
         onCancel={() => setCreating(false)}

@@ -639,7 +639,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
 
     const create = page.getByTestId("agent-schedules-create");
     await expect(create).toHaveAttribute("href", "/schedules/new");
-    await expect(create).toContainText("Create schedule");
+    await expect(create).toContainText("New schedule");
   });
 
   await test.step("4. a failed read says so, and does not claim there are none", async () => {

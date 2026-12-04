@@ -50,7 +50,7 @@ export function ModelNewPage() {
     <>
       <BackLink to={paths.models} resource="Models" />
       <PageFrame
-        title="Create model"
+        title="New model"
         description="A model configuration names a provider, a model, and where its credential lives."
       >
         {from && <CopyNotice kind="model" from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="model-copy" />}

@@ -125,7 +125,7 @@ export function AgentSchedules({ agent }: { agent: ScheduledAgentRef }) {
               primary button changes its fill and keeps `textOnPrimary` in every state. */}
           <Link to={paths.scheduledRunNew} data-testid="agent-schedules-create">
             <Button type="primary" size="small" icon={<Plus size={14} />}>
-              Create schedule
+              New schedule
             </Button>
           </Link>
         </div>

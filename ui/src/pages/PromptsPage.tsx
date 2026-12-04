@@ -178,7 +178,7 @@ export function PromptsPage() {
         <Space size={8}>
           <Link to={paths.promptNew}>
             <Button type="primary" icon={<Plus size={14} />} data-testid="prompts-new">
-              Create prompt library
+              New prompt library
             </Button>
           </Link>
           <RefreshButton onRefresh={refresh} what="Prompt libraries" loading={isLoading} iconOnly />
