@@ -5,6 +5,7 @@ import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { ModelForm } from "@/components/model-form/ModelForm";
 import { modelDraftFrom } from "@/components/model-form/modelDraft";
+import { OLLAMA_PROVIDER } from "@/components/model-form/providerInfo";
 import { CopyNotice } from "@/components/table/CopyNotice";
 import { copyName, copySource, useMountedBlank } from "@/components/table/copyFrom";
 import { paths } from "@/router/routes";
@@ -37,7 +38,7 @@ export function ModelNewPage() {
 
   const draft = from && source.data ? modelDraftFrom(source.data) : undefined;
   // A key typed into the source lives in a Secret named after it and deleted with it, so a copy asks for its own.
-  const ownsKey = draft?.authType === "secret" && draft.apiKeySecret === from?.name;
+  const ownsKey = draft?.authType === "secret" && draft.provider !== OLLAMA_PROVIDER && draft.apiKeySecret === from?.name;
   const initial = draft && {
     ...draft,
     name: copyName(from?.name ?? ""),

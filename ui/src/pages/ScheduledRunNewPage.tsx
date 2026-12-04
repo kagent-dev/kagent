@@ -1,10 +1,12 @@
-import { Alert, Skeleton } from "antd";
+import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { invoke } from "@/api/operations";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { BackLink } from "@/components/form/BackLink";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ScheduledRunForm } from "@/components/scheduled-runs/ScheduledRunForm";
+import { CopyNotice } from "@/components/table/CopyNotice";
+import { useMountedBlank } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 
 /**
@@ -22,6 +24,7 @@ export function ScheduledRunNewPage() {
   );
   const copyOf = source.data?.scheduledRun;
   const waiting = Boolean(from) && !source.error && !source.data;
+  const mountedBlank = useMountedBlank(from, !waiting, Boolean(copyOf));
 
   return (
     <>
@@ -30,17 +33,12 @@ export function ScheduledRunNewPage() {
         title="Create schedule"
         description="Run an agent automatically. Each execution starts a new conversation."
       >
-        {/* A source that cannot be read still leaves a blank form to fill in. */}
-        {from && source.error ? (
-          <Alert type="error" showIcon css={{ marginBottom: 16 }} data-testid="schedule-copy"
-            title="Could not load the schedule to copy" description={`${source.error.message} Starting from a blank form.`} />
-        ) : null}
+        {from && <CopyNotice kind="schedule" from={{ namespace: "", name: copyOf?.config?.name || from }} error={source.error?.message} loaded={Boolean(copyOf)} mountedBlank={mountedBlank} testId="schedule-copy" />}
         {waiting ? (
           <Skeleton active paragraph={{ rows: 8 }} />
         ) : (
           <ScheduledRunForm
-            // Remounts if the copy loads after a failed first read, so it is still applied.
-            key={`${from ?? "new"}:${copyOf ? "copy" : "blank"}`}
+            key={from ?? "new"}
             copyOf={copyOf}
             cancelTo={paths.scheduledRuns}
             onSaved={(saved) => void navigate(buildPath(paths.scheduledRun, { id: saved.id }))}

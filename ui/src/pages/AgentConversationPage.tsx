@@ -412,7 +412,7 @@ export function AgentConversationPage() {
   // Dropped on leaving, so coming back reads the history rather than showing it as sent again.
   if (arrivedWith.message && arrivedWith.id !== id) setArrivedWith({ id, message: undefined });
   const startingMessage =
-    arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError
+    arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError && !instance.error
       ? arrivedWith.message
       : undefined;
   useEffect(() => {
