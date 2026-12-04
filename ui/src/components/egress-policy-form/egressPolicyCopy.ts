@@ -14,10 +14,10 @@ export const egressCopy = {
     /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
     sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
     sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
-    diagramLabel: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts.",
+    diagramLabel: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
-      agent: { kind: "Agent", detail: "Lists the policies it needs." },
-      sandboxTemplate: { kind: "SandboxTemplate", detail: "A Sandbox's tools environment. Lists the policies it needs." },
+      agent: { kind: "Agent", detail: "Selects its policies." },
+      sandboxTemplate: { kind: "SandboxTemplate", detail: "A Sandbox's tools environment. Selects its policies." },
       policy: { kind: "EgressPolicy", detail: "Origins it allows, and any credential." },
       hosts: { kind: "HTTP(S) hosts", detail: "What the agent or Sandbox can now reach." },
     },

@@ -51,7 +51,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
   await test.step("3. every policy is listed with its origins, auth and users", async () => {
     await expectPageTitle(page, "Policies");
     await expect(page.getByTestId("policies-tabs").getByRole("tab", { name: "Egress Policies" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("img", { name: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts." })).toBeVisible();
+    await expect(page.getByRole("img", { name: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts." })).toBeVisible();
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
     // github-api is used by the release-notes agent and the python-sandbox template.
     const github = rowNamed(page, "github-api");
