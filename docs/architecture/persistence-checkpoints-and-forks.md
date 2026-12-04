@@ -14,7 +14,7 @@ The core PostgreSQL records are:
 | --- | --- |
 | `runtime_revision` | Immutable compiled input and ate-api identity |
 | `agent_definition` | Agent status and latest successful revision |
-| `session` | Conversation identity, pinned revision, lifecycle phase, and Actor identity |
+| `session` | Conversation identity, pinned revision, a pending upgrade's target revision, lifecycle phase, and Actor identity |
 | `session_share` | Session authorization grants |
 | `a2a_context` | Durable history scope and its wire A2A context binding |
 | `session_task` | Rebuildable current A2A task state and query indexes |

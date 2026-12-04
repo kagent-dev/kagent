@@ -40,6 +40,7 @@ type store interface {
 type sessionWorkflow interface {
 	Create(context.Context, *apiv1.Session) (*apiv1.Session, error)
 	Revert(context.Context, *apiv1.Session) (*apiv1.Session, error)
+	Upgrade(context.Context, *apiv1.Session, string) (*apiv1.Session, error)
 	Delete(context.Context, *apiv1.Session, bool) (*apiv1.Session, error)
 	QueueResumeRecovery(context.Context, string)
 }
@@ -296,6 +297,26 @@ func (s *Service) Revert(ctx context.Context, id string) (*apiv1.Session, error)
 	}
 	if err != nil {
 		return nil, serviceerrors.NewUnavailable("Failed to revert Session", err)
+	}
+	return session, nil
+}
+
+// Upgrade moves the Session to targetRevision of its Agent, or to the Agent's
+// latest successful revision when targetRevision is empty.
+func (s *Service) Upgrade(ctx context.Context, id, targetRevision string) (*apiv1.Session, error) {
+	session, err := s.getAuthorized(ctx, id, auth.VerbUpdate)
+	if err != nil {
+		return nil, err
+	}
+	session, err = s.workflow.Upgrade(ctx, session, targetRevision)
+	if errors.Is(err, database.ErrFailedPrecondition) {
+		return nil, serviceerrors.NewFailedPrecondition(err.Error(), err)
+	}
+	if errors.Is(err, database.ErrConflict) {
+		return nil, serviceerrors.NewAborted(err.Error(), err)
+	}
+	if err != nil {
+		return nil, serviceerrors.NewUnavailable("Failed to upgrade Session", err)
 	}
 	return session, nil
 }

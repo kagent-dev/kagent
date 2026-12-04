@@ -35,6 +35,9 @@ type workflowStore interface {
 	ReleaseRuntimeOperation(context.Context, string, uuid.UUID, uuid.UUID) error
 	FinishSessionOperation(context.Context, string, uuid.UUID, uuid.UUID, string, string, string) (*apiv1.Session, error)
 	GetSessionOperation(context.Context, string, uuid.UUID) (*database.SessionOperation, error)
+	BeginSessionUpgrade(context.Context, string, string) (*database.SessionUpgrade, error)
+	FinishSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID, database.SessionTaskSnapshot) (*apiv1.Session, error)
+	AbortSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID) (*apiv1.Session, error)
 }
 
 type actorClient interface {
@@ -48,6 +51,7 @@ type ActorWorkflow struct {
 	store            workflowStore
 	actors           actorClient
 	recoveryInterval time.Duration
+	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
 	meterProvider    metric.MeterProvider
 	resumeRecoveries chan string
@@ -78,7 +82,7 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
 		failures = noop.Int64Counter{}
 	}
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider,
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
 		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
 		resumeRecoveryDrops: drops, quiescenceFailures: failures}
 }
@@ -208,6 +212,10 @@ func (w *ActorWorkflow) execute(ctx context.Context, operation *database.Session
 	switch {
 	case database.CrashRecoveryAdmitted(session):
 		transition, err = substrate.PrepareActorRevert(ctx, w.actors, binding)
+	case kind == apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE:
+		// Deletion may supersede an upgrade that left the Actor on its target
+		// template. The recorded UID, verified below, still identifies it.
+		transition, err = substrate.PrepareActorDeletion(ctx, w.actors, binding)
 	case operation.ExecutorID != uuid.Nil:
 		transition, err = substrate.PrepareActorRetry(ctx, w.actors, binding, kind, creation)
 	default:

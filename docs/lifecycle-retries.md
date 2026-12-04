@@ -2,7 +2,7 @@
 
 Session and Sandbox lifecycle mutations run within the API request. The server
 records the intended operation before calling the runtime and records completion
-before returning success. Sessions expose Create, Fork, Revert, and Delete; explicit
+before returning success. Sessions expose Create, Fork, Revert, Upgrade, and Delete; explicit
 Suspend and Resume are available only for Sandboxes. Session runtime suspension and resumption
 are platform-managed. A failed request can have changed the runtime: a timeout
 does not mean that nothing happened, and canceling a request does not undo it.
@@ -12,6 +12,10 @@ does not mean that nothing happened, and canceling a request does not undo it.
 - Retry Create with the **same request ID and identical input**. Keep that ID
   across client restarts. A new request ID creates a different resource. Fork
   creation follows the same rule, including its source checkpoint reference.
+- Retry Upgrade against the same Session ID and target. A pending upgrade
+  continues from the step its Actor reached. `FAILED_PRECONDITION` means the
+  upgrade did not start or was rolled back, and the Session is on its previous
+  revision.
 - Retry Delete against the same resource ID. For Sandboxes, retry Suspend and
   Resume the same way; successful calls leave the Sandbox at the requested state.
   A repeated Create returns the current resource and does not reset its lifetime

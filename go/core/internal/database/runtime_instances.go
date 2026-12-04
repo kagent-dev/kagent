@@ -85,10 +85,12 @@ func runtimeOperationNeeded(row runtimeInstanceRow, requested apiv1.RuntimeOpera
 		if operation == requested {
 			return false, nil
 		}
-		// A revert restores the recorded Actor in place and creates nothing, so
-		// Delete may supersede one even after it was issued: Substrate serializes
-		// the two calls, and a late revert fails against the deleted Actor.
-		issued := row.ExecutorID != nil && operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT
+		// A revert restores the recorded Actor in place and an upgrade repoints
+		// it; neither creates anything. Delete may therefore supersede either even
+		// after it was issued: Substrate serializes the calls, and late work fails
+		// against the deleted Actor.
+		issued := row.ExecutorID != nil && operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT &&
+			operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE
 		if requested != apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE || issued {
 			return false, ErrConflict
 		}
@@ -212,6 +214,7 @@ func saveRuntimeLifecycle(ctx context.Context, tx pgx.Tx, row runtimeInstanceRow
 	tag, err := tx.Exec(ctx, `
 		UPDATE runtime_instance SET state = $3, operation = $4, prepared_revision = $5,
 		    operation_id = $6, executor_id = $7,
+		    target_revision = CASE WHEN $4 = 'RUNTIME_OPERATION_UPGRADE' THEN target_revision END,
 		    executor_expires_at = CASE WHEN executor_id IS DISTINCT FROM $7 THEN NULL ELSE executor_expires_at END
 		WHERE id = $1 AND kind = $2
 	`, row.ID, kind, row.State, row.Operation, row.PreparedRevision, row.OperationID, row.ExecutorID)

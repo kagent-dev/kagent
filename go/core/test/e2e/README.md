@@ -332,6 +332,12 @@ prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
 
+`TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
+first turn, waits for the Session to report the new revision as available, and
+upgrades it. It checks that the Session keeps its Actor on the new revision's
+template, and its mock model answers the next turn only when the request carries
+both the new prompt and the answer from before the upgrade.
+
 `TestEgressPolicyCredentialDelivery` runs the same skill on every harness against
 an HTTP server that rejects requests unless both Authorization (with a Bearer
 prefix) and X-API-Key (without a prefix) match the Secret. The script has only
