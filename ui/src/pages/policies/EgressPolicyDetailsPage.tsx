@@ -4,6 +4,7 @@ import { useTheme } from "@emotion/react";
 import { CircleCheck, CircleDashed, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { ResourceLink } from "@/components/common/ResourceLink";
@@ -135,7 +136,8 @@ export function EgressPolicyDetailsPage() {
 
   return (
     <PageFrame
-      title={name ?? egressCopy.list.title}
+      title={name ? `Egress Policy: ${name}` : egressCopy.list.title}
+      icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={
         <Space size={8} wrap>

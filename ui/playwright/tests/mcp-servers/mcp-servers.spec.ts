@@ -183,7 +183,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
 
   await test.step("4d. a details page opens with every tool", async () => {
     await loadPage(page, "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev", {
-      title: "MCP server kagent-tool-server",
+      title: "MCP Server: kagent-tool-server",
     });
     await expect(tools).toHaveCount(3, { timeout: 30_000 });
   });

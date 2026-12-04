@@ -2,6 +2,7 @@ import { Button, Tabs } from "antd";
 import { Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { paths } from "@/router/routes";
 import { EgressPoliciesTab } from "./EgressPoliciesTab";
@@ -47,7 +48,7 @@ export function PoliciesPage() {
             { replace: true },
           )
         }
-        items={[{ key: "egress", label: egressCopy.page.tab, children: <EgressPoliciesTab /> }]}
+        items={[{ key: "egress", label: egressCopy.page.tab, icon: <resourceIcons.egressPolicy size={14} aria-hidden />, children: <EgressPoliciesTab /> }]}
       />
     </PageFrame>
   );

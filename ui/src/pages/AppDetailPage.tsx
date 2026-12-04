@@ -78,7 +78,7 @@ export function AppDetailPage() {
 
   return (
     <PageFrame
-      title={appName || "App"}
+      title={appName ? `App: ${appName}` : "App"}
       description={match ? `Tool on ${match.server.ref}` : "MCP app detail."}
       actions={
         <Space size={8}>

@@ -42,7 +42,7 @@ export function HarnessDetailsPage() {
       <ResourceLink
         mono
         css={{ fontSize: 12 }}
-        to={buildPath(paths.modelEdit, { namespace: ref.namespace || namespace || "", name: ref.name })}
+        to={buildPath(paths.modelDetail, { namespace: ref.namespace || namespace || "", name: ref.name })}
         state={here}
         icon={resourceIcons.model}
         data-testid={testId}
@@ -85,7 +85,7 @@ export function HarnessDetailsPage() {
 
   return (
     <PageFrame
-      title={name ? `Harness ${name}` : "Harness"}
+      title={name ? `Harness: ${name}` : "Harness"}
       icon={resourceIcons.harness}
       description={namespace && !missing ? `The runtime agents run on, in the ${namespace} namespace.` : undefined}
       actions={

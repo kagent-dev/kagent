@@ -45,7 +45,7 @@ export function PromptDetailPage() {
 
   return (
     <PageFrame
-      title={name ?? "Prompt library"}
+      title={name ? `Prompt Library: ${name}` : "Prompt Library"}
       // Describing the contents of a library the cluster says does not exist
       // would contradict the alert directly below it.
       description={

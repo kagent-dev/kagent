@@ -283,6 +283,30 @@ test("models: a configuration is created, read, changed and deleted", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length + 1);
   });
 
+  await test.step("8a. a row opens a read-only details page, and Edit opens the form", async () => {
+    await page.getByTestId(`model-link-${CREATED}`).click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}$`));
+    await expectSettled(page);
+
+    const details = page.getByTestId("model-details");
+    await expect(details).toContainText("claude-sonnet-4");
+    await expect(page.getByTestId("model-detail-secret")).toHaveText("kagent-anthropic");
+    // Nothing to type into, and no Save waiting.
+    await expect(details.locator("input, textarea")).toHaveCount(0);
+    await expect(page.getByTestId("model-submit")).toHaveCount(0);
+
+    await page.getByTestId("model-edit").click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}/edit$`));
+    await expect(page.getByTestId("model-name")).toHaveValue(CREATED);
+    // Cancel returns to the details page it came from, not the list.
+    await page.getByTestId("model-cancel").click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}$`));
+    await expect(page.getByTestId("form-back-link")).toHaveText("Models");
+    await page.getByTestId("form-back-link").click();
+    await page.waitForURL(/\/models(\?|$)/);
+    await expect(rowNamed(page, CREATED)).toHaveCount(1);
+  });
+
   await test.step("8b. create from this opens the form filled from the row, under a new name", async () => {
     await rowAction(page, `kagent/${CREATED}`, "copy");
     await page.waitForURL(new RegExp(`/models/new\\?from=kagent%2F${CREATED}$`));

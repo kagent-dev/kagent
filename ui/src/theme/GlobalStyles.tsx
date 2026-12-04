@@ -149,6 +149,11 @@ export function GlobalStyles() {
           > .ant-table-cell {
           cursor: pointer;
         }
+        /* Clicks here open, expand or sort; a double-click should not select text. */
+        .ant-table-wrapper .ant-table-tbody .ant-table-row.clickable-table-row > .ant-table-cell,
+        .ant-table-wrapper .ant-table-thead > tr > th {
+          user-select: none;
+        }
 
         /* A link row's expand cell only toggles its tools, so it lights up on its own. */
         .ant-table-wrapper

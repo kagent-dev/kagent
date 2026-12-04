@@ -81,6 +81,7 @@ export const paths = {
 
   models: "/models",
   modelNew: "/models/new",
+  modelDetail: "/models/:namespace/:name",
   modelEdit: "/models/:namespace/:name/edit",
 
   mcpServers: "/mcp-servers",

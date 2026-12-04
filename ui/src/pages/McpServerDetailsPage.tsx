@@ -369,9 +369,8 @@ export function McpServerDetailsPage() {
 
   return (
     <PageFrame
-      title={name ? `MCP server ${name}` : "MCP server"}
+      title={name ? `MCP Server: ${name}` : "MCP Server"}
       icon={resourceIcons.mcpServer}
-      description={missing ? undefined : "A server with tools that agents can call."}
       actions={
         <Space size={8} wrap>
           <BackButton back={back} testId="mcp-server-back" />
@@ -409,6 +408,7 @@ export function McpServerDetailsPage() {
               styles={{ label: { width: 180 } }}
               data-testid="mcp-server-details"
               items={[
+                { key: "namespace", label: "Namespace", children: namespace },
                 { key: "kind", label: "Kind", children: <Tag>{server.groupKind.split(".")[0] || server.groupKind}</Tag> },
               ]}
             />

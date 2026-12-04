@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTheme } from "@emotion/react";
 import { Typography } from "antd";
 import { ChevronRight } from "lucide-react";
@@ -17,11 +18,14 @@ export function CreateOptionRow({
   description,
   to,
   testId,
+  icon,
 }: {
   title: string;
   description: string;
   to: string;
   testId?: string;
+  /** The kind's icon, shown before the title. */
+  icon?: ReactNode;
 }) {
   const theme = useTheme();
   return (
@@ -40,7 +44,8 @@ export function CreateOptionRow({
         "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}` },
       }}
     >
-      <div>
+      {icon && <span aria-hidden css={{ display: "flex", flexShrink: 0, color: theme.color.textMuted }}>{icon}</span>}
+      <div css={{ flex: 1 }}>
         <div css={{ fontFamily: theme.font.mono, fontSize: 13, color: theme.color.text }}>{title}</div>
         <Typography.Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{description}</Typography.Text>
       </div>

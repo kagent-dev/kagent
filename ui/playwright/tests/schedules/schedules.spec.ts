@@ -307,7 +307,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
 
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: CREATED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${CREATED}`, exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("schedule-meta")).toContainText(
       "Weekly on Monday, Wednesday at 08:00",
@@ -359,7 +359,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await page.keyboard.press("Escape");
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: RENAMED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${RENAMED}`, exact: true }),
     ).toBeVisible();
 
     await page.getByTestId("schedule-back").click();

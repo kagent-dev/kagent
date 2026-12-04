@@ -126,9 +126,8 @@ export function ModelsPage() {
         sorter: byText<ModelConfig>((row) => parseRef(row.ref).name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          // No details page for a model, so the row opens its edit page.
           <RowLink
-            to={buildPath(paths.modelEdit, parseRef(row.ref))}
+            to={buildPath(paths.modelDetail, parseRef(row.ref))}
             state={backLinkState(location, "Models")}
             data-testid={`model-link-${parseRef(row.ref).name}`}
           >
@@ -176,6 +175,7 @@ export function ModelsPage() {
               namespace={namespace}
               name={name}
               editTo={buildPath(paths.modelEdit, { namespace, name })}
+              editState={backLinkState(location, "Models")}
               copyTo={copyPath(paths.modelNew, { namespace, name })}
               remove={{ onDelete: () => apiClient.models.remove(namespace, name), onDeleted: refresh }}
             />

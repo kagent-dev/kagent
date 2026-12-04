@@ -142,7 +142,7 @@ export function AgentTemplatesTab() {
           return model.name ? (
             <ResourceLink
               mono
-              to={buildPath(paths.modelEdit, { namespace: model.namespace || row.namespace, name: model.name })}
+              to={buildPath(paths.modelDetail, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
               icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}

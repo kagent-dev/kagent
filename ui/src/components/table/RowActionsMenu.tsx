@@ -56,6 +56,7 @@ export function RowActionsMenu({
   namespace,
   name,
   editTo,
+  editState,
   editLabel = "Edit",
   copyTo,
   links = [],
@@ -67,6 +68,8 @@ export function RowActionsMenu({
   name: string;
   /** Left out when the resource cannot be edited. */
   editTo?: string;
+  /** Router state for the edit page, such as where its Back button leads. */
+  editState?: unknown;
   editLabel?: string;
   /** The "new" form's address, carrying `?from=` so it opens prefilled. */
   copyTo: string;
@@ -94,7 +97,7 @@ export function RowActionsMenu({
     });
   // Where each link item goes, by menu key.
   const linkTargets: Record<string, { to: To; state?: unknown }> = { copy: { to: copyTo } };
-  if (editTo) linkTargets.edit = { to: editTo };
+  if (editTo) linkTargets.edit = { to: editTo, state: editState };
   for (const link of links) linkTargets[`link:${link.key}`] = { to: link.to, state: link.state };
   for (const { action, to } of extensionActions) if (to) linkTargets[`extension:${action.id}`] = { to };
   return (
@@ -104,7 +107,7 @@ export function RowActionsMenu({
         menu={{
           items: [
             ...(editTo
-              ? [{ key: "edit", label: linkLabel(editTo, `${editLabel} ${kind}`, `row-edit-${id}`), icon: <Pencil size={14} /> }]
+              ? [{ key: "edit", label: linkLabel(editTo, `${editLabel} ${kind}`, `row-edit-${id}`, editState), icon: <Pencil size={14} /> }]
               : []),
             { key: "copy", label: linkLabel(copyTo, `New ${kind} from this`, `row-copy-${id}`), icon: <Copy size={14} /> },
             ...links.map((link) => ({ key: `link:${link.key}`, label: linkLabel(link.to, link.label, `${link.testId}-${id}`, link.state), icon: link.icon })),

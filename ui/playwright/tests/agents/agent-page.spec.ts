@@ -613,7 +613,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
     // The schedule's own page, so the link is navigation rather than a URL that
     // happens to parse.
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
@@ -626,7 +626,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     // The cadence text, which is as far from the link as the row gets.
     await row.getByText("Every day at 09:00").click();
     await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("3. an agent nothing schedules offers to create one", async () => {
