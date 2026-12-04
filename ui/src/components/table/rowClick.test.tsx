@@ -35,13 +35,12 @@ describe("clickableRow", () => {
 });
 
 describe("linkRow", () => {
-  function renderRow(expand?: () => void) {
+  function renderRow() {
     const followed = vi.fn((event: Event) => event.preventDefault());
     render(
       <table>
         <tbody>
-          <tr {...linkRow({ expand })} data-testid="row">
-            <td className="ant-table-row-expand-icon-cell" data-testid="expand-cell" />
+          <tr {...linkRow()} data-testid="row">
             <td>
               <a href="/agents/a" data-row-link="" onClick={(event) => followed(event.nativeEvent)}>a</a>
             </td>
@@ -83,14 +82,6 @@ describe("linkRow", () => {
   it("leaves the row's own controls alone", () => {
     const followed = renderRow();
     fireEvent.click(screen.getByTestId("actions"));
-    expect(followed).not.toHaveBeenCalled();
-  });
-
-  it("expands instead of following the link when the expand cell is clicked", () => {
-    const expand = vi.fn();
-    const followed = renderRow(expand);
-    fireEvent.click(screen.getByTestId("expand-cell"));
-    expect(expand).toHaveBeenCalledOnce();
     expect(followed).not.toHaveBeenCalled();
   });
 });

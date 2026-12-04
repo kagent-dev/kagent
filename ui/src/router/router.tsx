@@ -32,6 +32,7 @@ import { AgentTemplateNewPage } from "@/pages/AgentTemplateNewPage";
 import { AgentTemplateDetailsPage } from "@/pages/AgentTemplateDetailsPage";
 import { ModelsPage } from "@/pages/ModelsPage";
 import { ModelNewPage } from "@/pages/ModelNewPage";
+import { ModelDetailsPage } from "@/pages/ModelDetailsPage";
 import { ModelEditPage } from "@/pages/ModelEditPage";
 import { McpServersPage } from "@/pages/McpServersPage";
 import { McpServerNewPage } from "@/pages/McpServerNewPage";
@@ -90,6 +91,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   },
   { key: "models", path: paths.models, element: <ModelsPage /> },
   { key: "modelNew", path: paths.modelNew, element: <ModelNewPage /> },
+  { key: "modelDetail", path: paths.modelDetail, element: <ModelDetailsPage /> },
   { key: "modelEdit", path: paths.modelEdit, element: <ModelEditPage /> },
   { key: "mcpServers", path: paths.mcpServers, element: <McpServersPage /> },
   { key: "mcpServerNew", path: paths.mcpServerNew, element: <McpServerNewPage /> },
