@@ -211,11 +211,16 @@ export function platformTemplate(
   };
 }
 
-/** An Agent that references `template` and runs on the Quickstart harness. */
-export function quickstartAgent(name: string, template: string, namespace = QUICKSTART_NAMESPACE): AgentResource {
+/** An Agent that references `template` and runs on `harness`, the Quickstart harness unless one was chosen. */
+export function quickstartAgent(
+  name: string,
+  template: string,
+  harness = QUICKSTART_HARNESS,
+  namespace = QUICKSTART_NAMESPACE,
+): AgentResource {
   return {
     metadata: { name, namespace },
-    spec: { template: { ref: { name: template } }, harnessRef: { name: QUICKSTART_HARNESS } },
+    spec: { template: { ref: { name: template } }, harnessRef: { name: harness } },
   };
 }
 

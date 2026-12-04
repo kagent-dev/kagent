@@ -92,6 +92,7 @@ describe("quickstart resources", () => {
       template: { ref: { name: "platform-helm" } },
       harnessRef: { name: "kagent-default" },
     });
+    expect(quickstartAgent("helm-agent", "platform-helm", "codex-default").spec.harnessRef).toEqual({ name: "codex-default" });
   });
 });
 

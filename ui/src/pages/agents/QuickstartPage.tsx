@@ -1,6 +1,7 @@
 import {
   apiClient,
   parseRef,
+  templateRefName,
   toRef,
   useAgentsAcrossNamespaces,
   useAgentTemplates,
@@ -10,45 +11,58 @@ import {
   useInvalidateHarnesses,
   useInvalidateModels,
   useModels,
+  type Agent,
   type CreateModelConfigRequest,
 } from "@/api";
 import { isPermissionDenied } from "@/api/ApiError";
 import { runtimeConfig } from "@/api/runtimeConfig";
+import { draftFromSpec, draftFromTemplate, emptyDraft } from "@/components/agent-template-form/agentTemplateDraft";
+import { preferredHarness } from "@/components/harness-form/harnessChoice";
 import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { inlineLink } from "@/components/common/linkStyles";
 import { ReadError } from "@/components/common/ReadError";
 import { ModelForm } from "@/components/model-form/ModelForm";
 import { DOCS_URL } from "@/components/Structure/navItems";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { buildPath, paths } from "@/router/routes";
-import { halfway } from "@/theme/theme";
+import { paths } from "@/router/routes";
 import { useTheme, type Theme } from "@emotion/react";
-import { Alert, Button, Checkbox, Form, Select, Skeleton, Space, Steps, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Form, Select, Skeleton, Space, Steps, Tooltip, Typography } from "antd";
 import {
   ArrowLeft,
   ArrowRight,
-  Ban,
   BookOpen,
   Bot,
   CircleCheck,
-  CircleX,
   Container,
   Cpu,
   ExternalLink,
   LayoutTemplate,
-  LoaderCircle,
+  List,
   MessageSquareText,
   Plus,
-  RotateCw,
   Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import toast from "react-hot-toast";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useBackLink } from "@/router/backLink";
+import { AgentTemplateCreateForm } from "../AgentTemplateNewPage";
+import { AgentForm } from "./AgentFormPage";
 import { InstantButtons } from "./QuickstartEmptyState";
+import { DetailsModal } from "./quickstart/DetailsModal";
+import { DoneList } from "./quickstart/DoneList";
+import { HarnessPicker, type HarnessMode } from "./quickstart/HarnessPicker";
+import {
+  CreateIcon,
+  ItemList,
+  Results,
+  SelectionBar,
+  type Item,
+  type StepKey,
+} from "./quickstart/QuickstartItems";
+import { Panel, StepPanel } from "./quickstart/StepPanel";
 import {
   agentName,
   createEach,
@@ -68,7 +82,6 @@ import {
   templateName,
   TOOL_SERVER,
   type CreateOutcome,
-  type ItemStatus,
 } from "./quickstartExamples";
 
 const { Text, Title } = Typography;
@@ -84,22 +97,8 @@ const SKILL_SUMMARIES: Record<string, string> = {
   "prometheus-observability": "Writes and runs PromQL queries about metrics.",
 };
 
-type StepKey = "harness" | "model" | "templates" | "agents";
-
 /** The model dropdown's last option, which opens the create form. */
 const NEW_MODEL = "\u0000new-model";
-
-interface Item {
-  id: string;
-  step: StepKey;
-  title: string;
-  description: string;
-  status: ItemStatus;
-  preselected: boolean;
-  /** The built-in skill a template brings. */
-  skill?: { name: string; summary: string };
-  create: () => Promise<unknown>;
-}
 
 /** The example harness, templates and agents, created step by step. */
 export function QuickstartPage() {
@@ -124,8 +123,8 @@ export function QuickstartPage() {
       .finally(() => setRefreshed(true));
   }, [invalidateHarnesses, invalidateTemplates, invalidateAgents, invalidateModels]);
 
-  // The step and picked model live in the URL, so reload keeps them and browser Back steps back.
-  // Router state is carried along so the way back still leads to the page that opened the wizard.
+  // The step, picked model and harness, and the finished list live in the URL, so reload keeps them
+  // and browser Back steps back. Router state is carried along so the way back still leads to the opener.
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const step = Math.max(0, STEP_KEYS.indexOf(params.get("step") as StepKey));
@@ -142,9 +141,12 @@ export function QuickstartPage() {
 
   const headingRef = useRef<HTMLElement>(null);
   const shownStep = useRef(step);
+  // An inline create form replaces a step's list; it is local, so a step change closes it.
+  const [subView, setSubView] = useState<"newTemplate" | "newAgent">();
   useEffect(() => {
     if (shownStep.current === step) return;
     shownStep.current = step;
+    setSubView(undefined);
     headingRef.current?.focus();
   }, [step]);
 
@@ -155,6 +157,11 @@ export function QuickstartPage() {
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const [outcomes, setOutcomes] = useState<Record<string, CreateOutcome>>({});
   const [busy, setBusy] = useState<string[]>([]);
+  const [harnessUseExisting, setHarnessUseExisting] = useState<boolean>();
+  // Templates and agents made with the inline forms this visit, listed beside the examples.
+  const [customTemplates, setCustomTemplates] = useState<string[]>([]);
+  const [customAgents, setCustomAgents] = useState<{ name: string; template: string }[]>([]);
+  const [detailsId, setDetailsId] = useState<string>();
 
   const reads = [harnesses, templates, agents];
   // A failed refresh keeps the last list, so only a read with nothing to show replaces the step.
@@ -162,8 +169,10 @@ export function QuickstartPage() {
   const loaded = refreshed && reads.every((read) => read.data !== undefined) && (models.data !== undefined || models.error !== undefined);
 
   const harnessListed = Boolean(harnesses.data?.some((row) => row.name === QUICKSTART_HARNESS));
-  const templateListed = (name: string) => Boolean(templates.data?.some((row) => row.name === name));
-  const agentListed = (name: string) => Boolean(agents.data?.some((row) => row.namespace === NS && row.name === name));
+  const templateRow = (name: string) => templates.data?.find((row) => row.name === name);
+  const templateListed = (name: string) => Boolean(templateRow(name));
+  const agentRow = (name: string) => agents.data?.find((row) => row.namespace === NS && row.name === name);
+  const agentListed = (name: string) => Boolean(agentRow(name));
 
   // A list the caller may not read falls back to the chart's model and leaves the check to the controller.
   const modelsDenied = isPermissionDenied(models.error);
@@ -200,19 +209,47 @@ export function QuickstartPage() {
     create: () => apiClient.agentBuildingBlocks.createHarness({ namespace: NS, name: QUICKSTART_HARNESS, resource: quickstartHarness() }),
   };
 
-  const templateItems: Item[] = SPECIALISTS.map((specialist) => {
+  // Other harnesses offer a choice; with none, the step creates kagent-default as it always has.
+  // A harness named in the URL counts only once the list confirms it.
+  const harnessRows = harnesses.data ?? [];
+  const otherHarnesses = harnessRows.filter((row) => row.name !== QUICKSTART_HARNESS);
+  const showHarnessPicker = otherHarnesses.length > 0;
+  const urlHarness = params.get("harness") ?? undefined;
+  const listedHarness = urlHarness && harnessRows.some((row) => row.name === urlHarness) ? urlHarness : undefined;
+  const harnessMode: HarnessMode = !showHarnessPicker
+    ? "new"
+    : harnessItem.status.kind === "exists"
+      ? "existing"
+      : (harnessUseExisting ?? (listedHarness !== undefined && listedHarness !== QUICKSTART_HARNESS)) ? "existing" : "new";
+  const harness = harnessMode === "new"
+    ? QUICKSTART_HARNESS
+    : listedHarness ?? (harnessListed ? QUICKSTART_HARNESS : otherHarnesses[0]?.name ?? QUICKSTART_HARNESS);
+  const chooseHarnessMode = (mode: HarnessMode) => {
+    setHarnessUseExisting(mode === "existing");
+    const others = otherHarnesses.map((row) => row.name);
+    updateParams("harness", mode === "new" ? undefined : listedHarness ?? preferredHarness(others) ?? others[0], true);
+  };
+
+  const specialistItems: Item[] = SPECIALISTS.map((specialist) => {
     const name = templateName(specialist);
     const id = `template:${name}`;
     const unavailable = specialistUnavailable(specialist, catalog);
     const skill = catalog?.skills.find((entry) => entry.name === specialist.skill);
+    const row = templateRow(name);
+    const preview = model ? specialistTemplate(specialist, catalog, model) : undefined;
     return {
       id,
       step: "templates" as const,
       title: name,
       description: specialist.description,
-      status: itemStatus(outcomes[id], templateListed(name), unavailable),
+      status: itemStatus(outcomes[id], Boolean(row), unavailable),
       preselected: specialist.preselected,
       skill: skill ? { name: skill.name, summary: SKILL_SUMMARIES[skill.name] ?? skill.description } : undefined,
+      details: row
+        ? () => ({ kind: "template", name, spec: row.resource.spec, draft: draftFromTemplate(row), exists: true })
+        : preview
+          ? () => ({ kind: "template", name, spec: preview.spec, draft: { ...draftFromSpec(preview.spec, NS), name }, exists: false })
+          : undefined,
       create: () => {
         if (!model) throw new Error("Pick a model first.");
         const resource = specialistTemplate(specialist, catalog, model);
@@ -221,10 +258,32 @@ export function QuickstartPage() {
       },
     };
   });
+  const customTemplateItems: Item[] = customTemplates.map((name) => {
+    const id = `template:${name}`;
+    const row = templateRow(name);
+    return {
+      id,
+      step: "templates",
+      title: name,
+      description: row?.description || "Made with the form in this step.",
+      status: itemStatus(outcomes[id], Boolean(row)),
+      preselected: false,
+      details: row ? () => ({ kind: "template", name, spec: row.resource.spec, draft: draftFromTemplate(row), exists: true }) : undefined,
+      create: async () => {},
+    };
+  });
+  const templateItems = [...specialistItems, ...customTemplateItems];
 
-  const harnessPresent = isPresent(harnessItem.status);
-  const presentSpecialists = SPECIALISTS.filter((_, index) => isPresent(templateItems[index].status));
+  const harnessPresent = harness === QUICKSTART_HARNESS ? isPresent(harnessItem.status) : true;
+  const presentSpecialists = SPECIALISTS.filter((_, index) => isPresent(specialistItems[index].status));
   const agentBlock = harnessPresent ? undefined : "Agents need the kagent-default harness. Create it in the Harness step.";
+
+  /** An agent's details: the one that exists, or the one Create would make. */
+  const agentDetails = (name: string, template: string) => () => {
+    const row = agentRow(name);
+    const agent: Agent = row ?? { ref: `${NS}/${name}`, namespace: NS, name, resource: quickstartAgent(name, template, harness) };
+    return { kind: "agent" as const, agent, exists: Boolean(row) };
+  };
 
   const agentItems: Item[] = [];
   if (presentSpecialists.length > 0) {
@@ -236,6 +295,7 @@ export function QuickstartPage() {
       description: "The main agent. It passes each question to the specialist that knows the area.",
       status: itemStatus(outcomes[id], agentListed(PLATFORM_AGENT), agentBlock),
       preselected: true,
+      details: agentDetails(PLATFORM_AGENT, PLATFORM_AGENT),
       create: async () => {
         // Its own template first, as the chart ships it; one already there is used as is.
         if (!templateListed(PLATFORM_AGENT)) {
@@ -253,7 +313,7 @@ export function QuickstartPage() {
         return apiClient.agentBuildingBlocks.createAgent({
           namespace: NS,
           name: PLATFORM_AGENT,
-          resource: quickstartAgent(PLATFORM_AGENT, PLATFORM_AGENT),
+          resource: quickstartAgent(PLATFORM_AGENT, PLATFORM_AGENT, harness),
         });
       },
     });
@@ -265,20 +325,35 @@ export function QuickstartPage() {
       id,
       step: "agents",
       title: name,
-      description: `Uses ${templateName(specialist)} on the kagent-default harness.`,
+      description: `Uses ${templateName(specialist)} on the ${harness} harness.`,
       status: itemStatus(outcomes[id], agentListed(name), agentBlock),
       preselected: false,
+      details: agentDetails(name, templateName(specialist)),
       create: () =>
         apiClient.agentBuildingBlocks.createAgent({
           namespace: NS,
           name,
-          resource: quickstartAgent(name, templateName(specialist)),
+          resource: quickstartAgent(name, templateName(specialist), harness),
         }),
+    });
+  }
+  for (const { name, template } of customAgents) {
+    if (agentItems.some((entry) => entry.title === name)) continue;
+    const id = `agent:${name}`;
+    agentItems.push({
+      id,
+      step: "agents",
+      title: name,
+      description: `Uses ${template} on the ${agentRow(name)?.resource.spec.harnessRef.name ?? harness} harness.`,
+      status: itemStatus(outcomes[id], agentListed(name)),
+      preselected: false,
+      details: agentDetails(name, template),
+      create: async () => {},
     });
   }
 
   const steps: { key: StepKey; items: Item[] }[] = [
-    { key: "harness", items: [harnessItem] },
+    { key: "harness", items: harnessMode === "new" ? [harnessItem] : [] },
     // The Model step creates through its own form, so it has nothing for the Create button.
     { key: "model", items: [] },
     { key: "templates", items: templateItems },
@@ -295,13 +370,24 @@ export function QuickstartPage() {
   const hideCreate =
     (current?.key === "harness" && harnessItem.status.kind === "exists") ||
     (current?.key === "templates" &&
-      (!catalog || templateItems.every((item) => item.status.kind === "exists" || item.status.kind === "unavailable")));
+      (!catalog || specialistItems.every((item) => item.status.kind === "exists" || item.status.kind === "unavailable")));
   const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;
   const toggle = (id: string, value: boolean) => setChosen((prev) => ({ ...prev, [id]: value }));
   const selectAll = (items: Item[], value: boolean) =>
     setChosen((prev) => ({ ...prev, ...Object.fromEntries(items.map((item) => [item.id, value])) }));
+
+  // The finished view lists the agents by name, so a reload still shows each one's readiness.
+  const doneNames = current?.key === "agents" ? (params.get("done") ?? "").split(",").filter(Boolean) : [];
+  const showDone = doneNames.length > 0;
+  const allItems = [...templateItems, ...agentItems];
+  const details = allItems.find((item) => item.id === detailsId)?.details?.();
+
+  // The new-agent form starts on a template that is there and on the harness from the Harness step.
+  const startTemplate = templateListed(PLATFORM_AGENT)
+    ? PLATFORM_AGENT
+    : [...presentSpecialists.map(templateName), ...customTemplates.filter(templateListed)][0];
 
   async function create(items: Item[]): Promise<boolean> {
     setBusy(items.map((item) => item.id));
@@ -326,16 +412,39 @@ export function QuickstartPage() {
     return Object.values(results).every((outcome) => outcome.state !== "failed");
   }
 
-  async function createAndOpen() {
-    const ok = await create(toCreate);
-    // A failure keeps the reader here to see it; only a clean run moves on.
-    if (!ok) return;
-    const target = toCreate.find((item) => item.step === "agents") ?? agentItems.find((item) => isPresent(item.status));
-    if (target) void navigate(buildPath(paths.agent, { namespace: NS, name: target.title }));
+  async function createAndFinish() {
+    const batch = toCreate;
+    if (batch.length > 0 && !(await create(batch))) return;
+    // A failure keeps the reader here to see it; a clean run shows every agent and its readiness.
+    const finished = agentItems.filter((item) => batch.includes(item) || isPresent(item.status)).map((item) => item.title);
+    updateParams("done", finished.join(","), false);
   }
 
   const stepOutcomes = (key: StepKey) =>
     steps.find((entry) => entry.key === key)!.items.flatMap((item) => (outcomes[item.id] ? [outcomes[item.id]] : []));
+
+  const position = `Step ${step + 1} of ${steps.length}`;
+  const harnessCreate = (
+    <ItemList
+      items={[harnessItem]}
+      isChosen={isChosen}
+      busy={busy}
+      disabled={working}
+      onToggle={toggle}
+      action={hideCreate ? undefined : (
+        <Button
+          type="primary"
+          icon={<CreateIcon items={toCreate} />}
+          data-testid="quickstart-create"
+          loading={working}
+          disabled={toCreate.length === 0}
+          onClick={() => void create(toCreate)}
+        >
+          {createLabel("harness", toCreate)}
+        </Button>
+      )}
+    />
+  );
 
   return (
     <PageFrame
@@ -354,6 +463,7 @@ export function QuickstartPage() {
           <Steps
             data-testid="quickstart-steps"
             current={step}
+            status={showDone ? "finish" : undefined}
             size="small"
             responsive={false}
             css={{ ".ant-steps-item-title": { whiteSpace: "nowrap" }, "& *": { transition: "none !important" } }}
@@ -375,45 +485,41 @@ export function QuickstartPage() {
               }}
             />
           ) : !loaded ? (
-            <Panel theme={theme} testId="quickstart-loading">
+            <Panel testId="quickstart-loading">
               <Skeleton active paragraph={{ rows: 5 }} />
             </Panel>
           ) : current?.key === "harness" ? (
             <StepPanel
-              theme={theme}
               headingRef={headingRef}
-              position={`Step ${step + 1} of ${steps.length}`}
+              position={position}
               testId="quickstart-step-harness"
               icon={Container}
-              title="Create example kagent Harness"
+              title={!showHarnessPicker
+                ? "Create example kagent Harness"
+                : harnessItem.status.kind === "exists" ? "Choose a harness" : "Choose or create a harness"}
               help="A harness decides how and where an agent runs."
             >
-              <ItemList
-                items={[harnessItem]}
-                isChosen={isChosen}
-                busy={busy}
-                disabled={working}
-                onToggle={toggle}
-                action={hideCreate ? undefined : (
-                  <Button
-                    type="primary"
-                    icon={<CreateIcon items={toCreate} />}
-                    data-testid="quickstart-create"
-                    loading={working}
-                    disabled={toCreate.length === 0}
-                    onClick={() => void create(toCreate)}
-                  >
-                    {createLabel("harness", toCreate)}
-                  </Button>
-                )}
-              />
+              {showHarnessPicker ? (
+                <HarnessPicker
+                  harnesses={harnessRows}
+                  mode={harnessMode}
+                  canCreate={harnessItem.status.kind !== "exists"}
+                  value={harness}
+                  disabled={working}
+                  onMode={chooseHarnessMode}
+                  onPick={(name) => updateParams("harness", name, true)}
+                >
+                  {harnessCreate}
+                </HarnessPicker>
+              ) : (
+                harnessCreate
+              )}
               {working ? null : <Results outcomes={stepOutcomes("harness")} />}
             </StepPanel>
           ) : current?.key === "model" ? (
             <StepPanel
-              theme={theme}
               headingRef={headingRef}
-              position={`Step ${step + 1} of ${steps.length}`}
+              position={position}
               testId="quickstart-step-model"
               icon={Cpu}
               title="Choose a model"
@@ -472,86 +578,180 @@ export function QuickstartPage() {
             </StepPanel>
           ) : current?.key === "templates" ? (
             <StepPanel
-              theme={theme}
               headingRef={headingRef}
-              position={`Step ${step + 1} of ${steps.length}`}
+              position={position}
               testId="quickstart-step-templates"
               icon={LayoutTemplate}
               title="Create example Agent Templates"
               help="A template sets what an agent can do: its model, prompt, tools and skills."
             >
-              {dismissed.info ? null : <TemplateInfo theme={theme} model={model ?? DEFAULT_MODEL_CONFIG} onClose={() => dismiss("info")} />}
-              {otherModelTemplates.length > 0 ? (
-                <Alert
-                  type="info"
-                  showIcon
-                  data-testid="quickstart-model-mismatch"
-                  title="Existing templates keep their model. Quickstart won't edit them."
-                />
-              ) : null}
-              {catalog ? null : (
-                <Alert
-                  type="warning"
-                  showIcon
-                  data-testid="quickstart-no-skills"
-                  title="Built-in skills are disabled"
-                  description={
-                    <>
-                      The example templates need the built-in skills to proceed with the Quickstart wizard. To enable
-                      them, set <code>examples.enabled</code> with this command, then reload. See the{" "}
-                      <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>
-                        docs
-                        <ExternalLink size={12} aria-hidden css={{ marginLeft: 3, verticalAlign: "-1px" }} />
-                      </a>
-                      .
-                      <div css={{ marginTop: theme.space(2), minWidth: 0 }}>
-                        <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" copyable testId="quickstart-enable-command" />
-                      </div>
-                    </>
-                  }
-                />
-              )}
-              {shownTemplateItems.length > 0 ? (
+              {subView === "newTemplate" ? (
+                <InlineForm
+                  testId="quickstart-new-template"
+                  title="New agent template"
+                  help={<>It starts on <code>{model ?? DEFAULT_MODEL_CONFIG}</code>, the model from the Model step.</>}
+                >
+                  <AgentTemplateCreateForm
+                    initial={{ ...emptyDraft(NS), modelConfig: model ? { name: model } : undefined }}
+                    namespaceLocked
+                    onCreated={({ name }) => {
+                      setCustomTemplates((previous) => (previous.includes(name) ? previous : [...previous, name]));
+                      setOutcomes((previous) => ({ ...previous, [`template:${name}`]: { state: "created" } }));
+                      setSubView(undefined);
+                    }}
+                    cancel={{ onClick: () => setSubView(undefined) }}
+                  />
+                </InlineForm>
+              ) : (
                 <>
-                  <SelectionBar items={shownTemplateItems} isChosen={isChosen} disabled={working} onSelect={selectAll} />
-                  <ItemList items={shownTemplateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} />
+                  {dismissed.info ? null : <TemplateInfo theme={theme} model={model ?? DEFAULT_MODEL_CONFIG} onClose={() => dismiss("info")} />}
+                  {otherModelTemplates.length > 0 ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      data-testid="quickstart-model-mismatch"
+                      title="Existing templates keep their model. Quickstart won't edit them."
+                    />
+                  ) : null}
+                  {catalog ? null : (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      data-testid="quickstart-no-skills"
+                      title="Built-in skills are disabled"
+                      description={
+                        <>
+                          The example templates need the built-in skills to proceed with the Quickstart wizard. To enable
+                          them, set <code>examples.enabled</code> with this command, then reload. See the{" "}
+                          <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>
+                            docs
+                            <ExternalLink size={12} aria-hidden css={{ marginLeft: 3, verticalAlign: "-1px" }} />
+                          </a>
+                          .
+                          <div css={{ marginTop: theme.space(2), minWidth: 0 }}>
+                            <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" copyable testId="quickstart-enable-command" />
+                          </div>
+                        </>
+                      }
+                    />
+                  )}
+                  <SelectionBar
+                    items={shownTemplateItems}
+                    isChosen={isChosen}
+                    disabled={working}
+                    onSelect={selectAll}
+                    extra={
+                      <Button
+                        size="small"
+                        icon={<Plus size={14} aria-hidden />}
+                        data-testid="quickstart-new-template-open"
+                        disabled={working}
+                        onClick={() => setSubView("newTemplate")}
+                      >
+                        New agent template
+                      </Button>
+                    }
+                  />
+                  {shownTemplateItems.length > 0 ? (
+                    <ItemList items={shownTemplateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} onDetails={(item) => setDetailsId(item.id)} />
+                  ) : null}
+                  {working ? null : <Results outcomes={stepOutcomes("templates")} />}
                 </>
-              ) : null}
-              {working ? null : <Results outcomes={stepOutcomes("templates")} />}
+              )}
+            </StepPanel>
+          ) : showDone ? (
+            <StepPanel
+              headingRef={headingRef}
+              position={position}
+              testId="quickstart-step-done"
+              icon={CircleCheck}
+              title="Your agents"
+              help="Each agent takes a moment to start. You can chat once it's ready."
+            >
+              <DoneList namespace={NS} names={doneNames} />
             </StepPanel>
           ) : (
             <StepPanel
-              theme={theme}
               headingRef={headingRef}
-              position={`Step ${step + 1} of ${steps.length}`}
+              position={position}
               testId="quickstart-step-agents"
               icon={Bot}
               title="Create example Agents"
               help="Create just the platform agent. It hands questions to the specialist templates as tools."
             >
-              {agentItems.length === 0 ? (
-                <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in the Templates step." />
-              ) : !harnessPresent ? (
-                <Alert type="warning" showIcon data-testid="quickstart-no-harness" title={agentBlock} />
-              ) : null}
-              <SelectionBar items={agentItems} isChosen={isChosen} disabled={working} onSelect={selectAll} />
-              <ItemList items={agentItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} />
-              {working ? null : <Results outcomes={stepOutcomes("agents")} />}
+              {subView === "newAgent" ? (
+                <InlineForm
+                  testId="quickstart-new-agent"
+                  title="New agent"
+                  help={<>It starts on the <code>{harness}</code> harness from the Harness step.</>}
+                >
+                  <AgentForm
+                    start={{
+                      namespace: NS,
+                      spec: { template: { ref: { name: startTemplate ?? "" } }, harnessRef: { name: harness } },
+                    }}
+                    inPlace={{
+                      onSaved: (saved) => {
+                        setCustomAgents((previous) => [...previous, { name: saved.name, template: templateRefName(saved) ?? "an inline template" }]);
+                        setOutcomes((previous) => ({ ...previous, [`agent:${saved.name}`]: { state: "created" } }));
+                        setSubView(undefined);
+                      },
+                      onCancel: () => setSubView(undefined),
+                    }}
+                  />
+                </InlineForm>
+              ) : (
+                <>
+                  {agentItems.length === 0 ? (
+                    <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in the Templates step." />
+                  ) : !harnessPresent ? (
+                    <Alert type="warning" showIcon data-testid="quickstart-no-harness" title={agentBlock} />
+                  ) : null}
+                  <SelectionBar
+                    items={agentItems}
+                    isChosen={isChosen}
+                    disabled={working}
+                    onSelect={selectAll}
+                    extra={
+                      <Button
+                        size="small"
+                        icon={<Plus size={14} aria-hidden />}
+                        data-testid="quickstart-new-agent-open"
+                        disabled={working}
+                        onClick={() => setSubView("newAgent")}
+                      >
+                        New agent
+                      </Button>
+                    }
+                  />
+                  <ItemList items={agentItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} onDetails={(item) => setDetailsId(item.id)} />
+                  {working ? null : <Results outcomes={stepOutcomes("agents")} />}
+                </>
+              )}
             </StepPanel>
           )}
 
-          {loaded && !failed ? (
+          {loaded && !failed && !subView ? (
             <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2), justifyContent: "space-between" }}>
               <Button
                 icon={<ArrowLeft size={14} aria-hidden />}
                 data-testid="quickstart-previous"
                 disabled={step === 0 || working}
-                onClick={() => setStep(step - 1)}
+                onClick={() => (showDone ? updateParams("done", undefined, false) : setStep(step - 1))}
               >
                 Back
               </Button>
               <Space size={8} wrap>
-                {current?.key === "agents" ? (
+                {showDone ? (
+                  <Button
+                    type="primary"
+                    icon={<List size={14} aria-hidden />}
+                    data-testid="quickstart-view-agents"
+                    onClick={() => void navigate(`${paths.agents}?tab=agents`)}
+                  >
+                    View agents
+                  </Button>
+                ) : current?.key === "agents" ? (
                   <Button
                     type="primary"
                     icon={toCreate.length > 0 ? <Plus size={14} aria-hidden /> : <ArrowRight size={14} aria-hidden />}
@@ -559,9 +759,9 @@ export function QuickstartPage() {
                     data-testid="quickstart-create"
                     loading={working}
                     disabled={toCreate.length === 0 && !agentItems.some((item) => isPresent(item.status))}
-                    onClick={() => void createAndOpen()}
+                    onClick={() => void createAndFinish()}
                   >
-                    {toCreate.length > 1 ? `Create ${toCreate.length} agents` : toCreate.length > 0 ? "Create agent" : "Go to agent"}
+                    {toCreate.length > 1 ? `Create ${toCreate.length} agents` : toCreate.length > 0 ? "Create agent" : "Finish"}
                   </Button>
                 ) : current?.key === "templates" && !hideCreate ? (
                   <Button
@@ -598,6 +798,7 @@ export function QuickstartPage() {
             </div>
           ) : null}
         </div>
+        <DetailsModal details={details} onClose={() => setDetailsId(undefined)} />
       </InstantButtons>
     </PageFrame>
   );
@@ -608,15 +809,6 @@ const ENABLE_EXAMPLES_COMMAND =
   "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false";
 
 const STEP_KEYS: StepKey[] = ["harness", "model", "templates", "agents"];
-
-const visuallyHidden = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  whiteSpace: "nowrap",
-} as const;
 
 /** "harness kagent-default", "4 templates": what one Create click makes. */
 function createdWhat(items: Item[]): string {
@@ -631,114 +823,17 @@ function createLabel(step: StepKey, items: Item[]): string {
   return items.length === 1 ? "Create 1 template" : `Create ${items.length} templates`;
 }
 
-/** Matches `createLabel`: a retry icon when every item has already been tried. */
-function CreateIcon({ items }: { items: Item[] }) {
-  const retry = items.length > 0 && items.every((item) => item.status.kind === "done");
-  return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
-}
-
-/** How many of the items still to create are picked, with Select all and Select none. */
-function SelectionBar({
-  items,
-  isChosen,
-  disabled,
-  onSelect,
-}: {
-  items: Item[];
-  isChosen: (item: Item) => boolean;
-  disabled: boolean;
-  onSelect: (items: Item[], value: boolean) => void;
-}) {
+/** A create form shown in place of a step's list, under its own heading. */
+function InlineForm({ testId, title, help, children }: { testId: string; title: string; help: ReactNode; children: ReactNode }) {
   const theme = useTheme();
-  const pending = items.filter((item) => isPending(item.status));
-  if (pending.length === 0) return null;
-  const selected = pending.filter(isChosen).length;
   return (
-    <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(2) }}>
-      <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, marginRight: "auto" }}>
-        {selected} of {pending.length} selected
-      </Text>
-      <Button size="small" data-testid="quickstart-select-all" disabled={disabled || selected === pending.length} onClick={() => onSelect(pending, true)}>
-        Select all
-      </Button>
-      <Button size="small" data-testid="quickstart-select-none" disabled={disabled || selected === 0} onClick={() => onSelect(pending, false)}>
-        Select none
-      </Button>
-    </div>
-  );
-}
-
-function Panel({ theme, testId, children }: { theme: Theme; testId: string; children: ReactNode }) {
-  return (
-    <section
-      data-testid={testId}
-      css={{
-        display: "grid",
-        // A fixed-width child (the code block's editor) must not widen the column.
-        gridTemplateColumns: "minmax(0, 1fr)",
-        gap: theme.space(4),
-        padding: theme.space(5),
-        borderRadius: theme.radius.md,
-        border: `1px solid ${theme.color.border}`,
-        background: theme.color.bgElevated,
-        minWidth: 0,
-      }}
-    >
-      {children}
-    </section>
-  );
-}
-
-function StepPanel({
-  theme,
-  headingRef,
-  position,
-  testId,
-  icon: Icon,
-  title,
-  help,
-  children,
-}: {
-  theme: Theme;
-  /** Focused on each step change, so keyboard focus never drops to the page. */
-  headingRef: RefObject<HTMLElement | null>;
-  /** "Step 2 of 4", read by screen readers only. */
-  position: string;
-  testId: string;
-  icon: LucideIcon;
-  title: string;
-  help: string;
-  children: ReactNode;
-}) {
-  return (
-    <Panel theme={theme} testId={testId}>
-      <div css={{ display: "flex", gap: theme.space(3), alignItems: "center" }}>
-        <div
-          aria-hidden
-          css={{
-            display: "grid",
-            placeItems: "center",
-            flex: "none",
-            width: 40,
-            height: 40,
-            borderRadius: "50%",
-            border: `1px solid ${theme.color.accentBorder}`,
-            background: theme.color.accentBg,
-            color: theme.color.accentText,
-          }}
-        >
-          <Icon size={20} />
-        </div>
-        <div css={{ minWidth: 0 }}>
-          <Title ref={headingRef} tabIndex={-1} level={4} css={{ margin: 0, "&:focus": { outline: "none" } }} data-testid="quickstart-step-title">
-            <span css={visuallyHidden}>{position}: </span>
-            {title}
-          </Title>
-          <Text css={{ color: theme.color.textMuted }}>{help}</Text>
-        </div>
+    <div data-testid={testId} css={{ display: "grid", gap: theme.space(3), minWidth: 0 }}>
+      <div>
+        <Title level={5} css={{ margin: 0 }}>{title}</Title>
+        <Text css={{ color: theme.color.textMuted }}>{help}</Text>
       </div>
       {children}
-    </Panel>
+    </div>
   );
 }
 
@@ -795,192 +890,3 @@ function TemplateInfo({ theme, model, onClose }: { theme: Theme; model: string; 
     </div>
   );
 }
-
-function ItemList({
-  items,
-  isChosen,
-  busy,
-  disabled,
-  onToggle,
-  action,
-}: {
-  items: Item[];
-  isChosen: (item: Item) => boolean;
-  busy: string[];
-  disabled: boolean;
-  onToggle: (id: string, value: boolean) => void;
-  /** A control shown at the end of every row, such as the button that creates it. */
-  action?: ReactNode;
-}) {
-  return (
-    <div css={{ display: "grid", gap: 8 }}>
-      {items.map((item) => (
-        <ItemRow
-          key={item.id}
-          item={item}
-          checked={isPending(item.status) && isChosen(item)}
-          creating={busy.includes(item.id)}
-          disabled={disabled || !isPending(item.status)}
-          onToggle={(value) => onToggle(item.id, value)}
-          action={action}
-        />
-      ))}
-    </div>
-  );
-}
-
-function ItemRow({
-  item,
-  checked,
-  creating,
-  disabled,
-  onToggle,
-  action,
-}: {
-  item: Item;
-  checked: boolean;
-  creating: boolean;
-  disabled: boolean;
-  onToggle: (value: boolean) => void;
-  action?: ReactNode;
-}) {
-  const theme = useTheme();
-  const { color } = theme;
-  const testId = `quickstart-item-${item.title}`;
-  const interactive = !disabled;
-  const id = useId();
-  const failure = item.status.kind === "done" && item.status.outcome.state === "failed" ? item.status.outcome.message : undefined;
-  const reason = item.status.kind === "unavailable" ? item.status.reason : undefined;
-  const describedBy = [`${id}-description`, `${id}-status`, failure || reason ? `${id}-note` : undefined].filter(Boolean).join(" ");
-  // A div, not a label: antd's Checkbox renders its own label. Its clicks stop at the span so they don't toggle twice.
-  return (
-    <div
-      onClick={interactive ? () => onToggle(!checked) : undefined}
-      data-testid={testId}
-      data-state={item.status.kind === "done" ? item.status.outcome.state : item.status.kind}
-      css={{
-        display: "grid",
-        gridTemplateColumns: "auto minmax(0, 1fr) auto",
-        columnGap: theme.space(3),
-        rowGap: 2,
-        alignItems: "start",
-        padding: `${theme.space(3)} ${theme.space(4)}`,
-        borderRadius: theme.radius.sm,
-        border: `1px solid ${color.border}`,
-        background: isPending(item.status) ? color.bgElevated : color.bg,
-        cursor: interactive ? "pointer" : "default",
-        "@media (max-width: 640px)": { gridTemplateColumns: "auto minmax(0, 1fr)" },
-        ...(interactive
-          ? {
-              "&:hover": { background: color.rowHoverBg, borderColor: halfway(color.border, color.borderStrong) },
-              "&:active": { background: color.rowPressBg, borderColor: color.borderStrong },
-            }
-          : {}),
-      }}
-    >
-      <span onClick={(event) => event.stopPropagation()} css={{ marginTop: 2 }}>
-        <Checkbox
-          checked={checked}
-          disabled={disabled}
-          onChange={(event) => onToggle(event.target.checked)}
-          aria-label={item.title}
-          aria-describedby={describedBy}
-        />
-      </span>
-      <div css={{ minWidth: 0, display: "grid", gap: 2 }}>
-        <Text strong css={{ fontFamily: theme.font.mono, fontSize: 13, color: color.text }}>
-          {item.title}
-        </Text>
-        <Text id={`${id}-description`} css={{ color: color.textMuted }}>{item.description}</Text>
-        {item.skill ? (
-          <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 }}>
-            <Tag css={{ marginInlineEnd: 0 }}>kagent skill</Tag>
-            <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>{item.skill.name}</Text>
-            <Text css={{ color: color.textMuted, fontSize: 12 }}>{item.skill.summary}</Text>
-          </div>
-        ) : null}
-        {failure !== undefined ? (
-          <Text id={`${id}-note`} css={{ color: color.dangerText, fontSize: 12, wordBreak: "break-word" }} data-testid={`${testId}-error`}>
-            {failure}
-          </Text>
-        ) : null}
-        {reason !== undefined ? (
-          <Text id={`${id}-note`} css={{ color: color.textMuted, fontSize: 12 }} data-testid={`${testId}-reason`}>
-            {reason}
-          </Text>
-        ) : null}
-      </div>
-      {action ? (
-        <div
-          onClick={(event) => event.stopPropagation()}
-          css={{
-            display: "flex",
-            alignItems: "center",
-            gap: theme.space(3),
-            alignSelf: "center",
-            cursor: "default",
-            "@media (max-width: 640px)": { gridColumn: "2" },
-          }}
-        >
-          <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
-          {action}
-        </div>
-      ) : (
-        <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
-      )}
-    </div>
-  );
-}
-
-/** State as icon and text together, never colour alone. */
-function StatusBadge({ id, status, creating, testId }: { id: string; status: ItemStatus; creating: boolean; testId: string }) {
-  const { color } = useTheme();
-  const badge = (Icon: LucideIcon, text: string, ink: string) => (
-    <span
-      id={id}
-      data-testid={testId}
-      css={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        whiteSpace: "nowrap",
-        fontSize: 13,
-        color: ink,
-        gridColumn: "auto",
-        "@media (max-width: 640px)": { gridColumn: "2" },
-      }}
-    >
-      <Icon size={15} aria-hidden />
-      {text}
-    </span>
-  );
-  if (creating) return badge(LoaderCircle, "Creating", color.textMuted);
-  if (status.kind === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
-  if (status.kind === "unavailable") return badge(Ban, "Not available", color.textMuted);
-  if (status.kind === "done") {
-    if (status.outcome.state === "created") return badge(CircleCheck, "Created", color.successText);
-    if (status.outcome.state === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
-    return badge(CircleX, "Could not create", color.dangerText);
-  }
-  return <span id={id} data-testid={testId} />;
-}
-
-/** The step's last run: how many failed, and why when it was a refusal. */
-function Results({ outcomes }: { outcomes: CreateOutcome[] }) {
-  const failures = outcomes.filter((outcome) => outcome.state === "failed");
-  if (failures.length === 0) return null;
-  const denied = failures.some((outcome) => outcome.state === "failed" && outcome.denied);
-  const summary = failures.length === outcomes.length
-    ? failures.length === 1 ? "It could not be created." : `None of the ${outcomes.length} could be created.`
-    : `${failures.length} of ${outcomes.length} failed. The rest were created.`;
-  return (
-    <Alert
-      type={denied ? "warning" : "error"}
-      showIcon
-      data-testid={denied ? "quickstart-denied" : "quickstart-failures"}
-      title={denied ? "Your account can read these resources but not create them. Ask an admin for write access." : summary}
-      description={denied ? summary : "The error is on each item. Retry to send only the failed ones again."}
-    />
-  );
-}
-
