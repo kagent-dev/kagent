@@ -35,7 +35,14 @@ export function ModelNewPage() {
     toastSaved("created", "model configuration", payload.ref.slice(payload.ref.indexOf("/") + 1));
   }
 
-  const initial = from && source.data ? { ...modelDraftFrom(source.data), name: copyName(from?.name ?? "") } : undefined;
+  const draft = from && source.data ? modelDraftFrom(source.data) : undefined;
+  // A key typed into the source lives in a Secret named after it and deleted with it, so a copy asks for its own.
+  const ownsKey = draft?.authType === "secret" && draft.apiKeySecret === from?.name;
+  const initial = draft && {
+    ...draft,
+    name: copyName(from?.name ?? ""),
+    ...(ownsKey && { authType: "apiKey" as const, apiKeySecret: "", apiKeySecretKey: "" }),
+  };
 
   return (
     <>

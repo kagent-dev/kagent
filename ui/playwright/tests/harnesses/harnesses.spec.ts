@@ -209,8 +209,8 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
 
     await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
-    await expect(page.getByText(`Could not delete harness ${CREATED}:`)).toBeVisible();
-    await expect(page.getByText(`Deleted harness ${CREATED}`)).toHaveCount(0);
+    await expect(page.getByText(`Could not delete harness kagent/${CREATED}:`)).toBeVisible();
+    await expect(page.getByText(`Deleted harness kagent/${CREATED}`)).toHaveCount(0);
     await expect(page.getByTestId(table)).toContainText(CREATED);
 
     // A failed delete leaves the confirmation open so it can be retried; close it, or the

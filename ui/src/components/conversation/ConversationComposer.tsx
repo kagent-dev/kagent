@@ -65,6 +65,7 @@ export function ConversationComposer({
   canCheckpoint = false,
   isCheckpointing = false,
   disabled = false,
+  holdSend = false,
   variant = "docked",
   autoFocus = false,
   canAttach,
@@ -98,6 +99,8 @@ export function ConversationComposer({
    * accepted text would swallow it.
    */
   disabled?: boolean;
+  /** Open for typing, but Send waits: an earlier message is still on its way. */
+  holdSend?: boolean;
   /** `docked` sits under a transcript; `inviting` fills an empty page and adds a glow. Otherwise the same box. */
   variant?: "docked" | "inviting";
   /**
@@ -167,7 +170,7 @@ export function ConversationComposer({
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || isStreaming || disabled) return;
+    if ((!text && !files.length) || isStreaming || disabled || holdSend) return;
     dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
@@ -398,7 +401,7 @@ export function ConversationComposer({
                 data-testid="conversation-send"
                 aria-label="Send"
                 icon={<Send size={14} />}
-                disabled={disabled || (draft.trim() === "" && files.length === 0)}
+                disabled={disabled || holdSend || (draft.trim() === "" && files.length === 0)}
                 // Opaque for the same reason as the box: a faded primary button reads as a
                 // page still settling rather than a control waiting for input.
                 css={{ "&:disabled": { opacity: 1 } }}

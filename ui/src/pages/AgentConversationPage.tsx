@@ -405,10 +405,12 @@ export function AgentConversationPage() {
    */
   const firstMessage = useRef<FirstMessage | undefined>(undefined);
   // Shown as sent from the first frame, as any send is; the history read before sending has nothing to show.
-  const [arrivedWith] = useState(() => {
+  const [arrivedWith, setArrivedWith] = useState(() => {
     const message = id ? peekFirstMessage(id) : undefined;
     return { id, message: message && startingMessageFor(message) };
   });
+  // Dropped on leaving, so coming back reads the history rather than showing it as sent again.
+  if (arrivedWith.message && arrivedWith.id !== id) setArrivedWith({ id, message: undefined });
   const startingMessage =
     arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError
       ? arrivedWith.message
@@ -752,6 +754,7 @@ export function AgentConversationPage() {
               // turn and resumes it.
               // Not while the first message is starting: it reads as sent, like any other send.
               disabled={!canSend && !startingMessage}
+              holdSend={Boolean(startingMessage)}
               autoFocus={Boolean(arrivedWith.message)}
             />
 

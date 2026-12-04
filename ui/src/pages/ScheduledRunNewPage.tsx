@@ -39,7 +39,8 @@ export function ScheduledRunNewPage() {
           <Skeleton active paragraph={{ rows: 8 }} />
         ) : (
           <ScheduledRunForm
-            key={from ?? "new"}
+            // Remounts if the copy loads after a failed first read, so it is still applied.
+            key={`${from ?? "new"}:${copyOf ? "copy" : "blank"}`}
             copyOf={copyOf}
             cancelTo={paths.scheduledRuns}
             onSaved={(saved) => void navigate(buildPath(paths.scheduledRun, { id: saved.id }))}

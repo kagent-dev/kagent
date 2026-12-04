@@ -146,7 +146,7 @@ export function RowActionsMenu({
           }}
         />
       </Dropdown>
-      {modal.mounted && <DeleteConfirmModal kind={kind} name={name} {...remove} open={modal.open} onClose={modal.hide} afterClose={modal.afterClose} />}
+      {modal.mounted && <DeleteConfirmModal kind={kind} name={id} {...remove} open={modal.open} onClose={modal.hide} afterClose={modal.afterClose} />}
     </>
   );
 }

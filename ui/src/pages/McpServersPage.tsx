@@ -242,8 +242,12 @@ export function McpServersPage() {
     [theme, view, isFiltering, invalidateServers, location],
   );
 
-  // The rows on the current page, which is what expand all acts on.
-  const visibleKeys = filtered.slice((view.page - 1) * PAGE_SIZE, view.page * PAGE_SIZE).map((row) => row.server.ref);
+  // The rows on the current page, in the table's sort, which is what expand all acts on.
+  const sorter = columns.find((column) => column.key === view.sort?.column)?.sorter;
+  const ordered = typeof sorter === "function"
+    ? [...filtered].sort((a, b) => (view.sort?.direction === "desc" ? sorter(b, a) : sorter(a, b)))
+    : filtered;
+  const visibleKeys = ordered.slice((view.page - 1) * PAGE_SIZE, view.page * PAGE_SIZE).map((row) => row.server.ref);
   const allExpanded = expanded.allExpanded(visibleKeys);
   const expandLabel = allExpanded ? "Collapse all" : "Expand all";
 
