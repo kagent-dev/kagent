@@ -36,23 +36,34 @@ export function GlobalStyles() {
         ::view-transition-new(root) {
           animation: none;
         }
-        /* The chat box morphs as one drawn box; its contents swap only near each end, where it matches them. */
+        /*
+         * The chat box morphs as one drawn box, stretching along its path and squashing as it lands.
+         * Its contents swap only near each end, where the box matches them.
+         */
         ::view-transition-group(conversation-composer) {
-          animation-duration: 450ms;
-          animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+          animation-duration: 340ms;
+          animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        ::view-transition-image-pair(conversation-composer) {
           box-sizing: border-box;
           border-radius: ${theme.radius.lg}px;
           /* The focus look, which the box has at both ends: Send keeps the caret there. */
           border: 1px solid ${c.primaryText};
           box-shadow: 0 0 0 3px ${c.primary}40;
           background: ${c.bgElevated};
+          animation: kagentComposerStretch 340ms cubic-bezier(0.4, 0, 0.2, 1) both;
+        }
+        @keyframes kagentComposerStretch {
+          0%, 100% { transform: none; }
+          40% { transform: scale(0.985, 1.12); }
+          80% { transform: scale(1.01, 0.96); }
         }
         ::view-transition-old(conversation-composer),
         ::view-transition-new(conversation-composer) {
           width: 100%;
           height: 100%;
           object-fit: none;
-          animation-duration: 450ms;
+          animation-duration: 340ms;
           animation-timing-function: linear;
           animation-fill-mode: both;
         }
@@ -72,14 +83,15 @@ export function GlobalStyles() {
         }
         /* The transcript stays out of the box's path, then fades in as it lands. */
         ::view-transition-new(conversation-transcript) {
-          animation: kagentTranscriptIn 600ms linear both;
+          animation: kagentTranscriptIn 480ms linear both;
         }
         @keyframes kagentTranscriptIn {
-          0%, 60% { opacity: 0; }
+          0%, 55% { opacity: 0; }
           100% { opacity: 1; }
         }
         @media (prefers-reduced-motion: reduce) {
           ::view-transition-group(*),
+          ::view-transition-image-pair(*),
           ::view-transition-old(*),
           ::view-transition-new(*) {
             animation: none;
