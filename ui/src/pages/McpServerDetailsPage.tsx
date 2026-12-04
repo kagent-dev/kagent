@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Modal, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
-import { Info, Plus, Search } from "lucide-react";
-import { useLocation, useParams, useSearchParams, type To } from "react-router-dom";
+import { Copy, Info, Plus, Search } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams, type To } from "react-router-dom";
+import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { BackButton } from "@/components/common/BackButton";
@@ -15,9 +17,11 @@ import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerT
 import { readToolSearch, toolMatches, writeToolSearch, type ToolSearch } from "@/components/mcp/toolSearch";
 import { groupToolsByServer, indexToolServers, type ServerToolGroup } from "@/api/domain/templateToolCount";
 import {
+  apiClient,
   findToolServer,
   parseRef,
   useAgentTemplatesAcrossNamespaces,
+  useInvalidateMcpServers,
   useMcpServers,
   type AgentTemplate,
 } from "@/api";
@@ -60,6 +64,8 @@ export function McpServerDetailsPage() {
   const back = useGoBack({ to: paths.mcpServers, label: "MCP servers" });
   const [searchParams, setSearchParams] = useSearchParams();
   const servers = useMcpServers();
+  const navigate = useNavigate();
+  const invalidateServers = useInvalidateMcpServers();
   const kind = searchParams.get(MCP_SERVER_KIND_PARAM);
   const server = servers.data && findToolServer(servers.data, `${namespace}/${name}`, kind);
   const missing = Boolean(servers.data) && !server;
@@ -374,6 +380,26 @@ export function McpServerDetailsPage() {
       actions={
         <Space size={8} wrap>
           <BackButton back={back} testId="mcp-server-back" />
+          {server && namespace && name ? (
+            <>
+              <Link to={copyPath(paths.mcpServerNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="mcp-server-copy">
+                  New MCP server from this
+                </Button>
+              </Link>
+              <DeleteResourceButton
+                kind="MCP server"
+                name={name}
+                outlined
+                label="Delete"
+                onDelete={() => apiClient.mcpServers.remove(namespace, name)}
+                onDeleted={async () => {
+                  await invalidateServers().catch(() => {});
+                  await navigate(paths.mcpServers);
+                }}
+              />
+            </>
+          ) : null}
           <RefreshButton onRefresh={servers.refresh} what="MCP server" loading={servers.isLoading} disabled={missing} iconOnly />
         </Space>
       }

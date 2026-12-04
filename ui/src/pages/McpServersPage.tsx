@@ -3,7 +3,7 @@ import { pillBorder } from "@/theme/theme";
 import { useMemo } from "react";
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ChevronsDownUp, ChevronsUpDown, Link2, Plus, Wrench } from "lucide-react";
+import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus, Wrench } from "lucide-react";
 import { keyframes, useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -14,6 +14,7 @@ import { Highlighted, ToolList } from "@/components/mcp/ToolList";
 import { mcpServerReferencesTo, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { RowLink } from "@/components/table/RowLink";
+import { linkInk } from "@/components/common/linkStyles";
 import {
   apiClient,
   parseRef,
@@ -24,7 +25,7 @@ import {
   type ToolServerResponse,
 } from "@/api";
 import { RefreshButton } from "@/components/table/RefreshButton";
-import { linkRow, useExpandedRows } from "@/components/table/rowClick";
+import { clickableRow, useExpandedRows } from "@/components/table/rowClick";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import {
@@ -169,6 +170,7 @@ export function McpServersPage() {
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
           <RowLink
+            underlineOnHover
             to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
             state={backLinkState(location, "MCP servers")}
             data-testid={`mcp-server-link-${parseRef(row.server.ref).name}`}
@@ -368,6 +370,18 @@ export function McpServersPage() {
                 }}
               >
                 <div css={{ minHeight: 0, overflow: "hidden" }}>
+                  <Link
+                    to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
+                    state={backLinkState(location, "MCP servers")}
+                    data-testid="mcp-server-open-details"
+                    css={{
+                      "&&": { ...linkInk(theme), "&:hover, &:active": { textDecoration: "underline" } },
+                      display: "inline-flex", alignItems: "center", gap: 4, marginBlockEnd: theme.space(2),
+                      "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 2 },
+                    }}
+                  >
+                    Open details<ArrowRight size={14} />
+                  </Link>
                   {row.tools.length ? (
                     <ToolList
                       key={view.query}
@@ -389,8 +403,8 @@ export function McpServersPage() {
             expandedRowKeys: expanded.keys,
             onExpand: (open, row) => expanded.set(row.server.ref, open),
           }}
-          // The row opens the server; only its expand cell unfolds the tools.
-          onRow={(row) => linkRow({ expand: () => expanded.toggle(row.server.ref) })}
+          // The row unfolds its tools; its name and the panel link open the server.
+          onRow={(row) => clickableRow(() => expanded.toggle(row.server.ref))}
           locale={{
             emptyText: isEmpty
               ? "No MCP servers yet."

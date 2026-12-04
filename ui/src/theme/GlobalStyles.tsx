@@ -157,20 +157,6 @@ export function GlobalStyles() {
           user-select: none;
         }
 
-        /* A link row's expand cell only toggles its tools, so it lights up on its own. */
-        .ant-table-wrapper
-          .ant-table-tbody
-          .ant-table-row.link-table-row:has(> .ant-table-row-expand-icon-cell:hover)
-          > .ant-table-cell {
-          background: inherit;
-        }
-        .ant-table-wrapper
-          .ant-table-tbody
-          .ant-table-row.link-table-row
-          > .ant-table-row-expand-icon-cell.ant-table-cell:hover {
-          background: ${c.rowHoverBg};
-        }
-
         /* Pressed rows, menu items and options: the row tint at twice the hover's strength.
            A row is not pressed while one of its own controls is. */
         .ant-table-wrapper
@@ -186,14 +172,9 @@ export function GlobalStyles() {
           .ant-table-row.link-table-row:active:not(:has(
             button:active,
             [role="button"]:active,
-            a:not([data-row-link]):active,
-            > .ant-table-row-expand-icon-cell:active
+            a:not([data-row-link]):active
           ))
           > .ant-table-cell,
-        .ant-table-wrapper
-          .ant-table-tbody
-          .ant-table-row.link-table-row
-          > .ant-table-row-expand-icon-cell.ant-table-cell:active,
         .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):not(.ant-dropdown-menu-item-danger):active,
         .ant-select-item-option:not(.ant-select-item-option-disabled):not(.ant-select-item-option-selected):active {
           background: ${c.rowPressBg};
@@ -240,8 +221,7 @@ export function GlobalStyles() {
         .ant-table-wrapper .ant-table-row-expand-icon-expanded::before {
           transform: rotate(90deg);
         }
-        .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon,
-        .ant-table-wrapper .ant-table-row-expand-icon-cell:hover .ant-table-row-expand-icon {
+        .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon {
           color: ${c.text};
         }
         @media (prefers-reduced-motion: reduce) {

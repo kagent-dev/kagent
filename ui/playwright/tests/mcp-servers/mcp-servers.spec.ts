@@ -88,22 +88,19 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(summary).toContainText("5 tools");
   });
 
-  await test.step("4. only the expand cell unfolds a row's tools", async () => {
-    for (const name of SEEDED) {
-      await expect(rowNamed(page, name)).toHaveClass(/link-table-row/);
-    }
-
+  await test.step("4. a click anywhere in a row unfolds its tools", async () => {
     // `dataRows` rather than `rowNamed`: an open panel holds tools whose names also contain "grafana".
     const server = dataRows(page).filter({ hasText: "grafana-mcp" });
     const expandCell = server.getByRole("cell").first();
-    const nameCell = server.getByRole("cell").nth(1);
+    const namespaceCell = server.getByRole("cell").nth(2);
 
-    // The cell lights up on its own; the rest of the row does not.
+    // The whole row lights up as one, from the chevron cell too.
+    const resting = await background(namespaceCell);
     await expandCell.hover({ position: { x: 4, y: 4 } });
-    await expect.poll(() => background(expandCell)).not.toBe(await background(nameCell));
+    await expect.poll(() => background(namespaceCell)).not.toBe(resting);
+    await expect.poll(() => background(expandCell)).toBe(await background(namespaceCell));
 
-    // Its padding, not the button inside it, so the whole cell is the target.
-    await expandCell.click({ position: { x: 4, y: 4 } });
+    await namespaceCell.click();
     await expect(page.getByTestId("tool-list")).toBeVisible();
     await expect(page).toHaveURL(/\/mcp-servers(\?|$)/);
 
@@ -162,17 +159,24 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
 
-  await test.step("4c. the rest of the row opens the server, in a new tab with a modifier", async () => {
-    const namespaceCell = dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").nth(2);
+  await test.step("4c. the name and the open row's link open the server, the name in a new tab with a modifier", async () => {
+    const nameLink = page.getByTestId("mcp-server-link-grafana-mcp");
     const server = /\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev$/;
     const opened = page.context().waitForEvent("page");
-    await namespaceCell.click({ modifiers: ["ControlOrMeta"] });
+    await nameLink.click({ modifiers: ["ControlOrMeta"] });
     const tab = await opened;
     await expect(tab).toHaveURL(server);
     await tab.close();
 
-    await namespaceCell.click();
+    await nameLink.click();
     await expect(page).toHaveURL(server);
+    await page.getByTestId("mcp-server-back").click();
+    await expect(dataRows(page)).toHaveCount(SEEDED.length);
+
+    await dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").nth(2).click();
+    await page.getByTestId("mcp-server-open-details").locator("visible=true").click();
+    await expect(page).toHaveURL(server);
+    await expect(page.getByTestId("mcp-server-copy")).toHaveText("New MCP server from this");
     await page.getByTestId("mcp-server-back").click();
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
