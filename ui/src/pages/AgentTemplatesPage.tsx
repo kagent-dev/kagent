@@ -7,6 +7,8 @@ import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
 import { FilterBar } from "@/components/table/FilterBar";
+import { LayoutTemplate } from "lucide-react";
+import { QuickstartEmptyState } from "@/pages/agents/QuickstartEmptyState";
 import { useListView } from "@/components/table/useListView";
 import { byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
@@ -16,7 +18,6 @@ import { RowLink } from "@/components/table/RowLink";
 import { buildPath, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
-import { resourceIcons } from "@/components/common/resourceIcons";
 import {
   apiClient,
   parseRef,
@@ -100,6 +101,11 @@ export function AgentTemplatesTab() {
 
   const namespaceFailure = namespaceDenied ? undefined : namespaces.error;
   const loadFailure = namespaceFailure ?? templates.error;
+  // Only a complete, unfiltered read can say there are none. Until the namespaces land the
+  // read answers empty at once, so it can't be trusted yet.
+  const listed = (namespaces.data !== undefined || namespaceDenied) && templates.data !== undefined;
+  const showEmpty = !loadFailure && listed && !view.isNarrowed &&
+    rows.length === 0;
 
   const columns = useMemo<ColumnsType<AgentTemplate>>(
     () => [
@@ -143,7 +149,6 @@ export function AgentTemplatesTab() {
               mono
               to={buildPath(paths.modelEdit, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
-              icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
               css={{ fontSize: 12 }}
             >
@@ -157,7 +162,7 @@ export function AgentTemplatesTab() {
       {
         title: "Tools",
         key: "tools",
-        width: 180,
+        width: 220,
         render: (_, row) => {
           const bindings = row.resource.spec.tools ?? [];
           if (bindings.length === 0) return 0;
@@ -186,23 +191,27 @@ export function AgentTemplatesTab() {
               }),
             ).values(),
           ];
+          // Reads "23 from kagent-tool-server" and wraps between server names.
           return (
-            <Space orientation="vertical" size={0}>
-              <span data-testid={`template-tool-count-${row.name}`}>{count}</span>
-              {servers.map((server) => (
-                <ResourceLink
-                  key={`${server.groupKind}|${server.namespace}/${server.name}`}
-                  mono
-                  to={mcpServerTo(server)}
-                  state={backLinkState(location, "Templates")}
-                  icon={resourceIcons.mcpServer}
-                  data-testid={`template-tool-server-${row.name}-${server.name}`}
-                  css={{ fontSize: 12 }}
-                >
-                  {server.name}
-                </ResourceLink>
+            <div css={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 6, rowGap: 2 }}>
+              <span data-testid={`template-tool-count-${row.name}`} css={{ fontVariantNumeric: "tabular-nums" }}>{count}</span>
+              {servers.map((server, index) => (
+                <span key={`${server.groupKind}|${server.namespace}/${server.name}`} css={{ minWidth: 0 }}>
+                  {/* "from" stays with the first name, so a wrap never strands it. */}
+                  {index === 0 ? <Text css={{ color: theme.color.textMuted, fontSize: 12, marginRight: 6 }}>from</Text> : null}
+                  <ResourceLink
+                    mono
+                    to={mcpServerTo(server)}
+                    state={backLinkState(location, "Templates")}
+                    data-testid={`template-tool-server-${row.name}-${server.name}`}
+                    css={{ fontSize: 12 }}
+                  >
+                    {server.name}
+                  </ResourceLink>
+                  {index < servers.length - 1 ? <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>,</Text> : null}
+                </span>
               ))}
-            </Space>
+            </div>
           );
         },
       },
@@ -282,27 +291,34 @@ export function AgentTemplatesTab() {
           }
         />
 
-        <Table<AgentTemplate>
-          data-testid="templates-table"
-          rowKey={(row) => row.ref}
-          columns={columns}
-          // A failure has its own banner above; leaving the rows out keeps the table
-          // from also claiming the namespace holds nothing.
-          dataSource={loadFailure ? [] : filtered}
-          loading={templates.isLoading}
-          onChange={listTableChange<AgentTemplate>(view)}
-          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-          locale={{
-            emptyText: loadFailure
-              ? " "
-              : rows.length === 0
-                ? "No agent templates yet."
+        {showEmpty ? (
+          <QuickstartEmptyState
+            testId="templates-empty"
+            icon={LayoutTemplate}
+            title="No agent templates yet"
+            description="Create agent templates with the Quickstart."
+          />
+        ) : (
+          <Table<AgentTemplate>
+            data-testid="templates-table"
+            rowKey={(row) => row.ref}
+            columns={columns}
+            // A failure has its own banner above; leaving the rows out keeps the table
+            // from also claiming the namespace holds nothing.
+            dataSource={loadFailure ? [] : filtered}
+            loading={templates.isLoading}
+            onChange={listTableChange<AgentTemplate>(view)}
+            pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+            locale={{
+              emptyText: loadFailure
+                ? " "
                 : view.isNarrowed
                   ? "No agent templates match those filters."
                   : " ",
-          }}
-          onRow={() => linkRow()}
-        />
+            }}
+            onRow={() => linkRow()}
+          />
+        )}
     </Space>
   );
 }

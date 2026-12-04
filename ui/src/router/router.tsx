@@ -21,6 +21,7 @@ import {
 import { DashboardPage } from "@/pages/DashboardPage";
 import { AgentsLandingPage } from "@/pages/agents/AgentsLandingPage";
 import { HarnessEditPage, HarnessNewPage } from "@/pages/agents/HarnessNewPage";
+import { QuickstartPage } from "@/pages/agents/QuickstartPage";
 import { HarnessDetailsPage } from "@/pages/agents/HarnessDetailsPage";
 import { AgentNewConversationPage } from "@/pages/AgentNewConversationPage";
 import { UnmappedConversationsPage } from "@/pages/UnmappedConversationsPage";
@@ -75,6 +76,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   { key: "agentConversation", path: paths.agentConversation, element: <AgentConversationPage /> },
   { key: "harnessNew", path: paths.harnessNew, element: <HarnessNewPage /> },
   { key: "harnessEdit", path: paths.harnessEdit, element: <HarnessEditPage /> },
+  { key: "quickstart", path: paths.quickstart, element: <QuickstartPage /> },
   { key: "harness", path: paths.harness, element: <HarnessDetailsPage /> },
   { key: "agentTemplates", path: paths.agentTemplates, element: <Navigate to={`${paths.agents}?tab=templates`} replace /> },
   {

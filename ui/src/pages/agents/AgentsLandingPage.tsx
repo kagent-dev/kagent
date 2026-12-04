@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Button, Modal, Space, Tabs } from "antd";
 import { useTheme } from "@emotion/react";
 import { Plus } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { backLinkState } from "@/router/backLink";
+import { paths } from "@/router/routes";
 import { CreateOptionRow, ExtensionSlot } from "@/appExtensions";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { AgentsTab } from "@/pages/AgentsPage";
@@ -30,6 +32,7 @@ type TabKey = (typeof TABS)[number];
 export function AgentsLandingPage() {
   const theme = useTheme();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const [creating, setCreating] = useState(false);
 
   /*
@@ -84,12 +87,22 @@ export function AgentsLandingPage() {
         open={creating}
         footer={null}
         onCancel={() => setCreating(false)}
+        // Opens and closes in place, without the zoom and fade.
+        transitionName=""
+        maskTransitionName=""
       >
         <div css={{ display: "grid", gap: theme.space(2) }}>
           {Object.values(CREATE_OPTIONS).map(({ kind, to, description, testId }) => (
             <CreateOptionRow key={kind} title={kind} to={to} description={description} testId={testId} />
           ))}
           <ExtensionSlot id="app_agents_agentsList_createModal_options" />
+          <CreateOptionRow
+            title="Quickstart"
+            to={paths.quickstart}
+            state={backLinkState(location, "Agents")}
+            description="An interactive guide for creating agents."
+            testId="agents-create-quickstart"
+          />
         </div>
       </Modal>
 

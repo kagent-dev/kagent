@@ -16,17 +16,21 @@ export function CreateOptionRow({
   title,
   description,
   to,
+  state,
   testId,
 }: {
   title: string;
   description: string;
   to: string;
+  /** Router state for the target page, such as where its back link returns to. */
+  state?: unknown;
   testId?: string;
 }) {
   const theme = useTheme();
   return (
     <Link
       to={to}
+      state={state}
       data-testid={testId}
       css={{
         display: "flex",
