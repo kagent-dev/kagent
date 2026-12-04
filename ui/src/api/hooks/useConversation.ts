@@ -58,8 +58,11 @@ import {
   answerText,
   toolApprovalAnswer,
   toolApprovalText,
+  urlElicitationAnswer,
+  urlElicitationText,
   type PendingRequest,
   type ToolApprovalDecision,
+  type URLElicitationAction,
 } from "../conversation/hitl";
 import type {
   ConversationRef,
@@ -135,6 +138,8 @@ export interface ConversationController {
   answerQuestion: (answers: readonly string[][]) => Promise<void>;
   /** Approves or rejects every tool invocation in the pending request. */
   answerToolApproval: (decisions: readonly ToolApprovalDecision[]) => Promise<void>;
+  /** Answers the pending URL elicitation: accept means the reader finished at the link. */
+  answerUrlElicitation: (action: URLElicitationAction) => Promise<void>;
   /** Re-sends the message whose turn failed. */
   retry: () => Promise<void>;
 }
@@ -614,6 +619,18 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     [key, run],
   );
 
+  const answerUrlElicitation = useCallback(
+    async (action: URLElicitationAction) => {
+      const parked = pendingRef.current;
+      if (!parked || parked.key !== key || parked.request.kind !== "url_elicitation") return;
+      await run(
+        urlElicitationText(parked.request.server, action),
+        urlElicitationAnswer(parked.request.requestId, action),
+      );
+    },
+    [key, run],
+  );
+
   return useMemo(
     () => ({
       messages: mine && "messages" in mine ? mine.messages : NO_MESSAGES,
@@ -634,6 +651,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
     }),
     [
@@ -647,6 +665,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
     ],
   );

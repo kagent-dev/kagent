@@ -326,6 +326,8 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 				return
 			}
 			reqCtx.Message = resumeMessage
+		} else if reply := BuildURLElicitationReplyMessage(reqCtx.StoredTask, reqCtx.Message); reply != nil {
+			reqCtx.Message = reply
 		}
 
 		structuredResultEmitted := false

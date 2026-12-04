@@ -670,16 +670,16 @@ func BuildResumeHITLMessage(storedTask *a2atype.Task, incoming *a2atype.Message)
 	if !apia2a.DeclaresHITLResponse(incoming) {
 		return nil, fmt.Errorf("message does not contain a HITL response")
 	}
-	if storedTask == nil || storedTask.Status.State != a2atype.TaskStateInputRequired {
-		return nil, fmt.Errorf("HITL decision requires a stored input-required task")
+	if err := apia2a.ValidateHITLDecision(storedTask, incoming); err != nil {
+		return nil, err
 	}
 	if request := GetURLElicitationRequest(storedTask.Status.Message); request != nil {
-		return resumeURLElicitation(request, incoming)
+		return resumeURLElicitation(request, GetURLElicitationResponse(incoming)), nil
 	}
 	approvalReq := GetToolApprovalRequest(storedTask.Status.Message)
 	askReq := GetAskUserRequest(storedTask.Status.Message)
 	if approvalReq == nil && askReq == nil {
-		return nil, fmt.Errorf("stored input-required task has no HITL request")
+		return nil, fmt.Errorf("stored paused task has no HITL request")
 	}
 
 	var parts []*a2atype.Part
@@ -690,9 +690,9 @@ func BuildResumeHITLMessage(storedTask *a2atype.Task, incoming *a2atype.Message)
 	case approvalReq != nil && approvalReq.Nested != nil:
 		parts, err = processNestedApproval(approvalReq, incoming)
 	case askReq != nil:
-		parts, err = processDirectAskUser(askReq, incoming)
+		parts = processDirectAskUser(askReq, incoming)
 	default:
-		parts, err = processDirectApproval(approvalReq, incoming)
+		parts = processDirectApproval(approvalReq, incoming)
 	}
 	if err != nil {
 		return nil, err
@@ -703,64 +703,78 @@ func BuildResumeHITLMessage(storedTask *a2atype.Task, incoming *a2atype.Message)
 	return a2atype.NewMessage(a2atype.MessageRoleUser, parts...), nil
 }
 
-// resumeURLElicitation answers the URL elicitation confirmation of an
-// input-required task, given the request it is paused on: accept confirms the tool call, which then runs again;
-// decline and cancel reject it.
-func resumeURLElicitation(request *apia2a.URLElicitationRequest, incoming *a2atype.Message) (*a2atype.Message, error) {
-	response, err := apia2a.ParseURLElicitationResponse(incoming)
-	if err != nil {
-		return nil, err
-	}
-	if err := apia2a.ValidateURLElicitationResponse(request, response); err != nil {
-		return nil, err
-	}
+// resumeURLElicitation answers the URL elicitation confirmation a task is
+// paused on: accept confirms the tool call, which then runs again; decline and
+// cancel reject it.
+func resumeURLElicitation(request *apia2a.URLElicitationRequest, response *apia2a.URLElicitationResponse) *a2atype.Message {
 	if response.Action == apia2a.URLElicitationAccept {
-		return a2atype.NewMessage(a2atype.MessageRoleUser, buildConfirmationResponsePart(request.ID, true, nil)), nil
+		return a2atype.NewMessage(a2atype.MessageRoleUser, buildConfirmationResponsePart(request.ID, true, nil))
 	}
+	return declineURLElicitation(request, fmt.Sprintf("The person did not complete the request from %s.", request.Server))
+}
+
+func declineURLElicitation(request *apia2a.URLElicitationRequest, reason string) *a2atype.Message {
 	return a2atype.NewMessage(a2atype.MessageRoleUser, buildConfirmationResponsePart(request.ID, false, map[string]any{
-		apia2a.ToolConfirmationRejectionReasonKey: fmt.Sprintf("The person did not complete the request from %s.", request.Server),
-	})), nil
+		apia2a.ToolConfirmationRejectionReasonKey: reason,
+	}))
 }
 
-func processDirectAskUser(req *apia2a.AskUserRequest, message *a2atype.Message) ([]*a2atype.Part, error) {
-	resp := GetAskUserResponse(message)
-	if resp == nil || resp.ID != req.ID || len(resp.Answers) == 0 {
-		return nil, fmt.Errorf("ask_user decision is missing approval correlation or answers")
+// BuildURLElicitationReplyMessage declines the URL elicitation a task is
+// paused on when the person sent a message without a HITL decision, and hands
+// the model what they wrote as the reason. It returns nil for any other pause
+// or message. Otherwise the message would reach the model as a new turn and
+// leave the paused call, and its continuation, behind.
+func BuildURLElicitationReplyMessage(storedTask *a2atype.Task, incoming *a2atype.Message) *a2atype.Message {
+	if storedTask == nil || apia2a.DeclaresHITLResponse(incoming) ||
+		(storedTask.Status.State != a2atype.TaskStateInputRequired && storedTask.Status.State != a2atype.TaskStateAuthRequired) {
+		return nil
 	}
+	request := GetURLElicitationRequest(storedTask.Status.Message)
+	if request == nil || incoming == nil {
+		return nil
+	}
+	var text []string
+	for _, part := range incoming.Parts {
+		if part == nil {
+			continue
+		}
+		if t := strings.TrimSpace(part.Text()); t != "" {
+			text = append(text, t)
+		}
+	}
+	reason := fmt.Sprintf("The person did not complete the request from %s.", request.Server)
+	if len(text) > 0 {
+		reason = fmt.Sprintf("The person did not complete the request from %s and replied instead: %s", request.Server, strings.Join(text, "\n"))
+	}
+	return declineURLElicitation(request, reason)
+}
+
+func processDirectAskUser(req *apia2a.AskUserRequest, message *a2atype.Message) []*a2atype.Part {
 	return []*a2atype.Part{buildConfirmationResponsePart(req.ID, true, map[string]any{
-		"answers": resp.Answers,
-	})}, nil
+		"answers": GetAskUserResponse(message).Answers,
+	})}
 }
 
-func processDirectApproval(req *apia2a.ToolApprovalRequest, message *a2atype.Message) ([]*a2atype.Part, error) {
-	resp := GetToolApprovalResponse(message)
-	if resp == nil {
-		return nil, fmt.Errorf("tool approval request requires a tool approval response")
-	}
-	approvals := map[string]apia2a.ToolApproval{}
-	for _, a := range resp.Approvals {
-		if _, dup := approvals[a.ID]; dup {
-			return nil, fmt.Errorf("tool approval response contains duplicate id %s", a.ID)
-		}
-		approvals[a.ID] = a
-	}
-	var parts []*a2atype.Part
+func processDirectApproval(req *apia2a.ToolApprovalRequest, message *a2atype.Message) []*a2atype.Part {
+	approvals := approvalsByID(GetToolApprovalResponse(message))
+	parts := make([]*a2atype.Part, 0, len(req.Tools))
 	for _, tool := range req.Tools {
-		approval, ok := approvals[tool.ID]
-		if !ok {
-			return nil, fmt.Errorf("tool approval response is missing id %s", tool.ID)
-		}
+		approval := approvals[tool.ID]
 		var payload map[string]any
 		if !approval.Approved && approval.RejectionReason != "" {
 			payload = map[string]any{apia2a.ToolConfirmationRejectionReasonKey: approval.RejectionReason}
 		}
 		parts = append(parts, buildConfirmationResponsePart(tool.ID, approval.Approved, payload))
-		delete(approvals, tool.ID)
 	}
-	if len(approvals) > 0 {
-		return nil, fmt.Errorf("tool approval response contains unknown approval ids")
+	return parts
+}
+
+func approvalsByID(response *apia2a.ToolApprovalResponse) map[string]apia2a.ToolApproval {
+	approvals := make(map[string]apia2a.ToolApproval, len(response.Approvals))
+	for _, approval := range response.Approvals {
+		approvals[approval.ID] = approval
 	}
-	return parts, nil
+	return approvals
 }
 
 // processNestedAskUser: client answers request.id, as for a direct ask_user;
@@ -775,12 +789,6 @@ func processNestedAskUser(req *apia2a.AskUserRequest, message *a2atype.Message) 
 	}
 	resp := GetAskUserResponse(message)
 	childID := nested.Tools[0].ID
-	if resp == nil || resp.ID != req.ID || len(resp.Answers) == 0 {
-		return nil, fmt.Errorf("nested ask_user response has invalid correlation")
-	}
-	if req.ID == "" {
-		return nil, fmt.Errorf("nested HITL request is missing parent approval correlation")
-	}
 	state := RemoteHitlState{
 		TaskID: nested.TaskID, ContextID: nested.ContextID, SubagentName: nested.SubagentName,
 		AskUserRequest:  &apia2a.AskUserRequest{Type: HITLTypeAskUserRequest, ID: childID, Questions: req.Questions},
@@ -795,35 +803,18 @@ func processNestedApproval(req *apia2a.ToolApprovalRequest, message *a2atype.Mes
 	if nested.TaskID == "" || nested.SubagentName == "" {
 		return nil, fmt.Errorf("nested HITL request is missing subagent task correlation")
 	}
-	if len(req.Tools) != 1 {
-		return nil, fmt.Errorf("nested HITL request must contain exactly one parent tool")
+	if len(req.Tools) != 1 || req.Tools[0].ID == "" {
+		return nil, fmt.Errorf("nested HITL request must contain exactly one parent tool with an ID")
 	}
-	resp := GetToolApprovalResponse(message)
-	if resp == nil {
-		return nil, fmt.Errorf("nested tool approval request requires a tool approval response")
-	}
-	approvals := map[string]apia2a.ToolApproval{}
-	for _, a := range resp.Approvals {
-		if _, dup := approvals[a.ID]; dup {
-			return nil, fmt.Errorf("tool approval response contains duplicate id %s", a.ID)
-		}
-		approvals[a.ID] = a
-	}
+	approvals := approvalsByID(GetToolApprovalResponse(message))
 	confirmed := true
 	nestedApprovals := make([]apia2a.ToolApproval, 0, len(nested.Tools))
 	for _, tool := range nested.Tools {
-		approval, ok := approvals[tool.ID]
-		if !ok {
-			return nil, fmt.Errorf("nested tool approval response is missing id %s", tool.ID)
-		}
+		approval := approvals[tool.ID]
 		if !approval.Approved {
 			confirmed = false
 		}
 		nestedApprovals = append(nestedApprovals, approval)
-		delete(approvals, tool.ID)
-	}
-	if len(approvals) > 0 {
-		return nil, fmt.Errorf("nested tool approval response contains unknown approval ids")
 	}
 	state := RemoteHitlState{
 		TaskID: nested.TaskID, ContextID: nested.ContextID, SubagentName: nested.SubagentName,
