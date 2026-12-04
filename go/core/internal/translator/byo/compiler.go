@@ -58,8 +58,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(harness); err != nil {
+		return nil, err
+	}
 	environment := append([]corev1.EnvVar(nil), compiled.Environment...)
 	environment = append(environment, adkconfig.HarnessEnvironment(harness)...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	environment = adkconfig.DedupeEnv(environment)
 	if telemetryConfig.Enabled() {
 		environment = telemetryConfig.TelemetryEnvironment(tracing.RuntimeTelemetry{

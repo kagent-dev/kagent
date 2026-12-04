@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"iter"
-	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -13,11 +12,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	sdktaskstore "github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 	"github.com/stretchr/testify/require"
-	adkagent "google.golang.org/adk/v2/agent"
-	"google.golang.org/adk/v2/runner"
-	adksession "google.golang.org/adk/v2/session"
 
-	kagenta2a "github.com/kagent-dev/kagent/go/adk/pkg/a2a"
 	runtimetaskstore "github.com/kagent-dev/kagent/go/adk/pkg/taskstore"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 )
@@ -53,17 +48,9 @@ func (e *runtimeFailureExecutor) Cleanup(ctx context.Context, input *a2asrv.Exec
 // failure must become durable without permitting suspension during native cleanup.
 func testRuntimeFailuresSettle(t *testing.T, store *database.Client, runtimeStore *runtimetaskstore.Store, sessionID string) {
 	t.Helper()
-	root, err := adkagent.New(adkagent.Config{Name: "empty-text", Run: func(adkagent.InvocationContext) iter.Seq2[*adksession.Event, error] {
-		return func(func(*adksession.Event, error) bool) {
-			t.Error("empty text must fail conversion before invoking the agent")
-		}
-	}})
-	require.NoError(t, err)
-	adk, err := kagenta2a.NewKAgentExecutor(kagenta2a.KAgentExecutorConfig{
-		AppName: "empty-text", SessionService: adksession.InMemoryService(), Logger: slog.New(slog.DiscardHandler),
-		RunnerConfig: runner.Config{AppName: "empty-text", Agent: root},
+	panicking := a2asrv.AgentExecutorFunc(func(context.Context, *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+		return func(func(a2a.Event, error) bool) { panic("executor panicked") }
 	})
-	require.NoError(t, err)
 	workingSave := make(chan struct{})
 	for _, test := range []struct {
 		name     string
@@ -71,8 +58,8 @@ func testRuntimeFailuresSettle(t *testing.T, store *database.Client, runtimeStor
 		active   a2a.TaskState
 		stream   bool
 	}{
-		{name: "empty text", executor: adk, active: a2a.TaskStateSubmitted},
-		{name: "empty text streaming", executor: adk, active: a2a.TaskStateSubmitted, stream: true},
+		{name: "executor panic", executor: panicking, active: a2a.TaskStateSubmitted},
+		{name: "executor panic streaming", executor: panicking, active: a2a.TaskStateSubmitted, stream: true},
 		{name: "executor error", active: a2a.TaskStateWorking, executor: a2asrv.AgentExecutorFunc(func(_ context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 			return func(yield func(a2a.Event, error) bool) {
 				if yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateWorking, nil), nil) {
@@ -80,9 +67,6 @@ func testRuntimeFailuresSettle(t *testing.T, store *database.Client, runtimeStor
 					yield(nil, errors.New("executor failed"))
 				}
 			}
-		})},
-		{name: "executor panic", active: a2a.TaskStateSubmitted, executor: a2asrv.AgentExecutorFunc(func(context.Context, *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
-			return func(func(a2a.Event, error) bool) { panic("executor panicked") }
 		})},
 	} {
 		if !t.Run(test.name, func(t *testing.T) {

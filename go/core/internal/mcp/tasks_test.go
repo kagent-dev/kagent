@@ -576,6 +576,8 @@ func (*fakeSessionWorkflow) Delete(_ context.Context, session *apiv1.Session, _ 
 	return session, nil
 }
 
+func (*fakeSessionWorkflow) QueueResumeRecovery(context.Context, string) {}
+
 func testSessionService() *sessionsvc.Service {
 	return sessionsvc.NewService(&fakeSessionStore{}, &auth.NoopAuthorizer{}, &fakeSessionWorkflow{})
 }

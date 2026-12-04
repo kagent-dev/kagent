@@ -237,6 +237,14 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 			`, session.HistoryID); err != nil {
 				return err
 			}
+			// requireSettledRuntime rejected claimed suspension, so any
+			// remaining session request is unclaimed.
+			if err := execSQL(ctx, tx, `
+				UPDATE session SET quiescence_requested_at = NULL
+				WHERE id = $1 AND quiescence_executor_id IS NULL
+			`, session.ID); err != nil {
+				return err
+			}
 		}
 		boundary := task.Status.State.Terminal() || ((task.Status.State == a2a.TaskStateInputRequired || task.Status.State == a2a.TaskStateAuthRequired) && (stored == nil || stored.Status.State != task.Status.State))
 		if expectedVersion == 0 && boundary {
@@ -841,15 +849,20 @@ func readTaskMessages(ctx context.Context, db dbExecutor, historyID uuid.UUID, t
 }
 
 // requireSettledRuntime rejects unfinished native cleanup, claimed idle work, or
-// another unexpired dispatch. A writer may pass its own dispatch ID.
+// another unexpired dispatch. An expired suspension lease still blocks admission:
+// its SuspendActor may yet complete, and a worker takes the lease over. A writer may pass its own dispatch ID.
 // Callers hold the session lock so new execution and lifecycle claims cannot race.
+// TODO(remove-legacy): see mirrorQuiescenceClaim for the task-event claim check;
+// removable in release v1.2.x.
 func requireSettledRuntime(ctx context.Context, db dbExecutor, historyID uuid.UUID, dispatchID string) error {
 	type unsettled struct {
 		Suspending, Pending bool
 	}
 	state, err := queryOne(ctx, db, `
 		SELECT EXISTS (SELECT 1 FROM session_task_event WHERE history_id = $1
-		        AND quiescence_pending AND quiescence_executor_id IS NOT NULL) AS suspending,
+		        AND quiescence_pending AND quiescence_executor_id IS NOT NULL)
+		    OR EXISTS (SELECT 1 FROM session WHERE history_id = $1
+		        AND quiescence_executor_id IS NOT NULL) AS suspending,
 		    EXISTS (SELECT 1 FROM session_task_event WHERE history_id = $1 AND NOT published)
 		    OR EXISTS (SELECT 1 FROM session WHERE history_id = $1 AND dispatch_expires_at > clock_timestamp()
 		        AND ($2::text = '' OR dispatch_id::text <> $2)) AS pending
