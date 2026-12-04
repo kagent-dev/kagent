@@ -104,6 +104,9 @@ jobs:
           install_only: true
 
       - name: Create Kind cluster
+        env:
+          # Refresh projected Secrets sooner in both gVisor and microVM jobs.
+          KIND_KUBELET_SYNC_FREQUENCY: 10s
         run: make create-kind-cluster
 
       - name: Install Kagent

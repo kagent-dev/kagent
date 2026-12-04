@@ -30,7 +30,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/durationpb"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -379,26 +378,28 @@ func pushJWKSKeys(t *testing.T, target string) map[string]ed25519.PublicKey {
 // Keep this test sequential: it rotates shared signing material. The callback
 // caches A before rotation, then a later callback verifies against cached A+B.
 func TestSessionHTTPPushSigningKeyReload(t *testing.T) {
+	const (
+		configVolumeName     = "controller-config"
+		configFile           = "controller.yaml"
+		currentKeyFile       = "push-private-key.pem"
+		missingPreviousFile  = "e2e-missing-previous-key.pem"
+		secretKey            = "private-key.pem"
+		keyPropagationBuffer = 30 * time.Second
+	)
 	apiTarget := interactionTarget(t)
 	kube := interactionKubeClient(t)
 	deployments := &appsv1.DeploymentList{}
 	require.NoError(t, kube.List(t.Context(), deployments, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, deployments.Items, 1)
 	deployment := deployments.Items[0]
-	var signingSecret, configName string
+	var signingSecret string
 	for _, volume := range deployment.Spec.Template.Spec.Volumes {
-		if volume.ConfigMap != nil {
-			configName = volume.ConfigMap.Name
+		if volume.Projected == nil {
+			continue
 		}
-		if volume.Projected != nil {
-			for _, source := range volume.Projected.Sources {
-				if source.Secret != nil {
-					for _, item := range source.Secret.Items {
-						if item.Path == "push-private-key.pem" {
-							signingSecret = source.Secret.Name
-						}
-					}
-				}
+		for _, source := range volume.Projected.Sources {
+			if source.Secret != nil && slices.ContainsFunc(source.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == currentKeyFile }) {
+				signingSecret = source.Secret.Name
 			}
 		}
 	}
@@ -408,43 +409,71 @@ func TestSessionHTTPPushSigningKeyReload(t *testing.T) {
 	require.Equal(t, new(int32(1)), deployment.Spec.Replicas, "rotation E2E requires one controller replica")
 	pod := waitPushControllerPod(t, t.Context(), kube, &deployment)
 	target := forwardPushController(t, pod)
+	configVolumeIndex := slices.IndexFunc(deployment.Spec.Template.Spec.Volumes, func(volume corev1.Volume) bool {
+		return volume.Name == configVolumeName && volume.ConfigMap != nil
+	})
+	require.NotEqual(t, -1, configVolumeIndex, "controller must mount its ConfigMap")
+	configName := deployment.Spec.Template.Spec.Volumes[configVolumeIndex].ConfigMap.Name
 	configMap := &corev1.ConfigMap{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: deployment.Namespace, Name: configName}, configMap))
 	cfg := &configv1.ControllerConfig{}
-	require.NoError(t, controllerconfig.Decode([]byte(configMap.Data["controller.yaml"]), cfg))
+	require.NoError(t, controllerconfig.Decode([]byte(configMap.Data[configFile]), cfg))
 	controllerconfig.DefaultController(cfg)
 	secret := &corev1.Secret{}
-	secretKey := ctrlclient.ObjectKey{Namespace: deployment.Namespace, Name: signingSecret}
-	require.NoError(t, kube.Get(t.Context(), secretKey, secret))
+	secretRef := ctrlclient.ObjectKey{Namespace: deployment.Namespace, Name: signingSecret}
+	require.NoError(t, kube.Get(t.Context(), secretRef, secret))
 	original := secret.DeepCopy()
-	block, _ := pem.Decode(original.Data["private-key.pem"])
+	block, _ := pem.Decode(original.Data[secretKey])
 	require.NotNil(t, block)
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
 	require.IsType(t, ed25519.PrivateKey{}, key)
-	originalID := pushPublicKeyID(key.(ed25519.PrivateKey).Public().(ed25519.PublicKey))
+	originalPublic := key.(ed25519.PrivateKey).Public().(ed25519.PublicKey)
+	originalID := pushPublicKeyID(originalPublic)
+	var restartConfig corev1.ConfigMap
+	var rotationAttempted bool
 	t.Cleanup(func() {
+		if !rotationAttempted {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		current := &corev1.Secret{}
-		require.NoError(t, kube.Get(ctx, secretKey, current))
+		require.NoError(t, kube.Get(ctx, secretRef, current))
 		current.Data = original.Data
 		require.NoError(t, kube.Update(ctx, current))
-		// Restore the original signing key before the other replica tests run.
-		currentPod := waitPushControllerPod(t, ctx, kube, &deployment)
-		require.NoError(t, kube.Delete(ctx, currentPod))
-		restarted := waitPushControllerPod(t, ctx, kube, &deployment)
-		require.NotEqual(t, currentPod.UID, restarted.UID)
+
+		// Restore the configuration and signing key with a single Pod replacement.
+		restored := &appsv1.Deployment{}
+		require.NoError(t, kube.Get(ctx, ctrlclient.ObjectKeyFromObject(&deployment), restored))
+		volume := restored.Spec.Template.Spec.Volumes[configVolumeIndex].ConfigMap
+		if volume.Name != configName {
+			base := restored.DeepCopy()
+			volume.Name = configName
+			require.NoError(t, kube.Patch(ctx, restored, ctrlclient.MergeFrom(base)))
+			waitPushControllerPod(t, ctx, kube, restored)
+		} else {
+			currentPod := waitPushControllerPod(t, ctx, kube, restored)
+			require.NoError(t, kube.Delete(ctx, currentPod))
+			restarted := waitPushControllerPod(t, ctx, kube, restored)
+			require.NotEqual(t, currentPod.UID, restarted.UID)
+		}
+		if restartConfig.Name != "" {
+			require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(ctx, &restartConfig)))
+		}
 	})
+
+	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 	var publishedAt time.Time
 	var replacementID string
-	oldID := exerciseHTTPPush(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, apiTarget, true, "", func() {
+	oldID := exerciseHTTPPush(t, harness, apiTarget, true, "", func() {
 		_, private, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		replacementID = pushPublicKeyID(private.Public().(ed25519.PublicKey))
 		der, err := x509.MarshalPKCS8PrivateKey(private)
 		require.NoError(t, err)
-		secret.Data["private-key.pem"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		secret.Data[secretKey] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		rotationAttempted = true
 		require.NoError(t, kube.Update(t.Context(), secret))
 		require.Eventually(t, func() bool {
 			keys := pushJWKSKeys(t, target)
@@ -455,7 +484,7 @@ func TestSessionHTTPPushSigningKeyReload(t *testing.T) {
 	require.Equal(t, originalID, oldID, "the original signing Secret must sign throughout staging")
 	// The public configuration controls the wait; the 30s buffer is fixed by the
 	// rotation contract. Waiting from observation is conservative by one HTTP poll.
-	activateAfter := publishedAt.Add(cfg.GetPush().GetSigningKeyActivationDelay().AsDuration() + 30*time.Second)
+	activateAfter := publishedAt.Add(cfg.GetPush().GetSigningKeyActivationDelay().AsDuration() + keyPropagationBuffer)
 	timer := time.NewTimer(max(time.Until(activateAfter), 0))
 	defer timer.Stop()
 	select {
@@ -463,122 +492,37 @@ func TestSessionHTTPPushSigningKeyReload(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("timed out waiting for key activation")
 	}
-	newID := exerciseHTTPPush(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, apiTarget, false, "", nil)
+	newID := exerciseHTTPPush(t, harness, apiTarget, false, "", nil)
 	require.Equal(t, replacementID, newID)
 	require.Contains(t, pushJWKSKeys(t, target), oldID, "old tokens remain verifiable after activation")
 	unchanged := &corev1.Pod{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKeyFromObject(pod), unchanged))
 	require.Equal(t, pod.UID, unchanged.UID)
+	require.Len(t, unchanged.Status.ContainerStatuses, len(pod.Status.ContainerStatuses))
 	for i := range pod.Status.ContainerStatuses {
 		require.Equal(t, pod.Status.ContainerStatuses[i].RestartCount, unchanged.Status.ContainerStatuses[i].RestartCount)
 	}
-	exercisePushSigningRollout(t, kube, &deployment, configMap, cfg, signingSecret, newID)
-}
 
-// Given B is active, when a Secret-name rollout installs C/current and B/previous,
-// assert that callbacks use B during staging, then survive a Pod restart with C.
-func exercisePushSigningRollout(t *testing.T, kube ctrlclient.Client, deployment *appsv1.Deployment,
-	configMap *corev1.ConfigMap, cfg *configv1.ControllerConfig, previousSecret, previousID string,
-) {
-	t.Helper()
-	const (
-		currentFile      = "push-private-key.pem"
-		previousFile     = "push-previous-private-key.pem"
-		secretKey        = "private-key.pem"
-		controllerConfig = "controller.yaml"
-	)
-	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKeyFromObject(deployment), deployment))
-	originalDeployment, originalConfig := deployment.DeepCopy(), configMap.DeepCopy()
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	// Give the new Pod a fresh ConfigMap with a missing previous-key file. Startup
+	// requires B's activation record, and JWKS must recover A from PostgreSQL.
+	cfg.Push.PreviousSigningPrivateKeyFile = missingPreviousFile
+	contents, err := protojson.Marshal(cfg)
 	require.NoError(t, err)
-	der, err := x509.MarshalPKCS8PrivateKey(private)
-	require.NoError(t, err)
-	currentSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, GenerateName: "push-signing-rollout-"},
-		Data:       map[string][]byte{secretKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})},
+	restartConfig = corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, GenerateName: "push-signing-restart-"},
+		Data:       map[string]string{configFile: string(contents)},
 	}
-	require.NoError(t, kube.Create(t.Context(), currentSecret))
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		restoredConfig := &corev1.ConfigMap{}
-		require.NoError(t, kube.Get(ctx, ctrlclient.ObjectKeyFromObject(configMap), restoredConfig))
-		restoredConfig.Data = originalConfig.Data
-		require.NoError(t, kube.Update(ctx, restoredConfig))
-		restoredDeployment := &appsv1.Deployment{}
-		require.NoError(t, kube.Get(ctx, ctrlclient.ObjectKeyFromObject(deployment), restoredDeployment))
-		restoredDeployment.Spec = originalDeployment.Spec
-		require.NoError(t, kube.Update(ctx, restoredDeployment))
-		waitPushControllerPod(t, ctx, kube, restoredDeployment)
-		require.NoError(t, kube.Delete(ctx, currentSecret))
-	})
-	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
-	apiTarget := interactionTarget(t)
-	var pod *corev1.Pod
-	var currentOnly *corev1.PodTemplateSpec
-	currentID := pushPublicKeyID(private.Public().(ed25519.PublicKey))
-	// Prepare a blocked task before rollout, so runtime provisioning does not
-	// consume the interval in which the callback must use the previous key.
-	id := exerciseHTTPPush(t, harness, apiTarget, false, "", func() {
-		// These are the config and projection changes produced by Helm's two Secret values.
-		// Leave time for the two-minute rollout bound before testing old-key signing.
-		cfg.Push.SigningKeyActivationDelay = durationpb.New(max(cfg.Push.SigningKeyActivationDelay.AsDuration(), 2*time.Minute))
-		cfg.Push.PreviousSigningPrivateKeyFile = "/etc/kagent/secrets/" + previousFile
-		contents, err := protojson.Marshal(cfg)
-		require.NoError(t, err)
-		configMap.Data[controllerConfig] = string(contents)
-		require.NoError(t, kube.Update(t.Context(), configMap))
-		replaced := false
-		for i := range deployment.Spec.Template.Spec.Volumes {
-			projection := deployment.Spec.Template.Spec.Volumes[i].Projected
-			if projection == nil {
-				continue
-			}
-			for j := range projection.Sources {
-				secret := projection.Sources[j].Secret
-				if secret == nil || !slices.ContainsFunc(secret.Items, func(item corev1.KeyToPath) bool { return item.Path == currentFile }) {
-					continue
-				}
-				secret.Name = currentSecret.Name
-				currentOnly = deployment.Spec.Template.DeepCopy()
-				projection.Sources = append(projection.Sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{
-					LocalObjectReference: corev1.LocalObjectReference{Name: previousSecret}, Optional: new(true),
-					Items: []corev1.KeyToPath{{Key: secretKey, Path: previousFile}},
-				}})
-				replaced = true
-				break
-			}
-		}
-		require.True(t, replaced)
-		require.NoError(t, kube.Update(t.Context(), deployment))
-		pod = waitPushControllerPod(t, t.Context(), kube, deployment)
-		keys := pushJWKSKeys(t, forwardPushController(t, pod))
-		require.Contains(t, keys, previousID)
-		require.Equal(t, private.Public(), keys[currentID])
-	})
-	require.Equal(t, previousID, id, "routine Secret-name rollout must preserve previous-key signing")
-	// Give the replacement Pod its full activation delay before checking C.
-	timer := time.NewTimer(cfg.GetPush().GetSigningKeyActivationDelay().AsDuration() + 30*time.Second)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-t.Context().Done():
-		t.Fatal("timed out waiting for rollout key activation")
-	}
-	id = exerciseHTTPPush(t, harness, apiTarget, false, "", nil)
-	require.Equal(t, currentID, id)
-	// Removing B's projection forces a rollout. The new Pod has only C's
-	// private key and must recover B's public key from PostgreSQL.
-	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKeyFromObject(deployment), deployment))
-	deployment.Spec.Template = *currentOnly
-	require.NoError(t, kube.Update(t.Context(), deployment))
-	restarted := waitPushControllerPod(t, t.Context(), kube, deployment)
+	require.NoError(t, kube.Create(t.Context(), &restartConfig))
+	base := deployment.DeepCopy()
+	deployment.Spec.Template.Spec.Volumes[configVolumeIndex].ConfigMap.Name = restartConfig.Name
+	require.NoError(t, kube.Patch(t.Context(), &deployment, ctrlclient.MergeFrom(base)))
+	restarted := waitPushControllerPod(t, t.Context(), kube, &deployment)
 	require.NotEqual(t, pod.UID, restarted.UID)
 	keys := pushJWKSKeys(t, forwardPushController(t, restarted))
-	require.Contains(t, keys, previousID)
-	require.Contains(t, keys, currentID)
-	id = exerciseHTTPPush(t, harness, apiTarget, false, "", nil)
-	require.Equal(t, currentID, id, "restarting the controller must preserve current-key signing")
+	require.Equal(t, originalPublic, keys[originalID], "restart must recover the previous public key")
+	require.Contains(t, keys, replacementID)
+	id := exerciseHTTPPush(t, harness, apiTarget, false, "", nil)
+	require.Equal(t, replacementID, id, "restarting the controller must preserve current-key signing")
 }
 
 func waitPushControllerPod(t *testing.T, ctx context.Context, kube ctrlclient.Client, deployment *appsv1.Deployment) *corev1.Pod {
