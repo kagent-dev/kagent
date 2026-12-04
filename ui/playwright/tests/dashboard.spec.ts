@@ -127,6 +127,10 @@ test("dashboard: the Agents tile matches the Agents page", async ({ page }) => {
   await loadPage(page, routes.dashboard);
   await expectSettled(page);
   await expect(page.getByTestId("stat-agents-value")).toHaveText(total!);
+  // The tile is also the way to the Agents page.
+  await page.getByTestId("stat-agents").click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await page.goBack();
   // A populated dashboard keeps a way to the Quickstart in its header.
   await page.getByTestId("dashboard-header-quickstart").click();
   await expect(page).toHaveURL(/\/agents\/quickstart$/);

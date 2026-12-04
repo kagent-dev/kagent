@@ -242,18 +242,15 @@ test("agents: the landing page is three tabs, and the tab is in the address", as
     await expect(page.getByTestId("agents-new")).toBeVisible();
     await expect(page.getByTestId("agents-new-template")).toBeVisible();
     await expect(page.getByTestId("agents-new-harness")).toBeVisible();
-    await expect(page.getByTestId("agents-create-quickstart")).toHaveText("View Quickstart");
+    await expect(page.getByTestId("agents-create-quickstart")).toContainText("Quickstart");
     // Closed again: the modal's mask would make the diagram's "+" inert.
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("agents-new")).toBeHidden();
     for (const k of ["Agent", "AgentTemplate", "Harness"]) {
       await expect(page.getByTestId(`concept-create-${k}`)).toBeVisible();
     }
-    // The Quickstart sits beside Create.
-    await page.getByTestId("agents-quickstart").click();
-    await expect(page).toHaveURL(/\/agents\/quickstart$/);
-    await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
-    await page.goBack();
+    // The Quickstart is one of Create's options, not a header button.
+    await expect(page.getByTestId("agents-quickstart")).toHaveCount(0);
   });
 });
 

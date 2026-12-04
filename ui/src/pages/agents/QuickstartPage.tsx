@@ -38,11 +38,14 @@ import {
   LayoutTemplate,
   LoaderCircle,
   MessageSquareText,
+  Plus,
+  RotateCw,
   Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import toast from "react-hot-toast";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useBackLink } from "@/router/backLink";
 import { InstantButtons } from "./QuickstartEmptyState";
@@ -221,7 +224,7 @@ export function QuickstartPage() {
 
   const harnessPresent = isPresent(harnessItem.status);
   const presentSpecialists = SPECIALISTS.filter((_, index) => isPresent(templateItems[index].status));
-  const agentBlock = harnessPresent ? undefined : "Agents need the kagent-default harness. Create it in step 1.";
+  const agentBlock = harnessPresent ? undefined : "Agents need the kagent-default harness. Create it in the Harness step.";
 
   const agentItems: Item[] = [];
   if (presentSpecialists.length > 0) {
@@ -296,13 +299,27 @@ export function QuickstartPage() {
   const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
   const toCreate = current?.items.filter((item) => isChosen(item) && isPending(item.status)) ?? [];
   const working = busy.length > 0;
+  const toggle = (id: string, value: boolean) => setChosen((prev) => ({ ...prev, [id]: value }));
+  const selectAll = (items: Item[], value: boolean) =>
+    setChosen((prev) => ({ ...prev, ...Object.fromEntries(items.map((item) => [item.id, value])) }));
 
   async function create(items: Item[]): Promise<boolean> {
     setBusy(items.map((item) => item.id));
-    const results = await createEach(items, (item) => item.create(), (id, outcome) => {
+    const running = createEach(items, (item) => item.create(), (id, outcome) => {
       setOutcomes((previous) => ({ ...previous, [id]: outcome }));
       setBusy((previous) => previous.filter((entry) => entry !== id));
     });
+    const what = createdWhat(items);
+    // One toast per click; each row still shows its own outcome. Top centre, so it never covers Next.
+    void toast.promise(
+      running.then((outcomes) => {
+        const failed = Object.values(outcomes).filter((outcome) => outcome.state === "failed").length;
+        if (failed > 0) throw new Error(items.length === 1 ? `Could not create ${what}` : `Could not create ${failed} of ${what}`);
+      }),
+      { loading: `Creating ${what}…`, success: `Created ${what}`, error: (error: Error) => error.message },
+      { position: "top-center" },
+    ).catch(() => {});
+    const results = await running;
     setBusy([]);
     // Refreshes these lists and any others on screen. Guarded, not load-bearing.
     await Promise.all([invalidateHarnesses(), invalidateTemplates(), invalidateAgents()]).catch(() => {});
@@ -371,7 +388,25 @@ export function QuickstartPage() {
               title="Create example kagent Harness"
               help="A harness decides how and where an agent runs."
             >
-              <ItemList items={[harnessItem]} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
+              <ItemList
+                items={[harnessItem]}
+                isChosen={isChosen}
+                busy={busy}
+                disabled={working}
+                onToggle={toggle}
+                action={hideCreate ? undefined : (
+                  <Button
+                    type="primary"
+                    icon={<CreateIcon items={toCreate} />}
+                    data-testid="quickstart-create"
+                    loading={working}
+                    disabled={toCreate.length === 0}
+                    onClick={() => void create(toCreate)}
+                  >
+                    {createLabel("harness", toCreate)}
+                  </Button>
+                )}
+              />
               {working ? null : <Results outcomes={stepOutcomes("harness")} />}
             </StepPanel>
           ) : current?.key === "model" ? (
@@ -477,7 +512,10 @@ export function QuickstartPage() {
                 />
               )}
               {shownTemplateItems.length > 0 ? (
-                <ItemList items={shownTemplateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
+                <>
+                  <SelectionBar items={shownTemplateItems} isChosen={isChosen} disabled={working} onSelect={selectAll} />
+                  <ItemList items={shownTemplateItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} />
+                </>
               ) : null}
               {working ? null : <Results outcomes={stepOutcomes("templates")} />}
             </StepPanel>
@@ -489,14 +527,15 @@ export function QuickstartPage() {
               testId="quickstart-step-agents"
               icon={Bot}
               title="Create example Agents"
-              help="An agent is one template running on one harness."
+              help="Create just the platform agent. It hands questions to the specialist templates as tools."
             >
               {agentItems.length === 0 ? (
-                <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in step 3." />
+                <Alert type="info" showIcon data-testid="quickstart-no-templates" title="Each agent needs a template. Create one in the Templates step." />
               ) : !harnessPresent ? (
                 <Alert type="warning" showIcon data-testid="quickstart-no-harness" title={agentBlock} />
               ) : null}
-              <ItemList items={agentItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={(id, value) => setChosen((prev) => ({ ...prev, [id]: value }))} />
+              <SelectionBar items={agentItems} isChosen={isChosen} disabled={working} onSelect={selectAll} />
+              <ItemList items={agentItems} isChosen={isChosen} busy={busy} disabled={working} onToggle={toggle} />
               {working ? null : <Results outcomes={stepOutcomes("agents")} />}
             </StepPanel>
           )}
@@ -515,6 +554,8 @@ export function QuickstartPage() {
                 {current?.key === "agents" ? (
                   <Button
                     type="primary"
+                    icon={toCreate.length > 0 ? <Plus size={14} aria-hidden /> : <ArrowRight size={14} aria-hidden />}
+                    iconPlacement={toCreate.length > 0 ? "start" : "end"}
                     data-testid="quickstart-create"
                     loading={working}
                     disabled={toCreate.length === 0 && !agentItems.some((item) => isPresent(item.status))}
@@ -522,9 +563,10 @@ export function QuickstartPage() {
                   >
                     {toCreate.length > 1 ? `Create ${toCreate.length} agents` : toCreate.length > 0 ? "Create agent" : "Go to agent"}
                   </Button>
-                ) : current && current.key !== "model" && !hideCreate ? (
+                ) : current?.key === "templates" && !hideCreate ? (
                   <Button
                     type="primary"
+                    icon={<CreateIcon items={toCreate} />}
                     data-testid="quickstart-create"
                     loading={working}
                     disabled={toCreate.length === 0}
@@ -576,11 +618,54 @@ const visuallyHidden = {
   whiteSpace: "nowrap",
 } as const;
 
+/** "harness kagent-default", "4 templates": what one Create click makes. */
+function createdWhat(items: Item[]): string {
+  const noun = { harness: "harness", model: "model", templates: "template", agents: "agent" }[items[0]?.step ?? "templates"];
+  return items.length === 1 ? `${noun} ${items[0].title}` : `${items.length} ${noun}s`;
+}
+
 function createLabel(step: StepKey, items: Item[]): string {
   if (items.length > 0 && items.every((item) => item.status.kind === "done")) return "Retry failed";
   if (step === "harness") return "Create harness";
   if (items.length === 0) return "Create templates";
   return items.length === 1 ? "Create 1 template" : `Create ${items.length} templates`;
+}
+
+/** Matches `createLabel`: a retry icon when every item has already been tried. */
+function CreateIcon({ items }: { items: Item[] }) {
+  const retry = items.length > 0 && items.every((item) => item.status.kind === "done");
+  return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
+}
+
+/** How many of the items still to create are picked, with Select all and Select none. */
+function SelectionBar({
+  items,
+  isChosen,
+  disabled,
+  onSelect,
+}: {
+  items: Item[];
+  isChosen: (item: Item) => boolean;
+  disabled: boolean;
+  onSelect: (items: Item[], value: boolean) => void;
+}) {
+  const theme = useTheme();
+  const pending = items.filter((item) => isPending(item.status));
+  if (pending.length === 0) return null;
+  const selected = pending.filter(isChosen).length;
+  return (
+    <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(2) }}>
+      <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, marginRight: "auto" }}>
+        {selected} of {pending.length} selected
+      </Text>
+      <Button size="small" data-testid="quickstart-select-all" disabled={disabled || selected === pending.length} onClick={() => onSelect(pending, true)}>
+        Select all
+      </Button>
+      <Button size="small" data-testid="quickstart-select-none" disabled={disabled || selected === 0} onClick={() => onSelect(pending, false)}>
+        Select none
+      </Button>
+    </div>
+  );
 }
 
 function Panel({ theme, testId, children }: { theme: Theme; testId: string; children: ReactNode }) {
@@ -690,7 +775,7 @@ function TemplateInfo({ theme, model, onClose }: { theme: Theme; model: string; 
         onClick={onClose}
         css={{ position: "absolute", top: theme.space(2), right: theme.space(2) }}
       />
-      {row(Cpu, "Model.", <>Each new template uses <code data-testid="quickstart-template-model">{model}</code>, from step 2.</>)}
+      {row(Cpu, "Model.", <>Each new template uses <code data-testid="quickstart-template-model">{model}</code>, from the Model step.</>)}
       {row(MessageSquareText, "Prompt.", "The system prompt tells the agent its role and how to work.")}
       {row(
         Wrench,
@@ -717,12 +802,15 @@ function ItemList({
   busy,
   disabled,
   onToggle,
+  action,
 }: {
   items: Item[];
   isChosen: (item: Item) => boolean;
   busy: string[];
   disabled: boolean;
   onToggle: (id: string, value: boolean) => void;
+  /** A control shown at the end of every row, such as the button that creates it. */
+  action?: ReactNode;
 }) {
   return (
     <div css={{ display: "grid", gap: 8 }}>
@@ -734,6 +822,7 @@ function ItemList({
           creating={busy.includes(item.id)}
           disabled={disabled || !isPending(item.status)}
           onToggle={(value) => onToggle(item.id, value)}
+          action={action}
         />
       ))}
     </div>
@@ -746,12 +835,14 @@ function ItemRow({
   creating,
   disabled,
   onToggle,
+  action,
 }: {
   item: Item;
   checked: boolean;
   creating: boolean;
   disabled: boolean;
   onToggle: (value: boolean) => void;
+  action?: ReactNode;
 }) {
   const theme = useTheme();
   const { color } = theme;
@@ -819,7 +910,24 @@ function ItemRow({
           </Text>
         ) : null}
       </div>
-      <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
+      {action ? (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          css={{
+            display: "flex",
+            alignItems: "center",
+            gap: theme.space(3),
+            alignSelf: "center",
+            cursor: "default",
+            "@media (max-width: 640px)": { gridColumn: "2" },
+          }}
+        >
+          <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
+          {action}
+        </div>
+      ) : (
+        <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />
+      )}
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Button, Modal, Space, Tabs } from "antd";
 import { useTheme } from "@emotion/react";
-import { Plus, Rocket } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Plus } from "lucide-react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { backLinkState } from "@/router/backLink";
+import { paths } from "@/router/routes";
 import { CreateOptionRow, ExtensionSlot } from "@/appExtensions";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { AgentsTab } from "@/pages/AgentsPage";
@@ -10,7 +12,6 @@ import { AgentTemplatesTab } from "@/pages/AgentTemplatesPage";
 import { AgentConcepts } from "./AgentConcepts";
 import { HarnessesTab } from "./HarnessesTab";
 import { CREATE_OPTIONS } from "./createOptions";
-import { QuickstartButton } from "./QuickstartEmptyState";
 
 const TABS = ["agents", "templates", "harnesses"] as const;
 
@@ -31,6 +32,7 @@ type TabKey = (typeof TABS)[number];
 export function AgentsLandingPage() {
   const theme = useTheme();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const [creating, setCreating] = useState(false);
 
   /*
@@ -67,7 +69,6 @@ export function AgentsLandingPage() {
           {/* The point the agents list has always offered, kept where the controls
               now are rather than left behind in the tab they moved out of. */}
           <ExtensionSlot id="app_agents_agentsList_pageHeader_actions" />
-          <QuickstartButton label="Quickstart" icon={<Rocket size={14} aria-hidden />} testId="agents-quickstart" />
           <Button
             type="primary"
             icon={<Plus size={14} />}
@@ -95,15 +96,13 @@ export function AgentsLandingPage() {
             <CreateOptionRow key={kind} title={kind} to={to} description={description} testId={testId} />
           ))}
           <ExtensionSlot id="app_agents_agentsList_createModal_options" />
-        </div>
-        <div
-          css={{
-            display: "flex",
-            justifyContent: "center",
-            marginTop: theme.space(4),
-          }}
-        >
-          <QuickstartButton primary testId="agents-create-quickstart" onNavigate={() => setCreating(false)} />
+          <CreateOptionRow
+            title="Quickstart"
+            to={paths.quickstart}
+            state={backLinkState(location, "Agents")}
+            description="A harness, model and example agents in four steps."
+            testId="agents-create-quickstart"
+          />
         </div>
       </Modal>
 

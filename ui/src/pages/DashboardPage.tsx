@@ -7,10 +7,11 @@ import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
-import { StatTile } from "@/components/dashboard/StatTile";
+import { DashboardCard, type DashboardCardStat } from "@/components/dashboard/DashboardCard";
 import { ToolsPerServerChart } from "@/components/dashboard/ToolsPerServerChart";
 import { GettingStarted } from "@/components/dashboard/GettingStarted";
-import { ExtensionSlot } from "@/appExtensions";
+import { applyNavOverrides, ExtensionSlot, useExtensionNavOverrides } from "@/appExtensions";
+import { coreNavItems } from "@/components/Structure/navItems";
 import { buildPath, paths } from "@/router/routes";
 import {
   agentRevisionState,
@@ -120,6 +121,32 @@ export function DashboardPage() {
     : readyAgents === undefined
       ? undefined
       : `${readyAgents} ready`;
+  const toolCount = tools.error ? undefined : tools.data?.length;
+  // Counts on the sidebar's own entries, so a page an extension hides has no card here.
+  const navItems = applyNavOverrides(coreNavItems, useExtensionNavOverrides());
+  const summaryCards: { key: string; testId: string; stat: DashboardCardStat }[] = [
+    {
+      key: "agents",
+      testId: "stat-agents",
+      stat: { value: agentList?.length, isLoading: namespaces.isLoading || definitions.isLoading || deciding, hint: agentsHint },
+    },
+    {
+      key: "models",
+      testId: "stat-models",
+      stat: { value: models.error ? undefined : models.data?.length, isLoading: models.isLoading || deciding, hint: models.error ? UNREADABLE : undefined },
+    },
+    {
+      key: "mcpServers",
+      testId: "stat-mcp-servers",
+      stat: {
+        value: servers.error ? undefined : servers.data?.length,
+        isLoading: servers.isLoading || deciding,
+        hint: servers.error ? UNREADABLE : toolCount === undefined ? undefined : (
+          <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount} tools`} discovered</span>
+        ),
+      },
+    },
+  ];
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.
@@ -175,7 +202,7 @@ export function DashboardPage() {
               data-testid="dashboard-summary-grid"
               css={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
                 gap: theme.space(4),
               }}
             >
@@ -183,34 +210,12 @@ export function DashboardPage() {
                   with something of its own without displacing any of them. */}
               <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
 
-              <StatTile
-                label="Agents"
-                testId="stat-agents"
-                value={agentList?.length}
-                isLoading={namespaces.isLoading || definitions.isLoading || deciding}
-                hint={agentsHint}
-              />
-              <StatTile
-                label="Model configurations"
-                testId="stat-models"
-                value={models.error ? undefined : models.data?.length}
-                isLoading={models.isLoading || deciding}
-                hint={models.error ? UNREADABLE : undefined}
-              />
-              <StatTile
-                label="MCP servers"
-                testId="stat-mcp-servers"
-                value={servers.error ? undefined : servers.data?.length}
-                isLoading={servers.isLoading || deciding}
-                hint={servers.error ? UNREADABLE : undefined}
-              />
-              <StatTile
-                label="Tools discovered"
-                testId="stat-tools"
-                value={tools.error ? undefined : tools.data?.length}
-                isLoading={tools.isLoading || deciding}
-                hint={tools.error ? UNREADABLE : undefined}
-              />
+              {summaryCards.map(({ key, testId, stat }) => {
+                const item = navItems.find((entry) => entry.key === key);
+                return item ? (
+                  <DashboardCard key={key} to={item.path} icon={item.icon} label={item.label} stat={stat} testId={testId} />
+                ) : null;
+              })}
             </div>
 
             <div

@@ -1,6 +1,6 @@
 import { Button, ConfigProvider, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Rocket } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -47,7 +47,6 @@ export function QuickstartButton({
   icon,
   testId,
   from = "Agents",
-  onNavigate,
 }: {
   primary?: boolean;
   /** The page's main action: taller, wider and bolder than antd's large button. */
@@ -58,7 +57,6 @@ export function QuickstartButton({
   testId: string;
   /** The page this button sits on, which the Quickstart's back button returns to. */
   from?: string;
-  onNavigate?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -71,10 +69,7 @@ export function QuickstartButton({
         iconPlacement={large ? "end" : "start"}
         css={large ? { height: 52, paddingInline: 32, fontSize: 17, fontWeight: 600 } : undefined}
         data-testid={testId}
-        onClick={() => {
-          onNavigate?.();
-          void navigate(paths.quickstart, { state: backLinkState(location, from) });
-        }}
+        onClick={() => void navigate(paths.quickstart, { state: backLinkState(location, from) })}
       >
         {label}
       </Button>
@@ -134,7 +129,7 @@ export function QuickstartEmptyState({
         <Typography.Text css={{ color: theme.color.textMuted, maxWidth: 420 }}>{description}</Typography.Text>
       </div>
       <div css={{ marginTop: theme.space(1) }}>
-        <QuickstartButton primary testId={`${testId}-quickstart`} />
+        <QuickstartButton primary icon={<Rocket size={14} aria-hidden />} testId={`${testId}-quickstart`} />
       </div>
     </div>
   );

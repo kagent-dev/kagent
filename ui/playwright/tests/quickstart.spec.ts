@@ -19,6 +19,14 @@ async function waitForCommandBlock(page: Page) {
 const item = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}`);
 const status = (page: Page, name: string) => page.getByTestId(`quickstart-item-${name}-status`);
 const pickedModel = (page: Page) => page.getByTestId("quickstart-model-select").locator(".ant-select-content");
+const selectedCount = (page: Page) => page.getByTestId("quickstart-selected-count");
+
+/** The Agents page reaches the Quickstart through its Create dialog. */
+async function openFromCreate(page: Page) {
+  await page.getByTestId("agents-create").click();
+  await page.getByTestId("agents-create-quickstart").click();
+  await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
+}
 
 test("quickstart: a fresh install gets example templates and agents, and lands on the agent", async ({ page }) => {
   await loadPage(page, "/agents/quickstart", { scenario: "fresh", title: "Quickstart" });
@@ -57,6 +65,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     // Next waits until the picked templates exist or are unpicked.
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
     await expect(page.getByTestId("quickstart-create")).toHaveText("Create 4 templates");
+    await expect(selectedCount(page)).toHaveText("4 of 6 selected");
   });
 
   await test.step("2b. the info banner closes and leaves the templates alone", async () => {
@@ -65,9 +74,18 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-create")).toHaveText("Create 4 templates");
   });
 
+  await test.step("2c. Select none and Select all pick every template at once", async () => {
+    await page.getByTestId("quickstart-select-none").click();
+    await expect(selectedCount(page)).toHaveText("0 of 6 selected");
+    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
+    await page.getByTestId("quickstart-select-all").click();
+    await expect(selectedCount(page)).toHaveText("6 of 6 selected");
+  });
+
   await test.step("3. creating them reports each one", async () => {
     await item(page, "platform-kubescape").click();
-    await item(page, "platform-prometheus").click();
+    await expect(page.getByTestId("quickstart-create")).toHaveText("Create 5 templates");
+    await item(page, "platform-kubescape").click();
     await expect(page.getByTestId("quickstart-create")).toHaveText("Create 6 templates");
     await page.getByTestId("quickstart-create").click();
     for (const name of ["platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts", "platform-kubescape", "platform-prometheus"]) {
@@ -88,7 +106,9 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
 
   await test.step("5. the agents step offers the platform agent and one per template", async () => {
     await expect(page.getByTestId("quickstart-step-agents")).toBeVisible();
+    // Only the platform agent starts picked; it calls the other templates as tools.
     await expect(item(page, "platform-agent").getByRole("checkbox")).toBeChecked();
+    await expect(selectedCount(page)).toHaveText("1 of 7 selected");
     await expect(item(page, "helm-agent")).toBeVisible();
     await expect(item(page, "kubescape-agent")).toBeVisible();
     await expect(item(page, "prometheus-agent")).toBeVisible();
@@ -119,7 +139,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   await test.step("8b. deleting a template brings the Create button back on the next visit", async () => {
     await confirmDelete(page, "kagent/platform-argo-rollouts", { fromMenu: true });
     await expect(rowNamed(page, "platform-argo-rollouts")).toHaveCount(0);
-    await page.getByTestId("agents-quickstart").click();
+    await openFromCreate(page);
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
     await expect(item(page, "platform-argo-rollouts")).toHaveAttribute("data-state", "new");
@@ -130,7 +150,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   });
 
   await test.step("9. back in the wizard, everything made shows as already there", async () => {
-    await page.getByTestId("agents-quickstart").click();
+    await openFromCreate(page);
     await expect(status(page, "kagent-default")).toHaveText("Already exists");
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-next").click();
@@ -179,6 +199,14 @@ test("quickstart: the Model step sets the model of every template it creates", a
     await expect(pickedModel(page)).toHaveAttribute("title", "anthropic-model-config");
     await page.goForward();
     await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
+  });
+
+  await test.step("2c. the MCP Servers link leaves the wizard, and browser Back resumes the same step", async () => {
+    await page.getByTestId("quickstart-mcp-link").click();
+    await expect(page).toHaveURL(/\/mcp-servers$/);
+    await page.goBack();
+    await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
+    await expect(page.getByTestId("quickstart-template-model")).toHaveText("anthropic-model-config");
   });
 
   await test.step("3. the templates it creates reference the picked model", async () => {
