@@ -77,20 +77,7 @@ export function ConversationComposer({
    * accepted text would swallow it.
    */
   disabled?: boolean;
-  /**
-   * Where this box is and what it has to do there.
-   *
-   * `docked` sits under a transcript: one control among the things already on screen.
-   * `inviting` is the whole of an empty page, so it adds a glow. Both are otherwise
-   * the same box, so the first send does not change its shape.
-   *
-   * Neither draws a rule. `docked` used to, and it was reported as a defect: the panel
-   * around this box is sticky, so the line rode over the conversation as it scrolled
-   * under it, with a band of empty space above — a divider that looked like a rendering
-   * fault rather than a separation. The composer is already separated from the
-   * transcript by the fade the page paints behind it, which moves with the scroll
-   * instead of cutting across it.
-   */
+  /** `docked` sits under a transcript; `inviting` fills an empty page and adds a glow. Otherwise the same box. */
   variant?: "docked" | "inviting";
   /**
    * Take the caret on arrival.
@@ -278,7 +265,7 @@ export function ConversationComposer({
             const style = getComputedStyle(box);
             const oneLine = ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
               .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
-            if (height > oneLine + 4) setStacked(true);
+            if (box.value && height > oneLine + 4) setStacked(true);
           }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
