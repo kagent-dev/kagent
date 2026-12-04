@@ -175,6 +175,8 @@ jobs:
               metrics:
                 endpoint: http://e2e-otlp.kagent.svc.cluster.local:14317
             runtimeDefaults:
+              # Suspend idle actors quickly so E2E tests need not wait for the 300s default.
+              idleTimeout: 5s
               tokenPropagation:
                 enabled: true
               telemetry:

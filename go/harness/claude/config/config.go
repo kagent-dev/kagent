@@ -123,18 +123,27 @@ func Production(model, instruction string) Config {
 	}
 }
 
+// Parse ignores unknown fields so a newer controller can add configuration
+// that this image predates; known fields are still validated.
 func Parse(b []byte) (Config, error) {
+	cfg, err := decode(b)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func decode(b []byte) (Config, error) {
 	var cfg Config
 	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return Config{}, fmt.Errorf("decode config: trailing JSON value")
-	}
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
 	}
 	return cfg, nil
 }

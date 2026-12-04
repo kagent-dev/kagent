@@ -186,8 +186,9 @@ level with `session_id` and `idle_time`.
 
 The runtime stages a final task update and acknowledges it after native cleanup.
 That acknowledgement publishes task state and history atomically, without waiting
-for suspension. A Session lifecycle worker independently claims the idle
-boundary in PostgreSQL. Both INPUT_REQUIRED/AUTH_REQUIRED and terminal work
+for suspension, and requests suspension on the Session. A runtime that woke
+without receiving work requests it the same way (see Idle wakeups). A Session
+lifecycle worker independently claims the request in PostgreSQL. Both INPUT_REQUIRED/AUTH_REQUIRED and terminal work
 suspend the Actor and record the exact durable VOLUMES snapshot. Waiting tasks
 are not forkable. The Session stays logically READY, and Substrate ingress
 resumes it when another authorized interaction arrives.
@@ -218,11 +219,33 @@ one pending-work check per recovery interval, rather than querying every second.
 Other background workers and connection-pool idle settings still affect whether
 PostgreSQL can become idle.
 
-Unclaimed idle work survives API restarts. A claim for possibly issued runtime work
-never expires: losing the worker does not prove that the suspend stopped. Uncertain
-claims still block new work, but completed results remain readable. The recorded
-actor UID is checked before lifecycle calls; a same-name replacement cannot be
-adopted implicitly.
+Unclaimed idle work survives API restarts. Claims use a two-minute lease with
+a 90-second suspend timeout (the 30-second margin acts as the fence because
+Substrate suspend requests carry no fencing token). Once a lease expires,
+another worker takes over with a new executor ID and repeats synchronous
+`SuspendActor`, which is reentrant and returns an already-suspended Actor while
+its durable upload finishes; any late finish from the replaced worker is a
+no-op. Admission stays closed until completion is recorded, while completed
+results stay readable. Actor UIDs are verified before lifecycle calls.
+
+Suspension requests and leases live on `session` (`quiescence_requested_at`,
+`quiescence_executor_id`, `quiescence_executor_expires_at`) and are claimed
+oldest-first. During rolling upgrades, workers also claim legacy
+`session_task_event.quiescence_pending` markers and leave claims held by older
+controllers alone. Older controllers only see claims on task events, so a worker
+mirrors its claim onto a pending boundary, or marks the latest settled boundary
+when none is pending. Two gaps remain. During an upgrade, a Session that has
+never settled a turn has no event to mark, so an older replica can admit a send
+that the suspension then interrupts; that Session needs a forced delete. After a
+rollback mid-suspension, older controllers never expire the claim, so the
+Session refuses sends and deletion until a controller with leases takes the
+claim over or the claim is cleared manually. An active turn clears unclaimed
+requests of both kinds. Only idle suspension and resume recovery let
+`SuspendActor` and `ResumeActor` run past Substrate's 30-second call timeout.
+On completion, a durable snapshot updates the
+latest published settled task boundary (including forked or reverted sessions)
+so checkpoints and reverts match; sessions without one record no task snapshot
+and accept an already-suspended Actor with no snapshot URI.
 
 `SessionService.RevertSession` lets an authorized caller restore a confirmed
 crashed runtime. It accepts active and idle Sessions, but verifies Substrate's
@@ -286,7 +309,8 @@ recovery. A send while recovery is pending joins it.
 A worker can also be lost while the Actor suspends after a turn, for example
 during a node drain or scale-down. The Actor is then CRASHED, the Session still
 reads READY, and the idle worker keeps the suspension's claim because the outcome
-is unknown; nothing takes the claim over on a timeout. Every later send waits out
+is unknown. A takeover after the lease expires fails against the crashed Actor in
+the same way, and the claim keeps admission closed. Every later send waits out
 the 10-second busy period and is told to retry, so the conversation would never
 recover on its own. Reservation reports a held suspension claim as
 `ErrDispatchSuspending`, a kind of `ErrDispatchBusy`. When that claim outlasts
@@ -341,6 +365,58 @@ changes after the retained snapshot are lost; the discarded turn receives no
 checkpoint at that older snapshot. Another revert returns the Session.
 
 Chat shows a pending recovery and a lost runtime from the stored Session state.
+
+### Idle wakeups
+
+A canceled send can leave an Actor `RUNNING` with no turn.
+`config.runtimeDefaults.idleTimeout` (default `300s`, `0s` disables, otherwise
+`>= 1s`) is compiled into each runtime revision as the `KAGENT_IDLE_TIMEOUT`
+environment variable rather than a config field, so images built before the
+setting still start; existing sessions retain their pinned revision's setting.
+
+On each `/readyz` probe, the runtime re-reads `/run/kagent/identity/name`
+(golden snapshots preserve memory across sessions and forks). Template-prep and
+local runtimes have no `session-<uuid>` identity and do not arm a timer.
+Otherwise, unless work is in flight, `/readyz` starts a new wakeup generation
+and arms one timer. Admitting a send or `CancelTask` pauses it; exiting without
+settling a boundary starts a fresh timeout, while a settled boundary uses
+post-turn suspension.
+
+On expiry with no local activity, the runtime calls Actor-authenticated
+`TaskStoreService.ReportIdle`. The controller requires a `READY` session with
+no lifecycle op, live dispatch, active turn, or creating checkpoint; it returns
+`OK` once requested (idempotently if already pending or claimed) and
+`ABORTED`/`FAILED_PRECONDITION` while busy. A turn whose result was saved but
+never settled (a failed `SettleTask`, or a runtime restart) is not busy: the
+report proves its work ended, so the controller publishes the result before
+requesting suspension, which also reopens sends. A turn that never saved its
+result still counts as active, so its runtime is not suspended. The runtime retries
+these and transient failures with jittered backoff (`1s` to `30s`) until `OK`, a
+terminal error such as `NOT_FOUND` or `PERMISSION_DENIED`, or new work. Unclaimed requests do not block sends: an
+accepted turn supersedes them, while a revoked dispatch leaves them for
+workers. Custom images may call the same RPC.
+
+### Interrupted resumes
+
+A send or `CancelTask` that fails after dialing the router can leave the Actor
+`RESUMING` and holding capacity. The gateway closes its router connection
+before revoking dispatch; if revocation proves the message was not accepted
+(or a dialed `CancelTask` fails), the controller queues process-local resume
+recovery (deduplicated per session; never replaying the message). Local dial
+failures queue nothing.
+
+Recovery takes no DB claim or table. Each attempt rechecks the recorded Actor
+UID and calls `ResumeActor` only while that Actor is `RESUMING` and the Session
+has no lifecycle operation. Substrate refuses other operations on the Actor while
+a resume runs, so an in-flight attempt checks every second and cancels to yield
+to deletion or another lifecycle operation. Attempts have a 60s limit (matching
+Substrate's router timeout), capped 15s backoff, a 2m budget from the first
+attempt, and up to eight concurrent attempts. Once `RUNNING`, the idle timer
+suspends it. Each replica tracks up to 1,024 sessions; queue drops and
+exhausted budgets increment `kagent.session.resume.abandoned`. Restarts drop
+pending work, and a later send still resumes the Actor. Because
+`ResumeActor` has no UID/state precondition, a late retry can re-wake a
+recently suspended Actor, which the idle timer then suspends again.
 
 ```mermaid
 sequenceDiagram
