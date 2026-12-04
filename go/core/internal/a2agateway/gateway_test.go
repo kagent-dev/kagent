@@ -29,6 +29,7 @@ import (
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
+	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
@@ -826,6 +827,33 @@ func TestGatewayReportsOnlyRevokedAttemptsAsNotAccepted(t *testing.T) {
 		if want := map[bool]int{false: 0, true: 1}[revoked]; store.reverts != want {
 			t.Fatalf("reverts = %d, want %d: only a refused send checks for a crashed runtime", store.reverts, want)
 		}
+	}
+}
+
+func TestGatewayAnswersADrainingRuntimeAsNotAccepted(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		message string
+		want    error
+		reason  string
+	}{
+		{name: "the runtime refuses it while draining for shutdown", message: apia2a.RuntimeDrainingReason, want: sessionsvc.ErrSendNotAccepted, reason: "KAGENT_SEND_NOT_ACCEPTED"},
+		{name: "the runtime refuses it as busy", message: "session already has active work", want: a2atype.ErrUnsupportedOperation},
+	} {
+		t.Run("Given a send the runtime never persisted, when "+scenario.name+", assert that the refusal is answered without crash recovery", func(t *testing.T) {
+			store := &gatewayTestStore{session: gatewayTestSession(), revoked: true, taskErr: database.ErrNotFound}
+			runtime := &gatewayTestRuntime{onSend: func() error {
+				return a2atype.NewError(a2atype.ErrUnsupportedOperation, scenario.message)
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+			_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+
+			require.ErrorIs(t, err, scenario.want)
+			require.Equal(t, scenario.reason, errorInfoReason(err))
+			require.Zero(t, store.reverts, "a healthy runtime must not be reverted")
+			require.Equal(t, 1, runtime.sendCalls)
+		})
 	}
 }
 

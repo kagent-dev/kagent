@@ -131,6 +131,7 @@ func TestCompileOpaqueImagePassesIdleTimeoutAsEnvironment(t *testing.T) {
 		t.Helper()
 		settings := testRuntimeDefaults()
 		settings.IdleTimeout = durationpb.New(5 * time.Minute)
+		settings.DrainTimeout = durationpb.New(20 * time.Minute)
 		harness := &translator.HarnessConfiguration{Name: "byo", Namespace: "test", Source: metav1.ObjectMeta{Name: "byo", Namespace: "test"}, Spec: v1alpha3.HarnessSpec{
 			BYO:      &v1alpha3.BYOHarness{},
 			Workload: v1alpha3.HarnessWorkload{Image: new("example.com/agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Command: []string{"/agent"}},
@@ -159,5 +160,19 @@ func TestCompileOpaqueImagePassesIdleTimeoutAsEnvironment(t *testing.T) {
 		_, err := compile(t, []v1alpha3.RuntimeEnvVar{{Name: kagentenv.RuntimeIdleTimeout.Name(), Value: "1s"}})
 
 		require.Error(t, err)
+	})
+
+	t.Run("Given a drain timeout default, when an opaque image compiles, assert that the timeout is an environment variable and not a config field", func(t *testing.T) {
+		revision, err := compile(t, nil)
+
+		require.NoError(t, err)
+		require.Contains(t, revision.Environment, corev1.EnvVar{Name: kagentenv.RuntimeDrainTimeout.Name(), Value: "1200s"})
+		require.NotContains(t, string(revision.ConfigJSON), "drain_timeout", "images built before the setting reject unknown config fields")
+	})
+
+	t.Run("Given a Harness env entry for the drain timeout, when an opaque image compiles, assert that it is rejected", func(t *testing.T) {
+		_, err := compile(t, []v1alpha3.RuntimeEnvVar{{Name: kagentenv.RuntimeDrainTimeout.Name(), Value: "1s"}})
+
+		require.ErrorContains(t, err, "config.runtimeDefaults.drainTimeout")
 	})
 }

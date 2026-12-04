@@ -1908,7 +1908,11 @@ type RuntimeDefaultsConfig struct {
 	Memory *string `protobuf:"bytes,9,opt,name=memory,proto3,oneof" json:"memory,omitempty"`
 	// How long a session runtime may stay awake without receiving work before it
 	// asks the control plane to suspend it. Zero disables idle reporting.
-	IdleTimeout   *durationpb.Duration `protobuf:"bytes,10,opt,name=idle_timeout,json=idleTimeout,proto3" json:"idle_timeout,omitempty"`
+	IdleTimeout *durationpb.Duration `protobuf:"bytes,10,opt,name=idle_timeout,json=idleTimeout,proto3" json:"idle_timeout,omitempty"`
+	// How long a session runtime that receives SIGTERM keeps running its
+	// in-flight turn before it fails the turn. It must end before the worker's
+	// own shutdown budget, so the runtime can still be suspended.
+	DrainTimeout  *durationpb.Duration `protobuf:"bytes,11,opt,name=drain_timeout,json=drainTimeout,proto3" json:"drain_timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2009,6 +2013,13 @@ func (x *RuntimeDefaultsConfig) GetMemory() string {
 func (x *RuntimeDefaultsConfig) GetIdleTimeout() *durationpb.Duration {
 	if x != nil {
 		return x.IdleTimeout
+	}
+	return nil
+}
+
+func (x *RuntimeDefaultsConfig) GetDrainTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.DrainTimeout
 	}
 	return nil
 }
@@ -2371,7 +2382,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\bendpoint\x18\x01 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01R\bendpoint\x12;\n" +
 	"\bprotocol\x18\x02 \x01(\tB\x1a\xbaH\x17r\x15R\x04grpcR\rhttp/protobufH\x00R\bprotocol\x88\x01\x01\x12G\n" +
 	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x12\xbaH\x0f\xaa\x01\f\"\x04\b\x80\xa3\x052\x04\x10\xc0\x84=R\atimeoutB\v\n" +
-	"\t_protocol\"\xdd\b\n" +
+	"\t_protocol\"\xae\t\n" +
 	"\x15RuntimeDefaultsConfig\x12L\n" +
 	"\x11control_plane_url\x18\x01 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x00R\x0fcontrolPlaneUrl\x88\x01\x01\x12A\n" +
 	"\vgateway_url\x18\x02 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x01R\n" +
@@ -2386,7 +2397,8 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x06memory\x18\t \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x04R\x06memory\x88\x01\x01\x12\xc0\x01\n" +
 	"\fidle_timeout\x18\n" +
 	" \x01(\v2\x19.google.protobuf.DurationB\x81\x01\xbaH~\xba\x01{\n" +
-	"\x1druntime_defaults.idle_timeout\x12(idle_timeout must be zero or at least 1s\x1a0this == duration('0s') || this >= duration('1s')R\vidleTimeoutB\x14\n" +
+	"\x1druntime_defaults.idle_timeout\x12(idle_timeout must be zero or at least 1s\x1a0this == duration('0s') || this >= duration('1s')R\vidleTimeout\x12O\n" +
+	"\rdrain_timeout\x18\v \x01(\v2\x19.google.protobuf.DurationB\x0f\xbaH\f\xaa\x01\t\"\x03\b\xdc\v2\x02\b\x01R\fdrainTimeoutB\x14\n" +
 	"\x12_control_plane_urlB\x0e\n" +
 	"\f_gateway_urlB\x15\n" +
 	"\x13_max_content_lengthB\x06\n" +
@@ -2508,11 +2520,12 @@ var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	28, // 54: kagent.config.v1.RuntimeDefaultsConfig.token_propagation:type_name -> kagent.config.v1.TokenPropagationConfig
 	27, // 55: kagent.config.v1.RuntimeDefaultsConfig.builtin_tools:type_name -> kagent.config.v1.BuiltinToolsConfig
 	30, // 56: kagent.config.v1.RuntimeDefaultsConfig.idle_timeout:type_name -> google.protobuf.Duration
-	57, // [57:57] is the sub-list for method output_type
-	57, // [57:57] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	30, // 57: kagent.config.v1.RuntimeDefaultsConfig.drain_timeout:type_name -> google.protobuf.Duration
+	58, // [58:58] is the sub-list for method output_type
+	58, // [58:58] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_kagent_config_v1_config_proto_init() }
