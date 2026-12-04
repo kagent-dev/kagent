@@ -1316,20 +1316,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@rc-component/motion@npm:^1.0.0, @rc-component/motion@npm:^1.1.3, @rc-component/motion@npm:^1.1.4, @rc-component/motion@npm:^1.3.3":
-  version: 1.3.3
-  resolution: "@rc-component/motion@npm:1.3.3"
-  dependencies:
-    "@rc-component/util": "npm:^1.11.0"
-    clsx: "npm:^2.1.1"
-  peerDependencies:
-    react: ">=16.9.0"
-    react-dom: ">=16.9.0"
-  checksum: 10c0/1731f51d3856f514ac1d36fe7d1747c722e13e1404a1df0b8000d9cded5321771d7079c1d1016705531c148c38cd9054c7de2e4fe08beb05e8e4d96956ed6c0c
-  languageName: node
-  linkType: hard
-
-"@rc-component/motion@npm:^1.4.0":
+"@rc-component/motion@npm:^1.0.0, @rc-component/motion@npm:^1.1.3, @rc-component/motion@npm:^1.1.4, @rc-component/motion@npm:^1.3.3, @rc-component/motion@npm:^1.4.0":
   version: 1.4.0
   resolution: "@rc-component/motion@npm:1.4.0"
   dependencies:
