@@ -121,6 +121,9 @@ KAGENT_RUNTIME: Final = "kagent.runtime"
 KAGENT_SESSION_RESUME_DROP_REASON: Final = "kagent.session.resume.drop_reason"
 """Why a controller abandoned an interrupted actor resume."""
 
+KAGENT_TURN_SENDER: Final = "kagent.turn.sender"
+"""The kind of authenticated principal that sent a turn."""
+
 KAGENT_WORKER_TRIGGER: Final = "kagent.worker.trigger"
 """What prompted a work claim, either initial discovery or continued backlog processing."""
 
@@ -211,6 +214,22 @@ KAGENT_SESSION_RESUME_ABANDONED_UNIT: Final = "{resume}"
 KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (
     "Number of interrupted actor resumes a controller replica abandoned."
 )
+
+KAGENT_TURN_USAGE_CACHE_READ_INPUT_TOKENS: Final = "kagent.turn.usage.cache_read.input_tokens"
+KAGENT_TURN_USAGE_CACHE_READ_INPUT_TOKENS_UNIT: Final = "{token}"
+KAGENT_TURN_USAGE_CACHE_READ_INPUT_TOKENS_DESCRIPTION: Final = "Input tokens served from a provider cache in a turn."
+
+KAGENT_TURN_USAGE_INPUT_TOKENS: Final = "kagent.turn.usage.input_tokens"
+KAGENT_TURN_USAGE_INPUT_TOKENS_UNIT: Final = "{token}"
+KAGENT_TURN_USAGE_INPUT_TOKENS_DESCRIPTION: Final = "Input tokens a turn added to its task, cached input included."
+
+KAGENT_TURN_USAGE_OUTPUT_TOKENS: Final = "kagent.turn.usage.output_tokens"
+KAGENT_TURN_USAGE_OUTPUT_TOKENS_UNIT: Final = "{token}"
+KAGENT_TURN_USAGE_OUTPUT_TOKENS_DESCRIPTION: Final = "Output tokens a turn added to its task, reasoning excluded."
+
+KAGENT_TURN_USAGE_REASONING_OUTPUT_TOKENS: Final = "kagent.turn.usage.reasoning.output_tokens"
+KAGENT_TURN_USAGE_REASONING_OUTPUT_TOKENS_UNIT: Final = "{token}"
+KAGENT_TURN_USAGE_REASONING_OUTPUT_TOKENS_DESCRIPTION: Final = "Reasoning tokens a turn added to its task."
 
 
 class A2aMethodValues(StrEnum):
@@ -392,6 +411,17 @@ class KagentSessionResumeDropReasonValues(StrEnum):
     """The replica already held its maximum outstanding interrupted resumes."""
     RETRY_BUDGET_EXHAUSTED = "retry_budget_exhausted"
     """The retry budget expired before the actor finished resuming."""
+
+
+class KagentTurnSenderValues(StrEnum):
+    """Values of KAGENT_TURN_SENDER."""
+
+    PRINCIPAL = "principal"
+    """An authenticated caller, a person or a machine."""
+    ACTOR = "actor"
+    """An agent's runtime, calling on behalf of the principal that created its Session."""
+    CONTROLLER = "controller"
+    """The controller, starting a scheduled run on behalf of the principal that created its Session."""
 
 
 class KagentWorkerTriggerValues(StrEnum):
