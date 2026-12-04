@@ -192,28 +192,6 @@ those passed on resume, so the Codex harness keeps a digest of the instructions
 the thread holds and, when a resumed turn's instructions differ, appends them
 to the thread as a developer message that supersedes the earlier ones.
 
-### Version skew
-
-Controllers released before Session upgrades cannot read a Session whose
-upgrade is pending: reading or deleting it fails, and so does listing Sessions
-for anyone who can see it. Do not start upgrades until every controller replica
-runs a release that has them, and before rolling back to an earlier release make
-sure none is pending:
-
-```sql
-SELECT id FROM runtime_instance WHERE operation = 'RUNTIME_OPERATION_UPGRADE';
-```
-
-Each returned ID is a Session. Repeating `UpgradeSession` for it either finishes
-the upgrade or rolls it back. Finished upgrades need no attention; those
-Sessions read normally on an earlier release.
-
-Runtime images built before Session upgrades keep the bootstrap bundle already
-on the volume, so they cannot start as an upgrade target. An upgrade to a
-revision on such an image rolls back once Substrate's start probe times out.
-Sessions created on those images upgrade normally to a revision on a current
-image.
-
 ## Idle expiration
 
 Sessions expire after seven days without task activity by default, using the same
