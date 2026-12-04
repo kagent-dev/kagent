@@ -5,6 +5,8 @@ import { overlayShadow, pillBorder } from "./theme";
 
 // antd's own "down" icon, as a mask so it takes the theme colour.
 const CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='64 64 896 896'%3E%3Cpath d='M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z'/%3E%3C/svg%3E") center / contain no-repeat`;
+// A heavier right-pointing chevron for table rows, which turns down when the row opens.
+const ROW_CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / 16px no-repeat`;
 
 export function GlobalStyles() {
   const theme = useTheme();
@@ -202,47 +204,50 @@ export function GlobalStyles() {
           transition: none;
         }
 
-        /*
-         * The expand control is part of its row, not a target of its own.
-         *
-         * Where the whole row expands, this button did the same thing as the row while
-         * hovering and pressing differently from it — two overlapping affordances for one
-         * action, and the smaller one won on the mouse. It keeps its shape and its
-         * plus/minus, and takes the row's states.
-         */
-        /* Class-based for the reason the hover rules above are: a virtual body has no
-           tr for this to match, so keying off the row class covers both bodies. */
-        .ant-table-wrapper
-          .ant-table-row.clickable-table-row
-          .ant-table-row-expand-icon {
+        /* The whole expand cell toggles its row, so the icon is a bare chevron showing
+           state, not a button: it points down once the row opens and darkens with the row. */
+        .ant-table-wrapper .ant-table-row-expand-icon,
+        .ant-table-wrapper .ant-table-row-expand-icon:hover,
+        .ant-table-wrapper .ant-table-row-expand-icon:active,
+        .ant-table-wrapper .ant-table-row-expand-icon:focus {
+          width: 20px;
+          height: 20px;
           cursor: pointer;
-          transition: none;
-          /* Transparent at rest, not only on hover: the control ships with a white fill,
-             so suppressing the fill on hover alone swapped one difference for another —
-             it read as a small white square that vanished under the mouse. Letting the
-             row's own background show through is what makes it part of the row. */
-          background: transparent;
-          color: inherit;
-          border-color: ${theme.color.border};
-          box-shadow: none;
-        }
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:hover,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:active,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:focus,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:focus-visible {
-          color: inherit;
-          border-color: ${theme.color.border};
+          border-color: transparent;
           background: transparent;
           box-shadow: none;
           outline: none;
+          color: ${c.textMuted};
+          transition: none;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon:focus-visible {
+          outline: 2px solid ${c.primaryText};
+          outline-offset: 1px;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon::after {
+          display: none;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon::before {
+          inset: 0;
+          width: auto;
+          height: auto;
+          background: currentColor;
+          mask: ${ROW_CHEVRON_MASK};
+          -webkit-mask: ${ROW_CHEVRON_MASK};
+          transform: none;
+          transition: transform 120ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon-expanded::before {
+          transform: rotate(90deg);
+        }
+        .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon,
+        .ant-table-wrapper .ant-table-row-expand-icon-cell:hover .ant-table-row-expand-icon {
+          color: ${c.text};
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .ant-table-wrapper .ant-table-row-expand-icon::before {
+            transition: none;
+          }
         }
 
         /* Focus shows on the field's frame (antd's border and glow), never as a browser ring on the bare input inside it. */
