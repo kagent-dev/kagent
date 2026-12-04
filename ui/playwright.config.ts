@@ -107,9 +107,10 @@ const ownCache = (port: number) => ({ KAGENT_UI_DEV_CACHE_DIR: `node_modules/.vi
 /**
  * The mock servers serve a production build, so the suite tests the bundle that ships.
  * Each gets its own `outDir`, because its env pins are inlined at build time.
+ * Vite locks previews per project. Allow both previews and require each to bind its assigned port.
  */
 const serveBuild = (port: number) =>
-  `yarn vite build --outDir dist/e2e-${port} && yarn vite preview --outDir dist/e2e-${port} --port ${port}`;
+  `yarn vite build --outDir dist/e2e-${port} && yarn vite preview --outDir dist/e2e-${port} --port ${port} --strictPort --bypass-lock`;
 
 export default defineConfig({
   testDir: "./playwright/tests",
