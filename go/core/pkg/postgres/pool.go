@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -35,16 +36,15 @@ func PoolConfig(url, role string) (*pgxpool.Config, error) {
 		config.ConnConfig.DialFunc = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	}
 	if usesTLS(config.ConnConfig) {
-		// pgx reads TLS files once at parse time. Reparse before each new physical
-		// connection so rotated client certificates take effect without a restart.
+		// pgx reloads sslcert and sslkey for every handshake, but reads sslrootcert
+		// once at parse time. Reparse before each new physical connection so a
+		// rotated CA bundle takes effect without a restart.
 		config.BeforeConnect = func(_ context.Context, connConfig *pgx.ConnConfig) error {
 			fresh, err := parse(url)
 			if err != nil {
 				return err
 			}
-			refreshed := fresh.ConnConfig.Config.Copy()
-			connConfig.TLSConfig = refreshed.TLSConfig
-			connConfig.Fallbacks = refreshed.Fallbacks
+			refreshServerTrust(&connConfig.Config, &fresh.ConnConfig.Config)
 			return nil
 		}
 	}
@@ -65,6 +65,27 @@ func parse(url string) (*pgxpool.Config, error) {
 		return nil, fmt.Errorf("parse database connection source: %w", errInvalidURL)
 	}
 	return config, nil
+}
+
+// refreshServerTrust copies the server verification settings of src into dst.
+// It updates dst's TLS configurations in place because pgx keys its client
+// certificate loader by *tls.Config: replacing the pointer would stop the
+// connection from presenting a client certificate. dst is the private copy pgx
+// makes for one connection attempt, so no handshake is using it yet.
+func refreshServerTrust(dst, src *pgconn.Config) {
+	copyServerTrust(dst.TLSConfig, src.TLSConfig)
+	for i := range min(len(dst.Fallbacks), len(src.Fallbacks)) {
+		copyServerTrust(dst.Fallbacks[i].TLSConfig, src.Fallbacks[i].TLSConfig)
+	}
+}
+
+func copyServerTrust(dst, src *tls.Config) {
+	if dst == nil || src == nil {
+		return
+	}
+	dst.RootCAs = src.RootCAs
+	// verify-ca checks the chain in this callback rather than through RootCAs.
+	dst.VerifyPeerCertificate = src.VerifyPeerCertificate
 }
 
 func usesTLS(config *pgx.ConnConfig) bool {
