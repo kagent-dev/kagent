@@ -53,7 +53,9 @@ func (systemClock) AfterFunc(delay time.Duration, callback func()) func() bool {
 //   - stays stopped after a task settles, because the control plane then
 //     suspends the runtime itself.
 //
-// A nil monitor, or one with a nonpositive timeout, does nothing.
+// It counts admitted requests even when timeout is nonpositive, which disables
+// only the countdown, so a draining runtime can wait for its work to end (see
+// Inactive). A nil monitor does nothing.
 type IdleMonitor struct {
 	// timeout is how long the runtime may be awake without work.
 	timeout time.Duration
@@ -88,6 +90,9 @@ type IdleMonitor struct {
 	// cancel cancels report attempts, including one in flight. It is nil unless
 	// the countdown has expired and reporting is in progress.
 	cancel context.CancelFunc
+	// inactive is closed when active returns to zero. It is nil until Inactive
+	// is called while a request is in progress.
+	inactive chan struct{}
 }
 
 // NewIdleMonitor returns a monitor that reports through store. It does not
@@ -161,9 +166,9 @@ func (a *IdleActivity) Settled() {
 
 // Begin records an admitted request and stops the countdown and any reporting.
 // The caller must end the returned activity when the request ends. It returns
-// nil when the monitor is disabled.
+// nil for a nil monitor.
 func (m *IdleMonitor) Begin() *IdleActivity {
-	if !m.enabled() {
+	if m == nil {
 		return nil
 	}
 	m.mu.Lock()
@@ -186,7 +191,14 @@ func (m *IdleMonitor) end(admission uint64) {
 	defer m.mu.Unlock()
 	delete(m.running, admission)
 	m.active--
-	if m.active != 0 || m.settled {
+	if m.active != 0 {
+		return
+	}
+	if m.inactive != nil {
+		close(m.inactive)
+		m.inactive = nil
+	}
+	if m.settled || !m.enabled() {
 		return
 	}
 	// No task settled, so nothing else will suspend this runtime.
@@ -196,6 +208,29 @@ func (m *IdleMonitor) end(admission uint64) {
 	}
 	m.armLocked(id)
 }
+
+// Inactive returns a channel that is closed once no admitted request is in
+// progress. It is already closed for a nil monitor or one without requests.
+func (m *IdleMonitor) Inactive() <-chan struct{} {
+	if m == nil {
+		return closedChannel
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == 0 {
+		return closedChannel
+	}
+	if m.inactive == nil {
+		m.inactive = make(chan struct{})
+	}
+	return m.inactive
+}
+
+var closedChannel = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
 
 // disarmLocked stops the countdown and any reporting. Callers hold mu.
 func (m *IdleMonitor) disarmLocked() {
@@ -239,32 +274,17 @@ func (m *IdleMonitor) expire(generation uint64, id string) {
 // attempt makes one ReportIdle call. It schedules another after delay if the
 // error is retryable, and otherwise stops reporting.
 func (m *IdleMonitor) attempt(ctx context.Context, generation uint64, id string, delay time.Duration) {
-	// A restored snapshot can run an old timer before OnReady. Never report a
-	// session that this runtime no longer belongs to.
-	current, err := m.sessionID()
-	if err == nil && current == id {
-		err = m.report(ctx, id)
-	} else {
-		err = status.Error(codes.PermissionDenied, "runtime session identity changed")
-	}
+	retry, _ := m.reportOnce(ctx, id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.currentLocked(generation) {
 		return
 	}
-	code := status.Code(err)
-	if !retryableIdleReport(code) {
-		switch code {
-		case codes.OK, codes.NotFound, codes.PermissionDenied:
-			// Suspension is queued, or this runtime's session is gone.
-		default:
-			m.logger.ErrorContext(ctx, "report idle runtime", "code", code.String(), "error", err)
-		}
+	if !retry {
 		m.cancel()
 		m.cancel = nil
 		return
 	}
-	m.logger.DebugContext(ctx, "retry idle runtime report", "code", code.String(), "error", err)
 	next := min(2*delay, maxIdleReportDelay)
 	m.stop = m.clock.AfterFunc(jitter(delay), func() {
 		m.mu.Lock()
@@ -274,6 +294,65 @@ func (m *IdleMonitor) attempt(ctx context.Context, generation uint64, id string,
 			m.attempt(ctx, generation, id, next)
 		}
 	})
+}
+
+// ReportNow stops any countdown, then calls ReportIdle until the control plane
+// accepts it, even when the countdown is disabled. It reports whether this
+// runtime's session is gone, so nothing will suspend the runtime. It returns
+// false when ctx ends or the report fails for good. A nil monitor reports nothing.
+func (m *IdleMonitor) ReportNow(ctx context.Context) (gone bool) {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	m.disarmLocked()
+	m.mu.Unlock()
+	id, err := m.sessionID()
+	if err != nil {
+		return true
+	}
+	for delay := firstIdleReportDelay; ; delay = min(2*delay, maxIdleReportDelay) {
+		if retry, gone := m.reportOnce(ctx, id); !retry {
+			return gone
+		}
+		wait := make(chan struct{})
+		stop := m.clock.AfterFunc(jitter(delay), func() { close(wait) })
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			stop()
+			return false
+		}
+	}
+}
+
+// reportOnce makes one ReportIdle call for session id. It reports whether a
+// later call may succeed, and whether the session is gone, so nothing will
+// suspend this runtime. The countdown and ReportNow schedule retries.
+func (m *IdleMonitor) reportOnce(ctx context.Context, id string) (retry, gone bool) {
+	// A restored snapshot can carry a report into another session or fork.
+	// Never report a session that this runtime no longer belongs to.
+	current, err := m.sessionID()
+	if err == nil && current == id {
+		err = m.report(ctx, id)
+	} else {
+		err = status.Error(codes.PermissionDenied, "runtime session identity changed")
+	}
+	switch code := status.Code(err); {
+	case retryableIdleReport(code):
+		m.logger.DebugContext(ctx, "retry idle runtime report", "code", code.String(), "error", err)
+		return true, false
+	case code == codes.OK:
+		// Suspension is queued.
+		return false, false
+	case code == codes.NotFound, code == codes.PermissionDenied:
+		// This runtime's session is gone.
+		m.logger.InfoContext(ctx, "idle runtime report stopped", "code", code.String(), "error", err)
+		return false, true
+	default:
+		m.logger.ErrorContext(ctx, "report idle runtime", "code", code.String(), "error", err)
+		return false, false
+	}
 }
 
 // retryableIdleReport reports whether a later ReportIdle call may succeed.

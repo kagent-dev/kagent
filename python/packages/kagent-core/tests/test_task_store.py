@@ -16,7 +16,12 @@ from kagent.runtime.v1 import task_store_pb2 as storepb
 from kagent.runtime.v1 import task_store_pb2_grpc as storerpc
 
 from kagent.core._grpc import AsyncControllerClient
-from kagent.core.a2a._task_store import KAgentRequestHandler, KAgentTaskStore
+from kagent.core.a2a._task_store import (
+    RUNTIME_DRAIN_ABORTED_MESSAGE,
+    RUNTIME_DRAINING_REASON,
+    KAgentRequestHandler,
+    KAgentTaskStore,
+)
 
 IDLE_TIMEOUT = 300.0
 
@@ -39,6 +44,7 @@ class Storage(storerpc.TaskStoreServiceServicer):
         self.creation_release.set()
         self.dispatch_ids = []
         self.idle_reports = []
+        self.idle_error = None
 
     async def CreateTask(self, request, context):
         assert request.session_id == self.session_id
@@ -91,6 +97,8 @@ class Storage(storerpc.TaskStoreServiceServicer):
     async def ReportIdle(self, request, context):
         assert dict(context.invocation_metadata())["authorization"] == "Bearer placeholder"
         self.idle_reports.append(request.session_id)
+        if self.idle_error is not None:
+            await context.abort(self.idle_error, "session gone")
         return storepb.TaskStoreServiceReportIdleResponse()
 
 
@@ -515,3 +523,67 @@ async def test_non_blocking_send_keeps_timer_paused_during_execution(idle_runtim
     await eventually(lambda: service.settlements == [service.version])
     await clock.advance(10 * IDLE_TIMEOUT)
     assert service.idle_reports == []
+
+
+async def test_drain_refuses_sends_and_waits_for_the_turn(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    drain = asyncio.create_task(store.drain(3600))
+    await eventually(lambda: store.draining)
+
+    with pytest.raises(UnsupportedOperationError) as refusal:
+        await handler.on_message_send(send("late"), ServerCallContext())
+    assert refusal.value.message == RUNTIME_DRAINING_REASON
+    with pytest.raises(TaskNotFoundError):
+        # CancelTask stays admitted while draining.
+        await handler.on_cancel_task(a2a.CancelTaskRequest(id=str(uuid4())), ServerCallContext())
+    await asyncio.sleep(0.05)
+    assert service.idle_reports == []
+    assert not drain.done()
+    runner.release.set()
+    async with asyncio.timeout(5):
+        result = await turn
+        gone = await drain
+    assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert not gone
+
+
+async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    async with asyncio.timeout(5):
+        gone = await store.drain(0.05)
+        result = await turn
+
+    assert runner.stopped.is_set(), "the native run must be canceled"
+    assert result.status.state == a2a.TASK_STATE_FAILED
+    assert result.status.message.parts[0].text == RUNTIME_DRAIN_ABORTED_MESSAGE
+    assert service.task.status.state == a2a.TASK_STATE_FAILED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert not gone
+
+
+@pytest.mark.parametrize("code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.PERMISSION_DENIED])
+async def test_drain_reports_a_gone_session(runtime, code):
+    service, store, _, _ = runtime
+    service.idle_error = code
+
+    async with asyncio.timeout(5):
+        gone = await store.drain(3600)
+
+    assert gone
+    assert service.idle_reports == [service.session_id]
+
+
+async def test_runtime_without_session_identity_has_no_session(runtime, tmp_path):
+    _, store, _, _ = runtime
+    store.identity_path = tmp_path / "missing"
+
+    assert not await store.has_session()

@@ -12,6 +12,7 @@ import (
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
 	"github.com/kagent-dev/kagent/go/core/pkg/consts"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
 // DefaultCLI supplies defaults without consulting process environment.
@@ -51,7 +52,7 @@ func DefaultController(cfg *configv1.ControllerConfig) {
 		Metrics:          &configv1.MetricsConfig{BindAddress: new("0")},
 		Logging:          &configv1.LoggingConfig{Level: new("info")},
 		Telemetry:        &configv1.TelemetryConfig{},
-		RuntimeDefaults:  &configv1.RuntimeDefaultsConfig{Cpu: new("1"), Memory: new("1Gi"), IdleTimeout: durationpb.New(5 * time.Minute), ControlPlaneUrl: new("http://kagent-controller.kagent:8083"), GatewayUrl: new("http://kagent-controller.kagent:8083"), Logging: &configv1.LoggingConfig{Level: new("info")}, Telemetry: &configv1.TelemetryConfig{}},
+		RuntimeDefaults:  &configv1.RuntimeDefaultsConfig{Cpu: new("1"), Memory: new("1Gi"), IdleTimeout: durationpb.New(5 * time.Minute), DrainTimeout: durationpb.New(env.DefaultRuntimeDrainTimeout), ControlPlaneUrl: new("http://kagent-controller.kagent:8083"), GatewayUrl: new("http://kagent-controller.kagent:8083"), Logging: &configv1.LoggingConfig{Level: new("info")}, Telemetry: &configv1.TelemetryConfig{}},
 	})
 	if cfg.Push.Issuer == nil {
 		cfg.Push.Issuer = new(cfg.Gateway.GetPublicUrl())

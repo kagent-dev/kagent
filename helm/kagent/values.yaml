@@ -232,6 +232,12 @@ config:
     # must be at least 1s. It is not rendered by default, so the default config
     # stays readable by releases that predate the setting.
     # idleTimeout: 300s
+    # Set drainTimeout to bound how long a session runtime that receives SIGTERM,
+    # for example when its worker scales down, keeps running its in-flight turn
+    # before failing it. It defaults to 1200s (20m) and must be between 1s and
+    # 1500s (25m), below Substrate's 30m worker drain budget. It is not rendered
+    # by default.
+    # drainTimeout: 1200s
     builtinTools:
       disableFileSearch: false
       bashVenvPath: ""

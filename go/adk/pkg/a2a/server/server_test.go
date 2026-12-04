@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -654,4 +657,110 @@ func TestReadinessProbeNotifiesHook(t *testing.T) {
 			t.Fatalf("status = %d, want %d", code, http.StatusOK)
 		}
 	})
+}
+
+func TestShutdownDrains(t *testing.T) {
+	t.Run("Given a drain hook, when the runtime receives a shutdown signal, assert that it reports NOT_SERVING and keeps serving until the drain returns", func(t *testing.T) {
+		shutdown := newShutdownFixture(t)
+		shutdown.signal()
+
+		receive(t, shutdown.draining)
+
+		require.Equal(t, grpc_health_v1.HealthCheckResponse_NOT_SERVING, shutdown.health())
+		require.Equal(t, http.StatusOK, shutdown.ready(), "the readiness server keeps serving while draining")
+		require.Empty(t, shutdown.stopped, "the servers must not stop before the drain returns")
+		close(shutdown.finish)
+		require.NoError(t, receive(t, shutdown.stopped))
+	})
+
+	t.Run("Given a draining runtime, when a second shutdown signal arrives, assert that the drain is canceled and the servers stop", func(t *testing.T) {
+		shutdown := newShutdownFixture(t)
+		shutdown.signal()
+		receive(t, shutdown.draining)
+
+		shutdown.signal()
+
+		require.NoError(t, receive(t, shutdown.stopped))
+		require.ErrorIs(t, shutdown.drainContext.Err(), context.Canceled)
+	})
+}
+
+type shutdownFixture struct {
+	t            *testing.T
+	server       *A2AServer
+	signals      chan os.Signal
+	draining     chan struct{}
+	finish       chan struct{}
+	stopped      chan error
+	drainContext context.Context
+	conn         *grpc.ClientConn
+}
+
+func newShutdownFixture(t *testing.T) *shutdownFixture {
+	t.Helper()
+	f := &shutdownFixture{t: t, signals: make(chan os.Signal, 4), draining: make(chan struct{}), finish: make(chan struct{}), stopped: make(chan error, 1)}
+	server, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", ShutdownTimeout: 5 * time.Second,
+		Drain: func(ctx context.Context) {
+			f.drainContext = ctx
+			close(f.draining)
+			select {
+			case <-f.finish:
+			case <-ctx.Done():
+			}
+		}})
+	require.NoError(t, err)
+	server.httpServer.Addr = "127.0.0.1:0"
+	server.readyServer.Addr = "127.0.0.1:0"
+	listener, err := net.Listen("tcp", server.httpServer.Addr)
+	require.NoError(t, err)
+	ready, err := net.Listen("tcp", server.readyServer.Addr)
+	require.NoError(t, err)
+	server.httpServer.Addr, server.readyServer.Addr = listener.Addr().String(), ready.Addr().String()
+	server.listenErr = make(chan error, 2)
+	go func() { _ = server.httpServer.Serve(listener) }()
+	go func() { _ = server.readyServer.Serve(ready) }()
+	f.server = server
+	f.conn, err = grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.conn.Close() })
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		f.stopped <- server.shutdownOn(f.signals)
+	}()
+	t.Cleanup(func() {
+		// Two signals stop the server whatever state the test left it in.
+		f.signals <- syscall.SIGTERM
+		f.signals <- syscall.SIGTERM
+		<-exited
+	})
+	return f
+}
+
+func (f *shutdownFixture) signal() { f.signals <- syscall.SIGTERM }
+
+func (f *shutdownFixture) health() grpc_health_v1.HealthCheckResponse_ServingStatus {
+	f.t.Helper()
+	response, err := grpc_health_v1.NewHealthClient(f.conn).Check(f.t.Context(), &grpc_health_v1.HealthCheckRequest{Service: a2apb.A2AService_ServiceDesc.ServiceName})
+	require.NoError(f.t, err)
+	return response.GetStatus()
+}
+
+func (f *shutdownFixture) ready() int {
+	f.t.Helper()
+	response, err := http.Get("http://" + f.server.readyServer.Addr + readinessPath)
+	require.NoError(f.t, err)
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the server")
+		panic("unreachable")
+	}
 }
