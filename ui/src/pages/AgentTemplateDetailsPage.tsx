@@ -35,7 +35,7 @@ import { toastSaved } from "@/components/form/saveToast";
 import { UnsavedChangesModal } from "@/components/form/UnsavedChangesModal";
 import { useSubmitValidation } from "@/components/form/useSubmitValidation";
 import { useUnsavedChangesGuard } from "@/components/form/useUnsavedChangesGuard";
-import { agentTemplatesTab } from "@/router/routes";
+import { agentTemplatesTab, buildPath, paths } from "@/router/routes";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import {
@@ -43,6 +43,7 @@ import {
   useAgentConversations,
   isNotFound,
   useAgentTemplate,
+  useAgentTemplatesAcrossNamespaces,
   useInvalidateAgentTemplates,
   type Agent,
   useAgentsAcrossNamespaces,
@@ -52,6 +53,9 @@ import { agentRevisionCondition } from "./agentRevision";
 const { Text, Paragraph } = Typography;
 
 const TAB_PARAM = "tab";
+const REFERENCES_PARAM = "referenced-by";
+
+type Reference = { type: "Agent"; key: string; namespace: string; name: string; agent: Agent } | { type: "Template"; key: string; namespace: string; name: string };
 
 
 export function AgentTemplateDetailsPage() {
@@ -123,7 +127,7 @@ export function AgentTemplateDetailsPage() {
     ? { state: "blocked", location, proceed: discardEdit, reset: () => setConfirmingDiscard(false) }
     : routeBlocker;
 
-  const activeTab = searchParams.get(TAB_PARAM) === "agents" ? "agents" : "details";
+  const activeTab = ["agents", REFERENCES_PARAM].includes(searchParams.get(TAB_PARAM) ?? "") ? REFERENCES_PARAM : "details";
   const setTab = (tab: string) => {
     const next = new URLSearchParams(searchParams);
     if (tab === "details") next.delete(TAB_PARAM);
@@ -135,8 +139,11 @@ export function AgentTemplateDetailsPage() {
   const missing = template.error !== undefined && isNotFound(template.error);
 
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
-  const templateAgents = useMemo(() => (agents.data ?? []).filter(agent =>
-    agent.resource.spec.template.ref?.name === name), [agents.data, name]);
+  const templates = useAgentTemplatesAcrossNamespaces(namespace ? [namespace] : undefined);
+  const references = useMemo<Reference[]>(() => [
+    ...(agents.data ?? []).filter((agent) => agent.resource.spec.template.ref?.name === name).map((agent) => ({ type: "Agent" as const, key: agent.ref, namespace: agent.namespace, name: agent.name, agent })),
+    ...(templates.data ?? []).filter((template) => template.name !== name && (template.resource.spec.tools ?? []).some((tool) => tool.subAgent?.templateRef.name === name)).map((template) => ({ type: "Template" as const, key: template.ref, namespace: template.namespace, name: template.name })),
+  ], [agents.data, templates.data, name]);
 
   /** Leaves edit mode, discarding the draft. Asks first when there is one to lose. */
   function stopEditing() {
@@ -213,21 +220,25 @@ export function AgentTemplateDetailsPage() {
     navigate(`${agentTemplatesTab}&ns=${encodeURIComponent(namespace ?? "")}`);
   }
 
-  const agentColumns = useMemo<ColumnsType<Agent>>(
+  const referenceColumns = useMemo<ColumnsType<Reference>>(
     () => [
       {
-        // Each row links to an explicit Agent referencing this template.
-        title: "Agent",
-        key: "agent",
+        title: "Type",
+        key: "type",
+        render: (_, row) => <Tag>{row.type}</Tag>,
+      },
+      {
+        title: "Name",
+        key: "name",
         render: (_, row) => {
-          const href = agentPageUrl({
-            namespace: row.namespace, name: row.name,
-          });
+          const href = row.type === "Agent"
+            ? agentPageUrl(row)
+            : buildPath(paths.agentTemplateDetail, { namespace: row.namespace, name: row.name });
           return href ? (
             <ResourceLink
               mono
               to={href}
-              icon={resourceIcons.agent}
+              icon={row.type === "Agent" ? resourceIcons.agent : resourceIcons.template}
               data-testid={`template-agent-link-${row.name}`}
               css={{ fontSize: 13 }}
             >
@@ -249,7 +260,8 @@ export function AgentTemplateDetailsPage() {
         title: "Revision state",
         key: "state",
         render: (_, row) => {
-          const conditions = row.resource.status?.conditions ?? [];
+          if (row.type !== "Agent") return null;
+          const conditions = row.agent.resource.status?.conditions ?? [];
           const condition = agentRevisionCondition(conditions);
           if (!condition) {
             return (
@@ -286,11 +298,12 @@ export function AgentTemplateDetailsPage() {
         title: "Prepared revision",
         key: "revision",
         render: (_, row) => {
+          if (row.type !== "Agent") return null;
           // The revision an agent would be cut from *now*. `desiredRevision` without a
           // successful one means the Agent is still being prepared, which is a different
           // state from having none — so they are shown as different things.
-          const successful = row.resource.status?.latestSuccessfulRevision;
-          const desired = row.resource.status?.desiredRevision;
+          const successful = row.agent.resource.status?.latestSuccessfulRevision;
+          const desired = row.agent.resource.status?.desiredRevision;
           if (successful) {
             return (
               <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>
@@ -310,12 +323,12 @@ export function AgentTemplateDetailsPage() {
         title: "Conversations",
         key: "conversations",
         width: 160,
-        render: (_: unknown, agent: Agent) => (
+        render: (_, row) => row.type === "Agent" ? (
           <AgentConversationCount
             namespace={template.data?.namespace}
-            name={agent.name}
+            name={row.agent.name}
           />
-        ),
+        ) : null,
       },
     ],
     [theme, template.data?.namespace],
@@ -411,7 +424,7 @@ export function AgentTemplateDetailsPage() {
         {draft && template.data ? (
           <>
             {isDirty ? <Tag color="warning" data-testid="template-unsaved">Unsaved changes</Tag> : null}
-            {agents.error ? <Alert type="error" title="Could not load Agents using this template" description={agents.error.message} /> : null}
+            {(agents.error ?? templates.error) ? <Alert type="error" title="Could not load resources referencing this template" description={(agents.error ?? templates.error)?.message} /> : null}
             <Tabs
               activeKey={activeTab}
               onChange={setTab}
@@ -467,8 +480,8 @@ export function AgentTemplateDetailsPage() {
                   ),
                 },
                 {
-                  key: "agents",
-                  label: `Agents (${templateAgents.length})`,
+                  key: REFERENCES_PARAM,
+                  label: `Referenced by (${references.length})`,
                   children: (
                     <Space
                       orientation="vertical"
@@ -478,18 +491,18 @@ export function AgentTemplateDetailsPage() {
                       <Paragraph
                         css={{ margin: 0, color: theme.color.textMuted, fontSize: 12 }}
                       >
-                        Agents that directly reference this reusable template. Child-template references can also reuse it.
+                        Agents and templates that reference this reusable template. A template can use it as a sub-agent tool.
                       </Paragraph>
 
-                      <Table<Agent>
+                      <Table<Reference>
                         data-testid="template-agents-table"
-                        rowKey={(row) => row.name}
-                        columns={agentColumns}
-                        dataSource={templateAgents}
+                        rowKey={(row) => `${row.type}/${row.key}`}
+                        columns={referenceColumns}
+                        dataSource={references}
                         pagination={false}
                         locale={{
                           emptyText:
-                            "No Agent directly references this template.",
+                            "No Agent or template references this template.",
                         }}
                       />
                     </Space>

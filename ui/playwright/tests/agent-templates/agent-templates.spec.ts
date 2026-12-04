@@ -264,8 +264,8 @@ test("agent templates: a template is created, read, edited and deleted", async (
   });
 
   await test.step("7. saving a template does not create an Agent", async () => {
-    await page.getByRole("tab", {name: /Agents/}).click();
-    await expect(page.getByTestId("template-agents-table")).toContainText("No Agent directly references this template.");
+    await page.getByRole("tab", {name: /Referenced by/}).click();
+    await expect(page.getByTestId("template-agents-table")).toContainText("No Agent or template references this template.");
   });
 
   await test.step("8. Edit turns the same fields into the form, in place", async () => {
@@ -445,7 +445,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
       "does not remove them",
     );
 
-    await page.getByRole("tab", { name: /Agents/ }).click();
+    await page.getByRole("tab", { name: /Referenced by/ }).click();
     await page.getByTestId("template-agent-link-k8s-agent-7f3a91c").click();
 
     // The agent's own page, addressed by its identity. It has no heading or actions
