@@ -248,7 +248,7 @@ func invocationResult(task *a2atype.Task) (*mcp.CallToolResult, InvokeAgentOutpu
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
 		IsError: task.Status.State == a2atype.TaskStateFailed ||
 			task.Status.State == a2atype.TaskStateRejected ||
-			task.Status.State == a2atype.TaskStateAuthRequired,
+			(task.Status.State == a2atype.TaskStateAuthRequired && !waitsForInput(task)),
 	}, InvokeAgentOutput{
 		SessionID: task.ContextID,
 		TaskID:    string(task.ID), ContextID: task.ContextID,

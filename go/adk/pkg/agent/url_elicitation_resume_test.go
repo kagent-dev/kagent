@@ -214,7 +214,7 @@ func pauseOnSignIn(t *testing.T) *pausedSignIn {
 	var pause *a2atype.TaskStatusUpdateEvent
 	for event, err := range executor.Execute(ctx, first) {
 		require.NoError(t, err)
-		if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok && update.Status.State == a2atype.TaskStateInputRequired {
+		if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok && update.Status.State == a2atype.TaskStateAuthRequired {
 			pause = update
 		}
 	}

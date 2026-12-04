@@ -17,10 +17,6 @@ import (
 
 const signInURL = "https://gateway.example/oauth/proxy/start?s=1"
 
-// urlElicitationPauseState is the task state of a turn paused on a URL
-// elicitation.
-const urlElicitationPauseState = a2atype.TaskStateInputRequired
-
 func TestURLElicitationSurvivesSuspension(t *testing.T) {
 	for _, scenario := range []struct {
 		action    string
@@ -78,7 +74,7 @@ func TestURLElicitationSurvivesSuspension(t *testing.T) {
 // returns it.
 func requireURLElicitationPause(t *testing.T, task *a2atype.Task) *kagenta2a.URLElicitationRequest {
 	t.Helper()
-	require.Equal(t, urlElicitationPauseState, task.Status.State, taskText(task))
+	require.Equal(t, a2atype.TaskStateAuthRequired, task.Status.State, taskText(task))
 	request, err := kagenta2a.ParseURLElicitationRequest(task.Status.Message)
 	require.NoError(t, err)
 	require.NotNil(t, request, "the paused task carries no URL elicitation request")

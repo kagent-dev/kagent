@@ -18,7 +18,8 @@ with the standard `A2A-Extensions` header.
 HITL is an exchange on an ordinary A2A task:
 
 1. The agent emits an `input-required` status whose status message metadata
-   contains a HITL request.
+   contains a HITL request, or an `auth-required` status when the request is a
+   single URL elicitation.
 2. The gateway persists the event and quiesces the Actor at that exact boundary.
 3. The client sends a user message to the same task and context with a structured
    decision.
@@ -110,9 +111,20 @@ the call's second pause and fails it with `tool "<name>" already resumed after
 approval and cannot pause for the URL requested by <server>`. Do not set
 `requireApproval` on a binding to an MCP server that asks for URL elicitations.
 
-When a URL elicitation shares its pause with other calls, the pause is a tool
-approval, and the waiting call's tool carries the request as `url_elicitation`.
-Approving that tool accepts it.
+A pause on a single URL elicitation is `auth-required`: the person finishes
+out of band and then answers on the same task. The runtime ends the turn at
+that state like any other pause. When a URL elicitation shares its pause with
+other calls, the pause is an `input-required` tool approval, and the waiting
+call's tool carries the request as `url_elicitation`. Approving that tool
+accepts it.
+
+A message without a decision sent to a task paused on a URL elicitation
+declines it; the model gets the message text as the reason, so the person can
+redirect the agent instead of signing in.
+
+The kagent MCP server presents an `auth-required` URL elicitation as an
+`input_required` MCP task with one URL mode input request. Answering it sends
+the URL elicitation response with the same `action`.
 
 Only a client that activated the extension can be asked to open a URL. For any
 other caller, such as an agent that calls this one over A2A, the tool call fails
