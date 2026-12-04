@@ -8,7 +8,7 @@
  * one implementation of `ConversationClient` and touches nothing that renders.
  */
 
-import type { AskUserRecord, PendingRequest, ToolApprovalRecord } from "./hitl";
+import type { AskUserRecord, PendingRequest, ToolApprovalRecord, URLElicitationRecord } from "./hitl";
 
 export type ConversationRole = "user" | "agent";
 
@@ -46,6 +46,11 @@ export interface ConversationAskUserPart {
   interaction: AskUserRecord;
 }
 
+export interface ConversationURLElicitationPart {
+  kind: "url_elicitation";
+  interaction: URLElicitationRecord;
+}
+
 /** A file sent with a message, or one the agent sent back. */
 export interface ConversationFilePart {
   kind: "file";
@@ -63,6 +68,7 @@ export type ConversationPart =
   | ConversationDataPart
   | ConversationToolApprovalPart
   | ConversationAskUserPart
+  | ConversationURLElicitationPart
   | ConversationFilePart;
 
 export interface ConversationMessage {

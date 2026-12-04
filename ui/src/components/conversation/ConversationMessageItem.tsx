@@ -10,6 +10,7 @@ import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
 import { AskUserRecord } from "./AskUserRecord";
+import { URLElicitationRecord } from "./URLElicitationRecord";
 import { AttachmentChip } from "./AttachmentChip";
 import { isAwaitingContent, messageText } from "./messageText";
 
@@ -44,7 +45,7 @@ export function ConversationMessageItem({
   // A completed question is a transcript summary and keeps the full notification
   // lane. Tool approval decisions are direct user responses, so they deliberately
   // retain the ordinary right-aligned, content-sized user lane.
-  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user");
+  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user" || part.kind === "url_elicitation");
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
 
@@ -200,4 +201,5 @@ const CORE_PART_RENDERERS: Required<ExtensionConversationPartRenderers> = {
   structured_output: StructuredOutputCard,
   tool_approval: ToolApprovalRecord,
   ask_user: AskUserRecord,
+  url_elicitation: URLElicitationRecord,
 };

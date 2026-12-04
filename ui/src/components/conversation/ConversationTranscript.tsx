@@ -135,7 +135,7 @@ export function ConversationTranscript({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) setGutter(el.offsetWidth - el.clientWidth);
-  });
+  }, [conversation, isLoading]);
   const [isAtBottom, setAtBottom] = useState(true);
   /** How far short of the end still counts as being at it. */
   const AT_BOTTOM_SLACK = 32;
@@ -464,6 +464,7 @@ export function ConversationTranscript({
           isBusy={conversation.phase === "streaming"}
           onAnswer={(answers) => void conversation.answerQuestion(answers)}
           onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
+          onURLElicitation={(action) => void conversation.answerURLElicitation(action)}
           onDismiss={() => void conversation.dismissQuestion()}
           onAnswered={onAnswered}
         />

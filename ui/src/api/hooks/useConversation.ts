@@ -58,6 +58,9 @@ import {
   answerText,
   toolApprovalAnswer,
   toolApprovalText,
+  urlElicitationAnswer,
+  urlElicitationText,
+  type URLElicitationAction,
   type PendingRequest,
   type ToolApprovalDecision,
 } from "../conversation/hitl";
@@ -135,6 +138,7 @@ export interface ConversationController {
   answerQuestion: (answers: readonly string[][]) => Promise<void>;
   /** Approves or rejects every tool invocation in the pending request. */
   answerToolApproval: (decisions: readonly ToolApprovalDecision[]) => Promise<void>;
+  answerURLElicitation: (action: URLElicitationAction) => Promise<void>;
   /** Re-sends the message whose turn failed. */
   retry: () => Promise<void>;
 }
@@ -614,6 +618,27 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     [key, run],
   );
 
+  const answerURLElicitation = useCallback(
+    async (action: URLElicitationAction) => {
+      const parked = pendingRef.current;
+      if (!parked || parked.key !== key || parked.request.kind !== "url_elicitation") return;
+      await run(
+        urlElicitationText(action, parked.request.server),
+        urlElicitationAnswer(parked.request.requestId, action),
+        [{
+          kind: "url_elicitation",
+          interaction: {
+            requestId: parked.request.requestId,
+            action,
+            server: parked.request.server,
+            askedBy: parked.request.askedBy,
+          },
+        }],
+      );
+    },
+    [key, run],
+  );
+
   return useMemo(
     () => ({
       messages: mine && "messages" in mine ? mine.messages : NO_MESSAGES,
@@ -634,11 +659,13 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerURLElicitation,
       retry,
     }),
     [
       mine,
       key,
+      refreshTranscript,
       activeTurn,
       myQuestion,
       isDismissing,
@@ -647,6 +674,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerURLElicitation,
       retry,
     ],
   );

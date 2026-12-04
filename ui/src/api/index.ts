@@ -141,6 +141,9 @@ export type {
   HitlQuestion,
   HitlTool,
   AskUserRecord,
+  URLElicitationAction,
+  URLElicitationDetails,
+  URLElicitationRecord,
   PendingRequest,
   ToolApprovalDecision,
   ToolApprovalRecord,
@@ -150,6 +153,7 @@ export { HITL_EXTENSION_URI } from "./conversation/hitl";
 export { getConversationClient, resetConversationClient, setConversationClientFactory } from "./conversation";
 export type {
   ConversationAskUserPart,
+  ConversationURLElicitationPart,
   ConversationClient,
   ConversationDataPart,
   ConversationEvent,

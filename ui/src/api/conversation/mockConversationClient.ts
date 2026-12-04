@@ -16,7 +16,12 @@ import { currentConversationScenario } from "@/mocks/scenario";
 import { allAgentInstances, instanceShareForToken } from "@/mocks/state";
 import { ApiError } from "../ApiError";
 import { agentInstanceShareToken } from "../shareToken";
-import { HITL_EXTENSION_URI, type PendingRequest } from "./hitl";
+import {
+  HITL_EXTENSION_URI,
+  readURLElicitationResponse,
+  urlElicitationText,
+  type PendingRequest,
+} from "./hitl";
 import { conversationKey } from "./types";
 import type {
   ConversationClient,
@@ -214,11 +219,25 @@ export class MockConversationClient implements ConversationClient {
       */
       const answered = this.transcriptFor(conversationId);
       const structured = readAnswer(input.hitl);
+      const urlResponse = readURLElicitationResponse(input.hitl, [HITL_EXTENSION_URI]);
+      if (parked.kind === "url_elicitation" && urlResponse?.requestId !== parked.requestId) {
+        yield { type: "error", error: new Error("a correlated URL elicitation response is required") };
+        return;
+      }
       const reply: ConversationMessage = {
         id: input.messageId ?? `${parked.taskId}-answer`,
         role: "user",
         parts:
-          structured && parked.kind === "ask_user" && structured.id === parked.requestId
+          urlResponse && parked.kind === "url_elicitation"
+            ? [{
+                kind: "url_elicitation",
+                interaction: {
+                  ...urlResponse,
+                  server: parked.server,
+                  askedBy: parked.askedBy,
+                },
+              }]
+            : structured && parked.kind === "ask_user" && structured.id === parked.requestId
             ? [
                 {
                   kind: "ask_user",
@@ -246,7 +265,9 @@ export class MockConversationClient implements ConversationClient {
       const acknowledgement = message(
         `${parked.taskId}-ack`,
         "agent",
-        structured && parked.kind === "ask_user" && structured.id === parked.requestId
+        urlResponse && parked.kind === "url_elicitation"
+          ? urlElicitationText(urlResponse.action, parked.server)
+          : structured && parked.kind === "ask_user" && structured.id === parked.requestId
           ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
           : `I did not catch a choice in that.`,
         parked.taskId,
