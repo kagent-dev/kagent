@@ -118,7 +118,7 @@ func get(
 
 func writeSessionsTable(w io.Writer, sessions []*apiv1.Session, nextPageToken string) error {
 	tw := table.NewWriter()
-	tw.AppendHeader(table.Row{"ID", "AGENT", "STATE", "CREATED"})
+	tw.AppendHeader(table.Row{"ID", "AGENT", "STATE", "CREATED", "UPGRADE"})
 	for _, session := range sessions {
 		if session == nil {
 			continue
@@ -128,6 +128,7 @@ func writeSessionsTable(w io.Writer, sessions []*apiv1.Session, nextPageToken st
 			session.GetAgent().GetRef().GetNamespace() + "/" + session.GetAgent().GetRef().GetName(),
 			strings.TrimPrefix(session.GetState().String(), "RUNTIME_STATE_"),
 			formatTimestamp(session.GetCreatedAt()),
+			upgradeHint(session),
 		})
 	}
 	output := tw.Render()
@@ -138,6 +139,15 @@ func writeSessionsTable(w io.Writer, sessions []*apiv1.Session, nextPageToken st
 		return fmt.Errorf("write Session output: %w", err)
 	}
 	return nil
+}
+
+// upgradeHint abbreviates the newer Agent revision a Session can upgrade to.
+func upgradeHint(session *apiv1.Session) string {
+	revision := session.GetAvailableRevision()
+	if len(revision) > 12 {
+		revision = revision[:12]
+	}
+	return revision
 }
 
 func formatTimestamp(timestamp *timestamppb.Timestamp) string {

@@ -51,6 +51,14 @@ func (s *sessionServer) UpdateSessionName(ctx context.Context, request *apiv1.Up
 	return &apiv1.UpdateSessionNameResponse{Session: session}, nil
 }
 
+func (s *sessionServer) UpgradeSession(ctx context.Context, request *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error) {
+	session, err := s.service.Upgrade(ctx, request.GetSessionId(), request.GetTargetRevision())
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.UpgradeSessionResponse{Session: session}, nil
+}
+
 func (s *sessionServer) RevertSession(ctx context.Context, request *apiv1.RevertSessionRequest) (*apiv1.RevertSessionResponse, error) {
 	session, err := s.service.Revert(ctx, request.GetSessionId())
 	if err != nil {

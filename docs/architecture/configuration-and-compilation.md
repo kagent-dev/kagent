@@ -205,7 +205,9 @@ separate Agents or matching Harness references.
 A failed compile or apply retains the previous successful revision, which
 remains available for fresh Sessions during pending or failed edits. Initial
 creation requires a successful revision. Existing Sessions and creation retries
-keep their pinned revision. Explicit egress grants use current policies
+keep their pinned revision until a caller
+[upgrades the Session](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision).
+Explicit egress grants use current policies
 independently of runtime preparation.
 
 Harness compilers only translate inputs. The controller and Substrate adapter own
@@ -241,16 +243,20 @@ bootstrap version participate in revision identity; changing the URL creates new
 revisions and golden snapshots for affected agents. The controller creates the
 template, then atomically records its identity and publishes the bundle.
 The bootstrap service returns only the bundle bound to the authenticated actor's
-template. It uses a separate `kagent-bootstrap` JWT audience and requires no
-Session; this credential grants no user, TaskStore, or Memory authority.
+template. Golden initialization presents a separate `kagent-bootstrap` JWT
+audience, which requires no Session and grants no user, TaskStore, or Memory
+authority. The service also accepts the runtime audience, the only one normal
+Session egress mints, so an upgraded Session can fetch its new revision's bundle.
 
 During golden initialization, the runtime fetches and verifies the bundle, then
 atomically saves it at `/data/kagent/bootstrap/bundle.pb` before becoming ready.
 Transient failures, including a pending template binding, retry within the startup
 deadline. New Sessions and forks inherit the saved bundle through snapshots;
 process restarts and volume restores load it without contacting bootstrap.
-A corrupt or mismatched bundle fails startup. Existing Sessions keep their pinned
-configuration after Agent edits. Bundles are collected with their revisions once
+A corrupt bundle fails startup. An intact saved bundle of another revision means
+the Session was upgraded: the runtime fetches the bundle of its current template
+and replaces the saved one atomically. Existing Sessions otherwise keep their
+pinned configuration after Agent edits. Bundles are collected with their revisions once
 sources, runtimes, and checkpoints no longer retain them.
 
 Go ADK, Python ADK, Codex, Claude, and supported BYO images use this contract.

@@ -28,8 +28,10 @@ func FromEnvironment(ctx context.Context, getenv func(string) string) (*runtimev
 	return Load(ctx, getenv(contract.Environment), contract.Directory, getenv("SSL_CERT_FILE"))
 }
 
-// Load uses a validated local bundle or fetches and atomically commits it. The
-// directory is caller-owned durable storage; it must not be shared with untrusted writers.
+// Load uses a validated local bundle or fetches and atomically commits it. A
+// valid local bundle of another revision is replaced the same way, which is how
+// an upgraded Session adopts its new revision. The directory is caller-owned
+// durable storage; it must not be shared with untrusted writers.
 func Load(ctx context.Context, rawDescriptor, directory, caFile string) (*runtimev1.BootstrapBundle, error) {
 	var descriptor contract.Descriptor
 	if err := json.Unmarshal([]byte(rawDescriptor), &descriptor); err != nil {
@@ -48,12 +50,18 @@ func Load(ctx context.Context, rawDescriptor, directory, caFile string) (*runtim
 	path := filepath.Join(directory, "bundle.pb")
 	bundle, err := readBundle(path)
 	if err == nil {
-		if err := descriptor.Verify(bundle); err != nil {
-			return nil, err
+		// A corrupt bundle stays fatal: only an intact bundle of another revision
+		// shows that the Session moved to a newer revision of its Agent.
+		if err := contract.ValidateBundle(bundle); err != nil {
+			return nil, fmt.Errorf("durable bootstrap bundle: %w", err)
 		}
-		return bundle, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+		if bundle.GetRevision() == descriptor.Revision {
+			if err := descriptor.Verify(bundle); err != nil {
+				return nil, err
+			}
+			return bundle, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read durable bootstrap bundle: %w", err)
 	}
 	// Leave headroom within the 30-second wakeup probe. If UID binding stays

@@ -20,6 +20,7 @@ import (
 type lifecycleClient interface {
 	CreateSession(context.Context, *apiv1.CreateSessionRequest) (*apiv1.CreateSessionResponse, error)
 	DeleteSession(context.Context, *apiv1.DeleteSessionRequest) (*apiv1.DeleteSessionResponse, error)
+	UpgradeSession(context.Context, *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error)
 }
 
 // CreateCfg configures Session creation.
@@ -34,6 +35,14 @@ type DeleteCfg struct {
 	OutputFormat string
 	SessionID    string
 	Force        bool
+}
+
+// UpgradeCfg configures a Session upgrade. An empty Revision selects the Agent's
+// latest revision.
+type UpgradeCfg struct {
+	OutputFormat string
+	SessionID    string
+	Revision     string
 }
 
 // runCreate creates a Session.
@@ -86,6 +95,27 @@ func runDelete(
 	return deleteSession(ctx, session.API.Session, cfg, format, out)
 }
 
+// runUpgrade moves a Session to a newer revision of its Agent.
+func runUpgrade(
+	ctx context.Context,
+	options connection.Options,
+	cfg *UpgradeCfg,
+	out io.Writer,
+) (err error) {
+	format, err := clioutput.Parse(cfg.OutputFormat)
+	if err != nil {
+		return err
+	}
+	session, err := connection.OpenAPI(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, session.Close())
+	}()
+	return upgradeSession(ctx, session.API.Session, cfg, format, out)
+}
+
 func create(
 	ctx context.Context,
 	client lifecycleClient,
@@ -124,6 +154,31 @@ func deleteSession(
 	}
 	if response.GetSession() == nil {
 		return errors.New("delete Session returned no Session")
+	}
+	return writeLifecycleResult(out, format, response, response.GetSession())
+}
+
+func upgradeSession(
+	ctx context.Context,
+	client lifecycleClient,
+	cfg *UpgradeCfg,
+	format clioutput.Format,
+	out io.Writer,
+) error {
+	response, err := client.UpgradeSession(ctx, &apiv1.UpgradeSessionRequest{
+		SessionId: cfg.SessionID, TargetRevision: cfg.Revision,
+	})
+	switch status.Code(err) {
+	case codes.Aborted:
+		return fmt.Errorf("upgrade Session: other lifecycle work is in progress; retry once it finishes: %w", err)
+	case codes.Unavailable:
+		return fmt.Errorf("upgrade Session: the upgrade may still be pending; run the command again to continue it: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("upgrade Session: %w", err)
+	}
+	if response.GetSession() == nil {
+		return errors.New("upgrade Session returned no Session")
 	}
 	return writeLifecycleResult(out, format, response, response.GetSession())
 }
@@ -186,5 +241,33 @@ func newDeleteCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&cfg.Force, "force", false, "Terminate ongoing turns and delete the Session")
+	return cmd
+}
+
+func newUpgradeCmd() *cobra.Command {
+	cfg := &UpgradeCfg{}
+	cmd := &cobra.Command{
+		Use:   "upgrade ID",
+		Short: "Upgrade a Session to a newer revision of its Agent",
+		Long: `Upgrade a Session to a newer revision of its Agent, keeping the conversation.
+
+The Session must be idle: finish, answer, or cancel any turn first. If the new
+revision cannot run the Session, it stays on its current revision.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			options, err := connection.OptionsFromCommand(cmd)
+			if err != nil {
+				return err
+			}
+			format, err := clioutput.FromCommand(cmd)
+			if err != nil {
+				return err
+			}
+			cfg.OutputFormat = format
+			cfg.SessionID = args[0]
+			return runUpgrade(cmd.Context(), options, cfg, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&cfg.Revision, "revision", "", "Agent revision to upgrade to (the latest when omitted)")
 	return cmd
 }

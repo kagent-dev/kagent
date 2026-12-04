@@ -15,7 +15,8 @@ intended policy before execution. Lifecycle
 operations do not read or translate Kubernetes policy.
 
 Namespace reference policies constrain compilation. Failed resolution preserves
-the last successful revision for new sessions; existing sessions remain pinned.
+the last successful revision for new sessions; existing sessions remain pinned
+until a caller [upgrades them](#upgrading-a-session-to-a-newer-revision).
 
 The control plane creates a deterministic Actor initially suspended and marks the session
 ready after Substrate accepts it. Readiness of the image was already established
@@ -120,6 +121,76 @@ The unreleased schema requires a clean database. Do not overlap older binaries t
 can issue lifecycle calls without session-local execution claims. PostgreSQL tests with controlled
 Actor responses verify claim ordering, delayed callers, and lost responses; live
 Substrate settlement and the complete multi-replica rollout remain acceptance work.
+
+## Upgrading a Session to a newer revision
+
+Editing an Agent never moves an existing Session. A Session whose Agent has a
+newer successful revision reports it as `available_revision`, and
+`UpgradeSession` (`kagent session upgrade`) moves the Session there on request.
+An optional `target_revision` selects a specific revision of the same Agent;
+without it the upgrade targets the latest successful one. A Session already on
+the target is returned unchanged.
+
+The upgrade keeps the Session's Actor and repoints it at the target revision's
+ActorTemplate, so the Actor's volumes, and with them the conversation and
+workspace, carry over. Substrate only changes the template of a suspended Actor
+and rejects a target whose volumes differ from the source.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant W as Session workflow
+    participant DB as PostgreSQL
+    participant S as Substrate
+    C->>W: UpgradeSession
+    W->>DB: admit upgrade, pin target revision
+    W->>S: read Actor (read-only preparation)
+    W->>DB: claim execution
+    W->>S: suspend, update template, apply target egress policy
+    W->>S: resume, wait for the runtime to stay up, suspend
+    alt runtime started
+        W->>DB: commit target revision and new snapshot, release source pin
+    else template rejected or runtime crashed
+        W->>S: revert Actor, restore source template and policy
+        W->>DB: abort, release target pin
+    end
+```
+
+Admission requires a conversation with nothing in flight. A running turn, or a
+turn waiting for input or approval, returns `FAILED_PRECONDITION`: the waiting
+process holds state the new revision's process cannot answer, so the caller
+answers or cancels it first. Other lifecycle work, a checkpoint in progress, or
+an upgrade to a different target returns `ABORTED`.
+
+The upgrade starts the new runtime before committing, because a revision may be
+unable to load the conversation the previous one wrote. A runtime that stays up
+for a short settle window is suspended again, and that suspension's snapshot
+replaces the snapshot of the latest settled task boundary, so checkpoints and
+crash recovery restore the upgraded state. A runtime that crashes, or a template
+Substrate rejects, rolls the Actor back to its previous template, policy and
+snapshot; the Session stays on its previous revision and the caller receives
+`FAILED_PRECONDITION`.
+
+Any other failure leaves the upgrade pending with both revisions pinned, like
+other lifecycle operations. Repeating the call continues it from whichever step
+the Actor reached. Deletion may supersede a pending upgrade; it verifies the
+recorded Actor UID rather than the template, because the Actor may already be
+on the target.
+
+The upgraded runtime finds the previous revision's bootstrap bundle on its
+volume, fetches the bundle of its new template, and replaces the saved one. A
+Session's egress mints only the runtime JWT audience, so the bootstrap service
+accepts that audience alongside the golden-initialization one. See
+[Configuration delivery](configuration-and-compilation.md#configuration-delivery).
+
+The continued conversation must also follow the new revision's instructions,
+which each native CLI would otherwise keep from the conversation's first turn.
+The Claude harness runs Claude Code with `--system-prompt-snapshot off`, so the
+system prompt is taken from each launch instead of the recorded transcript.
+Codex records developer instructions in the thread when it starts and ignores
+those passed on resume, so the Codex harness keeps a digest of the instructions
+the thread holds and, when a resumed turn's instructions differ, appends them
+to the thread as a developer message that supersedes the earlier ones.
 
 ## Idle expiration
 
