@@ -4,6 +4,7 @@ import { ConfigProvider } from "antd";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pauseTyping, useTypingTimers } from "@/components/form/typingPause.testing";
+import type { Agent } from "@/api/domain/agents";
 import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import { themeFor } from "@/theme/theme";
 import { AgentTemplateNewPage } from "./AgentTemplateNewPage";
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
   listedNamespace: [] as (string | undefined)[],
   templatesError: undefined as Error | undefined,
   namespacesError: undefined as Error | undefined,
+  agentReferences: [] as Agent[], templateReferences: [] as AgentTemplate[],
 }));
 
 function template(name: string, extra: Partial<AgentTemplate["resource"]["spec"]> = {}): AgentTemplate {
@@ -31,6 +33,8 @@ function template(name: string, extra: Partial<AgentTemplate["resource"]["spec"]
 }
 const EDITED = template("triage");
 const TEMPLATES = [EDITED, template("reviewer"), template("summarizer")];
+const REFERENCING = template("orchestrator", { tools: [{ subAgent: { name: "triage", description: "Triage.", templateRef: { name: "triage" } } }] });
+const REFERRING_AGENT = { ref: "kagent/helper", namespace: "kagent", name: "helper", resource: { metadata: { name: "helper", namespace: "kagent" }, spec: { template: { ref: { name: "triage" } }, harnessRef: { name: "kagent" } }, status: { conditions: [{ type: "Ready", status: "True" }] } } } as Agent;
 
 const resource = <T,>(data: T) => ({
   data, error: undefined, isLoading: false, isValidating: false, isEmpty: false, refresh: () => Promise.resolve(),
@@ -59,7 +63,8 @@ vi.mock("@/api", async (importOriginal) => ({
   useAgentTemplate: (namespace?: string, name?: string) =>
     resource(namespace && name === EDITED.name ? EDITED : undefined),
   useInvalidateAgentTemplates: () => () => Promise.resolve(),
-  useAgentsAcrossNamespaces: () => resource([]),
+  useAgentsAcrossNamespaces: () => resource(api.agentReferences),
+  useAgentTemplatesAcrossNamespaces: () => resource(api.templateReferences),
   useAgentConversations: () => resource({ all: [] }),
 }));
 vi.mock("@/components/form/saveToast", () => ({ toastSaved: api.toastSaved }));
@@ -71,6 +76,7 @@ beforeEach(() => {
   api.listedNamespace = [];
   api.templatesError = undefined;
   api.namespacesError = undefined;
+  api.agentReferences = []; api.templateReferences = [];
 });
 
 function renderAt(entry: string) {
@@ -378,5 +384,19 @@ describe("agent template details page, edit mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(router.state.location.pathname).toBe("/agent-templates/kagent/triage");
     expect(screen.getByTestId("template-form-description")).toHaveValue("After");
+  });
+});
+
+describe("agent template details page, referenced by", () => {
+  it("lists Agent and Template references and counts both", () => {
+    api.agentReferences = [REFERRING_AGENT];
+    api.templateReferences = [EDITED, REFERENCING];
+    renderAt("/agent-templates/kagent/triage");
+    fireEvent.click(screen.getByRole("tab", { name: /Agents|Referenced by/ }));
+    const table = screen.getByTestId("template-agents-table");
+    expect(within(table).getByTestId("template-agent-link-orchestrator")).toHaveAttribute("href", "/agent-templates/kagent/orchestrator");
+    expect(within(table).getByTestId("template-agent-link-helper")).toHaveAttribute("href", "/agents/kagent/helper");
+    expect(within(table).getByText("Ready")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Referenced by (2)" })).toBeInTheDocument();
   });
 });

@@ -213,7 +213,7 @@ test("conversation: the template opened from a conversation leads back to it", a
     historyLength = await page.evaluate(() => window.history.length);
     await expect(back).toHaveText("Conversation", { timeout: 30_000 });
 
-    await page.getByRole("tab", { name: /Agents/ }).click();
+    await page.getByRole("tab", { name: /Referenced by/ }).click();
     await expect(back).toHaveText("Conversation");
   });
 
