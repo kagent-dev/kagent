@@ -42,13 +42,26 @@ jobs:
           echo "key=${BRANCH_KEY}" >> $GITHUB_OUTPUT
           echo "::notice title=Cache Key::Branch: ${BRANCH_KEY}"
   test-e2e:
+    # The concurrent shard keeps the check names "test-e2e (<sandbox class>)".
+    name: ${{ matrix.suite.check }} (${{ matrix.sandbox_class }})
     strategy:
       fail-fast: false
       matrix:
         sandbox_class: [gvisor, microvm]
+        # Tests named TestExclusive… restart or reconfigure shared components,
+        # so they get their own cluster. TestSuitePartition keeps every other
+        # test parallel and in the right file. See "Suite partition" in go/core/test/e2e/README.md.
+        suite:
+          - name: concurrent
+            check: test-e2e
+            select: -skip=^TestExclusive
+          - name: exclusive
+            check: test-e2e-exclusive
+            select: -run=^TestExclusive
     env:
       VERSION: v0.0.1-test
       KIND_SANDBOX_CLASS: ${{ matrix.sandbox_class }}
+      E2E_SELECT: ${{ matrix.suite.select }}
       # Bound runtime concurrency separately from the runner's build capacity.
       E2E_PARALLEL: ${{ inputs.e2e_parallel || '4' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -294,7 +307,7 @@ jobs:
           # TestMain replays what the receiver got to Weaver live-check.
           ../telemetry/live-check.sh start
           export KAGENT_E2E_LIVE_CHECK_ENDPOINT=127.0.0.1:4319
-          go test -v github.com/kagent-dev/kagent/go/core/test/e2e -shuffle=on -parallel "$E2E_PARALLEL" -count=1 -timeout=30m 2>&1 | tee "$RUNNER_TEMP/e2e-logs/tests.log"
+          go test -v github.com/kagent-dev/kagent/go/core/test/e2e "$E2E_SELECT" -shuffle=on -parallel "$E2E_PARALLEL" -count=1 -timeout=30m 2>&1 | tee "$RUNNER_TEMP/e2e-logs/tests.log"
 
       - name: Check E2E telemetry with Weaver live-check
         if: always()
@@ -313,7 +326,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-logs-${{ matrix.sandbox_class }}
+          name: e2e-logs-${{ matrix.sandbox_class }}-${{ matrix.suite.name }}
           path: ${{ runner.temp }}/e2e-logs
           retention-days: 7
 

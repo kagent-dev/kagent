@@ -72,6 +72,7 @@ Every component has a single responsibility. If code reaches into another compon
 | `go/core/internal/service` | Control-plane services and workflows |
 | [go/core/internal/database](go/core/internal/database/AGENTS.md) | PostgreSQL queries and persistence |
 | `go/core/internal/{a2agateway,controller,egress,mcp,substrate,translator}` | Control-plane execution and A2A gateway |
+| [go/core/test/e2e](go/core/test/e2e/AGENTS.md) | End-to-end tests and their CI shards |
 | `go/adk` | Go agent development kit |
 | `python/packages` | Python agent packages and ADK |
 | [proto](proto/AGENTS.md) | gRPC API definitions |

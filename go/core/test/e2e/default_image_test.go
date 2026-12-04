@@ -16,6 +16,7 @@ import (
 )
 
 func TestBuiltinHarnessDefaultImages(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, runtime testHarness) {
 		if runtime.runtimeLabel == "byo-adk" {
@@ -49,6 +50,7 @@ func TestBuiltinHarnessDefaultImages(t *testing.T) {
 const installedDefaultModelConfig = "default-model-config"
 
 func TestInstalledDefaultHarnesses(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	scenarios := []struct {
 		name    string
