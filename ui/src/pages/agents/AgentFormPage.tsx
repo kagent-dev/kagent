@@ -332,8 +332,14 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
           empty={
             <span>
               No harnesses in this namespace.{" "}
-              <Button type="link" size="small" css={{ padding: 0 }} onClick={() => setCreatingHarness(true)}>
-                Create a harness
+              <Button
+                type="link"
+                size="small"
+                css={{ padding: 0 }}
+                data-testid="agent-form-harness-empty-create"
+                onClick={() => setCreatingHarness(true)}
+              >
+                Create harness
               </Button>
             </span>
           }

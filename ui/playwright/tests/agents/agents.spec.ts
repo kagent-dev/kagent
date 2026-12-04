@@ -18,7 +18,7 @@ test("agents: an empty Harness selector offers Harness creation in place", async
   await loadPage(page, routes.agentNew, { scenario: "empty", title: "Create agent" });
   await page.getByTestId("agent-form-harness-ref").click();
 
-  await page.getByRole("button", { name: "Create a harness" }).click();
+  await page.getByTestId("agent-form-harness-empty-create").click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByTestId("harness-intro")).toBeVisible();
   // Create is held back beside a note until the required fields are filled.

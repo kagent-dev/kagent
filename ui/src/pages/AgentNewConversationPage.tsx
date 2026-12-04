@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Space, Typography } from "antd";
 
 const { Text } = Typography;
@@ -45,8 +45,7 @@ import { handOffFirstMessage } from "@/api/conversation/attachments";
  * a second copy of the turn machinery living on a page that has no transcript to put
  * the result in. The text is handed over in memory and `AgentConversationPage` sends it once on
  * arrival — which also means the reader sees their own words in the transcript they
- * will keep reading, rather than watching them disappear from one page and reappear on
- * another.
+ * will keep reading.
  */
 export function AgentNewConversationPage() {
   const theme = useTheme();
@@ -60,6 +59,10 @@ export function AgentNewConversationPage() {
   const [isCreating, setCreating] = useState(false);
   const [error, setError] = useState<Error>();
   const composerRef = useRef<ConversationComposerHandle>(null);
+  // Disabling the box drops its focus; give it back once a failed create re-enables it.
+  useEffect(() => {
+    if (error && !isCreating) composerRef.current?.focus();
+  }, [error, isCreating]);
   /*
    * One id for this draft, however many times sending is attempted.
    *
@@ -87,8 +90,6 @@ export function AgentNewConversationPage() {
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause : new Error(String(cause)));
       setCreating(false);
-      // Disabling the box dropped its focus; give it back so Enter sends again.
-      requestAnimationFrame(() => composerRef.current?.focus());
     }
   }
 
