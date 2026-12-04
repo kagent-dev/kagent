@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { Button, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
@@ -20,6 +20,26 @@ function fileKey(file: File): string {
 
 /** What a page can ask of the box from outside it: put the caret back in it. */
 export type ConversationComposerHandle = { focus: () => void };
+
+// Below this content width (28rem) the buttons get their own row under the text.
+const NARROW_WIDTH = 448;
+
+/** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
+function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
+  const [narrow, setNarrow] = useState(false);
+  // A layout effect, so the first paint already has the right layout.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const style = getComputedStyle(el);
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    setNarrow(el.clientWidth - padding < NARROW_WIDTH);
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < NARROW_WIDTH));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return narrow;
+}
 
 /**
  * The message box.
@@ -110,6 +130,10 @@ export function ConversationComposer({
   const inputRef = useRef<TextAreaRef>(null);
   // Buttons drop below the text once it wraps, until the box is emptied.
   const [stacked, setStacked] = useState(false);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(surfaceRef);
+  // Attach sits after the field when stacked, so tab order follows the layout.
+  const layoutStacked = stacked || narrow;
   const stagedRef = useRef<HTMLDivElement>(null);
   // Keep keyboard focus in place: the next chip, else the message box.
   const removeFile = (file: File, index: number) => {
@@ -154,6 +178,35 @@ export function ConversationComposer({
     await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
   }
 
+  const attach = canAttach ? (
+    <>
+      <input
+        ref={pickerRef}
+        type="file"
+        multiple
+        hidden
+        disabled={disabled}
+        accept={ACCEPTED_FILES}
+        data-testid="conversation-file-input"
+        onChange={(event) => {
+          addFiles([...(event.target.files ?? [])]);
+          // Cleared so choosing the same file again still fires a change.
+          event.target.value = "";
+        }}
+      />
+      <Tooltip title="Attach files">
+        <Button
+          data-testid="conversation-attach"
+          aria-label="Attach files"
+          icon={<Paperclip size={14} />}
+          disabled={disabled}
+          onClick={() => pickerRef.current?.click()}
+          css={{ "&:disabled": { opacity: 1 } }}
+        />
+      </Tooltip>
+    </>
+  ) : null;
+
   return (
     <div
       data-testid="conversation-composer"
@@ -191,7 +244,8 @@ export function ConversationComposer({
           and the focus ring wraps the buttons too. */}
       <div
         data-testid="conversation-composer-surface"
-        data-stacked={stacked}
+        ref={surfaceRef}
+        data-stacked={layoutStacked}
         onMouseDown={(event) => {
           if (disabled || (event.target as HTMLElement).closest("button, textarea, input, a")) return;
           // Prevented so focus moves once, without the caret flickering.
@@ -208,7 +262,6 @@ export function ConversationComposer({
           background: theme.color.bgElevated,
           border: `1px solid ${theme.color.borderStrong}`,
           cursor: disabled ? "not-allowed" : "text",
-          containerType: "inline-size",
           viewTransitionName: "conversation-composer",
           transition: "border-color 80ms ease, box-shadow 80ms ease",
           boxShadow: variant === "inviting" ? `0 10px 36px -18px ${theme.color.primary}99` : undefined,
@@ -222,34 +275,7 @@ export function ConversationComposer({
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
         }}
       >
-        {canAttach ? (
-          <>
-            <input
-              ref={pickerRef}
-              type="file"
-              multiple
-              hidden
-              disabled={disabled}
-              accept={ACCEPTED_FILES}
-              data-testid="conversation-file-input"
-              onChange={(event) => {
-                addFiles([...(event.target.files ?? [])]);
-                // Cleared so choosing the same file again still fires a change.
-                event.target.value = "";
-              }}
-            />
-            <Tooltip title="Attach files">
-              <Button
-                data-testid="conversation-attach"
-                aria-label="Attach files"
-                icon={<Paperclip size={14} />}
-                disabled={disabled}
-                onClick={() => pickerRef.current?.click()}
-                css={{ "&:disabled": { opacity: 1 } }}
-              />
-            </Tooltip>
-          </>
-        ) : null}
+        {layoutStacked ? null : attach}
         <Input.TextArea
           ref={inputRef}
           autoFocus={autoFocus}
@@ -293,8 +319,7 @@ export function ConversationComposer({
             flex: 1,
             minWidth: 0,
             // Full width above the buttons once the text wraps or the box is narrow.
-            ...(stacked ? { order: -1, flexBasis: "100%" } : {}),
-            "@container (max-width: 28rem)": { order: -1, flexBasis: "100%" },
+            ...(layoutStacked ? { flexBasis: "100%" } : {}),
             // The surface draws the edge and the ring, so the field brings neither.
             "&, &:hover, &:focus, &.ant-input:focus-within": {
               background: "transparent",
@@ -320,6 +345,7 @@ export function ConversationComposer({
             },
           }}
         />
+        {layoutStacked ? attach : null}
 
         <Space size={8} css={{ marginInlineStart: "auto" }}>
           {onCheckpoint ? (
