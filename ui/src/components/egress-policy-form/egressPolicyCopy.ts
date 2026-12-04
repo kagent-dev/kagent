@@ -17,7 +17,7 @@ export const egressCopy = {
     diagramLabel: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
       agent: { kind: "Agent", detail: "Lists the policies it needs." },
-      sandboxTemplate: { kind: "SandboxTemplate", detail: "The tools environment a Sandbox starts from. Lists the policies it needs." },
+      sandboxTemplate: { kind: "SandboxTemplate", detail: "A Sandbox's tools environment. Lists the policies it needs." },
       policy: { kind: "EgressPolicy", detail: "Origins it allows, and any credential." },
       hosts: { kind: "HTTP(S) hosts", detail: "What the agent or Sandbox can now reach." },
     },
