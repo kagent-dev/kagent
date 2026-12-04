@@ -16,6 +16,40 @@ import (
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 )
 
+func TestNestedURLElicitationPreservesChildCorrelation(t *testing.T) {
+	for _, action := range []string{apia2a.URLElicitationAccept, apia2a.URLElicitationDecline, apia2a.URLElicitationCancel} {
+		t.Run("Given a child URL pause, when the parent answers "+action+", assert that the child receives its own request ID", func(t *testing.T) {
+			child := &apia2a.URLElicitationRequest{Type: apia2a.HITLTypeURLElicitationRequest, ID: "child-request", Server: "connector", URL: "https://example.com/approve"}
+			state := RemoteHitlState{TaskID: "child-task", SubagentName: "child-agent", URLElicitationRequest: child}
+			roundTrip := ParseRemoteHitlState(state.ToMap())
+			require.NotNil(t, roundTrip)
+			require.Equal(t, child, roundTrip.URLElicitationRequest)
+			require.NotContains(t, RemoteHitlHint(roundTrip), child.URL)
+			pause := BuildHITLStatusMessage(a2atype.NewMessage(a2atype.MessageRoleAgent,
+				confirmationPart("parent-call", "remote", "call", nil, state.ToMap())), true)
+			request := GetURLElicitationRequest(pause)
+			require.NotNil(t, request)
+			require.NotNil(t, request.Nested)
+			require.Equal(t, state.TaskID, request.Nested.TaskID)
+			require.Equal(t, child.ID, request.Nested.Tools[0].ID)
+			stored := &a2atype.Task{Status: a2atype.TaskStatus{State: a2atype.TaskStateInputRequired, Message: pause}}
+			answer := hitlDecisionMessage(&apia2a.URLElicitationResponse{Type: apia2a.HITLTypeURLElicitationResponse, ID: request.ID, Action: action})
+			resume, err := BuildResumeHITLMessage(stored, answer)
+			require.NoError(t, err)
+			require.Len(t, resume.Parts, 1)
+			data := resume.Parts[0].Data().(map[string]any)
+			response := data["response"].(map[string]any)
+			var confirmation toolconfirmation.ToolConfirmation
+			require.NoError(t, json.Unmarshal([]byte(stringValue(response["response"])), &confirmation))
+			require.True(t, confirmation.Confirmed)
+			forwarded := ParseRemoteHitlState(confirmation.Payload.(map[string]any))
+			require.NotNil(t, forwarded)
+			require.Equal(t, child.ID, forwarded.URLElicitationResponse.ID)
+			require.Equal(t, action, forwarded.URLElicitationResponse.Action)
+		})
+	}
+}
+
 func dataPart(data map[string]any, metadata map[string]any) *a2atype.Part {
 	part := a2atype.NewDataPart(data)
 	part.Metadata = metadata
@@ -514,8 +548,8 @@ func TestBuildHITLStatusMessageURLElicitation(t *testing.T) {
 	if GetToolApprovalRequest(message) != nil {
 		t.Fatal("a URL elicitation is presented as a tool approval")
 	}
-	if text := messageText(message); text != "gateway asks: Sign in to github https://gateway.example/oauth/proxy/start?s=1" {
-		t.Fatalf("a client that renders only the text gets the server, its message and the link: %q", text)
+	if text := messageText(message); text != "gateway asks you to open a link to continue. https://gateway.example/oauth/proxy/start?s=1" {
+		t.Fatalf("URL elicitation status text = %q", text)
 	}
 
 	plain := BuildHITLStatusMessage(urlElicitationConfirmationMessage(), false)
