@@ -2,8 +2,11 @@ package models
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/ollama/ollama/api"
 	"google.golang.org/genai"
 )
 
@@ -213,4 +216,154 @@ func TestConvertGenaiContentsToOllamaMessages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestConvertGenaiToolsToOllamaPropertyOrderIsStable guards prompt prefix
+// caching. api.ToolPropertiesMap preserves insertion order, so if the
+// conversion ranges over the Go map of properties directly, every call emits a
+// different property order. Servers that cache on the prompt prefix then
+// re-process the whole prompt on every request.
+func TestConvertGenaiToolsToOllamaPropertyOrderIsStable(t *testing.T) {
+	props := map[string]*genai.Schema{
+		"project": {Type: genai.TypeString, Description: "project slug"},
+		"family":  {Type: genai.TypeString, Description: "change family"},
+		"bucket":  {Type: genai.TypeString, Description: "severity bucket"},
+		"since":   {Type: genai.TypeString, Description: "lower bound"},
+		"limit":   {Type: genai.TypeInteger, Description: "max rows"},
+	}
+	tools := []*genai.Tool{{
+		FunctionDeclarations: []*genai.FunctionDeclaration{{
+			Name:       "list_changes",
+			Parameters: &genai.Schema{Type: genai.TypeObject, Properties: props},
+		}},
+	}}
+
+	want := names(t, tools)
+	for i := range 100 {
+		if got := names(t, tools); !reflect.DeepEqual(got, want) {
+			t.Fatalf("property order changed between calls:\n first: %v\n call %d: %v", want, i, got)
+		}
+	}
+
+	if !slices.IsSorted(want) {
+		t.Errorf("property order is not deterministic across processes: %v", want)
+	}
+}
+
+// names returns the parameter property names of the first converted tool, in
+// the order they would be serialized.
+func names(t *testing.T, tools []*genai.Tool) []string {
+	t.Helper()
+	converted := convertGenaiToolsToOllama(tools)
+	if len(converted) != 1 {
+		t.Fatalf("expected 1 tool, got %d", len(converted))
+	}
+	var out []string
+	for name := range converted[0].Function.Parameters.Properties.All() {
+		out = append(out, name)
+	}
+	return out
+}
+
+// TestConvertGenaiToolsToOllamaJsonSchemaPropertyOrderIsStable covers the
+// ParametersJsonSchema branch, which MCP tools and functiontool tools take
+// (see base.go). It ranges over a separate map from the Parameters branch, so
+// TestConvertGenaiToolsToOllamaPropertyOrderIsStable does not exercise it.
+func TestConvertGenaiToolsToOllamaJsonSchemaPropertyOrderIsStable(t *testing.T) {
+	want := []string{"bucket", "family", "limit", "project", "since"}
+
+	mapSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"project": map[string]any{"type": "string", "description": "project slug"},
+			"family":  map[string]any{"type": "string", "description": "change family"},
+			"bucket":  map[string]any{"type": "string", "description": "severity bucket"},
+			"since":   map[string]any{"type": "string", "description": "lower bound"},
+			"limit":   map[string]any{"type": "integer", "description": "max rows"},
+		},
+	}
+
+	structSchema := &jsonschema.Schema{Type: "object"}
+	structSchema.Properties = map[string]*jsonschema.Schema{
+		"project": {Type: "string", Description: "project slug"},
+		"family":  {Type: "string", Description: "change family"},
+		"bucket":  {Type: "string", Description: "severity bucket"},
+		"since":   {Type: "string", Description: "lower bound"},
+		"limit":   {Type: "integer", Description: "max rows"},
+	}
+
+	for _, tc := range []struct {
+		name   string
+		schema any
+	}{
+		{"map[string]any", mapSchema},
+		{"*jsonschema.Schema", structSchema},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := []*genai.Tool{{
+				FunctionDeclarations: []*genai.FunctionDeclaration{{
+					Name:                 "list_changes",
+					ParametersJsonSchema: tc.schema,
+				}},
+			}}
+			for i := range 100 {
+				if got := names(t, tools); !reflect.DeepEqual(got, want) {
+					t.Fatalf("call %d: property order = %v, want %v", i, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestConvertGenaiContentsToOllamaToolCallArgOrderIsStable guards prompt prefix
+// caching for the conversation history. api.ToolCallFunctionArguments preserves
+// insertion order, so if the conversion ranges over the Go map of
+// FunctionCall.Args directly, every request re-serializes past tool calls with
+// a different argument order and the prompt diverges from the cached prefix at
+// the first such call.
+func TestConvertGenaiContentsToOllamaToolCallArgOrderIsStable(t *testing.T) {
+	contents := []*genai.Content{
+		{Role: "user", Parts: []*genai.Part{{Text: "list the nodes"}}},
+		{Role: "model", Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+			Name: "k8s_get_resources",
+			Args: map[string]any{
+				"resource_type":  "node",
+				"all_namespaces": true,
+				"output":         "wide",
+				"namespace":      "default",
+				"resource_name":  "",
+			},
+		}}}},
+		{Role: "user", Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
+			Name:     "k8s_get_resources",
+			Response: map[string]any{"result": "node-1 Ready"},
+		}}}},
+	}
+
+	want := argNames(t, contents)
+	for i := range 100 {
+		if got := argNames(t, contents); !reflect.DeepEqual(got, want) {
+			t.Fatalf("tool call argument order changed between calls:\n first: %v\n call %d: %v", want, i, got)
+		}
+	}
+
+	if !slices.IsSorted(want) {
+		t.Errorf("tool call argument order is not deterministic across processes: %v", want)
+	}
+}
+
+// argNames returns the argument names of the first tool call in the converted
+// messages, in the order they would be serialized.
+func argNames(t *testing.T, contents []*genai.Content) []string {
+	t.Helper()
+	msgs, _ := convertGenaiContentsToOllamaMessages(contents, nil)
+	i := slices.IndexFunc(msgs, func(m api.Message) bool { return len(m.ToolCalls) > 0 })
+	if i < 0 {
+		t.Fatal("no tool call in converted messages")
+	}
+	var out []string
+	for name := range msgs[i].ToolCalls[0].Function.Arguments.All() {
+		out = append(out, name)
+	}
+	return out
 }
