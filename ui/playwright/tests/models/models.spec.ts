@@ -307,7 +307,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
 
   await test.step("11. OpenAI's enum parameters are chosen from their values, and saved", async () => {
     const name = "responses-model";
-    await loadPage(page, routes.modelNew, { title: "New model" });
+    await loadPage(page, routes.modelNew, { title: "Create model" });
     await selectOption(page, "model-provider", "OpenAI");
     await page.getByTestId("model-model").locator("input").fill("gpt-5");
     await page.getByTestId("model-name").fill(name);

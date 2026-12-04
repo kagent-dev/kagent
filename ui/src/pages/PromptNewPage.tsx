@@ -30,7 +30,7 @@ export function PromptNewPage() {
     <>
       <BackLink to={paths.prompts} resource="Prompts" />
       <PageFrame
-        title="New prompt library"
+        title="Create prompt library"
         description="A library is a named bag of prompt fragments agents can include by key."
       >
         <PromptForm onSubmit={createLibrary} onSaved={() => void navigate(paths.prompts)} />

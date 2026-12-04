@@ -20,7 +20,7 @@ const MARK_HALF_WIDTH = 15;
  * There is no Create menu here.
  *
  * Creating a thing is an action on the list of those things, so each list page carries
- * its own — `/agents` offers New agent, `/models` offers New model, and so on. A menu in
+ * its own — `/agents` offers Create, `/models` offers Create model, and so on. A menu in
  * the header offered the same four routes from every page in the product, including the
  * three pages where creating any of them was beside the point.
  *

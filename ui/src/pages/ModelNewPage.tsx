@@ -30,7 +30,7 @@ export function ModelNewPage() {
     <>
       <BackLink to={paths.models} resource="Models" />
       <PageFrame
-        title="New model"
+        title="Create model"
         description="A model configuration names a provider, a model, and where its credential lives."
       >
         <ModelForm onSubmit={createModel} onSaved={() => void navigate(paths.models)} />

@@ -127,7 +127,7 @@ export function McpServerNewPage() {
     <>
     <BackLink to={paths.mcpServers} resource="MCP servers" />
     <PageFrame
-      title="New MCP server"
+      title="Create MCP server"
       description="Connect an MCP server you already host. Agents can then call its tools."
     >
       <Space

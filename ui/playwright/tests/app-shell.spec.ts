@@ -73,20 +73,20 @@ test("app shell: chrome, navigation entries, and where creation lives", async ({
         route: routes.agents,
         title: "Agents",
         testId: "agents-new-template",
-        form: "New agent template",
+        form: "Create agent template",
       },
-      { route: routes.models, title: "Models", testId: "models-new", form: "New model" },
+      { route: routes.models, title: "Models", testId: "models-new", form: "Create model" },
       {
         route: routes.mcpServers,
         title: "MCP servers",
         testId: "mcp-servers-new",
-        form: "New MCP server",
+        form: "Create MCP server",
       },
       {
         route: routes.prompts,
         title: "Prompts",
         testId: "prompts-new",
-        form: "New prompt library",
+        form: "Create prompt library",
       },
     ] as const;
 

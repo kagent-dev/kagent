@@ -479,7 +479,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
   await test.step("16. a failed create is reported beside the button that sent it", async () => {
     await loadPage(page, routes.agentTemplateNew, {
       scenario: "error",
-      title: "New agent template",
+      title: "Create agent template",
     });
     await page.getByTestId("template-form-name").fill(CREATED);
     const submit = page.getByTestId("template-submit");

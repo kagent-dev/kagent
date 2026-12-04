@@ -72,7 +72,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
 
   await test.step("5. the form checks the CRD's rules before saving", async () => {
     await page.getByRole("button", { name: "Create egress policy" }).click();
-    await expectPageTitle(page, "New egress policy");
+    await expectPageTitle(page, "Create egress policy");
     // Create is held back beside a note; a field is flagged once it is left.
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByTestId("egress-form-blocked")).toContainText("Fill in the required (*) fields.");

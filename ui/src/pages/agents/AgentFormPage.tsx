@@ -69,7 +69,7 @@ export function AgentFormPage() {
     <>
       <BackLink to={agentsTab} resource="Agents" />
       <PageFrame
-        title={editing ? `Edit agent ${name}` : "New agent"}
+        title={editing ? `Edit agent ${name}` : "Create agent"}
         description="An agent pairs inline or shared behavior with a platform-managed harness."
       >
         {!editing && namespaces.error ? (
@@ -316,7 +316,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
               disabled={!namespace}
               onClick={() => setCreatingHarness(true)}
             >
-              New harness
+              Create harness
             </Button>
           }
         />
@@ -355,7 +355,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
       */}
       <Modal
         open={creatingHarness}
-        title="New harness"
+        title="Create harness"
         footer={null}
         width={640}
         destroyOnHidden

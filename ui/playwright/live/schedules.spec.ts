@@ -10,7 +10,7 @@ test("live: schedule configuration persists through the browser and controller",
   let detailURL: string | undefined;
   try {
     await loadLive(page, "/schedules");
-    await page.getByRole("button", { name: "New Schedule", exact: true }).click();
+    await page.getByRole("button", { name: "Create schedule", exact: true }).click();
     await page.getByTestId("schedule-agent").click();
     // Whichever agent the fleet offers, rather than `kagent/smoke on kagent` by name:
     // #2422 split an agent into a template and a harness, and the form appends a

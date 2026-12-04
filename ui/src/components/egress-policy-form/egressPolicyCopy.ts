@@ -72,7 +72,7 @@ export const egressCopy = {
     notReported: "Not reported yet",
   },
   form: {
-    newTitle: "New egress policy",
+    newTitle: "Create egress policy",
     newDescription: "Let agents and sandboxes reach more HTTP(S) hosts.",
     editTitle: (name: string) => `Edit ${name}`,
     editDescription: "Saving replaces this policy's destinations.",

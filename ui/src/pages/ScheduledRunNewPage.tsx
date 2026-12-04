@@ -18,7 +18,7 @@ export function ScheduledRunNewPage() {
     <>
       <BackLink to={paths.scheduledRuns} resource="Schedules" />
       <PageFrame
-        title="New schedule"
+        title="Create schedule"
         description="Run an agent automatically. Each execution starts a new conversation."
       >
         <ScheduledRunForm

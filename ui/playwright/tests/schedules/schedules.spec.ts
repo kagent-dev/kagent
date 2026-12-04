@@ -247,7 +247,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     // `/schedules/new` is the create page, not a schedule called "new" — the detail
     // route would otherwise swallow it and show an execution history for nothing.
     await expect(
-      page.getByRole("heading", { name: "New schedule", exact: true }),
+      page.getByRole("heading", { name: "Create schedule", exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("schedule-history")).toHaveCount(0);
 

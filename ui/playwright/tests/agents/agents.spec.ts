@@ -15,7 +15,7 @@ import { operationCalls, rpc } from "../../helpers/mockCalls";
 import { background, settledPaint } from "../../helpers/style";
 
 test("agents: an empty Harness selector offers Harness creation in place", async ({ page }) => {
-  await loadPage(page, routes.agentNew, { scenario: "empty", title: "New agent" });
+  await loadPage(page, routes.agentNew, { scenario: "empty", title: "Create agent" });
   await page.getByTestId("agent-form-harness-ref").click();
 
   await page.getByRole("button", { name: "Create a harness" }).click();
@@ -30,7 +30,7 @@ test("agents: an empty Harness selector offers Harness creation in place", async
 });
 
 test("agents: a harness made from the agent form is selected for the agent", async ({ page }) => {
-  await loadPage(page, routes.agentNew, { title: "New agent" });
+  await loadPage(page, routes.agentNew, { title: "Create agent" });
   // The namespace's default harness is preselected, so a fresh agent needs no choice.
   await expect(page.getByTestId("agent-form-harness-ref")).toContainText("kagent-default");
 
