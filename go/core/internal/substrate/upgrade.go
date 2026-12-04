@@ -162,7 +162,7 @@ func (t *ActorUpgradeTransition) repoint(ctx context.Context, actors LifecycleCl
 // window, which shows that it boots on the Actor's existing volumes.
 func (t *ActorUpgradeTransition) start(ctx context.Context, actors LifecycleClient, actor *ateapipb.Actor) error {
 	target := t.upgrade.Target
-	if err := actors.EnsureActorEgressPolicy(ctx, target.Atespace, target.Name, target.Revision); err != nil {
+	if err := actors.EnsureActorEgressPolicy(ctx, target.Atespace, target.Name, target.InstanceID, target.Revision); err != nil {
 		return fmt.Errorf("apply target egress policy: %w", err)
 	}
 	if actor.GetStatus().GetState() != ateapipb.ActorState_ACTOR_STATE_RUNNING {
@@ -251,7 +251,7 @@ func (t *ActorUpgradeTransition) rollBack(ctx context.Context, actors LifecycleC
 	if err := t.check(actor, source, ateapipb.ActorState_ACTOR_STATE_SUSPENDED); err != nil {
 		return failed(err)
 	}
-	if err := actors.EnsureActorEgressPolicy(ctx, source.Atespace, source.Name, source.Revision); err != nil {
+	if err := actors.EnsureActorEgressPolicy(ctx, source.Atespace, source.Name, source.InstanceID, source.Revision); err != nil {
 		return failed(err)
 	}
 	return fmt.Errorf("%w: %w", ErrActorUpgradeRolledBack, cause)

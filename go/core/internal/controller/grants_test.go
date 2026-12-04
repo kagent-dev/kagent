@@ -208,7 +208,7 @@ func TestAgentStartupRecoversOfflineDeletions(t *testing.T) {
 					targets: []database.RuntimeEgressTarget{{ID: "actor", Revision: "old", Atespace: "team-a", TemplateName: "runtime"}},
 				}}
 				attempts := 0
-				actors := &fakeActorTemplates{actorEgressStub: actorEgressStub{ensurePolicy: func(context.Context, string, string, string) error {
+				actors := &fakeActorTemplates{actorEgressStub: actorEgressStub{ensurePolicy: func(context.Context, string, string, string, string) error {
 					assert.NotEmpty(t, store.retired, "retire before applying revocation")
 					attempts++
 					if attempts == 1 {
@@ -321,7 +321,7 @@ func TestPreparationReplaysAndRetriesUnchangedGrants(t *testing.T) {
 				var mu sync.Mutex
 				var attempts []time.Time
 				var applied egress.Access
-				actorStub.ensurePolicy = func(context.Context, string, string, string) error {
+				actorStub.ensurePolicy = func(context.Context, string, string, string, string) error {
 					mu.Lock()
 					defer mu.Unlock()
 					attempts = append(attempts, time.Now())
@@ -361,7 +361,7 @@ func TestSandboxFinalizerWaitsForActorRevocation(t *testing.T) {
 	store := s.store.(*sandboxTestStore)
 	store.targets = []database.RuntimeEgressTarget{{ID: "actor", Revision: "old", Atespace: "team-a", TemplateName: "runtime"}}
 	pushErr := errors.New("backend unavailable")
-	s.actors.(*sandboxTestActors).ensurePolicy = func(context.Context, string, string, string) error {
+	s.actors.(*sandboxTestActors).ensurePolicy = func(context.Context, string, string, string, string) error {
 		assert.True(t, store.retired, "retire before applying revocation")
 		return pushErr
 	}

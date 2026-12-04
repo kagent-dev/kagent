@@ -43,11 +43,11 @@ func (a *transitionActors) CreateActor(_ context.Context, space, name, templateS
 	return proto.CloneOf(a.actor), nil
 }
 
-func (a *transitionActors) CheckActorEgressPolicy(context.Context, string, string) error {
+func (a *transitionActors) CheckActorEgressPolicy(context.Context, string, string, string) error {
 	return a.checkErr
 }
 
-func (a *transitionActors) EnsureActorEgressPolicy(context.Context, string, string, string) error {
+func (a *transitionActors) EnsureActorEgressPolicy(context.Context, string, string, string, string) error {
 	a.calls = append(a.calls, "policy")
 	return a.policyErr
 }
@@ -109,7 +109,7 @@ func TestActorCreationStartupPolicy(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			actors := &transitionActors{policyErr: test.policyErr, resumeUID: test.resumeUID}
-			binding := ActorBinding{Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
+			binding := ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
 			transition, err := PrepareActorTransition(t.Context(), actors, binding, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE,
 				&ActorCreation{Resume: test.resume})
 			require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestActorRetryContinuesExistingCreation(t *testing.T) {
 				Status:        &ateapipb.ActorStatus{State: state},
 			}}
 			transition, err := PrepareActorRetry(t.Context(), actors,
-				ActorBinding{Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"},
+				ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"},
 				apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE, &ActorCreation{Resume: true})
 			require.NoError(t, err)
 			require.NoError(t, ApplyActorTransition(t.Context(), actors, transition))
@@ -173,7 +173,7 @@ func TestActorTransitionAdmission(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(actors.actor)
 			}
-			binding := ActorBinding{Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
+			binding := ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
 			_, err = PrepareActorTransition(t.Context(), actors, binding, test.operation, &ActorCreation{})
 			require.Error(t, err)
 			require.Empty(t, actors.calls)
@@ -182,7 +182,7 @@ func TestActorTransitionAdmission(t *testing.T) {
 }
 
 func TestActorTransitionChecksEgressPolicyBeforeStartup(t *testing.T) {
-	binding := ActorBinding{Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
+	binding := ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
 	actors := &transitionActors{checkErr: errors.New("target not bound")}
 	_, err := PrepareActorTransition(t.Context(), actors, binding, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE, &ActorCreation{})
 	require.ErrorContains(t, err, "target not bound")
@@ -219,7 +219,7 @@ func TestActorDeletionDoesNotSuspend(t *testing.T) {
 			require.NoError(t, err)
 			actors.actor.Status.State = state
 			actors.calls = nil
-			binding := ActorBinding{Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
+			binding := ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team-a", Name: "instance", TemplateAtespace: "team-a", TemplateName: "revision"}
 			transition, err := PrepareActorTransition(t.Context(), actors, binding, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, nil)
 			require.NoError(t, err)
 			require.NoError(t, ApplyActorTransition(t.Context(), actors, transition))
@@ -252,7 +252,7 @@ func TestActorSuspendRequiresDurableVolumesSnapshot(t *testing.T) {
 			actors := &transitionActors{suspendSnapshot: test.snapshot}
 			_, err := actors.CreateActor(t.Context(), "team", "instance", "team", "revision")
 			require.NoError(t, err)
-			transition, err := PrepareActorTransition(t.Context(), actors, ActorBinding{Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"}, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, nil)
+			transition, err := PrepareActorTransition(t.Context(), actors, ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"}, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, nil)
 			require.NoError(t, err)
 			require.ErrorContains(t, ApplyActorTransition(t.Context(), actors, transition), "durable VOLUMES snapshot")
 		})
@@ -293,7 +293,7 @@ func TestActorRevertKeepsTheRecordedActor(t *testing.T) {
 					actors.actor.Status.Snapshots[0].Locality = ""
 				}
 			}
-			binding := ActorBinding{Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"}
+			binding := ActorBinding{InstanceID: "instance", Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"}
 			transition, err := PrepareActorRevert(t.Context(), actors, binding)
 			if test.wantPrepareErr {
 				require.Error(t, err)

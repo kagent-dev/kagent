@@ -13,13 +13,13 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/egress"
 )
 
-// CheckActorEgressPolicy compiles the revision's policy without applying it, so
+// CheckActorEgressPolicy compiles the instance's policy at revision without applying it, so
 // a compiler failure stops lifecycle work before it is issued.
-func (c *Client) CheckActorEgressPolicy(ctx context.Context, atespace, revision string) error {
+func (c *Client) CheckActorEgressPolicy(ctx context.Context, atespace, instanceID, revision string) error {
 	if c.cfg.EgressPolicies == nil {
 		return fmt.Errorf("actor egress policy store is required")
 	}
-	access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, revision)
+	access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 	if err != nil {
 		return fmt.Errorf("load intended actor egress: %w", err)
 	}
@@ -32,7 +32,7 @@ func (c *Client) CheckActorEgressPolicy(ctx context.Context, atespace, revision 
 // concurrent applications cannot overwrite a newer policy with an old one.
 // Conflicts reload both; lifecycle paths never translate Kubernetes.
 // Substrate deletes the policy with its Actor.
-func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, revision string) error {
+func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, instanceID, revision string) error {
 	ctx, cancel := c.callCtx(ctx)
 	defer cancel()
 	if c.cfg.EgressPolicies == nil {
@@ -44,7 +44,7 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		if err != nil && status.Code(err) != codes.NotFound {
 			return err
 		}
-		access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, revision)
+		access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 		if err != nil {
 			return fmt.Errorf("load intended actor egress: %w", err)
 		}
@@ -72,7 +72,7 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		}
 		// A source update may have discovered this instance before its Actor
 		// existed. Recheck after applying so creation cannot miss that update.
-		latest, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, revision)
+		latest, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 		if err != nil {
 			return fmt.Errorf("reload intended actor egress: %w", err)
 		}
@@ -81,4 +81,30 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		}
 	}
 	return status.Error(codes.Aborted, "actor egress policy changed during reconciliation")
+}
+
+// EgressClient installs an instance's egress policy on its existing Actor.
+type EgressClient interface {
+	GetActor(context.Context, string, string) (*ateapipb.Actor, error)
+	EnsureActorEgressPolicy(ctx context.Context, atespace, name, instanceID, revision string) error
+}
+
+// ApplyActorEgress updates a running or suspended Actor's policy. It skips a missing, retemplated, or
+// replaced Actor, whose next lifecycle operation applies it. An empty actorUID skips the UID check.
+func ApplyActorEgress(ctx context.Context, actors EgressClient, binding ActorBinding, actorUID string) error {
+	actor, err := actors.GetActor(ctx, binding.Atespace, binding.Name)
+	if status.Code(err) == codes.NotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !binding.Matches(actor) || (actorUID != "" && actorUID != actor.GetMetadata().GetUid()) {
+		return nil
+	}
+	err = actors.EnsureActorEgressPolicy(ctx, binding.Atespace, binding.Name, binding.InstanceID, binding.Revision)
+	if status.Code(err) == codes.NotFound {
+		return nil
+	}
+	return err
 }
