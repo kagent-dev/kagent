@@ -128,11 +128,6 @@ export function ModelDetailsPage() {
           <Space size={8} wrap>
             {model.data && namespace && name ? (
               <>
-                <Link to={copyPath(paths.modelNew, { namespace, name })}>
-                  <Button icon={<Copy size={14} />} data-testid="model-copy">
-                    New model from this
-                  </Button>
-                </Link>
                 <DeleteResourceButton
                   kind="model"
                   name={name}
@@ -144,6 +139,11 @@ export function ModelDetailsPage() {
                     await navigate(paths.models);
                   }}
                 />
+                <Link to={copyPath(paths.modelNew, { namespace, name })}>
+                  <Button icon={<Copy size={14} />} data-testid="model-copy">
+                    New model from this
+                  </Button>
+                </Link>
                 <Link to={buildPath(paths.modelEdit, { namespace, name })} state={backLinkState(location, "Model")}>
                   <Button type="primary" icon={<Pencil size={14} />} data-testid="model-edit">
                     Edit

@@ -145,11 +145,6 @@ export function EgressPolicyDetailsPage() {
           <BackButton back={back} testId="egress-policy-back" />
           {policy.data && namespace && name ? (
             <>
-              <Link to={copyPath(paths.egressPolicyNew, { namespace, name })}>
-                <Button icon={<Copy size={14} />} data-testid="egress-policy-copy">
-                  New {egressCopy.kind} from this
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind={egressCopy.kind}
                 name={name}
@@ -162,6 +157,11 @@ export function EgressPolicyDetailsPage() {
                   await navigate(egressPoliciesTab);
                 }}
               />
+              <Link to={copyPath(paths.egressPolicyNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="egress-policy-copy">
+                  New {egressCopy.kind} from this
+                </Button>
+              </Link>
               <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
                 <Button type="primary" icon={<Pencil size={14} />} data-testid="egress-policy-edit">
                   {egressCopy.details.edit}

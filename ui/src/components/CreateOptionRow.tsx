@@ -44,7 +44,7 @@ export function CreateOptionRow({
         "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}` },
       }}
     >
-      {icon && <span aria-hidden css={{ display: "flex", flexShrink: 0, color: theme.color.textMuted }}>{icon}</span>}
+      {icon && <span aria-hidden css={{ display: "flex", flexShrink: 0, marginInlineEnd: theme.space(1), color: theme.color.textMuted }}>{icon}</span>}
       <div css={{ flex: 1 }}>
         <div css={{ fontFamily: theme.font.mono, fontSize: 13, color: theme.color.text }}>{title}</div>
         <Typography.Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{description}</Typography.Text>

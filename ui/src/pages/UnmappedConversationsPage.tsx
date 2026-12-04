@@ -4,6 +4,7 @@ import type { ColumnsType } from "antd/es/table";
 import { Link } from "react-router-dom";
 import { useTheme } from "@emotion/react";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { StateTag } from "@/components/agent-instances/InstanceTags";
 import {
@@ -125,6 +126,7 @@ export function UnmappedConversationsPage() {
   return (
     <PageFrame
       title="Unmapped conversations"
+      icon={resourceIcons.agent}
       description="Conversations whose Agent definition no longer exists. They retain their prepared revisions."
       actions={
         <Space size={8}>

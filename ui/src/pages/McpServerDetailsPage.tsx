@@ -11,7 +11,7 @@ import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { ToolList, type ToolListItem } from "@/components/mcp/ToolList";
+import { Highlighted, ToolList, type ToolListItem } from "@/components/mcp/ToolList";
 import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { readToolSearch, toolMatches, writeToolSearch, type ToolSearch } from "@/components/mcp/toolSearch";
 import { groupToolsByServer, indexToolServers, type ServerToolGroup } from "@/api/domain/templateToolCount";
@@ -108,7 +108,9 @@ export function McpServerDetailsPage() {
     const own = groups.find((group) => group.ref === server?.ref && group.groupKind === server?.groupKind);
     if (!own) return [];
     const ownTools = own.allTools ? discovered : named(own.selected, discovered);
-    if (live.terms.length && !ownTools.some((tool) => toolMatches(tool, live))) return [];
+    // A template whose name matches keeps all its tools.
+    const nameMatches = live.terms.length > 0 && toolMatches({ name: template.name }, live);
+    if (live.terms.length && !nameMatches && !ownTools.some((tool) => toolMatches(tool, live))) return [];
     const subAgents = bindings.flatMap(({ subAgent }) => (subAgent ? [subAgent] : []));
     // A sub-agent tool opens the template it calls, which lives in this template's namespace.
     const subAgentTo = (tool: ToolListItem) => {
@@ -143,9 +145,9 @@ export function McpServerDetailsPage() {
           ]),
     ];
     const matching = sources
-      .map((source) => ({ ...source, tools: source.tools.filter((tool) => toolMatches(tool, live)) }))
+      .map((source) => (nameMatches ? source : { ...source, tools: source.tools.filter((tool) => toolMatches(tool, live)) }))
       // A search hides the sources it finds nothing in.
-      .filter((source) => source.own || !live.terms.length || source.tools.length);
+      .filter((source) => source.own || !live.terms.length || nameMatches || source.tools.length);
     return [{ template, sources: matching }];
   });
   // Only this server's tools start open; a search opens every source it finds tools in.
@@ -168,8 +170,8 @@ export function McpServerDetailsPage() {
           value={text}
           onChange={(event) => onTextChange(event.target.value)}
           css={{ width: "100%", maxWidth: 420 }}
-          placeholder="Search tools"
-          aria-label="Search this server's tools by name or description"
+          placeholder="Search tools and templates"
+          aria-label="Search this server's tools and the templates that use it"
           data-testid="mcp-server-search-input"
           prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
         />
@@ -178,7 +180,7 @@ export function McpServerDetailsPage() {
           onChange={(event) => setSearch({ terms: live.terms, exact: event.target.checked })}
           data-testid="mcp-server-search-exact"
         >
-          Exact tool name
+          Exact name
         </Checkbox>
         <Button
           icon={<FilterX size={14} aria-hidden />}
@@ -252,7 +254,7 @@ export function McpServerDetailsPage() {
         <Skeleton active paragraph={{ rows: 2 }} title={false} />
       ) : references.length === 0 ? (
         <Text css={{ color: theme.color.textMuted }}>
-          {live.terms.length ? "No templates use a tool that matches this search." : "No templates in this namespace use it."}
+          {live.terms.length ? "No templates match this search." : "No templates in this namespace use it."}
         </Text>
       ) : (
         <Table<ReferenceRow>
@@ -277,7 +279,7 @@ export function McpServerDetailsPage() {
                   icon={resourceIcons.template}
                   data-testid={`mcp-server-user-${template.name}`}
                 >
-                  {template.name}
+                  <Highlighted text={template.name} terms={highlight} />
                 </ResourceLink>
               ),
             },
@@ -352,11 +354,6 @@ export function McpServerDetailsPage() {
           <BackButton back={back} testId="mcp-server-back" />
           {server && namespace && name ? (
             <>
-              <Link to={copyPath(paths.mcpServerNew, { namespace, name })}>
-                <Button icon={<Copy size={14} />} data-testid="mcp-server-copy">
-                  New MCP server from this
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind="MCP server"
                 name={name}
@@ -368,6 +365,11 @@ export function McpServerDetailsPage() {
                   await navigate(paths.mcpServers);
                 }}
               />
+              <Link to={copyPath(paths.mcpServerNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="mcp-server-copy">
+                  New MCP server from this
+                </Button>
+              </Link>
             </>
           ) : null}
           <RefreshButton onRefresh={servers.refresh} what="MCP server" loading={servers.isLoading} disabled={missing} iconOnly />

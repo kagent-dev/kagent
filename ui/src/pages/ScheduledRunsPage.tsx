@@ -38,7 +38,7 @@ export function ScheduledRunsPage() {
 
   const scheduledRuns = runs.data?.scheduledRuns ?? [];
 
-  return <PageFrame title="Schedules" description="Run an agent automatically. Each execution starts a new conversation."
+  return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation."
     actions={<Space size={8}>
       <Link to={paths.scheduledRunNew}>
         <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">New schedule</Button>
@@ -176,7 +176,10 @@ function ScheduledRunDetails({ id }: { id: string }) {
     <div css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start",
       justifyContent: "space-between", gap: theme.space(4), marginBottom: theme.space(6) }}>
       <div css={{ flex: "1 1 320px", minWidth: 0 }}>
-        <Typography.Title level={2} css={{ margin: 0 }} data-testid="page-title">{config?.name ? `Schedule: ${config.name}` : "Schedule"}</Typography.Title>
+        <Typography.Title level={2} css={{ margin: 0, display: "flex", alignItems: "center", gap: theme.space(3) }} data-testid="page-title">
+          <CalendarClock size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
+          {config?.name ? `Schedule: ${config.name}` : "Schedule"}
+        </Typography.Title>
         {/* What the schedule is, in one line under its name: whether it is running,
             how often, and in whose clock. The rest is in the list below. */}
         {schedule && config && <Space size={8} wrap data-testid="schedule-meta" css={{ marginTop: theme.space(2) }}>

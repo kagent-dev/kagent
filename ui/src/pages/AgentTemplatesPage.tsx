@@ -14,7 +14,7 @@ import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
-import { buildPath, mcpServerTo, paths } from "@/router/routes";
+import { buildPath, mcpServerReferencesTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
@@ -194,7 +194,7 @@ export function AgentTemplatesTab() {
                 <ResourceLink
                   key={`${server.groupKind}|${server.namespace}/${server.name}`}
                   mono
-                  to={mcpServerTo(server)}
+                  to={mcpServerReferencesTo(server, row.name)}
                   state={backLinkState(location, "Templates")}
                   icon={resourceIcons.mcpServer}
                   data-testid={`template-tool-server-${row.name}-${server.name}`}

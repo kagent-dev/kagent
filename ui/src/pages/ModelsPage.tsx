@@ -6,6 +6,7 @@ import { Button, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { apiClient, parseRef, useModels, type ModelConfig } from "@/api";
@@ -189,6 +190,7 @@ export function ModelsPage() {
   return (
     <PageFrame
       title="Models"
+      icon={resourceIcons.model}
       description="Model configurations available to agents."
       actions={
         <Space size={8}>

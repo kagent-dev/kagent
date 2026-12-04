@@ -1,4 +1,4 @@
-import { Global, css, useTheme } from "@emotion/react";
+import { Global, css, keyframes, useTheme } from "@emotion/react";
 import { dataPillLook } from "@/components/form/dataPillLook";
 import { overlayShadow, pillBorder } from "./theme";
 
@@ -7,6 +7,10 @@ import { overlayShadow, pillBorder } from "./theme";
 const CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='64 64 896 896'%3E%3Cpath d='M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z'/%3E%3C/svg%3E") center / contain no-repeat`;
 // A heavier right-pointing chevron for table rows, which turns down when the row opens.
 const ROW_CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / 16px no-repeat`;
+
+// An expanded row's opening: from nothing to its natural size, which `interpolate-size` allows.
+const rowCellOpen = keyframes({ from: { paddingBlock: 0 } });
+const rowContentOpen = keyframes({ from: { height: 0, opacity: 0 } });
 
 export function GlobalStyles() {
   const theme = useTheme();
@@ -221,6 +225,14 @@ export function GlobalStyles() {
         .ant-table-wrapper .ant-table-row-expand-icon-expanded::before {
           transform: rotate(90deg);
         }
+        /* Sort arrows sit beside their title, not pushed to the column's far edge. */
+        .ant-table-wrapper .ant-table-column-sorters {
+          justify-content: flex-start;
+          gap: ${theme.space(2)};
+        }
+        .ant-table-wrapper .ant-table-column-sorters > .ant-table-column-title {
+          flex: 0 1 auto;
+        }
         /* No column dividers in headers: a hovered column's tint already marks it, and antd's
            short divider looked broken against that tint. !important beats antd's long :not() chain. */
         .ant-table-wrapper .ant-table-thead > tr > th::before {
@@ -232,20 +244,37 @@ export function GlobalStyles() {
           background: ${c.surfaceRecessed};
           box-shadow: inset 0 8px 8px -8px rgba(21, 25, 39, 0.16);
         }
-        /* Every expanded row fades in and out over 50ms. The discrete display transition keeps a
-           closing row on screen while it fades; antd hides it with an inline display: none. */
+        /* Every expanded row slides open and shut over 100ms. antd hides a closed row with an inline
+           display: none; the discrete display transition keeps it on screen while it shrinks. */
         .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row {
           opacity: 1;
-          transition: opacity 50ms ease-out, display 50ms allow-discrete;
+          transition: opacity 100ms ease-out, display 100ms allow-discrete;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td {
+          interpolate-size: allow-keywords;
+          transition: padding-block 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td > * {
+          height: auto;
+          overflow: clip;
+          transition: height 100ms ease-out;
         }
         .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] {
           opacity: 0;
           transition-timing-function: ease-in;
         }
-        @starting-style {
-          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row {
-            opacity: 0;
-          }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] > td {
+          padding-block: 0;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] > td > * {
+          height: 0;
+        }
+        /* Opening is a keyframe animation: it restarts each time antd shows the row again. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:not([style*="display: none"]) > td {
+          animation: ${rowCellOpen} 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:not([style*="display: none"]) > td > * {
+          animation: ${rowContentOpen} 100ms ease-out;
         }
         .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon {
           color: ${c.text};

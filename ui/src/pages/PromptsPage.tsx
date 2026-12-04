@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
@@ -159,6 +160,7 @@ export function PromptsPage() {
   return (
     <PageFrame
       title="Prompts"
+      icon={resourceIcons.prompt}
       description={
         /*
          * What to do, in the order you have to do it.

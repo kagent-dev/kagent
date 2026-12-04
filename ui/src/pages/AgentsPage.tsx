@@ -200,7 +200,8 @@ export function AgentsTab() {
       {
         title: conversations.widerReadRefused !== undefined ? "Your conversations" : "Visible conversations",
         key: "conversations",
-        width: 140,
+        width: 190,
+        onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byNumber<Agent>((row) => conversationCounts.get(row.ref) ?? 0),
         sortOrder: sortOrderFor(view, "conversations"),
         render: (_, row) => {

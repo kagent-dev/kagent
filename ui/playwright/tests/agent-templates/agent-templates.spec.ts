@@ -34,10 +34,10 @@ test("agent templates: a template is created, read, edited and deleted", async (
     await expect(row).toContainText("default-model-config");
     // Two named tools on one server: the column counts tools, not bindings.
     await expect(row.getByTestId("template-tool-count-k8s-agent-7f3a91c")).toHaveText("2");
-    // The server each tool comes from is a link to its details page.
+    // The server each tool comes from links to its details page, searched to this template.
     await expect(row.getByTestId("template-tool-server-k8s-agent-7f3a91c-kagent-tool-server")).toHaveAttribute(
       "href",
-      "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev",
+      "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev&q=k8s-agent-7f3a91c&exact=1&tab=referenced-by",
     );
 
     // `note-taker` carries no labels at all. It is a complete, valid template that can
@@ -273,6 +273,9 @@ test("agent templates: a template is created, read, edited and deleted", async (
     await page.getByRole("tab", { name: "Details" }).click();
     await page.getByTestId("template-edit").click();
     await expect(page.getByTestId("template-submit")).toBeVisible();
+    // The header's Edit becomes Cancel while editing.
+    await expect(page.getByTestId("template-edit")).toHaveCount(0);
+    await expect(page.getByTestId("template-header-cancel")).toHaveText("Cancel");
     await expect(page.getByTestId("template-form-description")).not.toHaveAttribute(
       "readonly",
       "",
@@ -302,7 +305,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // wandered off should still be able to see there is one.
     await expect(page.getByTestId("template-unsaved")).toBeVisible();
 
-    await page.getByTestId("template-cancel").click();
+    await page.getByTestId("template-header-cancel").click();
     await expect(page.getByTestId("template-discard-body")).toContainText(
       "have not been saved",
     );

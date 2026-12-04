@@ -14,7 +14,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, type Blocker } from "react-router-dom";
 import { useTheme } from "@emotion/react";
-import { Copy, Pencil } from "lucide-react";
+import { Copy, Pencil, X } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
@@ -347,11 +347,6 @@ export function AgentTemplateDetailsPage() {
         <Space size={8} wrap>
           {template.data ? (
             <>
-              <Link to={copyPath(paths.agentTemplateNew, template.data)}>
-                <Button icon={<Copy size={14} />} data-testid="template-copy">
-                  New agent template from this
-                </Button>
-              </Link>
               {/* Outlined: a text button beside Edit reads as a link, and links get clicked while meaning to navigate. */}
               <DeleteResourceButton
                 kind="agent template"
@@ -362,17 +357,26 @@ export function AgentTemplateDetailsPage() {
                 outlined
                 description="Agents referencing this template cannot prepare new configuration until it is restored or replaced. Existing conversations and last successful revisions are retained."
               />
+              <Link to={copyPath(paths.agentTemplateNew, template.data)}>
+                <Button icon={<Copy size={14} />} data-testid="template-copy">
+                  New agent template from this
+                </Button>
+              </Link>
+              {isEditing ? (
+                <Button icon={<X size={14} />} onClick={stopEditing} data-testid="template-header-cancel">
+                  Cancel
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  icon={<Pencil size={14} />}
+                  onClick={() => setEditingRef(ref)}
+                  data-testid="template-edit"
+                >
+                  Edit
+                </Button>
+              )}
             </>
-          ) : null}
-          {template.data && !isEditing ? (
-            <Button
-              type="primary"
-              icon={<Pencil size={14} />}
-              onClick={() => setEditingRef(ref)}
-              data-testid="template-edit"
-            >
-              Edit
-            </Button>
           ) : null}
         </Space>
       }

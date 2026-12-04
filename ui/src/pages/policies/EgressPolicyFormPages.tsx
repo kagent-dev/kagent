@@ -7,6 +7,7 @@ import { copyName, copySource, useMountedBlank } from "@/components/table/copyFr
 import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { EgressPolicyForm } from "@/components/egress-policy-form/EgressPolicyForm";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { draftFromPolicy, emptyPolicyDraft } from "@/components/egress-policy-form/egressPolicyDraft";
@@ -40,7 +41,7 @@ export function EgressPolicyNewPage() {
   return (
     <>
       <BackLink to={egressPoliciesTab} resource={egressCopy.page.title} />
-      <PageFrame title={egressCopy.form.newTitle} description={egressCopy.form.newDescription}>
+      <PageFrame title={egressCopy.form.newTitle} icon={resourceIcons.egressPolicy} description={egressCopy.form.newDescription}>
         {from && <CopyNotice kind={egressCopy.kind} from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="egress-copy" />}
         {waiting ? (
           <Card css={{ maxWidth: 860 }}>
@@ -88,6 +89,7 @@ export function EgressPolicyEditPage() {
     <BackLink to={egressPoliciesTab} resource={egressCopy.page.title} />
     <PageFrame
       title={egressCopy.form.editTitle(name ?? "")}
+      icon={resourceIcons.egressPolicy}
       description={missing ? undefined : egressCopy.form.editDescription}
     >
       {missing ? (

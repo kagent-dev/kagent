@@ -14,6 +14,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { copyName, copySource } from "@/components/table/copyFrom";
 import { Info } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { SubmitError } from "@/components/common/SubmitError";
 import { BackLink } from "@/components/form/BackLink";
 import { FormActions } from "@/components/form/FormActions";
@@ -134,6 +135,7 @@ export function McpServerNewPage() {
     <BackLink to={paths.mcpServers} resource="MCP servers" />
     <PageFrame
       title="New MCP server"
+      icon={resourceIcons.mcpServer}
       description="Connect an MCP server you already host. Agents can then call its tools."
     >
       <Space

@@ -149,12 +149,13 @@ export function RowActionsMenu({
           icon={<MoreHorizontal size={16} />}
           data-testid={`row-actions-${id}`}
           aria-label={`Actions for ${kind} ${name}`}
-          // 32px square, the row's own height budget; hover is the press at half strength.
+          // 32px square whose hit area fills the cell padding, so rows keep their height; hover is the press at half strength.
           css={{
-            "&&": { width: 32, height: 32, minWidth: 32, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", transition: "none", color: theme.color.text },
+            "&&": { width: 32, height: 32, minWidth: 32, padding: 0, position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", transition: "none", color: theme.color.text },
             "&&:hover": { background: theme.color.rowHoverBg, color: theme.color.text },
             "&&:active, &&.ant-dropdown-open": { background: theme.color.rowPressBg, color: theme.color.text },
             "&&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 1 },
+            "&&::before": { content: '""', position: "absolute", inset: -16 },
           }}
         />
       </Dropdown>

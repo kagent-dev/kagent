@@ -1,6 +1,7 @@
 import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { ModelForm } from "@/components/model-form/ModelForm";
@@ -51,6 +52,7 @@ export function ModelNewPage() {
       <BackLink to={paths.models} resource="Models" />
       <PageFrame
         title="New model"
+        icon={resourceIcons.model}
         description="A model configuration names a provider, a model, and where its credential lives."
       >
         {from && <CopyNotice kind="model" from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="model-copy" />}

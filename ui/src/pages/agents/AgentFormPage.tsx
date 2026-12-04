@@ -11,6 +11,7 @@ import {
   type AgentSpec,
 } from "@/api";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import {
   draftFromSpec,
@@ -70,6 +71,7 @@ export function AgentFormPage() {
       <BackLink to={agentsTab} resource="Agents" />
       <PageFrame
         title={editing ? `Edit agent ${name}` : "New agent"}
+        icon={resourceIcons.agent}
         description="An agent pairs inline or shared behavior with a platform-managed harness."
       >
         {!editing && namespaces.error ? (

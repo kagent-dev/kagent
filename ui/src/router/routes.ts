@@ -151,9 +151,9 @@ export function mcpServerTo(server: { namespace: string; name: string; groupKind
   };
 }
 
-/** A tool server's details page, open on its Referenced by tab. */
-export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }) {
-  const to = mcpServerTo(server);
+/** A tool server's details page, open on its Referenced by tab and searched to `template` when given. */
+export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }, template?: string) {
+  const to = mcpServerTo(server, template);
   return { ...to, search: `${to.search}&tab=referenced-by` };
 }
 

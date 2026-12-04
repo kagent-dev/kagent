@@ -187,7 +187,6 @@ export function HarnessesTab() {
           dataSource={loadFailure ? [] : filtered}
           locale={loadFailure ? { emptyText: " " } : undefined}
           pagination={false}
-          size="small"
           onRow={() => linkRow()}
         />
       )}

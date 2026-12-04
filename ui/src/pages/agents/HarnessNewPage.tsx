@@ -2,6 +2,7 @@ import { Alert, Skeleton } from "antd";
 import { ReadError } from "@/components/common/ReadError";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { useHarnesses } from "@/api";
 import { BackLink, ReturnBackLink } from "@/components/form/BackLink";
 import { HarnessForm } from "@/components/harness-form/HarnessForm";
@@ -23,7 +24,7 @@ export function HarnessNewPage() {
   return (
     <>
       <BackLink to={harnessesTab} resource="Harnesses" />
-      <PageFrame title="New harness">
+      <PageFrame title="New harness" icon={resourceIcons.harness}>
         <div css={{ maxWidth: 720 }}>
           <HarnessIntro />
           {/* A source that cannot be had still leaves a form to fill in: the alert says why it is blank. */}
@@ -61,6 +62,7 @@ export function HarnessEditPage() {
       <ReturnBackLink back={back} />
       <PageFrame
         title={`Edit harness ${name ?? ""}`}
+        icon={resourceIcons.harness}
         description="Changes apply to every agent that references this harness."
       >
         {harnesses.error ? (

@@ -4,6 +4,7 @@ import { useTheme } from "@emotion/react";
 import { Copy, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { PromptFragment } from "@/components/prompts/PromptFragment";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, isNotFound, useInvalidatePrompts, usePrompt } from "@/api";
@@ -50,6 +51,7 @@ export function PromptDetailPage() {
   return (
     <PageFrame
       title={name ? `Prompt Library: ${name}` : "Prompt Library"}
+      icon={resourceIcons.prompt}
       // Describing the contents of a library the cluster says does not exist
       // would contradict the alert directly below it.
       description={
@@ -62,11 +64,6 @@ export function PromptDetailPage() {
           <BackButton back={back} testId="prompt-back" />
           {data && namespace && name ? (
             <>
-              <Link to={copyPath(paths.promptNew, { namespace, name })}>
-                <Button icon={<Copy size={14} />} data-testid="prompt-copy">
-                  New prompt library from this
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind="prompt library"
                 name={name}
@@ -78,6 +75,11 @@ export function PromptDetailPage() {
                   await navigate(paths.prompts);
                 }}
               />
+              <Link to={copyPath(paths.promptNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="prompt-copy">
+                  New prompt library from this
+                </Button>
+              </Link>
               <Link to={buildPath(paths.promptEdit, { namespace, name })}>
                 <Button type="primary" icon={<Pencil size={14} />} data-testid="prompt-edit">
                   Edit

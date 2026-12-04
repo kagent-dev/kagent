@@ -107,11 +107,6 @@ export function HarnessDetailsPage() {
           <BackButton back={back} testId="harness-back" />
           {harness && namespace && name ? (
             <>
-              <Link to={copyPath(paths.harnessNew, { namespace, name })}>
-                <Button icon={<Copy size={14} />} data-testid="harness-copy">
-                  New harness from this
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind="harness"
                 name={name}
@@ -124,6 +119,11 @@ export function HarnessDetailsPage() {
                   await navigate(harnessesTab);
                 }}
               />
+              <Link to={copyPath(paths.harnessNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="harness-copy">
+                  New harness from this
+                </Button>
+              </Link>
               <Button
                 type="primary"
                 icon={<Pencil size={14} />}

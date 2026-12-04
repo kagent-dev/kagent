@@ -1,6 +1,7 @@
 import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { PromptForm } from "@/components/prompts/PromptForm";
@@ -42,6 +43,7 @@ export function PromptNewPage() {
       <BackLink to={paths.prompts} resource="Prompts" />
       <PageFrame
         title="New prompt library"
+        icon={resourceIcons.prompt}
         description="A library is a named bag of prompt fragments agents can include by key."
       >
         {from && <CopyNotice kind="prompt library" from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="prompt-copy" />}

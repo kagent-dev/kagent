@@ -202,8 +202,8 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   const exact = page.getByTestId("mcp-server-search-exact");
   const clear = page.getByTestId("mcp-server-search-clear");
 
-  await test.step("4f. exact tool name matches only a whole name", async () => {
-    await expect(page.getByRole("checkbox", { name: "Exact tool name" })).toBeVisible();
+  await test.step("4f. exact matches only a whole name", async () => {
+    await expect(page.getByRole("checkbox", { name: "Exact name" })).toBeVisible();
     // Clicked rather than `check()`: the box follows the address, which updates in a transition.
     await exact.click();
     await expect(exact).toBeChecked();
@@ -234,6 +234,11 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(page.getByRole("switch", { name: "Show all MCP servers" })).not.toBeChecked();
     await page.getByTestId("mcp-server-users-all-servers-hint").focus();
     await expect(page.getByRole("tooltip").filter({ hasText: "not just this MCP server's" })).toBeVisible();
+
+    // A template's name matches too, and keeps all its tools.
+    await input.fill("k8s-agent");
+    await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
+    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
 
     await clear.click();
     await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);

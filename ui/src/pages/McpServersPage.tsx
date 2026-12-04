@@ -7,6 +7,7 @@ import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus } from "lucide-
 import { useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
@@ -263,6 +264,7 @@ export function McpServersPage() {
   return (
     <PageFrame
       title="MCP servers"
+      icon={resourceIcons.mcpServer}
       description="MCP servers agents can call. Expand a server to see its tools."
       actions={
         <Space size={8}>

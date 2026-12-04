@@ -51,6 +51,7 @@ export function AgentsLandingPage() {
   return (
     <PageFrame
       title="Agents"
+      icon={resourceIcons.agent}
       /* No blurb: the cards below say the same thing and say it better, and a
          description repeating them costs a line above a table people came to read. */
       actions={

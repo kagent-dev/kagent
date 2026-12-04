@@ -494,9 +494,6 @@ export function AgentPage() {
             // Here rather than under the agent panel, which folds away on narrower windows.
             actions={agent ? (
               <Space size={8} wrap>
-                  <Link to={copyPath(paths.agentNew, agent)}>
-                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
-                  </Link>
                   <DeleteResourceButton kind="agent" name={agent.name} label="Delete agent" outlined
                     onDelete={removeAgent}
                     // Navigate first: re-reading here would flash "does not exist" for the deleted agent.
@@ -506,6 +503,9 @@ export function AgentPage() {
                     }}
                     description="Stops new conversations. Existing conversations keep their prepared revisions. Agent templates and harnesses are preserved."
                   />
+                  <Link to={copyPath(paths.agentNew, agent)}>
+                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
+                  </Link>
                   <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
                     <Button type="primary" icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
                   </Link>

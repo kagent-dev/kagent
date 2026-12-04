@@ -5,6 +5,7 @@ import { invoke } from "@/api/operations";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { BackLink } from "@/components/form/BackLink";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ScheduledRunForm } from "@/components/scheduled-runs/ScheduledRunForm";
 import { CopyNotice } from "@/components/table/CopyNotice";
 import { useMountedBlank } from "@/components/table/copyFrom";
@@ -39,6 +40,7 @@ export function ScheduledRunNewPage() {
       <BackLink to={paths.scheduledRuns} resource="Schedules" />
       <PageFrame
         title="New schedule"
+        icon={resourceIcons.schedule}
         description="Run an agent automatically. Each execution starts a new conversation."
       >
         {from && (
