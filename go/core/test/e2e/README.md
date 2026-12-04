@@ -38,6 +38,13 @@ runtime and sandbox tools.
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
 
+`TestExclusiveSessionTurnDrainsOnWorkerShutdown` deletes a worker with its normal grace
+period during a turn whose model call never returns. The runtime must drain:
+the turn fails with the drain message once `config.runtimeDefaults.drainTimeout`
+passes, and the Actor is suspended rather than crashed. CI sets
+`drainTimeout: 5s`; for local runs, install with the same value, or the test
+waits for the 1200s default and times out.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets

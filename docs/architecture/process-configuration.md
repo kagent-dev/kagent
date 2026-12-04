@@ -288,7 +288,7 @@ Runtimes ignore unknown fields in the compiled configuration (Python logs a
 warning), so a newer controller can add settings that a pinned image predates. Runtime images
 built before that change reject unknown fields, so a setting those images must
 tolerate is passed as an environment variable instead. These transitional
-variables, currently `KAGENT_IDLE_TIMEOUT`, are listed in
+variables, currently `KAGENT_IDLE_TIMEOUT` and `KAGENT_DRAIN_TIMEOUT`, are listed in
 `go/core/pkg/env/runtime.go` and `kagent/core/_runtime_env.py`, and move to typed
 fields once supported images ignore unknown fields. The controller config itself
 stays strict, so typos in operator-written settings fail at startup.

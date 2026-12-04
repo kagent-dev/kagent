@@ -52,6 +52,10 @@ type ServerConfig struct {
 	// OnReady, when set, runs synchronously before each readiness probe succeeds,
 	// so it must not block. Substrate probes readiness on each actor wakeup.
 	OnReady func()
+	// Drain, when set, runs after a shutdown signal while every server keeps
+	// serving, so in-flight streams survive it. The servers stop when it
+	// returns. A second signal or a listener failure cancels its context.
+	Drain func(context.Context)
 }
 
 // A2AServer wraps the A2A server with health endpoints and graceful shutdown.
@@ -273,7 +277,13 @@ func (s *A2AServer) Start() error {
 func (s *A2AServer) WaitForShutdown() error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	return s.shutdownOn(stop)
+}
 
+// shutdownOn blocks until a signal arrives on stop or the listener fails, then
+// drains and gracefully shuts down.
+func (s *A2AServer) shutdownOn(stop <-chan os.Signal) error {
 	select {
 	case <-stop:
 		s.logger.Info("shutting down server...")
@@ -281,10 +291,17 @@ func (s *A2AServer) WaitForShutdown() error {
 		return fmt.Errorf("server listen failed: %w", err)
 	}
 
+	// Report NOT_SERVING from the first signal; the servers keep serving.
+	s.healthServer.Shutdown()
+	if s.config.Drain != nil {
+		if err := s.drain(stop); err != nil {
+			return err
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), s.config.ShutdownTimeout)
 	defer cancel()
 
-	s.healthServer.Shutdown()
 	grpcStopped := make(chan struct{})
 	go func() {
 		s.grpcServer.GracefulStop()
@@ -303,6 +320,31 @@ func (s *A2AServer) WaitForShutdown() error {
 	}
 	<-grpcStopped
 
+	return nil
+}
+
+// drain runs the configured Drain until it returns, another signal arrives on
+// stop, or a listener fails.
+func (s *A2AServer) drain(stop <-chan os.Signal) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.config.Drain(ctx)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-stop:
+		s.logger.Info("stopping without finishing the drain")
+	case err := <-s.listenErr:
+		cancel()
+		<-done
+		return fmt.Errorf("server listen failed while draining: %w", err)
+	}
+	cancel()
+	<-done
 	return nil
 }
 

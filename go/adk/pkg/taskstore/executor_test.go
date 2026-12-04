@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -608,4 +609,158 @@ func TestIdleMonitorFollowsExecutorActivity(t *testing.T) {
 		idle.clock.Advance(testIdleTimeout)
 		require.Len(t, idle.reports(), 1, "the earlier cleanup must end its own activity")
 	})
+}
+
+func TestDrain(t *testing.T) {
+	t.Run("Given a running turn, when the runtime drains, assert that new sends are refused and the turn finishes before the runtime reports idle", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drained := drain.drain(time.Hour)
+
+		_, err := drain.handler.SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("late"))})
+		require.ErrorIs(t, err, a2a.ErrUnsupportedOperation)
+		refusal, ok := errors.AsType[*a2a.Error](err)
+		require.True(t, ok)
+		require.Equal(t, apia2a.RuntimeDrainingReason, refusal.Message, "the gateway recognizes a draining refusal by its message")
+		require.Empty(t, drain.idle.reports(), "the runtime must not ask for suspension while its turn runs")
+		close(drain.release)
+		require.Equal(t, a2a.TaskStateCompleted, receive(t, turn).Status.State)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+		require.Never(t, func() bool { return len(drained) != 0 }, 50*time.Millisecond, time.Millisecond,
+			"an accepted report leaves the runtime serving until it is suspended")
+	})
+
+	t.Run("Given a turn that outlasts the drain timeout, when the runtime drains, assert that the turn fails with the drain message and the runtime reports idle", func(t *testing.T) {
+		drain := newDrainFixture(t, drainRunsUntilCanceled)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drain.drain(10 * time.Millisecond)
+
+		task := receive(t, turn)
+		require.Equal(t, a2a.TaskStateFailed, task.Status.State)
+		require.Equal(t, a2a.Text(apia2a.RuntimeDrainAbortedMessage), task.Status.Message.Parts[0].Content)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+	})
+
+	for _, code := range []codes.Code{codes.NotFound, codes.PermissionDenied} {
+		t.Run("Given an idle runtime, when it drains and ReportIdle returns "+code.String()+", assert that the runtime may exit", func(t *testing.T) {
+			drain := newDrainFixture(t, drainCompletes)
+			drain.idle.respond(func(int, time.Duration) error { return status.Error(code, "gone") })
+
+			drained := drain.drain(time.Hour)
+
+			receive(t, drained)
+			require.Len(t, drain.idle.reports(), 1)
+		})
+	}
+
+	t.Run("Given a runtime without a session identity, when it drains, assert that it exits at once and keeps admitting sends", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		drain.idle.writeIdentity(nil)
+
+		// Drain returns at once, or this test times out.
+		drain.wrapper.Drain(t.Context(), time.Hour)
+
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		_, _, err := drain.wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser)}})
+		require.NoError(t, err)
+		require.Empty(t, drain.idle.reports())
+	})
+
+	t.Run("Given a draining runtime, when a CancelTask call arrives, assert that it is admitted", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		drain.drain(time.Hour)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		_, _, err := drain.wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.CancelTaskRequest{ID: "task"}})
+
+		require.NoError(t, err)
+	})
+}
+
+// drainBehavior is how a drain fixture's native turn ends.
+type drainBehavior int
+
+const (
+	// drainCompletes completes the turn once the fixture releases it.
+	drainCompletes drainBehavior = iota
+	// drainRunsUntilCanceled ends the turn only when its context ends, with
+	// its own failure, as a native executor would.
+	drainRunsUntilCanceled
+)
+
+type drainFixture struct {
+	t        *testing.T
+	idle     *idleFixture
+	wrapper  *settledExecutor
+	handler  a2asrv.RequestHandler
+	started  chan struct{}
+	release  chan struct{}
+	stopping context.CancelFunc
+	ctx      context.Context
+}
+
+func newDrainFixture(t *testing.T, behavior drainBehavior) *drainFixture {
+	t.Helper()
+	store := newReadinessStore(t, &readinessServer{}, nil, nil)
+	f := &drainFixture{t: t, idle: newIdleFixture(t, 0).withStore(store), started: make(chan struct{}, 1), release: make(chan struct{})}
+	f.ctx, f.stopping = context.WithCancel(t.Context())
+	t.Cleanup(f.stopping)
+	f.wrapper = store.WrapExecutor(a2asrv.AgentExecutorFunc(func(ctx context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+		return func(yield func(a2a.Event, error) bool) {
+			f.started <- struct{}{}
+			switch behavior {
+			case drainCompletes:
+				<-f.release
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCompleted, nil), nil)
+			case drainRunsUntilCanceled:
+				<-ctx.Done()
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateFailed, nil), nil)
+			}
+		}
+	}), "", nil, WithIdleMonitor(f.idle.monitor))
+	tasks := recordingStore{sdktaskstore.NewInMemory(nil), &sync.Mutex{}, map[a2a.Text][]a2a.TaskState{}}
+	f.handler = a2asrv.NewHandler(f.wrapper, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(f.wrapper))
+	return f
+}
+
+// send starts a blocking send and returns its final task.
+func (f *drainFixture) send(body string) <-chan *a2a.Task {
+	result := make(chan *a2a.Task, 1)
+	go func() {
+		sent, err := f.handler.SendMessage(f.t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(body))})
+		if err != nil {
+			f.t.Errorf("send %q: %v", body, err)
+			close(result)
+			return
+		}
+		task, _ := sent.(*a2a.Task)
+		result <- task
+	}()
+	return result
+}
+
+// drain starts Drain and returns a channel that closes when it returns. Drain
+// is stopped when the test ends.
+func (f *drainFixture) drain(timeout time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.wrapper.Drain(f.ctx, timeout)
+	}()
+	f.t.Cleanup(func() {
+		f.stopping()
+		<-done
+	})
+	// Drain refuses sends before anything else, so wait for that.
+	require.Eventually(f.t, func() bool {
+		f.wrapper.mu.Lock()
+		defer f.wrapper.mu.Unlock()
+		return f.wrapper.draining
+	}, 5*time.Second, time.Millisecond)
+	return done
 }
