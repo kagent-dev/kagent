@@ -186,6 +186,7 @@ type lifecycleTestActors struct {
 	actors         map[string]*ateapipb.Actor
 	policyErr      error
 	checkErr       error
+	policyInstance string
 	policyRevision string
 	policyActor    string
 	policyCalls    int
@@ -361,17 +362,17 @@ func lifecycleForkFixture(t *testing.T, store *lifecycleTestStore, actors *lifec
 	return fork, checkpoint.Id
 }
 
-func (a *lifecycleTestActors) CheckActorEgressPolicy(context.Context, string, string) error {
+func (a *lifecycleTestActors) CheckActorEgressPolicy(context.Context, string, string, string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.checkErr
 }
 
-func (a *lifecycleTestActors) EnsureActorEgressPolicy(_ context.Context, atespace, name string, revision string) error {
+func (a *lifecycleTestActors) EnsureActorEgressPolicy(_ context.Context, atespace, name, instance, revision string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.policyActor = actorKey(atespace, name)
-	a.policyRevision = revision
+	a.policyInstance, a.policyRevision = instance, revision
 	a.policyCalls++
 	return a.policyErr
 }
@@ -395,6 +396,7 @@ func TestActorCreationRetainsEgressPolicyFailure(t *testing.T) {
 			require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_CREATING, current.State)
 			require.Empty(t, current.A2AAuthority)
 			require.Equal(t, actorKey("team-a", substrate.ActorName(session.Id)), base.policyActor)
+			require.Equal(t, session.Id, base.policyInstance)
 			require.Equal(t, session.PreparedRevision, base.policyRevision)
 
 			// Retry completes policy setup for the existing Actor before readiness.

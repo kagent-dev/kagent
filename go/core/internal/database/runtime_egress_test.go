@@ -137,7 +137,7 @@ func TestRuntimeEgressTokenOriginsAreNotGrants(t *testing.T) {
 				SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime",
 				TokenPassthroughTargets: targets,
 			}, RecordRevisionOptions{})))
-			policy, err := client.GetRuntimeEgressPolicy(ctx, "revision")
+			policy, err := client.GetRuntimeEgressPolicy(ctx, instanceFixture(t, client, RuntimeEgressAgent, "revision"), "revision")
 			require.NoError(t, err)
 			require.Empty(t, policy.Destinations, "token origins constrain credentials without granting network access")
 		})
@@ -157,7 +157,7 @@ func TestRuntimeEgressCanonicalTokenOriginWithholdsCredentials(t *testing.T) {
 		SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime",
 		TokenPassthroughTargets: []egresspolicy.GatewayTarget{{Origin: "https://MODEL.example.com.", Header: "Authorization"}},
 	}, RecordRevisionOptions{})))
-	policy, err := client.GetRuntimeEgressPolicy(ctx, "revision")
+	policy, err := client.GetRuntimeEgressPolicy(ctx, instanceFixture(t, client, RuntimeEgressAgent, "revision"), "revision")
 	require.NoError(t, err)
 	require.Equal(t, []string{"https://model.example.com:443"}, policy.Destinations)
 	require.Empty(t, policy.Credentials)
@@ -192,9 +192,10 @@ func TestSourceGrantsDetermineEffectivePolicy(t *testing.T) {
 			} else {
 				require.NoError(t, recordErr(client.RecordSandboxRevision(ctx, SandboxRevision{RuntimeArtifact: RuntimeArtifact{Revision: "revision", Namespace: "team", ActorTemplateAtespace: "team", ActorTemplateName: "runtime"}, SandboxTemplateName: "source", SandboxTemplateUID: "uid", SourceSnapshot: []byte(`{}`)}, RecordRevisionOptions{})))
 			}
+			instance := instanceFixture(t, client, kind, "revision")
 			assertPolicy := func(grants egress.Access) {
 				t.Helper()
-				policy, err := client.GetRuntimeEgressPolicy(ctx, "revision")
+				policy, err := client.GetRuntimeEgressPolicy(ctx, instance, "revision")
 				require.NoError(t, err)
 				expected, err := egress.MergeAccess(base, grants)
 				require.NoError(t, err)
@@ -209,7 +210,7 @@ func TestSourceGrantsDetermineEffectivePolicy(t *testing.T) {
 				conflict := egress.Access{Destinations: append(slices.Clone(base.Destinations), canonical.Destinations...), Credentials: append(slices.Clone(canonical.Credentials), egress.Credential{Origin: base.Destinations[0], Header: "authorization", URI: "ate-secret://k8s.io/default/team/other/token"})}
 				err = upsert("uid", conflict)
 				require.NoError(t, err)
-				policy, err := client.GetRuntimeEgressPolicy(ctx, "revision")
+				policy, err := client.GetRuntimeEgressPolicy(ctx, instance, "revision")
 				require.NoError(t, err)
 				expected, err := egress.MergeAccess(base, canonical)
 				require.NoError(t, err)
@@ -229,7 +230,7 @@ func TestSourceGrantsDetermineEffectivePolicy(t *testing.T) {
 			assertPolicy(egress.Access{})
 			err = upsert("replacement", canonical)
 			require.NoError(t, err)
-			_, err = client.GetRuntimeEgressPolicy(ctx, "missing")
+			_, err = client.GetRuntimeEgressPolicy(ctx, uuid.NewString(), "revision")
 			require.ErrorIs(t, err, ErrNotFound)
 		})
 	}
@@ -244,11 +245,12 @@ func TestSourceGrantsRollbackWithInvalidRevision(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, recordErr(client.RecordRuntimeRevision(ctx, RuntimeRevision{Revision: "agent", Namespace: "team", AgentName: "source", AgentUID: "uid", SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{}, ActorTemplateAtespace: "team", ActorTemplateName: "agent"}, RecordRevisionOptions{})))
 	require.NoError(t, recordErr(client.RecordSandboxRevision(ctx, SandboxRevision{RuntimeArtifact: RuntimeArtifact{Revision: "sandbox", Namespace: "team", ActorTemplateAtespace: "team", ActorTemplateName: "sandbox"}, SandboxTemplateName: "scratch", SandboxTemplateUID: "sandbox", SourceSnapshot: []byte(`{}`)}, RecordRevisionOptions{})))
+	instance := instanceFixture(t, client, RuntimeEgressAgent, "agent")
 	for _, uid := range []string{"uid", "replacement"} {
 		definition.AgentUID, definition.DesiredRevision, definition.EgressGrant = uid, "sandbox", egress.Access{}
 		err = client.UpsertAgentDefinition(ctx, definition)
 		require.ErrorIs(t, err, ErrConflict)
-		policy, err := client.GetRuntimeEgressPolicy(ctx, "agent")
+		policy, err := client.GetRuntimeEgressPolicy(ctx, instance, "agent")
 		require.NoError(t, err)
 		require.Equal(t, grants.Destinations, policy.Destinations, "failed upsert must roll back grants and retirement")
 		require.Empty(t, policy.Credentials)
@@ -270,9 +272,10 @@ func TestRuntimeEgressMalformedInputsFailClosed(t *testing.T) {
 			err := client.UpsertAgentDefinition(ctx, AgentDefinition{Namespace: "team", AgentName: "source", AgentUID: "uid"})
 			require.NoError(t, err)
 			require.NoError(t, recordErr(client.RecordRuntimeRevision(ctx, RuntimeRevision{Revision: "revision", Namespace: "team", AgentName: "source", AgentUID: "uid", SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime"}, RecordRevisionOptions{})))
+			instance := instanceFixture(t, client, RuntimeEgressAgent, "revision")
 			_, err = pool.Exec(ctx, test.statement)
 			require.NoError(t, err)
-			_, err = client.GetRuntimeEgressPolicy(ctx, "revision")
+			_, err = client.GetRuntimeEgressPolicy(ctx, instance, "revision")
 			require.Error(t, err)
 		})
 	}
@@ -324,12 +327,25 @@ func TestActorJWTGrantPersistenceAndRevocation(t *testing.T) {
 	definition := AgentDefinition{Namespace: "team", AgentName: "source", AgentUID: "uid", EgressGrant: grant}
 	require.NoError(t, c.UpsertAgentDefinition(t.Context(), definition))
 	require.NoError(t, recordErr(c.RecordRuntimeRevision(t.Context(), RuntimeRevision{Revision: "actor-token", Namespace: "team", AgentName: "source", AgentUID: "uid", SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime"}, RecordRevisionOptions{})))
-	policy, err := c.GetRuntimeEgressPolicy(t.Context(), "actor-token")
+	instance := instanceFixture(t, c, RuntimeEgressAgent, "actor-token")
+	policy, err := c.GetRuntimeEgressPolicy(t.Context(), instance, "actor-token")
 	require.NoError(t, err)
 	require.Equal(t, grant, policy)
 	definition.EgressGrant = egress.Access{}
 	require.NoError(t, c.UpsertAgentDefinition(t.Context(), definition))
-	policy, err = c.GetRuntimeEgressPolicy(t.Context(), "actor-token")
+	policy, err = c.GetRuntimeEgressPolicy(t.Context(), instance, "actor-token")
 	require.NoError(t, err)
 	require.Empty(t, policy.Credentials, "live policy removal revokes Actor token injection on existing revisions")
+}
+
+// instanceFixture inserts a ready runtime instance pinned to revision.
+func instanceFixture(t *testing.T, client *Client, kind RuntimeEgressSourceKind, revision string) string {
+	t.Helper()
+	id := uuid.NewString()
+	_, err := client.db.Exec(t.Context(), `
+		INSERT INTO runtime_instance (id, kind, user_id, request_id, prepared_revision, state)
+		VALUES ($1::uuid, $2, 'alice', $1::text, $3, 'RUNTIME_STATE_READY')
+	`, id, string(kind), revision)
+	require.NoError(t, err)
+	return id
 }
