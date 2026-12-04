@@ -18,7 +18,6 @@ import { RowLink } from "@/components/table/RowLink";
 import { buildPath, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
-import { resourceIcons } from "@/components/common/resourceIcons";
 import {
   apiClient,
   parseRef,
@@ -150,7 +149,6 @@ export function AgentTemplatesTab() {
               mono
               to={buildPath(paths.modelEdit, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
-              icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
               css={{ fontSize: 12 }}
             >
@@ -164,7 +162,7 @@ export function AgentTemplatesTab() {
       {
         title: "Tools",
         key: "tools",
-        width: 180,
+        width: 220,
         render: (_, row) => {
           const bindings = row.resource.spec.tools ?? [];
           if (bindings.length === 0) return 0;
@@ -193,23 +191,27 @@ export function AgentTemplatesTab() {
               }),
             ).values(),
           ];
+          // Reads "23 from kagent-tool-server" and wraps between server names.
           return (
-            <Space orientation="vertical" size={0}>
-              <span data-testid={`template-tool-count-${row.name}`}>{count}</span>
-              {servers.map((server) => (
-                <ResourceLink
-                  key={`${server.groupKind}|${server.namespace}/${server.name}`}
-                  mono
-                  to={mcpServerTo(server)}
-                  state={backLinkState(location, "Templates")}
-                  icon={resourceIcons.mcpServer}
-                  data-testid={`template-tool-server-${row.name}-${server.name}`}
-                  css={{ fontSize: 12 }}
-                >
-                  {server.name}
-                </ResourceLink>
+            <div css={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 6, rowGap: 2 }}>
+              <span data-testid={`template-tool-count-${row.name}`} css={{ fontVariantNumeric: "tabular-nums" }}>{count}</span>
+              {servers.map((server, index) => (
+                <span key={`${server.groupKind}|${server.namespace}/${server.name}`} css={{ minWidth: 0 }}>
+                  {/* "from" stays with the first name, so a wrap never strands it. */}
+                  {index === 0 ? <Text css={{ color: theme.color.textMuted, fontSize: 12, marginRight: 6 }}>from</Text> : null}
+                  <ResourceLink
+                    mono
+                    to={mcpServerTo(server)}
+                    state={backLinkState(location, "Templates")}
+                    data-testid={`template-tool-server-${row.name}-${server.name}`}
+                    css={{ fontSize: 12 }}
+                  >
+                    {server.name}
+                  </ResourceLink>
+                  {index < servers.length - 1 ? <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>,</Text> : null}
+                </span>
               ))}
-            </Space>
+            </div>
           );
         },
       },

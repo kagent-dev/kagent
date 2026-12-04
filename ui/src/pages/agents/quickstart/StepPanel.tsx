@@ -14,12 +14,27 @@ const visuallyHidden = {
   whiteSpace: "nowrap",
 } as const;
 
-export function Panel({ testId, children }: { testId: string; children: ReactNode }) {
+export function Panel({
+  testId,
+  busy,
+  minHeight,
+  children,
+}: {
+  testId: string;
+  /** Inert while a create runs, without the disabled look, so a fast create shows no greyed-out frame. */
+  busy?: boolean;
+  minHeight?: number;
+  children: ReactNode;
+}) {
   const theme = useTheme();
   return (
     <section
       data-testid={testId}
+      inert={busy}
+      aria-busy={busy || undefined}
       css={{
+        minHeight,
+        alignContent: "start",
         display: "grid",
         // A fixed-width child (the code block's editor) must not widen the column.
         gridTemplateColumns: "minmax(0, 1fr)",
@@ -43,6 +58,8 @@ export function StepPanel({
   icon: Icon,
   title,
   help,
+  busy,
+  minHeight,
   children,
 }: {
   /** Focused on each step change, so keyboard focus never drops to the page. */
@@ -53,11 +70,14 @@ export function StepPanel({
   icon: LucideIcon;
   title: string;
   help: string;
+  busy?: boolean;
+  /** Holds the previous view's height, so the buttons below stay put when the view swaps. */
+  minHeight?: number;
   children: ReactNode;
 }) {
   const theme = useTheme();
   return (
-    <Panel testId={testId}>
+    <Panel testId={testId} busy={busy} minHeight={minHeight}>
       <div css={{ display: "flex", gap: theme.space(3), alignItems: "center" }}>
         <div
           aria-hidden

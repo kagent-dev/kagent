@@ -1,7 +1,7 @@
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import { hasUnshownSpecFields } from "@/components/agent-template-form/unshownFields";
 import { useTheme } from "@emotion/react";
-import { Alert, Button, Modal } from "antd";
+import { Button, Modal } from "antd";
 import { AgentForm } from "../AgentFormPage";
 import { QUICKSTART_NAMESPACE } from "../quickstartExamples";
 import type { ItemDetails } from "./QuickstartItems";
@@ -16,6 +16,9 @@ export function DetailsModal({ details, onClose }: { details: ItemDetails | unde
       open={details !== undefined}
       title={`${kind} ${name ?? ""}`}
       width={820}
+      centered
+      // The body scrolls, so the title and Close stay in view on a short window.
+      styles={{ body: { maxHeight: "min(70vh, 640px)", overflowY: "auto", marginInline: -24, paddingInline: 24 } }}
       destroyOnHidden
       onCancel={onClose}
       // Opens and closes in place, without the zoom and fade.
@@ -29,10 +32,20 @@ export function DetailsModal({ details, onClose }: { details: ItemDetails | unde
       data-testid="quickstart-details"
     >
       {details ? (
-        <div data-testid={`quickstart-details-${details.kind}`} css={{ display: "grid", gap: theme.space(4), minWidth: 0 }}>
-          {details.exists ? null : (
-            <Alert type="info" showIcon data-testid="quickstart-details-preview" title="Not created yet. This is what Create makes." />
-          )}
+        <div
+          data-testid={`quickstart-details-${details.kind}`}
+          css={{
+            display: "grid",
+            gap: theme.space(3),
+            minWidth: 0,
+            // Read-only, so the form's sections and fields sit closer than on the edit page.
+            "& > div:last-child": { gap: theme.space(3) },
+            "& section[aria-labelledby]": { padding: theme.space(4) },
+            "& .ant-form-item": { marginBottom: theme.space(3) },
+            // A read-only agent shows no validation, so its empty error rows go.
+            ...(details.kind === "agent" ? { "& .ant-form-item-additional": { display: "none" } } : {}),
+          }}
+        >
           {details.kind === "template" ? (
             <AgentTemplateForm
               readOnly

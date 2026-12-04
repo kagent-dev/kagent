@@ -14,7 +14,6 @@ export function HarnessPicker({
   mode,
   canCreate,
   value,
-  disabled,
   onMode,
   onPick,
   children,
@@ -24,7 +23,6 @@ export function HarnessPicker({
   /** False once kagent-default was there on arrival: it is then one of the existing ones. */
   canCreate: boolean;
   value: string;
-  disabled: boolean;
   onMode: (mode: HarnessMode) => void;
   onPick: (name: string) => void;
   children: ReactNode;
@@ -39,7 +37,6 @@ export function HarnessPicker({
           aria-label="Harness source"
           data-testid="quickstart-harness-mode"
           value={mode}
-          disabled={disabled}
           onChange={(event) => onMode(event.target.value)}
           options={[
             { value: "existing", label: "Use existing" },
@@ -55,7 +52,6 @@ export function HarnessPicker({
               id="quickstart-harness-select"
               data-testid="quickstart-harness-select"
               value={value}
-              disabled={disabled}
               transitionName=""
               options={harnesses.map((row) => ({ value: row.name, label: row.name }))}
               optionRender={(option) => (

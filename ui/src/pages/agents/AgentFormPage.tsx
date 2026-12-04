@@ -300,7 +300,8 @@ export function AgentForm({
             required
             htmlFor="agent-form-namespace"
             {...validation.field("namespace")}
-            help={readOnly || start ? undefined : agent ? "Fixed once the agent exists." : "Pick the namespace to create the agent in."}
+            // Name always has a help line outside read-only, so Namespace keeps one too and the fields line up.
+            help={readOnly ? undefined : start ? "You can't change it here." : agent ? "Fixed once the agent exists." : "Pick the namespace to create the agent in."}
           >
             <NamespaceSelect
               id="agent-form-namespace"

@@ -20,6 +20,8 @@ export function InstantButtons({ children }: { children: ReactNode }) {
         components: {
           Button: {
             motionDurationMid: "0s",
+            // A loading button keeps its colour; the spinner says it is working.
+            opacityLoading: 1,
             // The theme's own fill on both modes, so hover can sit halfway to press.
             colorPrimary: color.primary,
             colorPrimaryHover: `color-mix(in srgb, ${color.primary} 50%, ${color.primaryHover})`,

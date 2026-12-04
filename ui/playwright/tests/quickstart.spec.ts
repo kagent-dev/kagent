@@ -38,6 +38,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await page.getByTestId("quickstart-create").click();
     await expect(status(page, "kagent-default")).toHaveText("Created");
     await expect(item(page, "kagent-default").getByRole("checkbox")).toBeDisabled();
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
   });
 
@@ -85,7 +86,6 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   await test.step("2d. Details shows, read-only, the template Create would make", async () => {
     await page.getByTestId("quickstart-item-platform-helm-details").click();
     const details = page.getByTestId("quickstart-details-template");
-    await expect(details.getByTestId("quickstart-details-preview")).toBeVisible();
     await expect(details.getByTestId("template-form-model-link")).toHaveText("kagent/default-model-config");
     await expect(details.getByTestId("template-submit")).toHaveCount(0);
     await page.getByTestId("quickstart-details-close").click();
@@ -145,7 +145,6 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
   await test.step("5b. Details shows, read-only, the agent Create would make", async () => {
     await page.getByTestId("quickstart-item-helm-agent-details").click();
     const details = page.getByTestId("quickstart-details-agent");
-    await expect(details.getByTestId("quickstart-details-preview")).toBeVisible();
     await expect(details.getByTestId("agent-form-template-ref")).toHaveClass(/ant-select-disabled/);
     await expect(details.getByTestId("agent-form-template-ref").locator(".ant-select-content")).toHaveAttribute("title", "platform-helm");
     await expect(details.getByTestId("agent-form-harness-ref").locator(".ant-select-content")).toHaveAttribute("title", "kagent-default");
@@ -293,7 +292,6 @@ test("quickstart: the picked harness and model reach every agent and template it
     await page.getByTestId("quickstart-item-platform-kubernetes-details").click();
     const template = page.getByTestId("quickstart-details-template");
     await expect(template.getByTestId("template-form-model-link")).toHaveText("kagent/default-model-config");
-    await expect(template.getByTestId("quickstart-details-preview")).toHaveCount(0);
     await page.getByTestId("quickstart-details-close").click();
     await expect(template).toHaveCount(0);
   });
@@ -327,8 +325,8 @@ test("quickstart: skills show where attached, and what cannot be created is said
     await loadPage(page, "/agents/quickstart", { scenario: "empty", title: "Quickstart" });
     await page.getByTestId("quickstart-create").click();
     await expect(status(page, "kagent-default")).toHaveText("Created");
-    // A harness made here keeps its button, now disabled; only one there on arrival hides it.
-    await expect(page.getByTestId("quickstart-create")).toBeDisabled();
+    // Once the harness exists, its Create button goes.
+    await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
     await expect(page.getByTestId("quickstart-model-form")).toBeVisible();
     await expect(page.getByTestId("quickstart-model-select")).toHaveCount(0);
@@ -420,6 +418,15 @@ test("quickstart: a failed model read is shown and holds the wizard on the Model
   await expect(page.getByTestId("quickstart-model-error")).toBeVisible();
   await expect(page.getByTestId("quickstart-model-select")).toHaveCount(0);
   await expect(page.getByTestId("quickstart-next")).toBeDisabled();
+});
+
+test("quickstart: with no templates, the Agents step sends the reader back to Templates", async ({ page }) => {
+  await loadPage(page, "/agents/quickstart?step=agents", { scenario: "fresh", title: "Quickstart" });
+  await expect(page.getByTestId("quickstart-no-templates")).toBeVisible();
+  await expect(page.getByTestId("quickstart-selection-bar")).toHaveCount(0);
+  await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
+  await page.getByTestId("quickstart-go-templates").click();
+  await expect(page.getByTestId("quickstart-step-templates")).toBeVisible();
 });
 
 test("quickstart: agents cannot be made until the harness exists", async ({ page }) => {

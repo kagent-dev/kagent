@@ -162,7 +162,8 @@ export function AgentTemplateCreateForm({
               label="Namespace"
               required
               {...validation.field("namespace")}
-              help={namespaceLocked ? undefined : "Pick the namespace to create the template in."}
+              // Every create form keeps a help line here, so the field lines up with Name's.
+              help={namespaceLocked ? "You can't change it here." : "Pick the namespace to create the template in."}
             >
               <NamespaceSelect
                 data-testid="template-form-namespace"

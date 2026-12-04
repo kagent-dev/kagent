@@ -118,7 +118,7 @@ export function DashboardPage() {
   const readyAgents = agentList?.filter((agent) => agentRevisionState(agent) === "ready").length;
   const agentsHint = agentsError
     ? UNREADABLE
-    : readyAgents === undefined
+    : readyAgents === undefined || agentList?.length === 0
       ? undefined
       : `${readyAgents} ready`;
   const toolCount = tools.error ? undefined : tools.data?.length;
@@ -141,7 +141,7 @@ export function DashboardPage() {
       stat: {
         value: servers.error ? undefined : servers.data?.length,
         isLoading: servers.isLoading || deciding,
-        hint: servers.error ? UNREADABLE : toolCount === undefined ? undefined : (
+        hint: servers.error ? UNREADABLE : toolCount === undefined || servers.data?.length === 0 ? undefined : (
           <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount} tools`} discovered</span>
         ),
       },

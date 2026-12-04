@@ -3,7 +3,7 @@ import type { AgentTemplateSpec } from "@/api/domain/agentTemplates";
 import type { AgentTemplateDraft } from "@/components/agent-template-form/agentTemplateDraft";
 import { halfway } from "@/theme/theme";
 import { useTheme } from "@emotion/react";
-import { Alert, Button, Checkbox, Tag, Typography } from "antd";
+import { Alert, Button, Checkbox, ConfigProvider, Tag, Typography } from "antd";
 import { Ban, CircleCheck, CircleX, Eye, LoaderCircle, Plus, RotateCw, type LucideIcon } from "lucide-react";
 import { useId, type MouseEvent, type ReactNode } from "react";
 import { isPending, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
@@ -14,8 +14,8 @@ export type StepKey = "harness" | "model" | "templates" | "agents";
 
 /** What a row's Details button shows: the existing resource, or the one Create would make. */
 export type ItemDetails =
-  | { kind: "template"; name: string; spec: AgentTemplateSpec; draft: AgentTemplateDraft; exists: boolean }
-  | { kind: "agent"; agent: Agent; exists: boolean };
+  | { kind: "template"; name: string; spec: AgentTemplateSpec; draft: AgentTemplateDraft }
+  | { kind: "agent"; agent: Agent };
 
 export interface Item {
   id: string;
@@ -36,41 +36,62 @@ export function CreateIcon({ items }: { items: Item[] }) {
   return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
 }
 
-/** How many of the items still to create are picked, with Select all and Select none. */
+/** The list's toolbar: the picked count with Select all and Select none, and a button that opens a create form. */
 export function SelectionBar({
   items,
   isChosen,
-  disabled,
   onSelect,
-  extra,
+  createLabel,
+  createTestId,
+  onCreate,
 }: {
   items: Item[];
   isChosen: (item: Item) => boolean;
-  disabled: boolean;
   onSelect: (items: Item[], value: boolean) => void;
-  /** A control at the end of the bar, such as the button that opens a create form. */
-  extra?: ReactNode;
+  createLabel: string;
+  createTestId: string;
+  onCreate: () => void;
 }) {
   const theme = useTheme();
+  const { color } = theme;
+  const accentPress = `color-mix(in srgb, ${color.accentBg} 64%, ${color.accentBorder})`;
   const pending = items.filter((item) => isPending(item.status));
-  if (pending.length === 0 && !extra) return null;
   const selected = pending.filter(isChosen).length;
   return (
-    <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(2) }}>
+    <div
+      data-testid="quickstart-selection-bar"
+      css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: theme.space(2) }}
+    >
       {pending.length > 0 ? (
-        <>
-          <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, marginRight: "auto" }}>
+        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3) }}>
+          <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }}>
             {selected} of {pending.length} selected
           </Text>
-          <Button size="small" data-testid="quickstart-select-all" disabled={disabled || selected === pending.length} onClick={() => onSelect(pending, true)}>
-            Select all
-          </Button>
-          <Button size="small" data-testid="quickstart-select-none" disabled={disabled || selected === 0} onClick={() => onSelect(pending, false)}>
-            Select none
-          </Button>
-        </>
+          <div css={{ display: "flex", gap: theme.space(2) }}>
+            <Button size="small" data-testid="quickstart-select-all" disabled={selected === pending.length} onClick={() => onSelect(pending, true)}>
+              Select all
+            </Button>
+            <Button size="small" data-testid="quickstart-select-none" disabled={selected === 0} onClick={() => onSelect(pending, false)}>
+              Select none
+            </Button>
+          </div>
+        </div>
       ) : null}
-      {extra ? <div css={{ marginLeft: pending.length > 0 ? 0 : "auto" }}>{extra}</div> : null}
+      <Button
+        size="small"
+        icon={<Plus size={14} aria-hidden />}
+        data-testid={createTestId}
+        onClick={onCreate}
+        css={{
+          marginLeft: "auto",
+          // Accent-tinted, so it reads as the bar's action without competing with the primary Create below.
+          "&&": { background: color.accentBg, borderColor: color.accentBorder, color: color.accentText },
+          "&&:hover": { background: halfway(color.accentBg, accentPress), color: color.accentText },
+          "&&:active": { background: accentPress, color: color.accentText },
+        }}
+      >
+        {createLabel}
+      </Button>
     </div>
   );
 }
@@ -79,7 +100,6 @@ export function ItemList({
   items,
   isChosen,
   busy,
-  disabled,
   onToggle,
   onDetails,
   action,
@@ -87,7 +107,6 @@ export function ItemList({
   items: Item[];
   isChosen: (item: Item) => boolean;
   busy: string[];
-  disabled: boolean;
   onToggle: (id: string, value: boolean) => void;
   /** Opens the details of an item that has them. */
   onDetails?: (item: Item) => void;
@@ -95,20 +114,23 @@ export function ItemList({
   action?: ReactNode;
 }) {
   return (
-    <div css={{ display: "grid", gap: 8 }}>
-      {items.map((item) => (
-        <ItemRow
-          key={item.id}
-          item={item}
-          checked={isPending(item.status) && isChosen(item)}
-          creating={busy.includes(item.id)}
-          disabled={disabled || !isPending(item.status)}
-          onToggle={(value) => onToggle(item.id, value)}
-          onDetails={onDetails && item.details ? () => onDetails(item) : undefined}
-          action={action}
-        />
-      ))}
-    </div>
+    // The tick changes in one frame when a row locks, instead of fading out.
+    <ConfigProvider theme={{ components: { Checkbox: { motionDurationFast: "0s", motionDurationMid: "0s", motionDurationSlow: "0s" } } }}>
+      <div css={{ display: "grid", gap: 8 }}>
+        {items.map((item) => (
+          <ItemRow
+            key={item.id}
+            item={item}
+            checked={isPending(item.status) && isChosen(item)}
+            creating={busy.includes(item.id)}
+            disabled={!isPending(item.status)}
+            onToggle={(value) => onToggle(item.id, value)}
+            onDetails={onDetails && item.details ? () => onDetails(item) : undefined}
+            action={action}
+          />
+        ))}
+      </div>
+    </ConfigProvider>
   );
 }
 
@@ -139,6 +161,8 @@ function ItemRow({
   const describedBy = [`${id}-description`, `${id}-status`, failure || reason ? `${id}-note` : undefined].filter(Boolean).join(" ");
   const badge = <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />;
   const stop = (event: MouseEvent) => event.stopPropagation();
+  // The status takes the action's place while creating, so the row shows one state at a time.
+  const shownAction = creating ? undefined : action;
   // A div, not a label: antd's Checkbox renders its own label. Its clicks stop at the span so they don't toggle twice.
   return (
     <div
@@ -197,7 +221,7 @@ function ItemRow({
           </Text>
         ) : null}
       </div>
-      {action || onDetails ? (
+      {shownAction || onDetails ? (
         <div
           onClick={stop}
           css={{
@@ -209,7 +233,8 @@ function ItemRow({
             "@media (max-width: 640px)": { gridColumn: "2" },
           }}
         >
-          {badge}
+          {/* Beside a create button the empty slot would only squeeze the text; the status takes the button's place. */}
+          {shownAction && item.status.kind === "new" ? null : badge}
           {onDetails ? (
             <Button
               size="small"
@@ -221,7 +246,7 @@ function ItemRow({
               Details
             </Button>
           ) : null}
-          {action}
+          {shownAction}
         </div>
       ) : (
         badge
@@ -233,21 +258,21 @@ function ItemRow({
 /** State as icon and text together, never colour alone. */
 function StatusBadge({ id, status, creating, testId }: { id: string; status: ItemStatus; creating: boolean; testId: string }) {
   const { color } = useTheme();
+  const slot = {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    alignSelf: "center",
+    gap: 6,
+    // As wide as the longest state, "Could not create", so a state change never rewraps the row's text.
+    minWidth: "9.5em",
+    whiteSpace: "nowrap",
+    fontSize: 13,
+    gridColumn: "auto",
+    "@media (max-width: 640px)": { gridColumn: "2", justifyContent: "flex-start", alignSelf: "start" },
+  } as const;
   const badge = (Icon: LucideIcon, text: string, ink: string) => (
-    <span
-      id={id}
-      data-testid={testId}
-      css={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        whiteSpace: "nowrap",
-        fontSize: 13,
-        color: ink,
-        gridColumn: "auto",
-        "@media (max-width: 640px)": { gridColumn: "2" },
-      }}
-    >
+    <span id={id} data-testid={testId} css={{ ...slot, color: ink }}>
       <Icon size={15} aria-hidden />
       {text}
     </span>
@@ -260,7 +285,7 @@ function StatusBadge({ id, status, creating, testId }: { id: string; status: Ite
     if (status.outcome.state === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
     return badge(CircleX, "Could not create", color.dangerText);
   }
-  return <span id={id} data-testid={testId} />;
+  return <span id={id} data-testid={testId} css={slot} />;
 }
 
 /** The step's last run: how many failed, and why when it was a refusal. */
