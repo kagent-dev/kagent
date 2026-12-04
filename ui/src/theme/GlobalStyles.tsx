@@ -256,7 +256,8 @@ export function GlobalStyles() {
         }
         .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td > * {
           height: auto;
-          overflow: clip;
+          overflow-x: visible;
+          overflow-y: clip;
           transition: height 100ms ease-out;
         }
         .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] {
@@ -280,8 +281,12 @@ export function GlobalStyles() {
           color: ${c.text};
         }
         @media (prefers-reduced-motion: reduce) {
-          .ant-table-wrapper .ant-table-row-expand-icon::before {
+          .ant-table-wrapper .ant-table-row-expand-icon::before,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td > * {
             transition: none;
+            animation: none;
           }
         }
 

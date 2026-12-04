@@ -54,7 +54,7 @@ interface ReferenceRow {
 /**
  * One MCP server, its tools and the templates that use them. There is no get for a tool
  * server, so it is found in the list. `?kind=` picks one when two kinds share a name.
- * `?q=` (repeatable) and `?exact=1` search the tools; `?tab=referenced-by` opens the Referenced by tab.
+ * `?q=` and `?exact=1` search the tools and templates; `?tab=referenced-by` opens the Referenced by tab.
  */
 export function McpServerDetailsPage() {
   const theme = useTheme();
@@ -205,7 +205,6 @@ export function McpServerDetailsPage() {
       highlight={highlight}
       toolTo={toolTo}
       linkState={linkState}
-     
       // The list is this tab's content, so it sits on a table-like surface.
       css={{
         "--tool-list-inset": theme.space(4),

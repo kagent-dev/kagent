@@ -98,7 +98,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     const resting = await background(namespaceCell);
     await expandCell.hover({ position: { x: 4, y: 4 } });
     await expect.poll(() => background(namespaceCell)).not.toBe(resting);
-    await expect.poll(() => background(expandCell)).toBe(await background(namespaceCell));
+    await expect.poll(async () => (await background(expandCell)) === (await background(namespaceCell))).toBe(true);
 
     await namespaceCell.click();
     await expect(page.getByTestId("tool-list")).toBeVisible();

@@ -194,7 +194,7 @@ export function AgentTemplatesTab() {
                 <ResourceLink
                   key={`${server.groupKind}|${server.namespace}/${server.name}`}
                   mono
-                  to={mcpServerReferencesTo(server, row.name)}
+                  to={mcpServerReferencesTo(server, server.namespace === row.namespace ? row.name : undefined)}
                   state={backLinkState(location, "Templates")}
                   icon={resourceIcons.mcpServer}
                   data-testid={`template-tool-server-${row.name}-${server.name}`}

@@ -19,8 +19,6 @@ interface ToolListProps {
   /** Where a tool's name links to; no link when it returns undefined. */
   toolTo?: (tool: ToolListItem) => To | undefined;
   linkState?: BackLinkState;
-  /** Called when a name link is followed. */
-  onSelect?: (name: string) => void;
   /** 12px type, for side panels and table cells. */
   dense?: boolean;
   /** Name and description side by side under a header, for a full-width list. Its start inset is `--tool-list-inset`. */
@@ -37,7 +35,6 @@ export function ToolList({
   highlight: terms,
   toolTo,
   linkState,
-  onSelect,
   dense,
   columns,
   itemTestId = "tool-list-item",
@@ -74,7 +71,8 @@ export function ToolList({
               minWidth: 0,
               fontSize: size,
               lineHeight: "18px",
-              padding: columns ? `${theme.space(2.5)} 0` : `${theme.space(2)} ${theme.space(3)}`,
+              padding: columns ? `${theme.space(2.5)} 0` : to ? `${theme.space(2)} ${theme.space(3)}` : `${theme.space(2)} 0`,
+              ...(!columns && !to && { "&:first-of-type": { paddingTop: 0 }, "&:last-of-type": { paddingBottom: 0 } }),
               "&:not(:first-of-type)": { borderTop: divider },
               ...row,
               // A linked tool is one target, like a table row: its name link covers the item.
@@ -93,7 +91,6 @@ export function ToolList({
                 <Link
                   to={to}
                   state={linkState}
-                  onClick={() => onSelect?.(tool.name)}
                   data-testid="tool-list-link"
                   css={{
                     "&&, &&:hover, &&:active": { color: theme.color.text },

@@ -41,7 +41,9 @@ const { Text } = Typography;
 const FILTER_IDS: readonly string[] = ["ns", "kind"];
 const PAGE_SIZE = 25;
 
-// Grows from 0fr to 1fr, so the rows below slide down rather than jump.
+// Where the Name column's text starts: the 52px expand column plus the cell's 16px padding.
+const NAME_INSET = 68;
+
 /**
  * The kind, without the API group: `RemoteMCPServer.api.kagent.dev` → `RemoteMCPServer`.
  *
@@ -102,9 +104,6 @@ function filterServers(
  * covers every row. The note under the table says so, and `playwright/DEFERRED.md`
  * records the API change the RPC needs.
  */
-// Where the Name column's text starts: the 52px expand column plus the cell's 16px padding.
-const NAME_INSET = 68;
-
 export function McpServersPage() {
   const theme = useTheme();
   const expanded = useExpandedRows();
