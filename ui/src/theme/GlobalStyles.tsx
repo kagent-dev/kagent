@@ -31,6 +31,29 @@ export function GlobalStyles() {
           height: 100%;
           margin: 0;
         }
+        /* View transitions move named elements only; the page itself swaps at once. */
+        ::view-transition-old(root),
+        ::view-transition-new(root) {
+          animation: none;
+        }
+        /* The chat box slides as one box: no old copy fading out, no stretched new one. */
+        ::view-transition-old(conversation-composer) {
+          animation: none;
+          opacity: 0;
+        }
+        ::view-transition-new(conversation-composer) {
+          animation: none;
+          width: 100%;
+          height: 100%;
+          object-fit: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          ::view-transition-group(*),
+          ::view-transition-old(*),
+          ::view-transition-new(*) {
+            animation: none;
+          }
+        }
         body {
           background: ${theme.color.bg};
           color: ${theme.color.text};

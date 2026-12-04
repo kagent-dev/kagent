@@ -90,7 +90,7 @@ export function AgentNewConversationPage() {
       await conversations.refresh();
       // Sent by the conversation page on arrival; see this file's note on why it is not sent here.
       handOffFirstMessage(created.id, { text, files });
-      navigate(buildPath(paths.agentConversation, { id: created.id }), { replace: true });
+      navigate(buildPath(paths.agentConversation, { id: created.id }), { replace: true, viewTransition: true });
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause : new Error(String(cause)));
       setCreating(false);
@@ -222,89 +222,18 @@ export function AgentNewConversationPage() {
             </Text>
           </div>
 
-          {/*
-            Bounded, and lit.
-
-            The box stretched to whatever width the window had, which on a wide screen
-            put the send button a long way from the words being typed and made the one
-            thing this page is for look like a page-wide banner. A measure is what a
-            single input wants; the same one a paragraph wants, for the same reason.
-
-            The glow says "start here" without another line of text asking for
-            attention. It is the brand colour rather than a rainbow — the page already
-            carries that colour in its background wash, and two unrelated palettes on
-            one screen read as decoration rather than emphasis.
-          */}
+          {/* Bounded: a field as wide as the window puts Send far from the words. */}
           <div
             data-testid="new-conversation-composer"
-            /*
-             * The whole panel is the target, not just the field inside it.
-             *
-             * The panel is drawn as one control and is mostly padding, so a click an
-             * inch from the text landed on a `div` and did nothing — the reader has to
-             * aim at the line itself to start typing, which is not what a box this size
-             * looks like it is asking for.
-             *
-             * `onMouseDown` rather than `onClick`, and the default prevented: by the
-             * time a click completes the browser has already moved focus to whatever
-             * was pressed, so focusing afterwards is a second move and the caret
-             * flickers. Anything that takes focus on its own — the send button, the
-             * field — is left alone.
-             */
-            onMouseDown={(event) => {
-              const target = event.target as HTMLElement;
-              if (target.closest("button, textarea, input, a")) return;
-              event.preventDefault();
-              event.currentTarget.querySelector("textarea")?.focus();
-            }}
-            css={{
-              cursor: "text",
-              width: "100%",
-              maxWidth: 640,
-              marginInline: "auto",
-              borderRadius: theme.radius.lg,
-              padding: theme.space(2),
-              /*
-               * One surface, not a box inside a glowing box.
-               *
-               * The first version wrapped the composer in a lit panel and left the
-               * field's own border on, so there were two purple outlines a few pixels
-               * apart with the send button stranded outside the inner one — three
-               * shapes where a reader sees one control. This *is* the control: it
-               * carries the edge and the glow, and the field and button inside it are
-               * transparent so they read as parts of it rather than things sitting on
-               * it.
-               */
-              background: theme.color.bgElevated,
-              border: `1px solid ${theme.color.primary}59`,
-              /* A ring close in, and a wider one further out. The near ring is what
-                 makes the edge read as lit rather than merely coloured; the far one is
-                 the glow, kept weak enough to be noticed without being looked at. */
-              boxShadow: `0 0 0 4px ${theme.color.primary}1A, 0 10px 36px -18px ${theme.color.primary}99`,
-              transition: "border-color 200ms ease, box-shadow 200ms ease",
-              "&:focus-within": {
-                borderColor: `${theme.color.primary}A6`,
-                boxShadow: `0 0 0 5px ${theme.color.primary}2E, 0 14px 44px -16px ${theme.color.primary}CC`,
-              },
-              /* The field is the surface, so it brings no edge, fill or ring of its
-                 own — including the one antd draws on focus, which would reappear
-                 inside the border above. */
-              "& textarea": {
-                background: "transparent",
-                border: "none",
-                boxShadow: "none",
-                paddingInline: theme.space(2),
-                resize: "none",
-              },
-              "& textarea:focus": { boxShadow: "none", border: "none" },
-            }}
+            css={{ width: "100%", maxWidth: 640, marginInline: "auto" }}
           >
             <ConversationComposer
               send={startWith}
-              isStreaming={isCreating}
               variant="inviting"
               canAttach={canAttach}
-              disabled={!namespace || !name}
+              // Disabled while creating, with the text left in place until the conversation page takes it.
+              disabled={!namespace || !name || isCreating}
+              keepDraftOnSend
               // This page is two lines of text and this box. Arriving with the caret
               // already in it is the difference between a page that is ready and one
               // that wants a click first for no reason it can explain.

@@ -47,6 +47,7 @@ export function ConversationComposer({
   variant = "docked",
   autoFocus = false,
   canAttach,
+  keepDraftOnSend = false,
   ref,
 }: {
   send: (text: string, files: File[]) => Promise<void>;
@@ -80,8 +81,8 @@ export function ConversationComposer({
    * Where this box is and what it has to do there.
    *
    * `docked` sits under a transcript: one control among the things already on screen.
-   * `inviting` is the whole of an empty page — nothing else is competing for attention,
-   * so the box takes the room and the bigger type instead.
+   * `inviting` is the whole of an empty page, so it adds a glow. Both are otherwise
+   * the same box, so the first send does not change its shape.
    *
    * Neither draws a rule. `docked` used to, and it was reported as a defect: the panel
    * around this box is sticky, so the line rode over the conversation as it scrolled
@@ -101,6 +102,8 @@ export function ConversationComposer({
   autoFocus?: boolean;
   /** Whether the harness takes files; undefined while unknown. Only kagent does. */
   canAttach?: boolean;
+  /** Leave the text in the box after Send, for a page that navigates away once sent. */
+  keepDraftOnSend?: boolean;
   /**
    * A way back to the caret for whatever took it.
    *
@@ -118,6 +121,9 @@ export function ConversationComposer({
   const files = canAttach ? staged.files : [];
   const fileError = staged.error;
   const inputRef = useRef<TextAreaRef>(null);
+  // Buttons drop below the text once it wraps, until the box is emptied.
+  const [stacked, setStacked] = useState(false);
+  const oneRowHeight = useRef(Infinity);
   const stagedRef = useRef<HTMLDivElement>(null);
   // Keep keyboard focus in place: the next chip, else the message box.
   const removeFile = (file: File, index: number) => {
@@ -154,8 +160,11 @@ export function ConversationComposer({
     dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
-    setDraft("");
-    setStaged({ files: [] });
+    if (!keepDraftOnSend) {
+      setDraft("");
+      setStacked(false);
+      setStaged({ files: [] });
+    }
     await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
   }
 
@@ -192,7 +201,41 @@ export function ConversationComposer({
           {fileError}
         </div>
       ) : null}
-      <div css={{ display: "flex", gap: theme.space(2), alignItems: "flex-end" }}>
+      {/* The whole surface is the control: a press on its padding focuses the field,
+          and the focus ring wraps the buttons too. */}
+      <div
+        data-testid="conversation-composer-surface"
+        data-stacked={stacked}
+        onMouseDown={(event) => {
+          if (disabled || (event.target as HTMLElement).closest("button, textarea, input, a")) return;
+          // Prevented so focus moves once, without the caret flickering.
+          event.preventDefault();
+          inputRef.current?.focus();
+        }}
+        css={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "flex-end",
+          gap: theme.space(2),
+          padding: theme.space(2),
+          borderRadius: theme.radius.lg,
+          background: theme.color.bgElevated,
+          border: `1px solid ${theme.color.borderStrong}`,
+          cursor: disabled ? "not-allowed" : "text",
+          containerType: "inline-size",
+          viewTransitionName: "conversation-composer",
+          transition: "border-color 80ms ease, box-shadow 80ms ease",
+          boxShadow: variant === "inviting" ? `0 10px 36px -18px ${theme.color.primary}99` : undefined,
+          "&:hover": disabled ? undefined : { borderColor: theme.color.borderHover },
+          "&:focus-within": {
+            borderColor: theme.color.primaryText,
+            boxShadow: `0 0 0 3px ${theme.color.primary}40${
+              variant === "inviting" ? `, 0 14px 44px -16px ${theme.color.primary}CC` : ""
+            }`,
+          },
+          "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+        }}
+      >
         {canAttach ? (
           <>
             <input
@@ -226,7 +269,14 @@ export function ConversationComposer({
           autoFocus={autoFocus}
           data-testid="conversation-input"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (!event.target.value) setStacked(false);
+          }}
+          onResize={({ height }) => {
+            oneRowHeight.current = Math.min(oneRowHeight.current, height);
+            if (height > oneRowHeight.current + 4) setStacked(true);
+          }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
             const { files: pasted, types } = event.clipboardData;
@@ -251,9 +301,18 @@ export function ConversationComposer({
           autoSize={{ minRows: 1, maxRows: 6 }}
           css={{
             flex: 1,
-            // Bigger type when the box *is* the page, but no extra padding: the panel
-            // around it supplies that, and doubling it left the text floating.
-            ...(variant === "inviting" ? { fontSize: 15 } : {}),
+            minWidth: 0,
+            // Full width above the buttons once the text wraps or the box is narrow.
+            ...(stacked ? { order: -1, flexBasis: "100%" } : {}),
+            "@container (max-width: 28rem)": { order: -1, flexBasis: "100%" },
+            // The surface draws the edge and the ring, so the field brings neither.
+            "&, &:hover, &:focus, &.ant-input:focus-within": {
+              background: "transparent",
+              border: "none",
+              boxShadow: "none",
+              resize: "none",
+              transition: "none",
+            },
             /*
              * Opaque while disabled, not faded.
              *
@@ -265,14 +324,14 @@ export function ConversationComposer({
              */
             "&:disabled, &.ant-input-disabled": {
               opacity: 1,
-              background: theme.color.bgElevated,
+              background: "transparent",
               color: theme.color.textMuted,
               cursor: "not-allowed",
             },
           }}
         />
 
-        <Space size={8}>
+        <Space size={8} css={{ marginInlineStart: "auto" }}>
           {onCheckpoint ? (
             <Tooltip title="Take a snapshot. You can fork the conversation from one later.">
               {/* Icon only: the box beside it is the point of this row, and a second
