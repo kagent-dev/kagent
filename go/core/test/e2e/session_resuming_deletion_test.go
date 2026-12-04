@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,15 +187,41 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 				require.Len(t, listed.GetTasks(), 1, "only the retried message may start a turn")
 				return
 			}
+			var settled *ateapipb.Actor
 			require.NoError(t, wait.PollUntilContextTimeout(fixture.ctx, 100*time.Millisecond, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
 				actor, err := findSubstrateActor(ctx, fixture.system, "kagent", actorName)
-				return actor != nil && actor.GetMetadata().GetUid() == initial.GetMetadata().GetUid() && actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_SUSPENDED, err
+				if err != nil || actor == nil || actor.GetMetadata().GetUid() != initial.GetMetadata().GetUid() {
+					return false, err
+				}
+				settled = actor
+				state := actor.GetStatus().GetState()
+				return state == ateapipb.ActorState_ACTOR_STATE_SUSPENDED || state == ateapipb.ActorState_ACTOR_STATE_CRASHED, nil
 			}), "the canceled send must release the same actor's capacity; CI uses config.runtimeDefaults.idleTimeout: 5s")
+			skipOnCanceledRestoreCrash(t, settled)
+			require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, settled.GetStatus().GetState(), "actor crashed: %s", settled.GetStatus().GetCrash().GetMessage())
 			listed, err := fixture.client.ListTasks(fixture.ctx, &a2apb.ListTasksRequest{Tenant: fixture.tenant, ContextId: fixture.contextID})
 			require.NoError(t, err)
 			require.Empty(t, listed.GetTasks(), "the canceled send must not have admitted a task")
 			_, _, task := fixture.send(t, "A later message must resume normally")
 			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
 		})
+	}
+}
+
+// canceledRestoreCrashSignature is the worker error Substrate reports when it
+// crashes an actor whose resume was retried right after a canceled one.
+const canceledRestoreCrashSignature = "while starting virtiofsd"
+
+// skipOnCanceledRestoreCrash skips the test when Substrate crashed the actor
+// with the known canceled-restore failure, tracked in
+// https://github.com/agent-substrate/substrate/issues/4352. Any other crash
+// still fails the test.
+func skipOnCanceledRestoreCrash(t *testing.T, actor *ateapipb.Actor) {
+	t.Helper()
+	if actor.GetStatus().GetState() != ateapipb.ActorState_ACTOR_STATE_CRASHED {
+		return
+	}
+	if message := actor.GetStatus().GetCrash().GetMessage(); strings.Contains(message, canceledRestoreCrashSignature) {
+		t.Skipf("Substrate crashed the actor after a canceled resume, see https://github.com/agent-substrate/substrate/issues/4352: %s", message)
 	}
 }
