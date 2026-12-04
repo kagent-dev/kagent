@@ -1,4 +1,4 @@
-import { Bot, Cable, Cpu, Globe, LayoutTemplate, Server, type LucideIcon } from "lucide-react";
+import { Bot, Cable, Cpu, GlobeLock, LayoutTemplate, Server, type LucideIcon } from "lucide-react";
 
 /** One icon per resource kind, shared by the nav, resource links and details pages. */
 export const resourceIcons = {
@@ -7,5 +7,5 @@ export const resourceIcons = {
   mcpServer: Server,
   template: LayoutTemplate,
   harness: Cable,
-  egressPolicy: Globe,
+  egressPolicy: GlobeLock,
 } satisfies Record<string, LucideIcon>;
