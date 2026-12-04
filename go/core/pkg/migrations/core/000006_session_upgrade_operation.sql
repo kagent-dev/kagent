@@ -11,11 +11,7 @@ ALTER TABLE runtime_instance ADD CONSTRAINT runtime_instance_operation_check
 ALTER TABLE runtime_instance
     ADD COLUMN target_revision TEXT REFERENCES runtime_revision(revision) ON DELETE RESTRICT,
     ADD CONSTRAINT runtime_instance_target_revision_check
-        CHECK ((target_revision IS NOT NULL) = (operation = 'RUNTIME_OPERATION_UPGRADE')),
-    ADD CONSTRAINT runtime_instance_target_differs_check
-        CHECK (target_revision IS DISTINCT FROM prepared_revision OR target_revision IS NULL);
-CREATE INDEX runtime_instance_target_revision_idx ON runtime_instance (target_revision)
-    WHERE target_revision IS NOT NULL;
+        CHECK ((target_revision IS NOT NULL) = (operation = 'RUNTIME_OPERATION_UPGRADE'));
 
 CREATE OR REPLACE VIEW unreferenced_runtime_revision AS
 SELECT r.revision FROM runtime_revision r
@@ -40,9 +36,7 @@ AND NOT EXISTS (SELECT 1 FROM sandbox_template_definition p WHERE p.retired_at I
 AND NOT EXISTS (SELECT 1 FROM runtime_instance i WHERE i.prepared_revision = r.revision)
 AND NOT EXISTS (SELECT 1 FROM session_checkpoint c WHERE c.prepared_revision = r.revision);
 
-DROP INDEX runtime_instance_target_revision_idx;
 ALTER TABLE runtime_instance
-    DROP CONSTRAINT runtime_instance_target_differs_check,
     DROP CONSTRAINT runtime_instance_target_revision_check,
     DROP COLUMN target_revision;
 ALTER TABLE runtime_instance DROP CONSTRAINT runtime_instance_operation_check;
