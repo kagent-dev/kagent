@@ -12,14 +12,14 @@ export const egressCopy = {
     credential: "The gateway can add a credential to requests. The agent never sees it.",
     noPolicyNeeded: "Model and MCP server hosts work without a policy.",
     /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
-    sandboxTemplateHow: "Sandbox templates are set up outside this UI.",
-    sandboxTemplateDocs: { label: "How to set one up", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
+    sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
+    sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
     diagramLabel: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
       agent: { kind: "Agent", detail: "Lists the policies it needs." },
-      sandboxTemplate: { kind: "SandboxTemplate", detail: "Sets up throwaway workspaces for running code. Lists the policies they need." },
+      sandboxTemplate: { kind: "SandboxTemplate", detail: "The tools environment a Sandbox starts from. Lists the policies it needs." },
       policy: { kind: "EgressPolicy", detail: "Origins it allows, and any credential." },
-      hosts: { kind: "HTTP(S) hosts", detail: "What the agent or sandbox can now reach." },
+      hosts: { kind: "HTTP(S) hosts", detail: "What the agent or Sandbox can now reach." },
     },
   },
   list: {
