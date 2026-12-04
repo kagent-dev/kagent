@@ -10,6 +10,7 @@ import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { apiClient, parseRef, useModels, type ModelConfig } from "@/api";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
@@ -164,7 +165,7 @@ export function ModelsPage() {
         render: (_, row) => row.spec.apiKeySecret ?? "—",
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 64, align: "center",
         render: (_, row) => {

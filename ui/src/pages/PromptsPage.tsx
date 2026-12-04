@@ -9,6 +9,7 @@ import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
@@ -137,7 +138,7 @@ export function PromptsPage() {
         // end of it, past the data they act on. This column sat before the fragment
         // keys, which put two buttons through the middle of the row and left its
         // widest, most ragged column hanging off the end.
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 64, align: "center",
         render: (_, row) => (

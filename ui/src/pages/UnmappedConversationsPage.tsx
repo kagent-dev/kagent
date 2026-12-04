@@ -21,6 +21,7 @@ import {
   useNamespaces,
   type AgentInstance,
 } from "@/api";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 
 const { Text } = Typography;
 
@@ -105,7 +106,7 @@ export function UnmappedConversationsPage() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
       width: 60,
       render: (_, row) => (

@@ -8,6 +8,7 @@ import { keyframes, useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { Highlighted, ToolList } from "@/components/mcp/ToolList";
 import { mcpServerReferencesTo, mcpServerTo, paths } from "@/router/routes";
@@ -217,7 +218,7 @@ export function McpServersPage() {
       },
       {
         // No edit: `ToolService` has no update, so a server is changed by registering another.
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 64, align: "center",
         render: (_, row) => {

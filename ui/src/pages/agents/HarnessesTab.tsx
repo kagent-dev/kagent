@@ -17,6 +17,7 @@ import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import { matchesQuery } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { linkRow } from "@/components/table/rowClick";
@@ -112,7 +113,7 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
       width: 64, align: "center",
       render: (_: unknown, row: Harness) => (

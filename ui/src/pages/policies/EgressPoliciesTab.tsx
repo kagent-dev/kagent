@@ -3,6 +3,7 @@ import { Alert, Button, Space, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
@@ -123,7 +124,7 @@ export function EgressPoliciesTab() {
         row.usedBy === undefined ? <Text css={{ color: theme.color.textMuted }}>—</Text> : row.usedBy,
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
       width: 64, align: "center",
       render: (_, row) => (

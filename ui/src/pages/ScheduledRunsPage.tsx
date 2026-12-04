@@ -16,6 +16,7 @@ import { PageControls, usePageStack } from "@/components/table/PageControls";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { clickableRow, linkRow, useExpandedRows } from "@/components/table/rowClick";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { RowLink } from "@/components/table/RowLink";
 import { copyIdPath } from "@/components/table/copyFrom";
 import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
@@ -63,7 +64,7 @@ export function ScheduledRunsPage() {
           { title: "Next execution (local)", key: "next", render: (_, row) => time(row.nextExecutionTime) },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
-          { title: "", key: "actions", width: 64, align: "center", render: (_, row) => (
+          { title: actionsColumnTitle, key: "actions", width: 64, align: "center", render: (_, row) => (
             <RowActionsMenu kind="schedule" name={row.config?.name || row.id}
               editTo={buildPath(paths.scheduledRunEdit, { id: row.id })}
               copyTo={copyIdPath(paths.scheduledRunNew, row.id)}

@@ -53,6 +53,7 @@ import {
   paginationFor,
   sortOrderFor,
 } from "@/components/table/listTable";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 
 const { Paragraph, Text } = Typography;
 
@@ -298,7 +299,7 @@ export function AgentPage() {
       },
       ...withExtensionColumns([], extensionColumns),
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 96,
         render: (_, row) => {

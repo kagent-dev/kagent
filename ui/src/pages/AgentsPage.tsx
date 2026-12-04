@@ -7,6 +7,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
@@ -220,7 +221,7 @@ export function AgentsTab() {
         },
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 64, align: "center",
         render: (_, row) => (
