@@ -38,12 +38,8 @@ func TestExclusiveSessionHTTPPushFromNonleader(t *testing.T) {
 
 // Exclusive: it rotates shared signing material and restarts the controller.
 // The callback caches A before rotation, then a later callback verifies against
-// cached A+B. Pull requests skip it with -short: it waits minutes for kubelet
-// Secret propagation, and the merge queue and main still run it.
+// cached A+B.
 func TestExclusiveSessionHTTPPushSigningKeyReload(t *testing.T) {
-	if testing.Short() {
-		t.Skip("signing key rotation waits minutes for Secret propagation; it runs without -short")
-	}
 	const (
 		configVolumeName     = "controller-config"
 		configFile           = "controller.yaml"

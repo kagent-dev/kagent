@@ -59,10 +59,6 @@ pull request or breaks its neighbors.
   path.
 - Prefer an in-process test or a unit test in the owning package when the
   behavior does not need a cluster.
-- Pull requests run with `-short`; the merge queue and pushes run everything.
-  Guard only a multi-minute wait with `testing.Short()`, keep the rest of the test
-  running, and list it under "Short mode" in the README. Do not use short mode
-  to hide a flaky or broken test.
 - Do not raise `-parallel` or timeouts to make a test pass.
 
 ## Validate
@@ -77,4 +73,4 @@ go test ./core/test/e2e -run '^TestSuitePartition$' -count=1
 
 The partition guard needs no cluster. With a Kind cluster, run one shard with
 `make -C go e2e E2E_FLAGS='-skip=^TestExclusive'` or `E2E_FLAGS='-run=^TestExclusive'`.
-Update the README when a test's name, shard, or short-mode behavior changes.
+Update the README when a test's name or shard changes.

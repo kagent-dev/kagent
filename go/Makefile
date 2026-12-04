@@ -130,7 +130,7 @@ test: setup-envtest ## Run all unit tests.
 # KIND_CLUSTER_NAME to target a differently-named kind cluster.
 KIND_CLUSTER_NAME ?= kagent
 E2E_PARALLEL ?= 2
-# Extra go test flags, for example E2E_FLAGS='-short -skip=^TestExclusive'.
+# Extra go test flags, for example E2E_FLAGS='-skip=^TestExclusive'.
 E2E_FLAGS ?=
 
 .PHONY: e2e

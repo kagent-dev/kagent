@@ -204,19 +204,6 @@ cluster: exclusive tests first, one at a time, then the rest in parallel. Pass
 a selection through `E2E_FLAGS`, for example
 `make -C go e2e E2E_FLAGS='-skip=^TestExclusive'`.
 
-### Short mode
-
-Pull request runs pass `-short`; merge queue, push, and manually dispatched
-runs do not. Use `testing.Short()` only for a slow wait whose coverage can be
-deferred until the merge queue, and keep the rest of the test running. Short
-mode currently skips:
-
-- `TestExclusiveSessionHTTPPushSigningKeyReload`, which waits several minutes
-  for kubelet to propagate a rotated Secret.
-- The invalid Git credential recovery in `TestSessionWorkspaceSource` and
-  `TestSandboxWorkspaceSource`, which waits out a production startup timeout.
-  Checkout, restore, and fork coverage still run.
-
 CI runs separate gVisor and Cloud Hypervisor jobs in parallel on Blacksmith.
 The Cloud Hypervisor job first checks that `/dev/kvm` can create a VM, then
 mounts it into Kind and installs Substrate's pinned microVM assets and

@@ -64,13 +64,8 @@ func TestSessionWorkspaceSource(t *testing.T) {
 			ModelConfig: &v1alpha3.ModelConfigReference{Name: config.Name}, SystemPrompt: "Run the requested workspace checks.",
 		}}
 		createSharedTemplate(t, kube, template)
-		// One Agent case covers shared preparation recovery. The other harnesses
-		// still prove checkout and restore without repeating the slow failure.
-		// Pull requests skip it with -short: it waits out a production startup
-		// timeout, and the merge queue and main still run it.
-		retriesPreparation := harness.name == "kagent" && !testing.Short()
 		authorization := anonymousWorkspaceAuthorization
-		if retriesPreparation {
+		if harness.name == "kagent" {
 			authorization = invalidWorkspaceAuthorization
 		}
 		secret := createWorkspaceCredential(t, kube, template.Namespace, authorization)
@@ -81,8 +76,10 @@ func TestSessionWorkspaceSource(t *testing.T) {
 		require.NoError(t, kube.Create(t.Context(), agent))
 		t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), agent))) })
 		key := ctrlclient.ObjectKeyFromObject(agent)
+		// One Agent case covers shared preparation recovery. The other harnesses
+		// still prove checkout and restore without repeating the slow failure.
 		var failedRevision string
-		if retriesPreparation {
+		if harness.name == "kagent" {
 			require.Eventually(t, func() bool {
 				require.NoError(t, kube.Get(t.Context(), key, agent))
 				condition := meta.FindStatusCondition(agent.Status.Conditions, v1alpha3.AgentConditionReady)
@@ -230,25 +227,17 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	template := &v1alpha3.SandboxTemplate{}
 	key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
 	require.NoError(t, kube.Get(f.ctx, key, template))
-	// Pull requests skip the preparation failure with -short: it waits out a
-	// production startup timeout, and the merge queue and main still run it.
-	authorization := invalidWorkspaceAuthorization
-	if testing.Short() {
-		authorization = anonymousWorkspaceAuthorization
-	}
-	secret := createWorkspaceCredential(t, kube, template.Namespace, authorization)
+	secret := createWorkspaceCredential(t, kube, template.Namespace, invalidWorkspaceAuthorization)
 	before := template.DeepCopy()
 	template.Spec.Workspace = workspaceFixture(secret)
 	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(before)))
-	if !testing.Short() {
-		require.Eventually(t, func() bool {
-			require.NoError(t, kube.Get(f.ctx, key, template))
-			condition := meta.FindStatusCondition(template.Status.Conditions, "Ready")
-			return condition != nil && condition.ObservedGeneration == template.Generation && condition.Status == metav1.ConditionFalse && condition.Reason == "ActorTemplateRetrying"
-		}, 7*time.Minute, time.Second, "invalid Git credentials must enter shared golden retry")
-		setWorkspaceCredential(t, kube, secret, anonymousWorkspaceAuthorization)
-	}
+	require.Eventually(t, func() bool {
+		require.NoError(t, kube.Get(f.ctx, key, template))
+		condition := meta.FindStatusCondition(template.Status.Conditions, "Ready")
+		return condition != nil && condition.ObservedGeneration == template.Generation && condition.Status == metav1.ConditionFalse && condition.Reason == "ActorTemplateRetrying"
+	}, 7*time.Minute, time.Second, "invalid Git credentials must enter shared golden retry")
 	generation := template.Generation
+	setWorkspaceCredential(t, kube, secret, anonymousWorkspaceAuthorization)
 	require.Eventually(t, func() bool {
 		require.NoError(t, kube.Get(f.ctx, key, template))
 		return template.Status.ObservedGeneration == template.Generation && meta.IsStatusConditionTrue(template.Status.Conditions, "Ready")
