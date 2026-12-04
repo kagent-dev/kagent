@@ -11,7 +11,7 @@ import {
   ConversationComposer,
   type ConversationComposerHandle,
 } from "@/components/conversation/ConversationComposer";
-import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useAgentTakesFiles, useOwnAgentConversations } from "@/api";
@@ -103,6 +103,7 @@ export function AgentNewConversationPage() {
         css={{
           display: "flex",
           ...agentSurfaceRow,
+          ...agentSurfaceToFoot,
           /*
            * `flex-start`, not `stretch`.
            *
@@ -147,7 +148,7 @@ export function AgentNewConversationPage() {
              * is one centred box had a scrollbar with nothing to scroll to. The same
              * measurement the conversation itself uses, for the same reason.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
           }}
         >
           {error ? (
