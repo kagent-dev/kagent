@@ -11,7 +11,7 @@
  * the query string. `?mock=ok` clears it again.
  */
 
-export const MOCK_SCENARIOS = ["ok", "empty", "error", "slow", "denied"] as const;
+export const MOCK_SCENARIOS = ["ok", "empty", "error", "slow", "denied", "unauthenticated"] as const;
 
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
@@ -27,6 +27,7 @@ export const SCENARIO_DELAY_MS: Record<MockScenario, number> = {
   empty: 450,
   error: 450,
   denied: 450,
+  unauthenticated: 450,
   slow: 2_500,
 };
 

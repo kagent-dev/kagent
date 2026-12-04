@@ -1,5 +1,5 @@
 import { withBasePath } from "@/env";
-import { UNSECURED } from "./types";
+import { EXPIRED, UNSECURED } from "./types";
 import type { AuthResult, AuthSource, AuthUser } from "./types";
 
 /** oauth2-proxy's userinfo endpoint, relative to the app's own origin. */
@@ -67,11 +67,8 @@ export function toAuthUser(payload: unknown): AuthUser | null {
 export async function classifyUserInfoResponse(
   response: Response,
 ): Promise<AuthResult> {
-  // Only an explicit rejection from a proxy that is genuinely in front counts
-  // as an expired session. Nothing else may produce `expired`, which is what
-  // keeps the redirect path unreachable when no proxy exists.
   if (response.status === 401 || response.status === 403) {
-    return { status: "expired", user: null };
+    return EXPIRED;
   }
 
   if (!response.ok) return UNSECURED;

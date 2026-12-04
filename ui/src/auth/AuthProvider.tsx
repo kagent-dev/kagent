@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AuthContext } from "./authContext";
 import { createOAuth2ProxyAuthSource } from "./oauth2ProxyAuthSource";
-import {
-  clearReauthenticationAttempt,
-  startReauthentication,
-} from "./reauthenticate";
-import { UNSECURED } from "./types";
+import { onSessionAuthentication, type ControllerSessionStatus } from "@/api/sessionAuthentication";
+import { clearReauthenticationAttempt, startReauthentication } from "./reauthenticate";
+import { EXPIRED, UNSECURED } from "./types";
 import type { AuthResult, AuthSource } from "./types";
 
 interface AuthProviderProps {
@@ -27,6 +25,10 @@ export function AuthProvider({ source, children }: AuthProviderProps) {
   const [result, setResult] = useState<AuthResult>(UNSECURED);
   const [isResolving, setResolving] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
+  const [controllerSession, setControllerSession] = useState<ControllerSessionStatus>();
+
+  // The proxy can identify the user even when the controller rejects the forwarded token.
+  const session = controllerSession === "rejected" && result.status === "authenticated" ? EXPIRED : result;
 
   // Flipped here rather than inside the effect: the effect's job is to start
   // the request, and re-entering the resolving state is something the caller
@@ -35,6 +37,11 @@ export function AuthProvider({ source, children }: AuthProviderProps) {
     setResolving(true);
     setReloadToken((n) => n + 1);
   }, []);
+
+  useLayoutEffect(() => onSessionAuthentication((status) => {
+    setControllerSession(status);
+    if (status === "accepted") refresh();
+  }), [refresh]);
 
   useEffect(() => {
     // Stale results are discarded with a flag rather than by aborting the
@@ -58,32 +65,17 @@ export function AuthProvider({ source, children }: AuthProviderProps) {
     };
   }, [authSource, reloadToken]);
 
-  // Re-run the sign-in when the proxy says the session has lapsed.
-  //
-  // `AuthStatus` has said the UI should do this since these types were written, and
-  // nothing did: the header offered "Session expired — sign in", which navigated to a
-  // page offering "Sign in with SSO". Two clicks to recover from something the reader did
-  // not do, where the UI this replaced recovered on its own.
-  //
-  // Only for `expired`, never for `unsecured` — there is no `/oauth2` endpoint in that
-  // state and redirecting would bounce the browser between the app and a 404. And only
-  // once: `startReauthentication` declines a second attempt inside its window, which
-  // leaves the manual buttons as the way out of a proxy that keeps handing back a token
-  // it will not refresh.
   useEffect(() => {
     if (isResolving) return;
-
-    if (result.status === "authenticated") {
+    if (session.status === "expired") startReauthentication();
+    if (session.status === "authenticated" && controllerSession === "accepted") {
       clearReauthenticationAttempt();
-      return;
     }
-
-    if (result.status === "expired") startReauthentication();
-  }, [isResolving, result.status]);
+  }, [isResolving, session.status, controllerSession]);
 
   const value = useMemo(
-    () => ({ ...result, isResolving, refresh }),
-    [result, isResolving, refresh],
+    () => ({ ...session, isResolving, refresh }),
+    [session, isResolving, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
