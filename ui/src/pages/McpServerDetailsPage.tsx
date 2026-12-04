@@ -371,7 +371,7 @@ export function McpServerDetailsPage() {
     <PageFrame
       title={name ? `MCP server ${name}` : "MCP server"}
       icon={resourceIcons.mcpServer}
-      description={namespace && !missing ? `A tool server agents can call, in the ${namespace} namespace.` : undefined}
+      description={missing ? undefined : "A server with tools that agents can call."}
       actions={
         <Space size={8} wrap>
           <BackButton back={back} testId="mcp-server-back" />

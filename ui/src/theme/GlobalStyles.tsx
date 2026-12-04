@@ -1,6 +1,6 @@
 import { Global, css, useTheme } from "@emotion/react";
 import { dataPillLook } from "@/components/form/dataPillLook";
-import { pillBorder } from "./theme";
+import { overlayShadow, pillBorder } from "./theme";
 
 
 // antd's own "down" icon, as a mask so it takes the theme colour.
@@ -100,6 +100,10 @@ export function GlobalStyles() {
         }
         .ant-layout-header {
           background: ${theme.color.surfaceNav};
+        }
+        /* Popovers and popconfirms take the overlay ring and shadow; antd gives them neither token. */
+        .ant-popover .ant-popover-container {
+          box-shadow: ${overlayShadow(c)};
         }
 
         ${statusTag("success", c.successBg, c.successBorder, c.successText)}

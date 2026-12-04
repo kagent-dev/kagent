@@ -1,15 +1,16 @@
 import { ReadError } from "@/components/common/ReadError";
 import { pillBorder } from "@/theme/theme";
 import { useMemo } from "react";
-import { Button, Empty, Space, Table, Tag, Typography } from "antd";
+import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Plus } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Link2, Plus, Wrench } from "lucide-react";
 import { keyframes, useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { copyPath } from "@/components/table/copyFrom";
 import { Highlighted, ToolList } from "@/components/mcp/ToolList";
-import { mcpServerTo, paths } from "@/router/routes";
+import { mcpServerReferencesTo, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { RowLink } from "@/components/table/RowLink";
 import {
@@ -215,21 +216,24 @@ export function McpServersPage() {
             : row.server.discoveredTools.length,
       },
       {
-        // The API has supported removing a tool server all along; nothing here
-        // reached it, so a server registered by mistake could only be deleted with
-        // kubectl. There is no edit beside it because there is no update endpoint —
-        // `mcpServers` has list, get, create and delete and no PUT.
+        // No edit: `ToolService` has no update, so a server is changed by registering another.
         title: "",
         key: "actions",
-        width: 48,
+        width: 64, align: "center",
         render: (_, row) => {
-          const { namespace, name } = parseRef(row.server.ref);
+          const server = { ...parseRef(row.server.ref), groupKind: row.server.groupKind };
+          const state = backLinkState(location, "MCP servers");
           return (
-            <DeleteResourceButton
+            <RowActionsMenu
               kind="MCP server"
-              name={name}
-              onDelete={() => apiClient.mcpServers.remove(namespace, name)}
-              onDeleted={invalidateServers}
+              namespace={server.namespace}
+              name={server.name}
+              copyTo={copyPath(paths.mcpServerNew, server)}
+              links={[
+                { key: "tools", label: "View tools", icon: <Wrench size={14} />, to: mcpServerTo(server), state, testId: "row-tools" },
+                { key: "references", label: "View what references this", icon: <Link2 size={14} />, to: mcpServerReferencesTo(server), state, testId: "row-references" },
+              ]}
+              remove={{ onDelete: () => apiClient.mcpServers.remove(server.namespace, server.name), onDeleted: invalidateServers }}
             />
           );
         },
@@ -237,6 +241,11 @@ export function McpServersPage() {
     ],
     [theme, view, isFiltering, invalidateServers, location],
   );
+
+  // The rows on the current page, which is what expand all acts on.
+  const visibleKeys = filtered.slice((view.page - 1) * PAGE_SIZE, view.page * PAGE_SIZE).map((row) => row.server.ref);
+  const allExpanded = expanded.allExpanded(visibleKeys);
+  const expandLabel = allExpanded ? "Collapse all" : "Expand all";
 
   const toolTotal = servers.reduce(
     (total, server) => total + server.discoveredTools.length,
@@ -299,6 +308,17 @@ export function McpServersPage() {
               minWidth: 240,
             },
           ]}
+          afterFilters={
+            <Tooltip title={expandLabel}>
+              <Button
+                aria-label={expandLabel}
+                data-testid="mcp-servers-expand-all"
+                disabled={visibleKeys.length === 0}
+                icon={allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
+                onClick={() => (allExpanded ? expanded.collapseAll() : expanded.expandAll(visibleKeys))}
+              />
+            </Tooltip>
+          }
           trailing={
             /* Only a successful load can be counted. Saying "0 servers" because a
                request failed would be a claim the page cannot support. */

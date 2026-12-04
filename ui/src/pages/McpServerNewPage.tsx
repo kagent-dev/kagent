@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Alert,
   Checkbox,
   Form,
   Input,
@@ -9,7 +10,8 @@ import {
   Typography,
 } from "antd";
 import { useTheme } from "@emotion/react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { copyName, copySource } from "@/components/table/copyFrom";
 import { Info } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { SubmitError } from "@/components/common/SubmitError";
@@ -39,10 +41,14 @@ const { Text } = Typography;
 
 export function McpServerNewPage() {
   const theme = useTheme();
-  const [values, setValues] = useState<McpServerFormValues>(emptyMcpServerForm);
+  // `?from=namespace/name` starts a copy. The API returns no server settings, so only those two carry over.
+  const from = copySource(useSearchParams()[0]);
+  const [values, setValues] = useState<McpServerFormValues>(() =>
+    from ? { ...emptyMcpServerForm(), name: copyName(from.name), namespace: from.namespace } : emptyMcpServerForm(),
+  );
   // Once the user names the server themselves, the suggestion stops overwriting
   // it — a name that keeps changing under the cursor is worse than no help.
-  const [nameTouched, setNameTouched] = useState(false);
+  const [nameTouched, setNameTouched] = useState(Boolean(from));
   const [baseline] = useState(() => JSON.stringify(values));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<unknown>();
@@ -135,6 +141,15 @@ export function McpServerNewPage() {
         size="middle"
         css={{ display: "flex", maxWidth: 720 }}
       >
+        {from ? (
+          <Alert
+            type="info"
+            showIcon
+            data-testid="mcp-copy-note"
+            title={`Copying ${from.namespace}/${from.name}`}
+            description="Only the name and namespace are copied. Enter the URL and settings below."
+          />
+        ) : null}
         <Form layout="vertical" component="div">
           <FieldRow>
             <FormField

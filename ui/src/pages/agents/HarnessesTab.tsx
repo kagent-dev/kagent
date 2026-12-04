@@ -114,7 +114,7 @@ export function HarnessesTab() {
     {
       title: "",
       key: "actions",
-      width: 56,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
         <RowActionsMenu
           kind="harness"

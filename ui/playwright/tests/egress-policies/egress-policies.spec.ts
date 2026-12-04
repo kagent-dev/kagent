@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import { dataRows, expectPageTitle, expectSettled, loadPage, rowNamed, routes } from "../../helpers/app";
-import { LIFECYCLE_TIMEOUT, anyDialog, dialog, expectLoading, optionNamed, pressOnce } from "../../helpers/resource";
+import { LIFECYCLE_TIMEOUT, anyDialog, dialog, expectLoading, optionNamed, pressOnce, rowAction } from "../../helpers/resource";
 
 /**
  * Egress policies: list, create, attach to an agent, see it in "Used by", edit, delete.
@@ -168,7 +168,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
 
   await test.step("10. an edit replaces the destinations", async () => {
     await backToListSettled(page);
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await rowAction(page, `kagent/${CREATED}`, "edit");
     await expect(page.getByTestId("egress-form-name")).toHaveAttribute("readonly", "");
     await expect(page.getByTestId("egress-destination-0-origin")).toHaveValue("https://api.example.com");
     await page.getByRole("button", { name: "Remove destination 2" }).click();

@@ -150,6 +150,12 @@ export function mcpServerTo(server: { namespace: string; name: string; groupKind
   };
 }
 
+/** A tool server's details page, open on its Referenced by tab. */
+export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }) {
+  const to = mcpServerTo(server);
+  return { ...to, search: `${to.search}&tab=referenced-by` };
+}
+
 export function buildPath(
   path: string,
   params: Record<string, string | undefined>,

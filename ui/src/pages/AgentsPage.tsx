@@ -222,7 +222,7 @@ export function AgentsTab() {
       {
         title: "",
         key: "actions",
-        width: 56,
+        width: 64, align: "center",
         render: (_, row) => (
           <RowActionsMenu
             kind="agent"

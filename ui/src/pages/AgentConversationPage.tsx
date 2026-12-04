@@ -726,9 +726,8 @@ export function AgentConversationPage() {
               bottom: 0,
               flexShrink: 0,
               paddingBlockEnd: theme.space(4),
-              // Cancels the panel gap and the transcript's 1px end marker, so the box sits the
-              // transcript's own 16px below the last message: even with the 16px under it.
-              marginBlockStart: -9,
+              // Cancels the panel gap: the transcript's own 16px is the space above the box, matching the 16px below.
+              marginBlockStart: `calc(-1 * ${theme.space(2)})`,
               background: `linear-gradient(to bottom, transparent, ${theme.color.bg} ${theme.space(4)})`,
               display: "grid",
               // Tight: the status line belongs to the box above it and reads as its

@@ -14,7 +14,10 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { SearchInput } from "@/components/table/SearchInput";
 import { PageControls, usePageStack } from "@/components/table/PageControls";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { clickableRow, useExpandedRows } from "@/components/table/rowClick";
+import { clickableRow, linkRow, useExpandedRows } from "@/components/table/rowClick";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { RowLink } from "@/components/table/RowLink";
+import { copyIdPath } from "@/components/table/copyFrom";
 import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { linkStyles } from "@/components/common/linkStyles";
 import { buildPath, paths } from "@/router/routes";
@@ -28,7 +31,6 @@ function time(value: Timestamp | undefined) {
 export function ScheduledRunsPage() {
   const theme = useTheme();
   const invalidate = useInvalidateScheduledRuns();
-  const navigate = useNavigate();
   const page = usePageStack("schedules", "pages");
   const runs = useApiResource(["scheduledRuns.list", page.current],
     () => invoke("scheduledRuns.list", { page: { limit: 25, pageToken: page.current } }), { refreshInterval: 10000 });
@@ -52,8 +54,8 @@ export function ScheduledRunsPage() {
         dataSource={scheduledRuns} locale={{ emptyText: runs.error
           ? <span data-testid="schedules-unavailable">Schedules unavailable</span>
           : <span data-testid="schedules-empty">No schedules were found.</span> }} columns={[
-          { title: "Name", key: "name", render: (_, row) => <Link data-testid={`schedule-link-${row.config?.name || row.id}`}
-            to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</Link> },
+          { title: "Name", key: "name", render: (_, row) => <RowLink data-testid={`schedule-link-${row.config?.name || row.id}`}
+            to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</RowLink> },
           { title: "Agent", key: "agent", render: (_, row) => `${row.agent?.name ?? "—"} on ${row.agent?.namespace ?? "—"}` },
           { title: "Schedule", key: "schedule", render: (_, row) => row.config ? scheduleDescription(row.config.schedule) : "—" },
           { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
@@ -61,23 +63,18 @@ export function ScheduledRunsPage() {
           { title: "Next execution (local)", key: "next", render: (_, row) => time(row.nextExecutionTime) },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
-          { title: "", key: "actions", width: 76, render: (_, row) => {
-            const name = row.config?.name || row.id;
-            return <Space size={0}>
-              <Link to={buildPath(paths.scheduledRunEdit, { id: row.id })}>
-                <Button type="text" size="small" icon={<Pencil size={14} />}
-                  data-testid={`edit-${name}`} aria-label={`Edit schedule ${name}`} />
-              </Link>
-              <DeleteResourceButton kind="schedule" name={name}
-                description="Stops future executions. Accepted executions continue; history and conversations are retained."
-                onDelete={async () => { await invoke("scheduledRuns.delete", { scheduledRunId: row.id }); }}
-                onDeleted={invalidate} />
-            </Space>;
-          } },
+          { title: "", key: "actions", width: 64, align: "center", render: (_, row) => (
+            <RowActionsMenu kind="schedule" name={row.config?.name || row.id}
+              editTo={buildPath(paths.scheduledRunEdit, { id: row.id })}
+              copyTo={copyIdPath(paths.scheduledRunNew, row.id)}
+              remove={{
+                description: "Stops future executions. Accepted executions continue; history and conversations are retained.",
+                onDelete: async () => { await invoke("scheduledRuns.delete", { scheduledRunId: row.id }); },
+                onDeleted: invalidate,
+              }} />
+          ) },
         ]}
-        // The Name cell stays a link, so the row is reachable by keyboard; the guard
-        // sees that link — and the row's edit and delete — and leaves them alone.
-        onRow={(row) => clickableRow(() => void navigate(buildPath(paths.scheduledRun, { id: row.id })))} />
+        onRow={() => linkRow()} />
       <PageControls testId="schedules-pages" page={page} hasNext={Boolean(runs.data?.page?.nextPageToken)}
         onNext={() => page.next(runs.data?.page?.nextPageToken ?? "")} onBack={page.back} isLoading={runs.isLoading} />
     </Space>

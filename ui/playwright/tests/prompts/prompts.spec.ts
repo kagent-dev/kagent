@@ -15,6 +15,7 @@ import {
   chooseFilter,
   clickRefresh,
   confirmDelete,
+  rowAction,
   expectRequired,
   optionNamed,
   pressUntil,
@@ -206,7 +207,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
     // the place the library's name already opened, while `UpdatePromptTemplate` — built
     // end to end, from the RPC down to the ConfigMap write — was reachable from nowhere
     // in the app.
-    await page.getByTestId("edit-shared-fragments").click();
+    await rowAction(page, "kagent/shared-fragments", "edit");
     await expect(page).toHaveURL(/\/prompts\/kagent\/shared-fragments\/edit$/);
     await expect(page.getByTestId("prompt-submit")).toBeVisible();
 
@@ -352,7 +353,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
   });
 
   await test.step("13. confirming a delete removes that row and leaves the rest", async () => {
-    await confirmDelete(page, CREATED);
+    await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
     await expect(rowNamed(page, CREATED)).toHaveCount(0, { timeout: 30_000 });
     // "Gone" has to mean that one rather than the read: a list that failed to reload is

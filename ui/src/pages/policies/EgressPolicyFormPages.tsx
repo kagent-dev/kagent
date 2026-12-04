@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { ReadError } from "@/components/common/ReadError";
 import { Alert, Card, Skeleton } from "antd";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { CopyNotice } from "@/components/table/CopyNotice";
+import { copyName, copySource, useMountedBlank } from "@/components/table/copyFrom";
 import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -17,6 +19,15 @@ import { buildPath, egressPoliciesTab, paths } from "@/router/routes";
 export function EgressPolicyNewPage() {
   const navigate = useNavigate();
   const invalidate = useInvalidateEgressPolicies();
+  // `?from=namespace/name` opens the form as a copy of that policy.
+  const from = copySource(useSearchParams()[0]);
+  const source = useEgressPolicy(from?.namespace, from?.name);
+  const waiting = Boolean(from) && !source.error && !source.data;
+  const key = from && `${from.namespace}/${from.name}`;
+  const mountedBlank = useMountedBlank(key, !waiting, Boolean(source.data));
+  const initial = from && source.data
+    ? { ...draftFromPolicy(source.data), name: copyName(source.data.name) }
+    : emptyPolicyDraft(DEFAULT_NAMESPACE);
 
   async function create(resource: EgressPolicyResource) {
     const { name, namespace = "" } = resource.metadata;
@@ -30,12 +41,20 @@ export function EgressPolicyNewPage() {
     <>
       <BackLink to={egressPoliciesTab} resource={egressCopy.page.title} />
       <PageFrame title={egressCopy.form.newTitle} description={egressCopy.form.newDescription}>
-        <EgressPolicyForm
-          initial={emptyPolicyDraft(DEFAULT_NAMESPACE)}
-          onSubmit={create}
-          onSaved={(created) => void navigate(buildPath(paths.egressPolicyDetail, { namespace: created.namespace, name: created.name }))}
-          cancelTo={egressPoliciesTab}
-        />
+        {from && <CopyNotice kind={egressCopy.kind} from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="egress-copy" />}
+        {waiting ? (
+          <Card css={{ maxWidth: 860 }}>
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </Card>
+        ) : (
+          <EgressPolicyForm
+            key={key ?? "new"}
+            initial={initial}
+            onSubmit={create}
+            onSaved={(created) => void navigate(buildPath(paths.egressPolicyDetail, { namespace: created.namespace, name: created.name }))}
+            cancelTo={egressPoliciesTab}
+          />
+        )}
       </PageFrame>
     </>
   );

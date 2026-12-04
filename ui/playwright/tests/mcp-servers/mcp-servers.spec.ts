@@ -112,6 +112,21 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(page.getByTestId("tool-list")).toBeHidden();
   });
 
+  await test.step("4a. expand all opens every row, then collapse all closes them", async () => {
+    const toggle = page.getByTestId("mcp-servers-expand-all");
+    const panels = page.getByTestId("mcp-server-expanded");
+    await expect(toggle).toHaveAttribute("aria-label", "Expand all");
+    await toggle.click();
+    await expect(panels).toHaveCount(SEEDED.length);
+    for (const panel of await panels.all()) await expect(panel).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-label", "Collapse all");
+    await expect(page).toHaveURL(/\/mcp-servers(\?|$)/);
+
+    await toggle.click();
+    for (const panel of await panels.all()) await expect(panel).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-label", "Expand all");
+  });
+
   await test.step("4b. a tool name opens its server searched to that tool, and back keeps the filter", async () => {
     await page.getByTestId("mcp-servers-filters-search").fill("grafana");
     await expect(page).toHaveURL(/[?&]q=grafana/);
@@ -129,6 +144,21 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(dataRows(page)).toHaveCount(1);
 
     await page.getByTestId("mcp-servers-filters-search").fill("");
+    await expect(dataRows(page)).toHaveCount(SEEDED.length);
+  });
+
+  await test.step("4b2. a row's menu offers copy, its tools, what references it and delete, and no edit", async () => {
+    await page.getByTestId("row-actions-platform/grafana-mcp").click();
+    await expect(page.getByTestId("row-copy-platform/grafana-mcp")).toBeVisible();
+    await expect(page.getByTestId("row-tools-platform/grafana-mcp")).toBeVisible();
+    await expect(page.getByTestId("row-references-platform/grafana-mcp")).toHaveText("View what references this");
+    await expect(page.getByTestId("row-delete-platform/grafana-mcp")).toBeVisible();
+    await expect(page.getByTestId("row-edit-platform/grafana-mcp")).toHaveCount(0);
+
+    await page.getByTestId("row-references-platform/grafana-mcp").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev&tab=referenced-by$/);
+    await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("mcp-server-back").click();
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
 
@@ -350,7 +380,8 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   await test.step("9. deleting asks first, and Keep leaves it alone", async () => {
-    await page.getByTestId(`delete-${CREATED}`).click();
+    await page.getByTestId(`row-actions-kagent/${CREATED}`).click();
+    await page.getByTestId(`row-delete-kagent/${CREATED}`).click();
     const prompt = dialog(page);
     // The confirmation names the row. "Delete this server?" is no help in a table of
     // four of them, and *which* is the one question the reader has.
@@ -363,7 +394,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   await test.step("10. confirming removes that row and leaves the rest", async () => {
-    await confirmDelete(page, CREATED);
+    await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
     await expect(rowNamed(page, CREATED)).toHaveCount(0, { timeout: 30_000 });
     // "Gone" has to mean that one rather than the read: a list that failed to reload is

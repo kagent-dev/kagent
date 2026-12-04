@@ -327,7 +327,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
   await test.step("13. an edit from the list renames it, rather than duplicating it", async () => {
     const before = await rows.count();
 
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await page.getByTestId(`row-actions-${CREATED}`).click();
+    await page.getByTestId(`row-edit-${CREATED}`).click();
     await expect(
       page.getByRole("heading", { name: `Edit ${CREATED}`, exact: true }),
     ).toBeVisible();
@@ -370,9 +371,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
   });
 
   await test.step("14. deleting asks first, navigates nowhere, and Keep leaves it", async () => {
-    await page
-      .getByRole("button", { name: `Delete schedule ${RENAMED}`, exact: true })
-      .click();
+    await page.getByTestId(`row-actions-${RENAMED}`).click();
+    await page.getByTestId(`row-delete-${RENAMED}`).click();
     await expect(page.getByRole("button", { name: "Keep", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/schedules(\?.*)?$/);
     await pressUntil(page.getByRole("button", { name: "Keep", exact: true }), () =>

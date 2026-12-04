@@ -529,7 +529,7 @@ export function ConversationTranscript({
         became exactly what a reader sees as a gap between the last answer and the box
         they reply in. A sentinel still has to exist for the scroll effect to aim at.
       */}
-      <div ref={bottomRef} css={{ height: 1 }} />
+      <div ref={bottomRef} />
 
     </div>
 

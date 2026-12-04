@@ -2,13 +2,16 @@ import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { Button, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Pencil, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { copyPath } from "@/components/table/copyFrom";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
@@ -88,19 +91,15 @@ export function PromptsPage() {
         sorter: byText<PromptTemplateSummary>((row) => row.name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <Link
+          <RowLink
             to={buildPath(paths.promptDetail, {
               namespace: row.namespace,
               name: row.name,
             })}
-            // The table's own text colour would otherwise win here, leaving the
-            // only navigable cell on the row looking like plain text. `primaryText`
-            // rather than `primary`: the latter is a surface colour, and as ink on the
-            // dark theme's page it measured 2.5:1.
-            css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
+            data-testid={`prompt-link-${row.name}`}
           >
             {row.name}
-          </Link>
+          </RowLink>
         ),
       },
       {
@@ -140,30 +139,16 @@ export function PromptsPage() {
         // widest, most ragged column hanging off the end.
         title: "",
         key: "actions",
-        width: 76,
+        width: 64, align: "center",
         render: (_, row) => (
-          <Space size={0}>
-            <Link
-              to={buildPath(paths.promptEdit, {
-                namespace: row.namespace,
-                name: row.name,
-              })}
-            >
-              <Button
-                type="text"
-                size="small"
-                icon={<Pencil size={14} />}
-                data-testid={`edit-${row.name}`}
-                aria-label={`Edit prompt library ${row.name}`}
-              />
-            </Link>
-            <DeleteResourceButton
-              kind="prompt library"
-              name={row.name}
-              onDelete={() => apiClient.prompts.remove(row.namespace, row.name)}
-              onDeleted={refresh}
-            />
-          </Space>
+          <RowActionsMenu
+            kind="prompt library"
+            namespace={row.namespace}
+            name={row.name}
+            editTo={buildPath(paths.promptEdit, { namespace: row.namespace, name: row.name })}
+            copyTo={copyPath(paths.promptNew, row)}
+            remove={{ onDelete: () => apiClient.prompts.remove(row.namespace, row.name), onDeleted: refresh }}
+          />
         ),
       },
     ],
@@ -263,6 +248,7 @@ export function PromptsPage() {
                   ? "No prompt libraries yet."
                   : " ",
           }}
+          onRow={() => linkRow()}
         />
       </Space>
     </PageFrame>

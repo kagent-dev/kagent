@@ -4,9 +4,9 @@ import { ROW_LINK_ATTR } from "./rowClick";
 
 /**
  * The name cell of a row made clickable by `linkRow`: the link the whole row stands for.
- * Bold rather than underlined, since the row carries the hover and pressed states.
+ * Semibold body text in the page's text colour, the same size as the other cells; the row carries hover and pressed.
  */
-export function RowLink({ mono = true, ...props }: LinkProps & { mono?: boolean }) {
+export function RowLink(props: LinkProps) {
   const theme = useTheme();
   return (
     <Link
@@ -14,8 +14,10 @@ export function RowLink({ mono = true, ...props }: LinkProps & { mono?: boolean 
       {...{ [ROW_LINK_ATTR]: "" }}
       css={{
         "&&, &&:hover, &&:active": { color: theme.color.text, textDecoration: "none" },
+        fontFamily: theme.font.body,
+        fontSize: "inherit",
         fontWeight: 600,
-        ...(mono ? { fontFamily: theme.font.mono } : {}),
+        letterSpacing: "normal",
         wordBreak: "break-word",
         borderRadius: 2,
         "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 2 },
