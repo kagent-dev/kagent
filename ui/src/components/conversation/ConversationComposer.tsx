@@ -123,7 +123,6 @@ export function ConversationComposer({
   const inputRef = useRef<TextAreaRef>(null);
   // Buttons drop below the text once it wraps, until the box is emptied.
   const [stacked, setStacked] = useState(false);
-  const oneRowHeight = useRef(Infinity);
   const stagedRef = useRef<HTMLDivElement>(null);
   // Keep keyboard focus in place: the next chip, else the message box.
   const removeFile = (file: File, index: number) => {
@@ -274,8 +273,12 @@ export function ConversationComposer({
             if (!event.target.value) setStacked(false);
           }}
           onResize={({ height }) => {
-            oneRowHeight.current = Math.min(oneRowHeight.current, height);
-            if (height > oneRowHeight.current + 4) setStacked(true);
+            const box = inputRef.current?.resizableTextArea?.textArea;
+            if (!box || !height) return;
+            const style = getComputedStyle(box);
+            const oneLine = ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+              .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
+            if (height > oneLine + 4) setStacked(true);
           }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.

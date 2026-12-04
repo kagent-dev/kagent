@@ -31,7 +31,7 @@ export function GlobalStyles() {
           height: 100%;
           margin: 0;
         }
-        /* View transitions move named elements only; the page itself swaps at once. */
+        /* Global: every view transition moves named elements only; the page swaps at once. */
         ::view-transition-old(root),
         ::view-transition-new(root) {
           animation: none;

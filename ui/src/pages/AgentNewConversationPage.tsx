@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Alert, Button, Space, Typography } from "antd";
+import { useMemo, useRef, useState } from "react";
+import { Alert, Space, Typography } from "antd";
 
 const { Text } = Typography;
 import { useTheme } from "@emotion/react";
@@ -7,7 +7,10 @@ import { useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { agentPageUrl } from "@/components/agent/agentUrl";
-import { ConversationComposer } from "@/components/conversation/ConversationComposer";
+import {
+  ConversationComposer,
+  type ConversationComposerHandle,
+} from "@/components/conversation/ConversationComposer";
 import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
@@ -56,16 +59,7 @@ export function AgentNewConversationPage() {
 
   const [isCreating, setCreating] = useState(false);
   const [error, setError] = useState<Error>();
-  /*
-   * The message the failed attempt was carrying.
-   *
-   * Kept so a retry does not ask the reader to type it again. The commonest failure
-   * here is `ResourceExhausted: no free workers available`, which is about the cluster
-   * rather than about anything they wrote — and losing their message to it would be
-   * the page punishing them for the pool being full.
-   */
-  const [lastAttempt, setLastAttempt] = useState<{ text: string; files: File[] }>();
-
+  const composerRef = useRef<ConversationComposerHandle>(null);
   /*
    * One id for this draft, however many times sending is attempted.
    *
@@ -79,7 +73,6 @@ export function AgentNewConversationPage() {
     if (!namespace || !name) return;
     setCreating(true);
     setError(undefined);
-    setLastAttempt({ text, files });
     try {
       const created = await apiClient.agentInstances.create({
         agent: { namespace, name },
@@ -94,6 +87,8 @@ export function AgentNewConversationPage() {
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause : new Error(String(cause)));
       setCreating(false);
+      // Disabling the box dropped its focus; give it back so Enter sends again.
+      requestAnimationFrame(() => composerRef.current?.focus());
     }
   }
 
@@ -167,23 +162,8 @@ export function AgentNewConversationPage() {
               description={
                 <span css={{ display: "grid", gap: theme.space(2) }}>
                   <span>{error.message}</span>
-                  {/* A worker frees the moment another conversation finishes, so the
-                      same request often succeeds seconds later. The retry carries the
-                      message that failed and reuses the same request id, so a failure
-                      that actually reached the controller cannot become a second
-                      conversation. */}
-                  {lastAttempt ? (
-                    <span>
-                      <Button
-                        size="small"
-                        loading={isCreating}
-                        onClick={() => void startWith(lastAttempt.text, lastAttempt.files)}
-                        data-testid="new-conversation-retry"
-                      >
-                        Try again
-                      </Button>
-                    </span>
-                  ) : null}
+                  {/* The box keeps the draft and Send reuses the request id, so Send is the retry. */}
+                  <span>Your message is still below. Press Send to try again.</span>
                 </span>
               }
             />
@@ -228,6 +208,7 @@ export function AgentNewConversationPage() {
             css={{ width: "100%", maxWidth: 640, marginInline: "auto" }}
           >
             <ConversationComposer
+              ref={composerRef}
               send={startWith}
               variant="inviting"
               canAttach={canAttach}
