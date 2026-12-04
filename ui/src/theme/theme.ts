@@ -147,7 +147,7 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   border: "#c6bed3",
   surfaceSubtle: "rgba(21, 25, 39, 0.05)",
   // Sunk below its white row: a neutral grey, so it never reads as the lavender row hover.
-  surfaceRecessed: "#e2e2e7",
+  surfaceRecessed: "#eeeef1",
   // White on the page, so the shadow does the lifting and the ring stays quiet (1.5:1).
   bgOverlay: "#ffffff",
   borderOverlay: "#d6d0e0",

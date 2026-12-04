@@ -130,7 +130,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").first().click({ position: { x: 4, y: 4 } });
     await page.getByTestId("tool-list-link").filter({ hasText: "grafana_query" }).click();
     await expect(page).toHaveURL(/\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev&q=grafana_query&exact=1$/);
-    await expect(page.getByTestId("mcp-server-search-term")).toHaveText(["grafana_query"]);
+    await expect(page.getByTestId("mcp-server-search-input")).toHaveValue("grafana_query");
     await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
     await expect(page.getByTestId("mcp-server-tools").getByTestId("tool-list-item")).toHaveText([/^grafana_query/]);
 
@@ -184,7 +184,6 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   const input = page.getByTestId("mcp-server-search-input");
-  const terms = page.getByTestId("mcp-server-search-term");
   const tools = page.getByTestId("mcp-server-tools").getByTestId("tool-list-item");
 
   await test.step("4d. a details page opens with every tool", async () => {
@@ -194,73 +193,36 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(tools).toHaveCount(3, { timeout: 30_000 });
   });
 
-  await test.step("4e. typing filters at once, and Enter keeps it as a term", async () => {
+  await test.step("4e. typing filters at once, and the address keeps it", async () => {
     await input.fill("k8s_get");
     await expect(tools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get"]);
-    await expect(input).toHaveValue("");
     await expect(page).toHaveURL(/[?&]q=k8s_get(&|$)/);
   });
 
-  await test.step("4f. exact tool name is a single-name mode that asks before clearing filters", async () => {
-    const exact = page.getByTestId("mcp-server-search-exact");
-    await expect(page.getByRole("checkbox", { name: "Exact tool name" })).toBeVisible();
-    const confirm = page.getByTestId("mcp-server-exact-confirm");
-    const add = page.getByTestId("mcp-server-search-add");
+  const exact = page.getByTestId("mcp-server-search-exact");
+  const clear = page.getByTestId("mcp-server-search-clear");
 
-    // Cancel keeps the filters and the mode off.
+  await test.step("4f. exact tool name matches only a whole name", async () => {
+    await expect(page.getByRole("checkbox", { name: "Exact tool name" })).toBeVisible();
     // Clicked rather than `check()`: the box follows the address, which updates in a transition.
     await exact.click();
-    await expect(confirm.getByText("Clear 1 filter?")).toBeVisible();
-    await confirm.getByRole("button", { name: "Cancel" }).click();
-    await expect(confirm).toBeHidden();
-    await expect(exact).not.toBeChecked();
-    await expect(terms).toHaveText(["k8s_get"]);
-
-    await exact.click();
-    await confirm.getByRole("button", { name: "Clear" }).click();
     await expect(exact).toBeChecked();
-    await expect(terms).toHaveCount(0);
-    await expect(add).toHaveCount(0);
-    await expect(page).toHaveURL(/[?&]exact=1$/);
-
-    // A part of a name finds nothing; Enter swaps the one term rather than adding a second.
-    await input.fill("k8s_get");
     await expect(page.getByTestId("mcp-server-tools-no-match")).toBeVisible();
-    await input.fill("k8s_get_pods");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_pods"]);
     await input.fill("k8s_get_events");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_events"]);
     await expect(tools).toHaveText([/^k8s_get_events/]);
     await expect(page).toHaveURL(/[?&]q=k8s_get_events&exact=1$/);
+  });
 
-    // Off again: + is back and terms add up.
-    await exact.click();
+  await test.step("4g. Clear filters empties the box and turns exact off", async () => {
+    await clear.click();
+    await expect(input).toHaveValue("");
     await expect(exact).not.toBeChecked();
-    await expect(add).toBeVisible();
-    await input.fill("k8s_get_pods");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_events", "k8s_get_pods"]);
-    await terms.getByText("k8s_get_pods").click();
-    await terms.getByText("k8s_get_events").click();
-    await expect(terms).toHaveCount(0);
+    await expect(tools).toHaveCount(3);
+    await expect(clear).toBeDisabled();
   });
 
-  await test.step("4g. several terms match any of them", async () => {
+  await test.step("4h. the Referenced by tab is searched too, and a tool there fills the box with its name", async () => {
     await input.fill("events");
-    await page.getByTestId("mcp-server-search-add").click();
-    // Each term builds on the address, so the next waits for this one to land there.
-    await expect(terms).toHaveText(["events"]);
-    await input.fill("describe");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["events", "describe"]);
-    await expect(tools).toHaveText([/^k8s_describe_resource/, /^k8s_get_events/]);
-  });
-
-  await test.step("4h. the Referenced by tab is searched too, and a tool there narrows the search to it", async () => {
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page).toHaveURL(/[?&]tab=referenced-by(&|$)/);
     const referencedBy = page.getByTestId("mcp-server-users");
@@ -273,24 +235,21 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await page.getByTestId("mcp-server-users-all-servers-hint").focus();
     await expect(page.getByRole("tooltip").filter({ hasText: "not just this MCP server's" })).toBeVisible();
 
-    await page.getByTestId("mcp-server-search-clear").click();
+    await clear.click();
     await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
     await referencedBy.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
-    await expect(terms).toHaveText(["k8s_get_pods"]);
-    await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
-    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("k8s_get_pods");
+    await expect(exact).toBeChecked();
     await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
     await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_pods/]);
   });
 
-  await test.step("4i. a tool in the tools list narrows the search the same way", async () => {
+  await test.step("4i. a tool in the tools list fills the box the same way", async () => {
     await page.getByRole("tab", { name: /^Tools/ }).click();
-    await page.getByTestId("mcp-server-search-exact").click();
-    await expect(page.getByTestId("mcp-server-search-exact")).not.toBeChecked();
-    await terms.getByText("k8s_get_pods").click();
+    await clear.click();
     await page.getByTestId("mcp-server-tools").getByTestId("tool-list-link").filter({ hasText: "k8s_get_events" }).click();
-    await expect(terms).toHaveText(["k8s_get_events"]);
-    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("k8s_get_events");
+    await expect(exact).toBeChecked();
     await expect(tools).toHaveText([/^k8s_get_events/]);
   });
 

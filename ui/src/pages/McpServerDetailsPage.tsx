@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Modal, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
+import { useMemo, useState } from "react";
+import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { Copy, Info, Plus, Search } from "lucide-react";
+import { Copy, FilterX, Info, Search } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, type To } from "react-router-dom";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
@@ -11,7 +11,6 @@ import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { DataPill } from "@/components/form/DataPill";
 import { ToolList, type ToolListItem } from "@/components/mcp/ToolList";
 import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { readToolSearch, toolMatches, writeToolSearch, type ToolSearch } from "@/components/mcp/toolSearch";
@@ -73,35 +72,30 @@ export function McpServerDetailsPage() {
   const serversByRef = useMemo(() => indexToolServers(servers.data ?? []), [servers.data]);
 
   const search = readToolSearch(searchParams);
-  const [draft, setDraft] = useState("");
-  const input = useRef<InputRef>(null);
-  // What is typed filters at once; Enter or + keeps it as a term in the address.
-  // An exact search holds one term, so what is typed replaces it.
-  const withDraft = (term: string): ToolSearch => ({ ...search, terms: search.exact ? [term] : [...search.terms, term] });
-  const live: ToolSearch = draft.trim() ? withDraft(draft.trim()) : search;
+  // One search term, in the box and the address. A clicked tool name lands in the box too.
+  const urlTerm = search.terms[0] ?? "";
+  const [text, setText] = useState(urlTerm);
+  const [seenTerm, setSeenTerm] = useState(urlTerm);
+  if (seenTerm !== urlTerm) {
+    setSeenTerm(urlTerm);
+    if (urlTerm !== text.trim()) setText(urlTerm);
+  }
+  const live: ToolSearch = { terms: text.trim() ? [text.trim()] : [], exact: search.exact };
   const highlight = live.exact ? [] : live.terms;
   // Replaced, keeping the state that says where Back leads.
   const navigation = { replace: true, state: location.state as unknown };
   const setSearch = (next: ToolSearch) => setSearchParams((current) => writeToolSearch(current, next), navigation);
-  const addDraft = () => {
-    if (!draft.trim()) return;
-    setSearch(withDraft(draft.trim()));
-    setDraft("");
+  const onTextChange = (value: string) => {
+    setText(value);
+    setSearch({ terms: value.trim() ? [value.trim()] : [], exact: search.exact });
   };
-  const [confirmExact, setConfirmExact] = useState(false);
-  const startExact = () => setSearch({ terms: [], exact: true });
-  const onExactChange = (checked: boolean) => {
-    if (!checked) setSearch({ ...search, exact: false });
-    else if (search.terms.length) setConfirmExact(true);
-    else startExact();
+  const clearFilters = () => {
+    setText("");
+    setSearch({ terms: [], exact: false });
   };
   // A tool's name searches for exactly that tool, on whichever tab it was clicked.
   const toolTo = (tool: ToolListItem) => ({ search: `?${writeToolSearch(searchParams, { terms: [tool.name], exact: true })}` });
   const linkState = location.state as BackLinkState | undefined;
-  const onSelectTool = () => {
-    setDraft("");
-    input.current?.focus();
-  };
 
   const tab = searchParams.get(TAB_PARAM) === REFERENCED_BY ? REFERENCED_BY : "tools";
   const [allServers, setAllServers] = useState(false);
@@ -169,70 +163,32 @@ export function McpServerDetailsPage() {
   const searchBar = (
     <div data-testid="mcp-server-search" css={{ display: "grid", gap: theme.space(2) }}>
       <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3) }}>
-        <Space.Compact css={{ width: "100%", maxWidth: 420 }}>
-          <Input
-            ref={input}
-            allowClear
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onPressEnter={addDraft}
-            placeholder="Search tools"
-            aria-label="Search this server's tools by name or description"
-            data-testid="mcp-server-search-input"
-            prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
-          />
-          {search.exact ? null : (
-            <Tooltip title="Add as a filter">
-              <Button
-                icon={<Plus size={14} aria-hidden />}
-                aria-label="Add as a filter"
-                disabled={!draft.trim()}
-                onClick={addDraft}
-                data-testid="mcp-server-search-add"
-              />
-            </Tooltip>
-          )}
-        </Space.Compact>
+        <Input
+          allowClear
+          value={text}
+          onChange={(event) => onTextChange(event.target.value)}
+          css={{ width: "100%", maxWidth: 420 }}
+          placeholder="Search tools"
+          aria-label="Search this server's tools by name or description"
+          data-testid="mcp-server-search-input"
+          prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
+        />
         <Checkbox
           checked={search.exact}
-          onChange={(event) => onExactChange(event.target.checked)}
+          onChange={(event) => setSearch({ terms: live.terms, exact: event.target.checked })}
           data-testid="mcp-server-search-exact"
         >
           Exact tool name
         </Checkbox>
+        <Button
+          icon={<FilterX size={14} aria-hidden />}
+          disabled={!live.terms.length && !search.exact}
+          onClick={clearFilters}
+          data-testid="mcp-server-search-clear"
+        >
+          Clear filters
+        </Button>
       </div>
-      <Modal
-        open={confirmExact}
-        title={`Clear ${search.terms.length} ${search.terms.length === 1 ? "filter" : "filters"}?`}
-        okText="Clear"
-        onOk={() => {
-          startExact();
-          setConfirmExact(false);
-        }}
-        onCancel={() => setConfirmExact(false)}
-        modalRender={(dialog) => <div data-testid="mcp-server-exact-confirm">{dialog}</div>}
-      >
-        <Typography.Paragraph css={{ margin: 0 }}>An exact tool name search looks for one tool at a time.</Typography.Paragraph>
-      </Modal>
-      {search.terms.length ? (
-        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(1) }}>
-          {search.terms.map((term) => (
-            <DataPill
-              key={term}
-              onRemove={() => setSearch({ ...search, terms: search.terms.filter((other) => other !== term) })}
-              removeLabel={`Remove filter ${term}`}
-              data-testid="mcp-server-search-term"
-            >
-              {term}
-            </DataPill>
-          ))}
-          {search.terms.length > 1 ? (
-            <Button type="link" size="small" onClick={() => setSearch({ ...search, terms: [] })} data-testid="mcp-server-search-clear">
-              Clear all
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 
@@ -247,7 +203,7 @@ export function McpServerDetailsPage() {
       highlight={highlight}
       toolTo={toolTo}
       linkState={linkState}
-      onSelect={onSelectTool}
+     
       // The list is this tab's content, so it sits on a table-like surface.
       css={{
         "--tool-list-inset": theme.space(4),
@@ -371,7 +327,6 @@ export function McpServerDetailsPage() {
                           // This server's tools narrow the search here; the rest open their own page.
                           toolTo={source.toolTo}
                           linkState={source.own ? linkState : backLinkState(location, "MCP server")}
-                          onSelect={source.own ? onSelectTool : undefined}
                           itemTestId="mcp-server-user-tool"
                         />
                       ) : (

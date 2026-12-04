@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus } from "lucide-react";
-import { keyframes, useTheme } from "@emotion/react";
+import { useTheme } from "@emotion/react";
 import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
@@ -41,8 +41,6 @@ const FILTER_IDS: readonly string[] = ["ns", "kind"];
 const PAGE_SIZE = 25;
 
 // Grows from 0fr to 1fr, so the rows below slide down rather than jump.
-const unfold = keyframes({ from: { gridTemplateRows: "0fr", opacity: 0 }, to: { gridTemplateRows: "1fr", opacity: 1 } });
-
 /**
  * The kind, without the API group: `RemoteMCPServer.api.kagent.dev` → `RemoteMCPServer`.
  *
@@ -368,11 +366,6 @@ export function McpServersPage() {
             expandedRowRender: (row) => (
               <div
                 data-testid="mcp-server-expanded"
-                css={{
-                  display: "grid",
-                  animation: `${unfold} 50ms ease-out`,
-                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                }}
               >
                 <div css={{ minHeight: 0, overflow: "hidden" }}>
                   <Link

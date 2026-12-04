@@ -232,6 +232,21 @@ export function GlobalStyles() {
           background: ${c.surfaceRecessed};
           box-shadow: inset 0 8px 8px -8px rgba(21, 25, 39, 0.16);
         }
+        /* Every expanded row fades in and out over 50ms. The discrete display transition keeps a
+           closing row on screen while it fades; antd hides it with an inline display: none. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row {
+          opacity: 1;
+          transition: opacity 50ms ease-out, display 50ms allow-discrete;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] {
+          opacity: 0;
+          transition-timing-function: ease-in;
+        }
+        @starting-style {
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row {
+            opacity: 0;
+          }
+        }
         .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon {
           color: ${c.text};
         }
