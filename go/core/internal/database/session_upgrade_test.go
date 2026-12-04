@@ -329,6 +329,29 @@ func TestSessionUpgradeEgressTarget(t *testing.T) {
 	})
 }
 
+func TestSessionUpgradeEgressPolicy(t *testing.T) {
+	t.Run("Given an upgrade to a revision with its own egress, when the Session's policy is read at each revision, assert that pinned revisions give their own base and others are refused", func(t *testing.T) {
+		fixture := newUpgradeFixture(t)
+		require.NoError(t, fixture.client.UpsertAgentDefinition(t.Context(), AgentDefinition{Namespace: "team-a", AgentName: "assistant", AgentUID: "assistant-uid", DesiredRevision: "third"}))
+		require.NoError(t, recordErr(fixture.client.RecordRuntimeRevision(t.Context(), RuntimeRevision{
+			Revision: "third", Namespace: "team-a", AgentName: "assistant", AgentUID: "assistant-uid", HarnessType: "kagent",
+			SourceSnapshot: []byte("{}"), AgentCard: &a2apb.AgentCard{}, EgressDestinations: []string{"https://api.example.com:443"},
+			ActorTemplateAtespace: "team-a", ActorTemplateName: "third-actor-template", ActorTemplateUID: "third-actor-uid",
+		}, RecordRevisionOptions{Ready: true})))
+		require.Equal(t, "third", fixture.begin().TargetRevision)
+
+		target, targetErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "third")
+		prepared, preparedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "first")
+		_, unpinnedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "second")
+
+		require.NoError(t, targetErr)
+		require.Equal(t, []string{"https://api.example.com:443"}, target.Destinations, "the target's base applies before the upgrade commits")
+		require.NoError(t, preparedErr)
+		require.Empty(t, prepared.Destinations)
+		require.ErrorIs(t, unpinnedErr, ErrNotFound, "a revision the Session does not pin has no policy for it")
+	})
+}
+
 func TestSessionAvailableRevision(t *testing.T) {
 	t.Run("Given a Session behind its Agent, when it is read, assert that the newer revision is reported", func(t *testing.T) {
 		fixture := newUpgradeFixture(t)

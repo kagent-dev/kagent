@@ -223,11 +223,11 @@ func (s *blockerReportStore) GetSessionForRuntime(_ context.Context, id, uid str
 	return s.session, nil
 }
 
-// GetRuntimeEgressPolicy fails for any revision but the session's.
-func (s *blockerReportStore) GetRuntimeEgressPolicy(_ context.Context, revision string) (egress.Access, error) {
+// GetRuntimeEgressPolicy fails for any session or revision but the caller's.
+func (s *blockerReportStore) GetRuntimeEgressPolicy(_ context.Context, id, revision string) (egress.Access, error) {
 	s.policyReads++
-	if revision != "rev-1" {
-		return egress.Access{}, errors.New("unexpected revision")
+	if id != s.session.Id || revision != s.session.PreparedRevision {
+		return egress.Access{}, errors.New("unexpected session")
 	}
 	return egress.CanonicalAccess(s.grants, nil, nil)
 }

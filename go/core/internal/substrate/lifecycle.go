@@ -17,8 +17,8 @@ type LifecycleClient interface {
 	GetActor(context.Context, string, string) (*ateapipb.Actor, error)
 	CreateActor(context.Context, string, string, string, string) (*ateapipb.Actor, error)
 	CreateActorFromTag(context.Context, string, string, string, string, string, string) (*ateapipb.Actor, error)
-	CheckActorEgressPolicy(context.Context, string, string) error
-	EnsureActorEgressPolicy(context.Context, string, string, string) error
+	CheckActorEgressPolicy(ctx context.Context, atespace, instanceID, revision string) error
+	EnsureActorEgressPolicy(ctx context.Context, atespace, name, instanceID, revision string) error
 	ResumeActor(context.Context, string, string) (*ateapipb.Actor, error)
 	RevertActor(context.Context, string, string) (*ateapipb.Actor, error)
 	UpdateActorTemplate(context.Context, *ateapipb.Actor, string, string) (*ateapipb.Actor, error)
@@ -29,6 +29,7 @@ type LifecycleClient interface {
 var _ LifecycleClient = (*Client)(nil)
 
 type ActorBinding struct {
+	InstanceID       string
 	Revision         string
 	Atespace         string
 	Name             string
@@ -91,8 +92,8 @@ func prepareActorTransition(ctx context.Context, actors LifecycleClient, binding
 		return nil, fmt.Errorf("invalid actor lifecycle operation %s", operation)
 	}
 	if operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE {
-		if creation == nil || binding.Revision == "" {
-			return nil, fmt.Errorf("actor creation requires a prepared revision")
+		if creation == nil || binding.InstanceID == "" || binding.Revision == "" {
+			return nil, fmt.Errorf("actor creation requires a runtime instance and its prepared revision")
 		}
 		if snapshot := creation.Snapshot; snapshot != nil && (snapshot.Tag.GetAtespace() == "" || snapshot.Tag.GetName() == "" || snapshot.URI == "" || snapshot.Fidelity != ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES) {
 			return nil, fmt.Errorf("actor restoration requires a retained volume snapshot")
@@ -126,7 +127,7 @@ func prepareActorTransition(ctx context.Context, actors LifecycleClient, binding
 	}
 	// Issued retries skip this so Ensure can still apply the deny-all fallback.
 	if !reconcile && (operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE || operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_RESUME) {
-		if err := actors.CheckActorEgressPolicy(ctx, binding.Atespace, binding.Revision); err != nil {
+		if err := actors.CheckActorEgressPolicy(ctx, binding.Atespace, binding.InstanceID, binding.Revision); err != nil {
 			return nil, fmt.Errorf("compile actor egress policy: %w", err)
 		}
 	}
@@ -183,7 +184,7 @@ func ApplyActorTransition(ctx context.Context, actors LifecycleClient, transitio
 			}
 		}
 		if err == nil {
-			err = actors.EnsureActorEgressPolicy(ctx, binding.Atespace, binding.Name, binding.Revision)
+			err = actors.EnsureActorEgressPolicy(ctx, binding.Atespace, binding.Name, binding.InstanceID, binding.Revision)
 		}
 		if err == nil && creation.Resume && actor.GetStatus().GetState() != ateapipb.ActorState_ACTOR_STATE_RUNNING {
 			actor, err = actors.ResumeActor(ctx, binding.Atespace, binding.Name)
@@ -192,7 +193,7 @@ func ApplyActorTransition(ctx context.Context, actors LifecycleClient, transitio
 			}
 		}
 	case apiv1.RuntimeOperation_RUNTIME_OPERATION_RESUME:
-		if err := actors.EnsureActorEgressPolicy(ctx, binding.Atespace, binding.Name, binding.Revision); err != nil {
+		if err := actors.EnsureActorEgressPolicy(ctx, binding.Atespace, binding.Name, binding.InstanceID, binding.Revision); err != nil {
 			return err
 		}
 		actor, err = actors.ResumeActor(ctx, binding.Atespace, binding.Name)

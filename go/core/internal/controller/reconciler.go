@@ -195,7 +195,7 @@ type runtimeRevisionStore interface {
 }
 
 type actorTemplateClient interface {
-	actorEgressClient
+	substrate.EgressClient
 	EnsureAtespace(context.Context, string) error
 	GetActorTemplate(context.Context, string, string) (*ateapipb.ActorTemplate, error)
 	CreateActorTemplate(context.Context, *ateapipb.ActorTemplate) (*ateapipb.ActorTemplate, error)
