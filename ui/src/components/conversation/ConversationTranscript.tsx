@@ -13,6 +13,9 @@ import { scrollbarStyles } from "@/components/agent/controlStyles";
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
 const EMPTY_CHECKPOINTS: ReadonlyMap<string, string> = new Map();
 
+// Fades in after the chat box lands, so the box never crosses loading content (GlobalStyles).
+const TRANSITION_NAME = "conversation-transcript";
+
 /**
  * The room a checkpoint's line takes, on top of the gap between two messages.
  *
@@ -293,7 +296,7 @@ export function ConversationTranscript({
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
   if (isLoading || conversation.isLoadingHistory) {
     return (
-      <div data-testid="conversation-loading" css={{ flex: 1, minHeight: 0 }}>
+      <div data-testid="conversation-loading" css={{ flex: 1, minHeight: 0, viewTransitionName: TRANSITION_NAME }}>
         <Skeleton active paragraph={{ rows: 4 }} />
       </div>
     );
@@ -301,7 +304,7 @@ export function ConversationTranscript({
 
   if (conversation.historyError) {
     return (
-      <div css={{ flex: 1, minHeight: 0 }}>
+      <div css={{ flex: 1, minHeight: 0, viewTransitionName: TRANSITION_NAME }}>
         <Alert
           type="error"
           showIcon
@@ -331,6 +334,7 @@ export function ConversationTranscript({
         position: "relative",
         flex: 1,
         minHeight: 0,
+        viewTransitionName: TRANSITION_NAME,
         overflowY: "auto",
         // Clear of the messages, which run to the right edge — the reader's own align
         // that way, so an unpadded bar sits on top of them.

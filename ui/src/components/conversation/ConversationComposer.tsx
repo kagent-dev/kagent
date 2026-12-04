@@ -382,15 +382,18 @@ export function ConversationComposer({
           {isStreaming && onCancel ? (
             <Button
               data-testid="conversation-cancel"
+              aria-label="Stop"
               icon={<Square size={14} />}
               onClick={() => void onCancel()}
             >
-              Stop
+              {narrow ? null : "Stop"}
             </Button>
           ) : (
+            // Icon only when narrow, so every button fits on one row.
             <Button
               type="primary"
               data-testid="conversation-send"
+              aria-label="Send"
               icon={<Send size={14} />}
               disabled={disabled || (draft.trim() === "" && files.length === 0)}
               // Opaque for the same reason as the box: a faded primary button reads as a
@@ -398,7 +401,7 @@ export function ConversationComposer({
               css={{ "&:disabled": { opacity: 1 } }}
               onClick={() => void submit()}
             >
-              Send
+              {narrow ? null : "Send"}
             </Button>
           )}
         </Space>

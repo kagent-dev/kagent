@@ -36,16 +36,47 @@ export function GlobalStyles() {
         ::view-transition-new(root) {
           animation: none;
         }
-        /* The chat box slides as one box: no old copy fading out, no stretched new one. */
-        ::view-transition-old(conversation-composer) {
-          animation: none;
-          opacity: 0;
+        /* The chat box morphs as one drawn box; its contents swap only near each end, where it matches them. */
+        ::view-transition-group(conversation-composer) {
+          animation-duration: 450ms;
+          animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+          box-sizing: border-box;
+          border-radius: ${theme.radius.lg}px;
+          /* The focus look, which the box has at both ends: Send keeps the caret there. */
+          border: 1px solid ${c.primaryText};
+          box-shadow: 0 0 0 3px ${c.primary}40;
+          background: ${c.bgElevated};
         }
+        ::view-transition-old(conversation-composer),
         ::view-transition-new(conversation-composer) {
-          animation: none;
           width: 100%;
           height: 100%;
           object-fit: none;
+          animation-duration: 450ms;
+          animation-timing-function: linear;
+          animation-fill-mode: both;
+        }
+        ::view-transition-old(conversation-composer) {
+          animation-name: kagentComposerOut;
+        }
+        ::view-transition-new(conversation-composer) {
+          animation-name: kagentComposerIn;
+        }
+        @keyframes kagentComposerOut {
+          0% { opacity: 1; }
+          18%, 100% { opacity: 0; }
+        }
+        @keyframes kagentComposerIn {
+          0%, 82% { opacity: 0; }
+          100% { opacity: 1; }
+        }
+        /* The transcript stays out of the box's path, then fades in as it lands. */
+        ::view-transition-new(conversation-transcript) {
+          animation: kagentTranscriptIn 600ms linear both;
+        }
+        @keyframes kagentTranscriptIn {
+          0%, 60% { opacity: 0; }
+          100% { opacity: 1; }
         }
         @media (prefers-reduced-motion: reduce) {
           ::view-transition-group(*),
