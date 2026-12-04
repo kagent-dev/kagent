@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // TestSessionLifecycle verifies the synchronous public lifecycle contract
@@ -46,7 +47,7 @@ func TestSessionDeletionDuringActiveTurn(t *testing.T) {
 		fixture := newInteractionFixture(t, harness, interactionTarget(t), modelURL)
 		ctx, cancel := context.WithCancel(fixture.ctx)
 		defer cancel()
-		_, request := newMessageRequest(t, "Keep working until the Session is deleted")
+		_, request := e2efixture.NewMessageRequest(t, "Keep working until the Session is deleted")
 		request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 		_, err := fixture.client.SendStreamingMessage(ctx, request)
 		require.NoError(t, err)

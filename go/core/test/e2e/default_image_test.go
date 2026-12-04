@@ -13,6 +13,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestBuiltinHarnessDefaultImages(t *testing.T) {
@@ -21,7 +22,7 @@ func TestBuiltinHarnessDefaultImages(t *testing.T) {
 		if runtime.runtimeLabel == "byo-adk" {
 			t.Skip("BYO requires an explicit image; default images apply only to built-in runtimes")
 		}
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		source := &v1alpha3.Harness{}
 		require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: runtime.name}, source))
 		require.NotNil(t, source.Spec.Workload.Image, "the override fixture identifies the image built for this test")
@@ -87,7 +88,7 @@ func TestInstalledDefaultHarnesses(t *testing.T) {
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			kube := interactionKubeClient(t)
+			kube := e2efixture.KubeClient(t)
 			harness := &v1alpha3.Harness{}
 			require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: scenario.harness}, harness))
 			require.True(t, scenario.hasKind(harness.Spec), "unexpected runtime in %+v", harness.Spec)

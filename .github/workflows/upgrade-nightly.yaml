@@ -1,0 +1,70 @@
+name: Nightly Upgrade Tests
+
+# Upgrades from the tip of each release branch to main. A fix on a release
+# branch that main does not have fails here before the branch releases it.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  BUILDX_BUILDER_NAME: kagent-builder-v0.23.0
+
+jobs:
+  branches:
+    if: github.repository == 'kagent-dev/kagent'
+    runs-on: ubuntu-24.04
+    outputs:
+      branches: ${{ steps.list.outputs.branches }}
+    steps:
+      - name: List release branches
+        id: list
+        run: |
+          # v1 supports only fresh installs, so earlier lines have no upgrade path.
+          branches="$(git ls-remote --heads "https://github.com/${GITHUB_REPOSITORY}" 'refs/heads/release/v*' \
+            | sed -nE 's#.*refs/heads/(release/v([0-9]+)\.[0-9]+\.x)$#\2 \1#p' \
+            | awk '$1 >= 1 { print $2 }' | jq -Rnc '[inputs]')"
+          echo "release branches: $branches"
+          echo "branches=$branches" >> "$GITHUB_OUTPUT"
+
+  upgrade-from-release-branch:
+    needs: branches
+    if: needs.branches.outputs.branches != '[]'
+    env:
+      VERSION: v0.0.1-test
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.branches.outputs.branches) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so the release branch can be checked out as a worktree.
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Prepare upgrade test environment
+        uses: ./.github/actions/upgrade-test-setup
+        with:
+          upgrade-from: ref
+          ref: origin/${{ matrix.branch }}
+      - name: Run upgrade tests
+        env:
+          OPENAI_API_KEY: fake
+          DOCKER_BUILD_ARGS: >-
+            --cache-from=type=gha,scope=kagent-v2-main-e2e
+            --platform=linux/amd64
+            --push
+        run: make run-upgrade-tests-from-ref UPGRADE_FROM_REF="origin/${{ matrix.branch }}"
+      - name: fail print info
+        if: failure()
+        run: |
+          echo "::error::Upgrade from ${{ matrix.branch }} failed"
+          kubectl describe pods -n kagent
+          kubectl get events -n kagent
+          kubectl logs -n kagent deployment/kagent-controller || true

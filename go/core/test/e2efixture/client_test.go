@@ -1,8 +1,7 @@
-package e2e_test
+package e2efixture
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -17,31 +16,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
-
-func newControllerConn(t *testing.T, target string) *grpc.ClientConn {
-	t.Helper()
-	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	require.NoError(t, waitForControllerAPI(t.Context(), conn), "controller API %s did not become reachable", target)
-	return conn
-}
-
-func waitForControllerAPI(ctx context.Context, conn *grpc.ClientConn) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	// NewClient connects lazily. A fresh connection can time out while Service
-	// routing settles after a controller rollout, even if a previous probe passed.
-	// Wait only on this read-only probe; mutations keep their normal retry contract.
-	response, err := grpc_health_v1.NewHealthClient(conn).Check(ctx, &grpc_health_v1.HealthCheckRequest{}, grpc.WaitForReady(true))
-	if err != nil {
-		return err
-	}
-	if response.GetStatus() != grpc_health_v1.HealthCheckResponse_SERVING {
-		return fmt.Errorf("controller gRPC health is %s", response.GetStatus())
-	}
-	return nil
-}
 
 func TestControllerConnectionReadiness(t *testing.T) {
 	for _, test := range []struct {
@@ -95,7 +69,7 @@ func TestControllerConnectionReadiness(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			err = waitForControllerAPI(ctx, conn)
+			err = WaitForControllerAPI(ctx, conn)
 			require.Equal(t, test.wantCode, status.Code(err), "%v", err)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)

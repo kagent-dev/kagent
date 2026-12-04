@@ -20,6 +20,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // The Go ADK startup delay reproduces the router timeout independently of the
@@ -28,7 +29,7 @@ import (
 func TestSessionDeletionAfterInterruptedResume(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	base := &v1alpha3.Harness{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: "kagent"}, base))
 	harness := &v1alpha3.Harness{
@@ -45,30 +46,30 @@ func TestSessionDeletionAfterInterruptedResume(t *testing.T) {
 			t.Errorf("delete interrupted-resume Harness: %v", err)
 		}
 	})
-	model := createInteractionModel(t, kube, startInteractionMock(t), nil)
+	model := e2efixture.CreateOpenAIModel(t, kube, startInteractionMock(t), nil)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "interrupted-resume-", Namespace: "kagent"},
 		Spec: v1alpha3.AgentTemplateSpec{
 			ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Reply briefly.",
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.Name)
+	e2efixture.CreateAgent(t, kube, template, harness.Name)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, harness.Name, template.Name)
 	actorName := substrate.ActorName(fixture.sessionID)
-	initial, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
+	initial, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
 	require.NoError(t, err)
 	require.NotNil(t, initial)
 	require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, initial.GetStatus().GetState())
 
-	_, request := newMessageRequest(t, "Reply OK")
+	_, request := e2efixture.NewMessageRequest(t, "Reply OK")
 	request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 	// Let the router interrupt resume; the client's deadline must not cause it.
 	sendCtx, cancel := context.WithTimeout(fixture.ctx, time.Minute)
 	defer cancel()
 	_, err = fixture.client.SendMessage(sendCtx, request)
 	require.NoError(t, sendCtx.Err(), "router timeout must precede the client deadline")
-	require.True(t, sendNotAccepted(err), "resume must fail before accepting the message: %v", err)
-	stuck, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
+	require.True(t, e2efixture.SendNotAccepted(err), "resume must fail before accepting the message: %v", err)
+	stuck, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
 	require.NoError(t, err)
 	require.NotNil(t, stuck)
 	require.Equal(t, ateapipb.ActorState_ACTOR_STATE_RESUMING, stuck.GetStatus().GetState())
@@ -88,7 +89,7 @@ func TestSessionDeletionAfterInterruptedResume(t *testing.T) {
 		}
 		// Retry only while the actor is stuck or being deleted. A transition
 		// through RUNNING or SUSPENDED means recovery did not yield.
-		actor, readErr := findSubstrateActor(ctx, fixture.system, "kagent", actorName)
+		actor, readErr := e2efixture.FindSubstrateActor(ctx, fixture.system, "kagent", actorName)
 		if readErr != nil {
 			return false, readErr
 		}
@@ -100,7 +101,7 @@ func TestSessionDeletionAfterInterruptedResume(t *testing.T) {
 	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_DELETED, deleted.GetSession().GetState())
 	_, err = fixture.sessions.GetSession(fixture.ctx, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
 	require.Equal(t, codes.NotFound, status.Code(err))
-	actor, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
+	actor, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
 	require.NoError(t, err)
 	require.Nil(t, actor)
 }
@@ -121,7 +122,7 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
-			kube := interactionKubeClient(t)
+			kube := e2efixture.KubeClient(t)
 			base := &v1alpha3.Harness{}
 			require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: "byo-e2e"}, base))
 			harness := &v1alpha3.Harness{ObjectMeta: metav1.ObjectMeta{GenerateName: "cancel-send-", Namespace: "kagent"}, Spec: *base.Spec.DeepCopy()}
@@ -142,14 +143,14 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{GenerateName: "cancel-send-", Namespace: "kagent"},
 				Spec:       v1alpha3.AgentTemplateSpec{Description: "Canceled send without task admission"},
 			}
-			createAndWaitInteractionTemplateForHarness(t, kube, template, harness.Name)
+			e2efixture.CreateAgent(t, kube, template, harness.Name)
 			fixture := newInteractionFixtureForHarnessTemplate(t, interactionTarget(t), harness.Name, template.Name)
 			actorName := substrate.ActorName(fixture.sessionID)
-			initial, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
+			initial, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", actorName)
 			require.NoError(t, err)
 			require.NotNil(t, initial)
 
-			_, request := newMessageRequest(t, "This message must never start a turn")
+			_, request := e2efixture.NewMessageRequest(t, "This message must never start a turn")
 			request.Tenant, request.Message.ContextId, request.Message.MessageId = fixture.tenant, fixture.sessionID, blockedMessageID
 			ctx, cancel := context.WithCancel(fixture.ctx)
 			defer cancel()
@@ -167,7 +168,7 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 				sendDone <- err
 			}()
 			require.NoError(t, wait.PollUntilContextTimeout(fixture.ctx, 50*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
-				actor, err := findSubstrateActor(ctx, fixture.system, "kagent", actorName)
+				actor, err := e2efixture.FindSubstrateActor(ctx, fixture.system, "kagent", actorName)
 				return actor != nil && actor.GetStatus().GetState() == scenario.state, err
 			}))
 			cancel()
@@ -187,7 +188,7 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 				return
 			}
 			require.NoError(t, wait.PollUntilContextTimeout(fixture.ctx, 100*time.Millisecond, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-				actor, err := findSubstrateActor(ctx, fixture.system, "kagent", actorName)
+				actor, err := e2efixture.FindSubstrateActor(ctx, fixture.system, "kagent", actorName)
 				return actor != nil && actor.GetMetadata().GetUid() == initial.GetMetadata().GetUid() && actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_SUSPENDED, err
 			}), "the canceled send must release the same actor's capacity; CI uses config.runtimeDefaults.idleTimeout: 5s")
 			listed, err := fixture.client.ListTasks(fixture.ctx, &a2apb.ListTasksRequest{Tenant: fixture.tenant, ContextId: fixture.contextID})

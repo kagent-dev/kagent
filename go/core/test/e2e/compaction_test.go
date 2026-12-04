@@ -15,6 +15,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 //go:embed mocks/invoke_golang_compaction.json
@@ -47,10 +48,10 @@ func TestSessionContextCompaction(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
 	recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, compactionMocks, "mocks/invoke_golang_compaction.json")), nil)
-	kube := interactionKubeClient(t)
-	modelURL := reachableModelURL(t, recorder.URL)
-	agentModel := createInteractionModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "agent"})
-	summarizerModel := createInteractionModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "summarizer"})
+	kube := e2efixture.KubeClient(t)
+	modelURL := e2efixture.ReachableModelURL(t, recorder.URL)
+	agentModel := e2efixture.CreateOpenAIModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "agent"})
+	summarizerModel := e2efixture.CreateOpenAIModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "summarizer"})
 	harness := createCompactionHarness(t, kube, summarizerModel.Name, &v1alpha3.KagentHarnessCompaction{CompactionInterval: new(2)})
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, harness.Name, createCompactionInteractionTemplate(t, kube, harness.Name, agentModel.Name))
 
@@ -61,8 +62,8 @@ func TestSessionContextCompaction(t *testing.T) {
 	}
 	for _, turn := range turns {
 		_, _, task := fixture.send(t, turn.prompt)
-		require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "turn %q ended in %s: %s", turn.prompt, task.Status.State, taskText(task))
-		require.Contains(t, taskText(task), turn.reply)
+		require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "turn %q ended in %s: %s", turn.prompt, task.Status.State, e2efixture.TaskText(task))
+		require.Contains(t, e2efixture.TaskText(task), turn.reply)
 	}
 
 	// The sliding window fires once the second invocation is complete, before
@@ -109,10 +110,10 @@ func TestSessionTokenThresholdCompaction(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, compactionMocks, "mocks/invoke_golang_compaction.json")), nil)
-			kube := interactionKubeClient(t)
-			modelURL := reachableModelURL(t, recorder.URL)
-			agentModel := createInteractionModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "agent"})
-			summarizerModel := createInteractionModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "summarizer"})
+			kube := e2efixture.KubeClient(t)
+			modelURL := e2efixture.ReachableModelURL(t, recorder.URL)
+			agentModel := e2efixture.CreateOpenAIModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "agent"})
+			summarizerModel := e2efixture.CreateOpenAIModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Model": "summarizer"})
 			// Nonstreaming responses carry the fixture's token usage. This
 			// keeps the threshold independent of prompt-size estimation.
 			before := agentModel.DeepCopy()
@@ -125,8 +126,8 @@ func TestSessionTokenThresholdCompaction(t *testing.T) {
 
 			for i, turn := range turns[:tc.turnCount] {
 				_, _, task := fixture.send(t, turn.prompt)
-				require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "turn %q ended in %s: %s", turn.prompt, task.Status.State, taskText(task))
-				require.Contains(t, taskText(task), turn.reply)
+				require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "turn %q ended in %s: %s", turn.prompt, task.Status.State, e2efixture.TaskText(task))
+				require.Contains(t, e2efixture.TaskText(task), turn.reply)
 				requests := recorder.Requests("X-Kagent-E2E-Model", "agent")
 				require.Len(t, requests, i+1, "one agent model call per completed turn")
 				require.Contains(t, string(requests[i].Body), turn.prompt, "the current question remains raw")
@@ -215,6 +216,6 @@ func createCompactionInteractionTemplate(t *testing.T, kube ctrlclient.Client, h
 			SystemPrompt: "Reply briefly.",
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harnessName)
+	e2efixture.CreateAgent(t, kube, template, harnessName)
 	return template.Name
 }

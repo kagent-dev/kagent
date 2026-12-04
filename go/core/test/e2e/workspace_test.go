@@ -30,6 +30,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Pin the source fixture independently of whichever revision is under test.
@@ -58,8 +59,8 @@ func TestSessionWorkspaceSource(t *testing.T) {
 			t.Skip("BYO has no managed workspace initialization contract")
 		}
 		model, setPhase := startWorkspaceMock(t)
-		kube := interactionKubeClient(t)
-		config := harness.createModel(t, kube, reachableModelURL(t, model.URL), nil)
+		kube := e2efixture.KubeClient(t)
+		config := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, model.URL), nil)
 		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "workspace-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{
 			ModelConfig: &v1alpha3.ModelConfigReference{Name: config.Name}, SystemPrompt: "Run the requested workspace checks.",
 		}}
@@ -107,8 +108,8 @@ func TestSessionWorkspaceSource(t *testing.T) {
 				setPhase(phase)
 				start := len(model.Requests("", ""))
 				_, _, task := fixture.send(t, "Check workspace "+phase+".")
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-				require.Contains(t, taskText(task), "WORKSPACE_"+phase+"_DONE")
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+				require.Contains(t, e2efixture.TaskText(task), "WORKSPACE_"+phase+"_DONE")
 				requests := slices.DeleteFunc(model.Requests("", "")[start:], func(r recordedModelRequest) bool { return len(r.Body) == 0 })
 				found := false
 				for _, request := range requests {
@@ -139,11 +140,11 @@ func TestSessionWorkspaceSource(t *testing.T) {
 					t.Cleanup(func() {
 						ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 						defer cancel()
-						assert.NoError(t, deleteIdleSession(ctx, fork.sessions, fork.sessionID))
+						assert.NoError(t, e2efixture.DeleteIdleSession(ctx, fork.sessions, fork.sessionID))
 					})
 					setPhase("forked")
 					_, _, result := fork.send(t, "Check workspace forked.")
-					require.Equal(t, a2atype.TaskStateCompleted, result.Status.State, taskText(result))
+					require.Equal(t, a2atype.TaskStateCompleted, result.Status.State, e2efixture.TaskText(result))
 					requests := slices.DeleteFunc(model.Requests("", ""), func(r recordedModelRequest) bool { return len(r.Body) == 0 })
 					last, err := lastEgressModelInput(requests[len(requests)-1].Body)
 					require.NoError(t, err)
@@ -206,7 +207,7 @@ func startWorkspaceMock(t *testing.T) (*modelRecorder, func(string)) {
 		data := strings.NewReplacer("PHASE", phase, `"COMMAND_ARGUMENTS"`, string(encodedArgs), `"CODEX_COMMAND_ARGUMENTS"`, string(encodedCodexArgs), `"COMMAND"`, string(encodedCommand)).Replace(string(raw))
 		var config mockllm.Config
 		require.NoError(t, json.Unmarshal([]byte(data), &config))
-		upstream, err := url.Parse(startMockLLMConfig(t, config))
+		upstream, err := url.Parse(e2efixture.StartMockLLM(t, config))
 		require.NoError(t, err)
 		proxies[phase] = httputil.NewSingleHostReverseProxy(upstream)
 	}
@@ -223,7 +224,7 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e"), 15*time.Minute)
 	defer cancel()
 	f.ctx = ctx
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	template := &v1alpha3.SandboxTemplate{}
 	key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
 	require.NoError(t, kube.Get(f.ctx, key, template))

@@ -1,0 +1,139 @@
+package upgradetest
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// HelmChart is a chart reference for `helm upgrade`: an OCI or repository
+// reference with a version, or a local chart directory without one.
+type HelmChart struct {
+	Ref     string
+	Version string
+}
+
+func (c HelmChart) args() []string {
+	if c.Version == "" {
+		return []string{c.Ref}
+	}
+	return []string{c.Ref, "--version", c.Version}
+}
+
+type helmRelease struct {
+	name, namespace string
+}
+
+var (
+	kagentCRDsRelease     = helmRelease{"kagent-crds", namespace}
+	kagentRelease         = helmRelease{"kagent", namespace}
+	substrateCRDsRelease  = helmRelease{"substrate-crds", substrateNS}
+	substrateRelease      = helmRelease{"substrate", substrateNS}
+	ateletRelease         = helmRelease{"substrate-atelet", substrateNS}
+	podCertificateRelease = helmRelease{"substrate-podcert", "podcertificate-controller-system"}
+)
+
+// HelmUpgrade upgrades an installation that Helm manages, in the order of the
+// upgrade docs, and rolls kagent back to the previous release. Substrate stays
+// on its new version: its downgrade is not part of kagent's rollback contract.
+// Run Upgrade before Rollback.
+type HelmUpgrade struct {
+	// PreviousKagentRef references the installed kagent chart: a repository
+	// reference without a version, or a local chart directory. Moving the
+	// WorkerPool to the new worker image, and the rollback, use it.
+	PreviousKagentRef string
+	KagentCRDs        HelmChart
+	Kagent            HelmChart
+	// KagentValuesFiles apply after the saved kagent values.
+	KagentValuesFiles []string
+	// SubstrateVersion is the Substrate chart version of the release under
+	// test. Substrate upgrades only when the installed version differs.
+	SubstrateVersion string
+	SubstrateCRDs    HelmChart
+	Substrate        HelmChart
+	Atelet           HelmChart
+	PodCertificate   HelmChart
+	// WorkerImage is the worker image of the release under test.
+	WorkerImage string
+
+	// Set by Upgrade for Rollback.
+	previousKagent   HelmChart
+	kagentValues     string
+	kagentCRDsBefore int
+}
+
+// Upgrade saves each release's values, then upgrades the kagent CRDs,
+// Substrate, and kagent. The controller applies the migrations at startup.
+func (h *HelmUpgrade) Upgrade(t *testing.T) {
+	t.Helper()
+	values := map[helmRelease]string{}
+	dir := t.TempDir()
+	for _, release := range []helmRelease{podCertificateRelease, ateletRelease, substrateRelease, kagentRelease} {
+		// --reuse-values would reapply the old chart's defaults.
+		values[release] = filepath.Join(dir, release.name+".yaml")
+		require.NoError(t, os.WriteFile(values[release], []byte(helm(t, "get", "values", release.name, "-n", release.namespace, "-o", "yaml")), 0o600))
+	}
+	h.kagentValues = values[kagentRelease]
+	h.previousKagent = HelmChart{Ref: h.PreviousKagentRef}
+	if info, err := os.Stat(h.PreviousKagentRef); err != nil || !info.IsDir() {
+		h.previousKagent.Version = readHelmMetadata(t, kagentRelease).Version
+	}
+	h.kagentCRDsBefore = readHelmMetadata(t, kagentCRDsRelease).Revision
+
+	upgradeRelease(t, kagentCRDsRelease, h.KagentCRDs)
+	if strings.TrimPrefix(readHelmMetadata(t, substrateRelease).Version, "v") != strings.TrimPrefix(h.SubstrateVersion, "v") {
+		upgradeRelease(t, podCertificateRelease, h.PodCertificate, "-f", values[podCertificateRelease])
+		upgradeRelease(t, ateletRelease, h.Atelet, "-f", values[ateletRelease])
+		kubectl(t, "rollout", "status", "daemonset/atelet", "-n", substrateNS, "--timeout=10m")
+		// Workers must run the new image before the Substrate control plane moves.
+		upgradeRelease(t, kagentRelease, h.previousKagent, "--reuse-values", "--set", "substrateWorkerPool.workerImage="+h.WorkerImage)
+		upgradeRelease(t, substrateCRDsRelease, h.SubstrateCRDs)
+		upgradeRelease(t, substrateRelease, h.Substrate, "-f", values[substrateRelease])
+	}
+	args := []string{"-f", values[kagentRelease]}
+	for _, file := range h.KagentValuesFiles {
+		args = append(args, "-f", file)
+	}
+	upgradeRelease(t, kagentRelease, h.Kagent, append(args, "--set", "substrateWorkerPool.workerImage="+h.WorkerImage)...)
+}
+
+// Rollback returns kagent to the previous chart with its saved values, then
+// rolls the kagent CRDs back. The WorkerPool keeps the new worker image,
+// because Substrate stays on its new version.
+func (h *HelmUpgrade) Rollback(t *testing.T) {
+	t.Helper()
+	require.NotEmpty(t, h.kagentValues, "Rollback runs after Upgrade")
+	upgradeRelease(t, kagentRelease, h.previousKagent, "-f", h.kagentValues, "--set", "substrateWorkerPool.workerImage="+h.WorkerImage)
+	helm(t, "rollback", kagentCRDsRelease.name, strconv.Itoa(h.kagentCRDsBefore), "-n", kagentCRDsRelease.namespace, "--wait", "--timeout", "15m")
+}
+
+func upgradeRelease(t *testing.T, release helmRelease, chart HelmChart, args ...string) {
+	t.Helper()
+	command := slices.Concat([]string{"upgrade", release.name}, chart.args(), []string{"-n", release.namespace, "--wait", "--timeout", "15m"}, args)
+	helm(t, command...)
+}
+
+func helm(t *testing.T, args ...string) string {
+	t.Helper()
+	return run(t, 20*time.Minute, "", "helm", args...)
+}
+
+type helmMetadata struct {
+	Version  string `json:"version"`
+	Revision int    `json:"revision"`
+}
+
+func readHelmMetadata(t *testing.T, release helmRelease) helmMetadata {
+	t.Helper()
+	var metadata helmMetadata
+	out := helm(t, "get", "metadata", release.name, "-n", release.namespace, "-o", "json")
+	require.NoError(t, json.Unmarshal([]byte(out), &metadata), "parse helm metadata %s", out)
+	return metadata
+}

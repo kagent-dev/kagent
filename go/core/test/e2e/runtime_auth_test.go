@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Runtime writes traverse real Substrate JWT injection. Direct callers cannot
@@ -26,7 +27,7 @@ func TestRuntimeActorJWTAuthentication(t *testing.T) {
 		stored, err := fixture.client.GetTask(fixture.ctx, &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: string(task.ID)})
 		require.NoError(t, err)
 		require.Equal(t, string(task.ID), stored.GetId(), "the Actor must persist through authenticated runtime RPCs")
-		runtimeConn := newControllerConn(t, target)
+		runtimeConn := e2efixture.Conn(t, target)
 		private := runtimev1.NewTaskStoreServiceClient(runtimeConn)
 		memory := runtimev1.NewMemoryServiceClient(runtimeConn)
 		request := &runtimev1.TaskStoreServiceGetTaskRequest{SessionId: fixture.sessionID, TaskId: string(task.ID)}

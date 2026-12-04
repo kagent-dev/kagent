@@ -43,6 +43,7 @@ import (
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	controllerconfig "github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestSessionHTTPInteraction(t *testing.T) {
@@ -58,7 +59,7 @@ func TestSessionHTTPInteraction(t *testing.T) {
 		task, ok := result.(*a2atype.Task)
 		require.True(t, ok)
 		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-		require.Contains(t, taskText(task), "The answer is 4.")
+		require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 		// Both transports expose the same durable task and history.
 		requireSameHTTPTask(t, task, getTask(t, fixture, task.ID))
 		persisted, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: task.ID})
@@ -84,7 +85,7 @@ func TestSessionHTTPInteraction(t *testing.T) {
 		require.NotEqual(t, task.ID, streamedID)
 		persisted, err = client.GetTask(ctx, &a2atype.GetTaskRequest{ID: streamedID})
 		require.NoError(t, err)
-		require.Contains(t, taskText(persisted), "The answer is 4.")
+		require.Contains(t, e2efixture.TaskText(persisted), "The answer is 4.")
 	})
 }
 
@@ -264,7 +265,7 @@ func TestSessionHTTPPushFromNonleader(t *testing.T) {
 // registration and a hook that replaces the current leader after disconnect.
 func preparePushLeaderHandoff(t *testing.T) (string, string, func()) {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	deployments := &appsv1.DeploymentList{}
 	require.NoError(t, kube.List(t.Context(), deployments, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, deployments.Items, 1)
@@ -380,7 +381,7 @@ func pushJWKSKeys(t *testing.T, target string) map[string]ed25519.PublicKey {
 // caches A before rotation, then a later callback verifies against cached A+B.
 func TestSessionHTTPPushSigningKeyReload(t *testing.T) {
 	apiTarget := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	deployments := &appsv1.DeploymentList{}
 	require.NoError(t, kube.List(t.Context(), deployments, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, deployments.Items, 1)
@@ -622,7 +623,7 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(fixture.ctx), time.Minute)
 		defer cancel()
-		require.NoError(t, deleteIdleSession(cleanup, fixture.sessions, contextID), "delete push session %s", contextID)
+		require.NoError(t, e2efixture.DeleteIdleSession(cleanup, fixture.sessions, contextID), "delete push session %s", contextID)
 	}()
 	publicKeys := pushJWKSKeys(t, target)
 	signingKeys := make(chan string, 8)
@@ -676,7 +677,7 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 	require.NoError(t, err)
 	receiver.Start()
 	t.Cleanup(receiver.Close)
-	callbackURL = reachableServerURL(t, receiver.URL, "/callback")
+	callbackURL = e2efixture.ReachableServerURL(t, receiver.URL, "/callback")
 	client, ctx := discoverHTTPAgent(t, fixture)
 	if sendTarget != "" {
 		pinned, err := a2aclient.NewFromEndpoints(ctx, []*a2atype.AgentInterface{a2atype.NewAgentInterface("http://"+sendTarget+"/agents/"+fixture.tenant, a2atype.TransportProtocolJSONRPC)}, a2aclient.WithJSONRPCTransport(&http.Client{}))
@@ -723,7 +724,7 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 	}
 	task, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: taskID})
 	require.NoError(t, err)
-	require.Contains(t, taskText(task), "The answer is 4.")
+	require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 	if len(publicKeys) != 0 {
 		return <-signingKeys
 	}

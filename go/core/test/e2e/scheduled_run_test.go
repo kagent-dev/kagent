@@ -32,6 +32,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestScheduledRunCronAndManualExecution(t *testing.T) {
@@ -84,7 +85,7 @@ func TestScheduledRunCronAndManualExecution(t *testing.T) {
 
 		_, err = f.schedules.DeleteScheduledRun(f.ctx, &apiv1.DeleteScheduledRunRequest{ScheduledRunId: f.schedule.GetId()})
 		require.NoError(t, err)
-		require.NoError(t, deleteIdleSession(f.ctx, f.sessions, first.GetSessionId()))
+		require.NoError(t, e2efixture.DeleteIdleSession(f.ctx, f.sessions, first.GetSessionId()))
 		retained, err = f.schedules.GetScheduledRunExecution(f.ctx, &apiv1.GetScheduledRunExecutionRequest{ExecutionId: first.GetId()})
 		require.NoError(t, err)
 		require.Equal(t, first.GetSessionId(), retained.GetExecution().GetSessionId())
@@ -154,7 +155,7 @@ func TestScheduledRunControllerRestart(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	pods := &corev1.PodList{}
 	require.NoError(t, kube.List(ctx, pods, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, pods.Items, 1, "restart test requires a single controller replica")
@@ -177,7 +178,7 @@ func TestScheduledRunControllerRestart(t *testing.T) {
 		}
 		return false, nil
 	}), "wait for replacement controller")
-	newControllerConn(t, interactionTarget(t))
+	e2efixture.Conn(t, interactionTarget(t))
 	restarted = true
 }
 
@@ -193,7 +194,7 @@ type scheduledFixture struct {
 func newScheduledFixture(t *testing.T, harness testHarness, target, modelURL string, paused bool, timeout time.Duration) *scheduledFixture {
 	t.Helper()
 	template := createInteractionTemplate(t, harness, modelURL)
-	conn := newControllerConn(t, target)
+	conn := e2efixture.Conn(t, target)
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e", a2atype.SvcParamVersion, string(a2atype.Version)), 5*time.Minute)
 	t.Cleanup(cancel)
 	f := &scheduledFixture{ctx: ctx, schedules: apiv1.NewScheduledRunServiceClient(conn), sessions: apiv1.NewSessionServiceClient(conn), system: apiv1.NewSystemServiceClient(conn), tasks: a2apb.NewA2AServiceClient(conn)}
@@ -221,7 +222,7 @@ func newScheduledFixture(t *testing.T, harness testHarness, target, modelURL str
 			if execution.GetSessionId() == "" {
 				continue
 			}
-			if err := deleteIdleSession(cleanupCtx, f.sessions, execution.GetSessionId()); err != nil {
+			if err := e2efixture.DeleteIdleSession(cleanupCtx, f.sessions, execution.GetSessionId()); err != nil {
 				t.Errorf("delete scheduled session: %v", err)
 			}
 		}
@@ -283,7 +284,7 @@ func (f *scheduledFixture) assertCompletedTask(t *testing.T, execution *apiv1.Sc
 	t.Helper()
 	task := f.task(t, execution)
 	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-	require.Contains(t, taskText(task), "The answer is 4.")
+	require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 	f.assertQuiescent(t, execution)
 }
 
@@ -360,5 +361,5 @@ func startScheduledRecoveryModel(t *testing.T) (string, <-chan struct{}, func(),
 	server.Start()
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(func() { unblock(); server.Close() })
-	return reachableModelURL(t, server.URL), started, unblock, calls
+	return e2efixture.ReachableModelURL(t, server.URL), started, unblock, calls
 }

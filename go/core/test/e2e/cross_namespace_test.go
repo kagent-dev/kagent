@@ -11,12 +11,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // CI explicitly grants the kagent atespace access to the two shared namespaces.
 // kagent-untrusted is deliberately excluded from the credential-provider grant.
 func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	for _, name := range []string{"kagent-shared-models", "kagent-untrusted"} {
 		namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		require.NoError(t, kube.Create(t.Context(), namespace))
@@ -36,7 +37,7 @@ func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
 				decoy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secret.Name, Namespace: "kagent"}, StringData: map[string]string{"token": "wrong-local-token"}}
 				require.NoError(t, kube.Create(t.Context(), decoy))
 				t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), decoy)) })
-				local := harness.createModel(t, kube, reachableModelURL(t, startCredentialMock(t, header, want)), nil)
+				local := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, startCredentialMock(t, header, want)), nil)
 				shared := &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-model-", Namespace: namespace}, Spec: *local.Spec.DeepCopy()}
 				shared.Spec.APIKeySecret, shared.Spec.APIKeySecretKey = secret.Name, "token"
 				shared.Spec.AllowedNamespaces = &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromAll}
@@ -57,7 +58,7 @@ func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
 }
 
 func TestCrossNamespaceMCPCredentialDelivery(t *testing.T) {
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kagent-shared-tools"}}
 	require.NoError(t, kube.Create(t.Context(), namespace))
 	t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), namespace)) })
@@ -69,7 +70,7 @@ func TestCrossNamespaceMCPCredentialDelivery(t *testing.T) {
 		decoy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secret.Name, Namespace: "kagent"}, StringData: map[string]string{"token": "wrong-local-token"}}
 		require.NoError(t, kube.Create(t.Context(), decoy))
 		t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), decoy)) })
-		url, mock := startMCPMock(t)
+		url, mock := e2efixture.StartMCPMock(t)
 		server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-tools-", Namespace: namespace.Name}, Spec: v1alpha3.RemoteMCPServerSpec{
 			URL: url, Protocol: v1alpha3.RemoteMCPServerProtocolStreamableHttp,
 			AllowedNamespaces: &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromAll},

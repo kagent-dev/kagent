@@ -15,6 +15,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestModelCredentialDelivery(t *testing.T) {
@@ -27,13 +28,13 @@ func TestModelCredentialDelivery(t *testing.T) {
 			header, wantCredential = "X-Api-Key", token
 		}
 		target := interactionTarget(t)
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		// Each compiler must deliver the configured credential to its model origin.
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{GenerateName: "gateway-auth-", Namespace: "kagent"}, StringData: map[string]string{"token": token}}
 		require.NoError(t, kube.Create(t.Context(), secret))
 		t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), secret)) })
 		origin := startCredentialMock(t, header, wantCredential)
-		model := harness.createModel(t, kube, reachableModelURL(t, origin), nil)
+		model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, origin), nil)
 		before := model.DeepCopy()
 		model.Spec.APIKeySecret, model.Spec.APIKeySecretKey = secret.Name, "token"
 		require.NoError(t, kube.Patch(t.Context(), model, ctrlclient.MergeFrom(before)))
@@ -64,7 +65,7 @@ func startCredentialMock(t *testing.T, header, value string) string {
 	for i := range cfg.Anthropic {
 		cfg.Anthropic[i].Match.Headers = append(cfg.Anthropic[i].Match.Headers, match)
 	}
-	return startMockLLMConfig(t, cfg)
+	return e2efixture.StartMockLLM(t, cfg)
 }
 
 func TestCredentialMockRequiresHeader(t *testing.T) {

@@ -4,29 +4,27 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/json"
 	"strings"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/kagent-dev/mockllm"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const codexE2EHarness = "codex-e2e"
 
-//go:embed mocks/invoke_codex_builtin_tools.json mocks/invoke_codex_resources.json
+//go:embed mocks/invoke_codex_builtin_tools.json
 var codexInteractionMocks embed.FS
 
 func TestE2ECodexMockBuiltinToolEvents(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	modelURL := reachableModelURL(t, startMockLLMServer(t, codexInteractionMocks, "mocks/invoke_codex_builtin_tools.json"))
+	modelURL := e2efixture.ReachableModelURL(t, startMockLLMServer(t, codexInteractionMocks, "mocks/invoke_codex_builtin_tools.json"))
 	template := createCodexMockTemplate(t, modelURL)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, codexE2EHarness, template)
 
@@ -41,13 +39,13 @@ func TestE2ECodexMockBuiltinToolEvents(t *testing.T) {
 func TestE2ECodexMockWholeServerMCP(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	mcpURL, mcpMock := startMCPMock(t)
+	mcpURL, mcpMock := e2efixture.StartMCPMock(t)
 
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	mcpServer := createCodexMCPServer(t, kube, mcpURL)
-	modelToolNamespace := codexMCPToolNamespace(mcpServer.Name)
-	modelURL := startCodexResourceMockLLM(t, modelToolNamespace)
-	model := createCodexMockModel(t, kube, modelURL)
+	modelToolNamespace := e2efixture.CodexMCPToolNamespace(mcpServer.Name)
+	modelURL := e2efixture.StartCodexMCPModelMock(t, modelToolNamespace)
+	model := e2efixture.CreateCodexModel(t, kube, modelURL)
 	template := createCodexMCPTemplate(t, kube, model.Name, mcpServer.Name, false)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, codexE2EHarness, template)
 
@@ -72,8 +70,8 @@ func TestE2ECodexMockWholeServerMCP(t *testing.T) {
 
 func createCodexMockTemplate(t *testing.T, baseURL string) string {
 	t.Helper()
-	kube := interactionKubeClient(t)
-	model := createCodexMockModel(t, kube, baseURL)
+	kube := e2efixture.KubeClient(t)
+	model := e2efixture.CreateCodexModel(t, kube, baseURL)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "codex-interaction-", Namespace: "kagent",
@@ -85,43 +83,8 @@ func createCodexMockTemplate(t *testing.T, baseURL string) string {
 			SystemPrompt: "Reply concisely and follow the requested output format exactly.",
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, codexE2EHarness)
+	e2efixture.CreateAgent(t, kube, template, codexE2EHarness)
 	return template.Name
-}
-
-func createCodexMockModel(t *testing.T, kube ctrlclient.Client, baseURL string) *v1alpha3.ModelConfig {
-	t.Helper()
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "codex-mock-", Namespace: "kagent"},
-		Data:       map[string][]byte{"OPENAI_API_KEY": []byte("mock-key")},
-	}
-	if err := kube.Create(t.Context(), secret); err != nil {
-		t.Fatalf("create Codex mock Secret: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), secret); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete Codex mock Secret: %v", err)
-		}
-	})
-	responses := v1alpha3.OpenAIAPIFormatResponses
-	model := &v1alpha3.ModelConfig{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "codex-mock-", Namespace: "kagent"},
-		Spec: v1alpha3.ModelConfigSpec{
-			Provider:     v1alpha3.ModelProviderOpenAI,
-			Model:        "gpt-5.2-codex",
-			APIKeySecret: secret.Name, APIKeySecretKey: "OPENAI_API_KEY",
-			OpenAI: &v1alpha3.OpenAIConfig{BaseURL: baseURL, APIFormat: &responses},
-		},
-	}
-	if err := kube.Create(t.Context(), model); err != nil {
-		t.Fatalf("create Codex mock ModelConfig: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), model); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete Codex mock ModelConfig: %v", err)
-		}
-	})
-	return model
 }
 
 func createCodexMCPServer(t *testing.T, kube ctrlclient.Client, mcpURL string) *v1alpha3.RemoteMCPServer {
@@ -162,25 +125,6 @@ func createCodexMCPTemplate(t *testing.T, kube ctrlclient.Client, modelConfig, m
 			}}},
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, codexE2EHarness)
+	e2efixture.CreateAgent(t, kube, template, codexE2EHarness)
 	return template.Name
-}
-
-func startCodexResourceMockLLM(t *testing.T, toolNamespace string) string {
-	t.Helper()
-	raw, err := codexInteractionMocks.ReadFile("mocks/invoke_codex_resources.json")
-	if err != nil {
-		t.Fatalf("read Codex resource mock fixture: %v", err)
-	}
-	raw = bytes.ReplaceAll(raw, []byte("MCP_TOOL_NAMESPACE"), []byte(toolNamespace))
-	raw = bytes.ReplaceAll(raw, []byte("MCP_TOOL_SEARCH_QUERY"), []byte(toolNamespace+" add_numbers"))
-	var cfg mockllm.Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatalf("decode Codex Responses mock fixture: %v", err)
-	}
-	return reachableModelURL(t, startMockLLMConfig(t, cfg))
-}
-
-func codexMCPToolNamespace(serverName string) string {
-	return "mcp__" + strings.ReplaceAll(serverName, "-", "_")
 }
