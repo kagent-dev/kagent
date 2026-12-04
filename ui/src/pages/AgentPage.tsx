@@ -96,7 +96,7 @@ export function AgentPage() {
    * filter, the state options and the columns would all rebuild continuously, and
    * antd rebuilds a table's internal column state whenever its columns change.
    */
-  // Newest first, the order the rail lists the same conversations in.
+  // Newest first, so the title reads cover the newest conversations, as in the rail. The table sorts itself.
   const rows = useMemo(
     () => [...(conversations.data?.all ?? [])].sort(byNewestFirst),
     [conversations.data],
@@ -591,7 +591,7 @@ export function AgentPage() {
               key: "overview",
               label: "Overview",
               children: agent ? (
-                <AgentStructure agent={agent} />
+                <AgentStructure key={`${agent.namespace}/${agent.name}`} agent={agent} />
               ) : definition.isLoading ? (
                 <AgentStructureSkeleton />
               ) : null,

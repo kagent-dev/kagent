@@ -548,6 +548,7 @@ function StructureNode({
   const level = useContext(NestLevel);
   const bodyId = useId();
   const nameId = useId();
+  const kindId = useId();
   const [open, setOpen] = useState(defaultOpen);
   // A top-level node shows its children always (the template's parts); a child node toggles them.
   const expandable = child && children !== undefined;
@@ -603,7 +604,8 @@ function StructureNode({
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
-            aria-describedby={nameId}
+            id={kindId}
+            aria-labelledby={`${kindId} ${nameId}`}
             data-testid={testId ? `${testId}-toggle` : undefined}
             onClick={() => setOpen((value) => !value)}
             css={toggleCss}

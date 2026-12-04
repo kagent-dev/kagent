@@ -51,8 +51,9 @@ export function groupMcpTools(
 
   for (const binding of bindings) {
     const server = referenceLabel(binding.server, namespace);
-    const kind = binding.server.kind ?? DEFAULT_SERVER_KIND;
-    const key = `${kind}/${server}`;
+    const kind = binding.server.kind || DEFAULT_SERVER_KIND;
+    // Same key as `groupToolsByServer`, so both group a server alike.
+    const key = `${bindingGroupKind(binding.server)}|${server}`;
     const entry = byServer.get(key) ?? {
       kind,
       groupKind: bindingGroupKind(binding.server),

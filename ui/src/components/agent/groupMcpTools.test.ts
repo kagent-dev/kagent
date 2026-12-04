@@ -59,6 +59,14 @@ describe("groupMcpTools", () => {
     expect(new Set(groups.map((g) => g.key)).size).toBe(2);
   });
 
+  it("groups an empty kind with an omitted kind, and splits refs that differ by group", () => {
+    const empty: McpToolBinding = { server: { kind: "", name: "tools" }, tools: ["b"] };
+    const omitted: McpToolBinding = { server: { name: "tools" }, tools: ["c"] };
+    const otherGroup: McpToolBinding = { server: { ...server, group: "other.dev" }, tools: ["d"] };
+    expect(groupMcpTools([binding(["a"]), empty, omitted], "ns")).toHaveLength(1);
+    expect(groupMcpTools([binding(["a"]), otherGroup], "ns")).toHaveLength(2);
+  });
+
   it("keeps servers apart", () => {
     const other: McpToolBinding = { server: { kind: "RemoteMCPServer", name: "x" }, tools: ["z"] };
     expect(groupMcpTools([binding(["a"]), other], "ns").map((g) => g.server)).toEqual([
