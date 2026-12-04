@@ -138,6 +138,16 @@ stable HTTP and current GenAI conventions. Duplicate a2a-sdk spans are always di
 default to off through the upstream ADK environment settings. CrewAI's independent anonymous exporter is
 also disabled before import.
 
+Both ADK runtimes pin their ADK telemetry schema through `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN`: the Go
+runtime defaults it to `otel_semconv_1_44` and the Python runtime to `2`, which both ADKs read as the
+OpenTelemetry GenAI aligned schema. An explicit value in `Harness.spec.env` wins, and `otel_semconv_1_36`
+restores the legacy schema. The ADKs match only the legacy values and read anything else as their current
+default, so a pin holds only while the ADK release keeps that default. An ADK bump that changes it moves
+the pin in a separate, deliberate change. `TestADKContentCapture` and `TestADKToolCallAndStreamSchema` fail
+when the Go schema changes: they check the `invoke_workflow` root span, one
+`gen_ai.client.inference.operation.details` event per model call, structured `gen_ai.*` message and tool
+call values, and one output message per streamed response.
+
 Propagation follows `OTEL_PROPAGATORS` in both directions: a format that is not
 listed is neither extracted from incoming requests nor injected into outgoing
 ones, including what the process adds itself. The default `tracecontext` therefore
