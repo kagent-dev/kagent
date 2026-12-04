@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Skeleton, Space } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -94,12 +94,15 @@ export function AgentTemplateCreateForm({
   namespaceLocked = false,
   onCreated,
   cancel,
+  onDirtyChange,
 }: {
   initial: AgentTemplateDraft;
   notice?: ReactNode;
   namespaceLocked?: boolean;
   onCreated: (created: { namespace: string; name: string }) => void;
   cancel: { to: string } | { onClick: () => void };
+  /** Told whenever the draft starts or stops differing from `initial`. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const invalidateTemplates = useInvalidateAgentTemplates();
   const [draft, setDraft] = useState(initial);
@@ -110,7 +113,9 @@ export function AgentTemplateCreateForm({
 
   // Compared by value against the draft the form opened with.
   const [baseline] = useState(() => JSON.stringify(draft));
-  const { blocker, release } = useUnsavedChangesGuard(JSON.stringify(draft) !== baseline);
+  const dirty = JSON.stringify(draft) !== baseline;
+  const { blocker, release } = useUnsavedChangesGuard(dirty);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   const update = (next: AgentTemplateDraft) => {
     setDraft(next);

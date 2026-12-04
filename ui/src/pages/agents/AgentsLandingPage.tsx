@@ -100,7 +100,7 @@ export function AgentsLandingPage() {
             title="Quickstart"
             to={paths.quickstart}
             state={backLinkState(location, "Agents")}
-            description="A harness, model and example agents in four steps."
+            description="An interactive guide for creating agents."
             testId="agents-create-quickstart"
           />
         </div>

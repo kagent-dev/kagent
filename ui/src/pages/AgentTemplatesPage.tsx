@@ -296,7 +296,7 @@ export function AgentTemplatesTab() {
             testId="templates-empty"
             icon={LayoutTemplate}
             title="No agent templates yet"
-            description="Create example agent templates with the Quickstart."
+            description="Create agent templates with the Quickstart."
           />
         ) : (
           <Table<AgentTemplate>

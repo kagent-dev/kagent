@@ -1,7 +1,7 @@
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import { hasUnshownSpecFields } from "@/components/agent-template-form/unshownFields";
 import { useTheme } from "@emotion/react";
-import { Button, Modal } from "antd";
+import { Alert, Button, Modal } from "antd";
 import { AgentForm } from "../AgentFormPage";
 import { QUICKSTART_NAMESPACE } from "../quickstartExamples";
 import type { ItemDetails } from "./QuickstartItems";
@@ -44,17 +44,44 @@ export function DetailsModal({ details, onClose }: { details: ItemDetails | unde
             "& .ant-form-item": { marginBottom: theme.space(3) },
             // A read-only agent shows no validation, so its empty error rows go.
             ...(details.kind === "agent" ? { "& .ant-form-item-additional": { display: "none" } } : {}),
+            // Labels as small muted headings and values in full-strength text, not the disabled grey.
+            "& .ant-form-item-label > label": {
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: "0.04em",
+              textTransform: "uppercase",
+              color: theme.color.textMuted,
+            },
+            "& .ant-select-disabled, & .ant-input-disabled, & .ant-input-affix-wrapper-disabled, & .ant-input[readonly]": {
+              "&, & *": { color: theme.color.text, cursor: "default" },
+              background: "transparent",
+              borderColor: "transparent",
+              paddingInlineStart: 0,
+            },
+            "& .ant-input-affix-wrapper-disabled .ant-input": { paddingInlineStart: 0 },
+            "& .ant-select-borderless, & .ant-select-disabled": { "& .ant-select-content": { paddingInlineStart: 0 } },
           }}
         >
           {details.kind === "template" ? (
-            <AgentTemplateForm
-              readOnly
-              draft={details.draft}
-              onChange={() => {}}
-              isCreate={false}
-              namespace={QUICKSTART_NAMESPACE}
-              hasUnshownFields={hasUnshownSpecFields(details.spec)}
-            />
+            <>
+              {/* Up top, since it says what the fields below leave out. */}
+              {hasUnshownSpecFields(details.spec) ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  data-testid="quickstart-details-unshown"
+                  title="This template also has plugins or prompt data sources. This view does not show them."
+                />
+              ) : null}
+              <AgentTemplateForm
+                readOnly
+                hideExplainer
+                draft={details.draft}
+                onChange={() => {}}
+                isCreate={false}
+                namespace={QUICKSTART_NAMESPACE}
+              />
+            </>
           ) : (
             <AgentForm readOnly agent={details.agent} />
           )}

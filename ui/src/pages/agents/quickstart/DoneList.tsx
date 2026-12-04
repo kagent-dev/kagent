@@ -3,7 +3,7 @@ import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { buildPath, paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
 import { Button, Skeleton, Tooltip, Typography } from "antd";
-import { ExternalLink, MessageSquare } from "lucide-react";
+import { Eye, MessageSquarePlus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 const { Text } = Typography;
@@ -54,27 +54,26 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
           <Skeleton.Button active size="small" css={{ "&&": { width: 72, minWidth: 72, height: 22 } }} />
         )}
       </div>
-      <div css={{ display: "flex", gap: theme.space(2) }}>
+      {/* New conversation is the likely next step, so it is the primary and sits last. */}
+      <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2) }}>
+        <Button
+          icon={<Eye size={16} aria-hidden />}
+          data-testid={`${testId}-open`}
+          onClick={() => void navigate(buildPath(paths.agent, { namespace, name }))}
+        >
+          Details
+        </Button>
         <Tooltip title={blocked}>
           <Button
-            size="small"
             type="primary"
-            icon={<MessageSquare size={14} aria-hidden />}
+            icon={<MessageSquarePlus size={16} aria-hidden />}
             data-testid={`${testId}-chat`}
             disabled={!agent.data || !isAgentRunnable(agent.data)}
             onClick={() => void navigate(buildPath(paths.agentNewConversation, { namespace, name }))}
           >
-            Chat
+            New conversation
           </Button>
         </Tooltip>
-        <Button
-          size="small"
-          icon={<ExternalLink size={14} aria-hidden />}
-          data-testid={`${testId}-open`}
-          onClick={() => void navigate(buildPath(paths.agent, { namespace, name }))}
-        >
-          Open
-        </Button>
       </div>
     </div>
   );

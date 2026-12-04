@@ -333,7 +333,7 @@ export function AgentsTab() {
           testId="agents-empty"
           icon={Bot}
           title="No agents yet"
-          description="Create example agents with the Quickstart."
+          description="Create agents with the Quickstart."
         />
       ) : (
         <Table<Agent>

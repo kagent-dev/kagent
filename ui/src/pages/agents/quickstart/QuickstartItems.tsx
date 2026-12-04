@@ -6,7 +6,8 @@ import { useTheme } from "@emotion/react";
 import { Alert, Button, Checkbox, ConfigProvider, Tag, Typography } from "antd";
 import { Ban, CircleCheck, CircleX, Eye, LoaderCircle, Plus, RotateCw, type LucideIcon } from "lucide-react";
 import { useId, type MouseEvent, type ReactNode } from "react";
-import { isPending, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
+import { checkboxStyles } from "@/components/agent/controlStyles";
+import { isPending, isPresent, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
 
 const { Text } = Typography;
 
@@ -36,7 +37,7 @@ export function CreateIcon({ items }: { items: Item[] }) {
   return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
 }
 
-/** The list's toolbar: the picked count with Select all and Select none, and a button that opens a create form. */
+/** The list's toolbar: one box that selects all or none, the picked count, and a button that opens a create form. */
 export function SelectionBar({
   items,
   isChosen,
@@ -57,24 +58,26 @@ export function SelectionBar({
   const accentPress = `color-mix(in srgb, ${color.accentBg} 64%, ${color.accentBorder})`;
   const pending = items.filter((item) => isPending(item.status));
   const selected = pending.filter(isChosen).length;
+  const all = pending.length > 0 && selected === pending.length;
   return (
     <div
       data-testid="quickstart-selection-bar"
-      css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: theme.space(2) }}
+      css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: theme.space(2), minHeight: 24 }}
     >
       {pending.length > 0 ? (
-        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3) }}>
-          <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }}>
-            {selected} of {pending.length} selected
-          </Text>
-          <div css={{ display: "flex", gap: theme.space(2) }}>
-            <Button size="small" data-testid="quickstart-select-all" disabled={selected === pending.length} onClick={() => onSelect(pending, true)}>
-              Select all
-            </Button>
-            <Button size="small" data-testid="quickstart-select-none" disabled={selected === 0} onClick={() => onSelect(pending, false)}>
-              Select none
-            </Button>
-          </div>
+        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3), paddingInlineStart: `calc(${theme.space(4)} + 1px)` }}>
+          {/* Lined up with the rows' boxes. Like the conversation list: the count once any are picked, never "Select none". */}
+          <Checkbox
+            checked={all}
+            indeterminate={selected > 0 && !all}
+            onChange={() => onSelect(pending, !all)}
+            data-testid="quickstart-select-all"
+            css={checkboxStyles(theme)}
+          >
+            <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }}>
+              {selected > 0 ? `${selected} of ${pending.length} selected` : "Select all"}
+            </Text>
+          </Checkbox>
         </div>
       ) : null}
       <Button
@@ -96,6 +99,43 @@ export function SelectionBar({
   );
 }
 
+type ListProps = Parameters<typeof ItemList>[0];
+
+/** Splits items into those that can be used and those that cannot, each A to Z; `first` leads the available group. */
+function groupItems(items: Item[], first?: string) {
+  const byName = (a: Item, b: Item) =>
+    Number(b.title === first) - Number(a.title === first) || a.title.localeCompare(b.title);
+  return {
+    available: items.filter((item) => item.status.kind !== "unavailable").sort(byName),
+    unavailable: items.filter((item) => item.status.kind === "unavailable").sort(byName),
+  };
+}
+
+/** An item list in two labelled groups, Available then Not available. The labels show only when both groups do. */
+export function GroupedItemList({ first, ...props }: ListProps & { first?: string }) {
+  const theme = useTheme();
+  const { available, unavailable } = groupItems(props.items, first);
+  const labelled = available.length > 0 && unavailable.length > 0;
+  const groups = [
+    { key: "available", label: "Available", items: available },
+    { key: "unavailable", label: "Not available", items: unavailable },
+  ].filter((group) => group.items.length > 0);
+  return (
+    <div css={{ display: "grid", gap: theme.space(4) }}>
+      {groups.map((group) => (
+        <section key={group.key} data-testid={`quickstart-group-${group.key}`} css={{ display: "grid", gap: theme.space(2) }}>
+          {labelled ? (
+            <Text strong css={{ color: theme.color.textMuted, fontSize: 12 }}>
+              {group.label}
+            </Text>
+          ) : null}
+          <ItemList {...props} items={group.items} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export function ItemList({
   items,
   isChosen,
@@ -113,15 +153,27 @@ export function ItemList({
   /** A control shown at the end of every row, such as the button that creates it. */
   action?: ReactNode;
 }) {
+  const { color } = useTheme();
   return (
     // The tick changes in one frame when a row locks, instead of fading out.
     <ConfigProvider theme={{ components: { Checkbox: { motionDurationFast: "0s", motionDurationMid: "0s", motionDurationSlow: "0s" } } }}>
-      <div css={{ display: "grid", gap: 8 }}>
+      <div
+        css={{
+          display: "grid",
+          gap: 8,
+          // A made row keeps a solid grey tick, so it reads as done rather than unpicked (white tick 5.1:1 dark, 3.5:1 light).
+          "& .ant-checkbox-disabled.ant-checkbox-checked": {
+            background: color.borderStrong,
+            borderColor: color.borderStrong,
+            "&::after": { borderColor: "#ffffff" },
+          },
+        }}
+      >
         {items.map((item) => (
           <ItemRow
             key={item.id}
             item={item}
-            checked={isPending(item.status) && isChosen(item)}
+            checked={isPending(item.status) ? isChosen(item) : isPresent(item.status)}
             creating={busy.includes(item.id)}
             disabled={!isPending(item.status)}
             onToggle={(value) => onToggle(item.id, value)}
@@ -205,7 +257,10 @@ function ItemRow({
         <Text id={`${id}-description`} css={{ color: color.textMuted }}>{item.description}</Text>
         {item.skill ? (
           <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 }}>
-            <Tag css={{ marginInlineEnd: 0 }}>kagent skill</Tag>
+            {/* Blue with a border, so it stands out on the white row and on the grey one of a made item. */}
+            <Tag css={{ marginInlineEnd: 0, background: color.infoBg, borderColor: color.infoBorder, color: color.infoText }}>
+              kagent skill
+            </Tag>
             <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>{item.skill.name}</Text>
             <Text css={{ color: color.textMuted, fontSize: 12 }}>{item.skill.summary}</Text>
           </div>

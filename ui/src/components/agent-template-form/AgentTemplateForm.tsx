@@ -14,6 +14,7 @@ import type { AgentTemplateDraft, OutputSource, TemplateField } from "./agentTem
 import { SkillsField } from "./SkillsField";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { backLinkState } from "@/router/backLink";
 import { buildPath, paths } from "@/router/routes";
 
@@ -77,6 +78,7 @@ export function AgentTemplateForm({
   hasUnshownFields,
   readOnly = false,
   embedded = false,
+  hideExplainer = false,
   namespaceField,
   modelRequired = false,
   fieldFor = noValidation,
@@ -92,6 +94,8 @@ export function AgentTemplateForm({
   readOnly?: boolean;
   /** Inline in an Agent: only spec fields, since an inline template has no name or labels. */
   embedded?: boolean;
+  /** Leaves out the "what is a template" banner, for a view that already sits in context. */
+  hideExplainer?: boolean;
   /** Rendered right after Name, so create forms read name then namespace. */
   namespaceField?: ReactNode;
   /** Marks the model required, as an Agent on a harness other than bring-your-own needs one. */
@@ -195,7 +199,7 @@ export function AgentTemplateForm({
       {/* What this thing is, before any field. An AgentTemplate is half of an
           agent, and a reader who does not know that cannot tell why the form has
           no "run it" button. */}
-      {embedded ? null : (
+      {embedded || hideExplainer ? null : (
         <Alert
           type="info"
           showIcon
@@ -377,7 +381,7 @@ export function AgentTemplateForm({
           extra={readOnly ? undefined : "Write it here, or read it from a ConfigMap."}
         >
           <Space orientation="vertical" size={8} css={{ display: "flex" }}>
-            <div data-testid="template-form-prompt-source">
+            <div data-testid="template-form-prompt-source" hidden={readOnly && draft.promptSource === "inline"}>
               <Select
                 css={{ minWidth: 240 }}
                 value={draft.promptSource}
@@ -394,7 +398,10 @@ export function AgentTemplateForm({
               />
             </div>
 
-            {draft.promptSource === "inline" ? (
+            {/* Read-only, the prompt is one framed block; long lines scroll inside it. */}
+            {draft.promptSource === "inline" && readOnly && draft.systemPrompt ? (
+              <CodeBlock code={draft.systemPrompt} fence="text" testId="template-form-prompt" />
+            ) : draft.promptSource === "inline" ? (
               <Input.TextArea
                 data-testid="template-form-prompt"
                 aria-label="System prompt"

@@ -44,7 +44,7 @@ import { paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
 import { Alert, Button, Form, Modal, Radio, Select, Skeleton } from "antd";
 import { Plus } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 type Source = "reference" | "inline";
@@ -129,8 +129,8 @@ export function AgentForm({
   start?: { namespace: string; spec: AgentSpec };
   /** Shows `agent` with every control disabled and no actions. */
   readOnly?: boolean;
-  /** Calls back after save or Cancel instead of going to the agents list. */
-  inPlace?: { onSaved: (saved: Agent) => void; onCancel: () => void };
+  /** Calls back after save or Cancel instead of going to the agents list, and on each change of dirtiness. */
+  inPlace?: { onSaved: (saved: Agent) => void; onCancel: () => void; onDirtyChange?: (dirty: boolean) => void };
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -211,7 +211,10 @@ export function AgentForm({
   const contents = () =>
     JSON.stringify([chosenNamespace, name, templateSource, templateRef, { ...templateDraft, namespace: "" }, chosenHarness, egressRefs]);
   const [baseline] = useState(contents);
-  const { blocker, release } = useUnsavedChangesGuard(contents() !== baseline);
+  const dirty = contents() !== baseline;
+  const { blocker, release } = useUnsavedChangesGuard(dirty);
+  const onDirtyChange = inPlace?.onDirtyChange;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function save() {
     setFailure(undefined);

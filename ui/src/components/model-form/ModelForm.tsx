@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   AutoComplete,
@@ -97,6 +97,8 @@ interface ModelFormProps {
   namespaceLocked?: boolean;
   /** Cancel's action; without it, Cancel links to the models list. */
   onCancel?: () => void;
+  /** Told whenever the draft starts or stops differing from the one it opened with. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** The draft by value, minus the header rows' bookkeeping ids, for dirty checks. */
@@ -156,6 +158,7 @@ export function ModelForm({
   allowProviderSelectionWhenIdentityLocked = false,
   namespaceLocked = false,
   onCancel,
+  onDirtyChange,
 }: ModelFormProps) {
   const theme = useTheme();
   const isEdit = initial !== undefined;
@@ -305,6 +308,7 @@ export function ModelForm({
 
   const isDirty = draftContents(effective) !== baseline;
   const { blocker, release } = useUnsavedChangesGuard(isDirty);
+  useEffect(() => onDirtyChange?.(isDirty), [isDirty, onDirtyChange]);
 
   // The Secret name/key fields, shared by every provider that offers "Existing secret".
   const settingsLabel = `${authOptions.find((option) => option.value === draft.authType)?.label ?? ""} settings`;

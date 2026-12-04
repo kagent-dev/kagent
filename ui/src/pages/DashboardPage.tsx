@@ -162,7 +162,6 @@ export function DashboardPage() {
   return (
     <PageFrame
       title="Dashboard"
-      description="Overview of agents, models, and recent activity."
       actions={
         <Space size={8}>
           {/* An empty install offers the Quickstart in the page body instead; the hidden button keeps the header from shifting. */}

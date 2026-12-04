@@ -367,6 +367,8 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
             }
           : {}),
       },
+      // An empty box is a component boundary too: `border` measured 1.35:1 dark and 1.4:1 light, this 3.5:1 on both.
+      Checkbox: { colorBorder: color.borderStrong },
       Radio: {
         /*
          * The selected option's label and border are the brand colour used as ink, and
