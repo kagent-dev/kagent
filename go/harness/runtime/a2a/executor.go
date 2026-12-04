@@ -324,6 +324,13 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		} else {
 			outcome, runErr = continued.pending.Resume(runCtx, turn.InputResponse, sink)
 		}
+		for runErr == nil && outcome.Pending != nil && outcome.Failure == nil && !apia2a.HITLActive(ctx) {
+			request, ok := outcome.Pending.Request().(*runtime.URLElicitationRequest)
+			if !ok {
+				break
+			}
+			outcome, runErr = outcome.Pending.Resume(runCtx, &runtime.URLElicitationResponse{ID: request.ID, Action: apia2a.URLElicitationCancel}, sink)
+		}
 		var cancellationErr *runtime.CancellationError
 		if errors.As(runErr, &cancellationErr) {
 			active.cancelErr = cancellationErr
@@ -612,11 +619,15 @@ func inputRequiredMessage(reqCtx *a2asrv.ExecutorContext, request runtime.InputR
 		if request.ID == "" || request.URL == "" {
 			return nil, fmt.Errorf("runtime URL elicitation request is incomplete")
 		}
-		message := taskMessage(reqCtx, request.Message)
-		if err := apia2a.AttachHITL(message, apia2a.URLElicitationRequest{
+		payload := apia2a.URLElicitationRequest{
 			Type: apia2a.HITLTypeURLElicitationRequest, ID: request.ID, Server: request.Server,
 			Message: request.Message, URL: request.URL, ElicitationID: request.ElicitationID,
-		}); err != nil {
+		}
+		if err := apia2a.ValidateElicitationURL(payload.URL); err != nil {
+			return nil, err
+		}
+		message := taskMessage(reqCtx, apia2a.URLElicitationText(payload, true))
+		if err := apia2a.AttachHITL(message, payload); err != nil {
 			return nil, err
 		}
 		return message, nil

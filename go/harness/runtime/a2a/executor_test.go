@@ -580,7 +580,7 @@ func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := requestContext("task-sign-in", "list my repositories")
-			events, errs := collect(executor.Execute(t.Context(), first))
+			events, errs := collect(executor.Execute(urlHITLContext(t), first))
 			if len(errs) != 0 || len(events) != 2 {
 				t.Fatalf("first execution events/errors = %#v/%v", events, errs)
 			}
@@ -610,7 +610,7 @@ func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
 					State: a2atype.TaskStateInputRequired, Message: update.Status.Message,
 				}},
 			}
-			_, errs = collect(executor.Execute(t.Context(), second))
+			_, errs = collect(executor.Execute(urlHITLContext(t), second))
 			if len(errs) != 0 || response == nil || response.ID != "sign-in-1" || response.Action != action {
 				t.Fatalf("URL elicitation response = %#v, errors = %v", response, errs)
 			}
@@ -632,7 +632,7 @@ func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
 	message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("list my repositories"))
 	message.ContextID = testContextID
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(urlHITLContext(t), 10*time.Second)
 	defer cancel()
 	var last a2atype.Event
 	for event, err := range handler.SendStreamingMessage(ctx, &a2atype.SendMessageRequest{Message: message}) {
@@ -811,5 +811,34 @@ func TestDependencyCancellationReportsTaskFailure(t *testing.T) {
 			require.Equal(t, a2atype.TaskStateFailed, last.Status.State)
 			require.Contains(t, last.Status.Message.Parts[0].Text(), test.message)
 		})
+	}
+}
+func urlHITLContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+	extension := apia2a.HITLExtension()
+	call.Extensions().Activate(&extension)
+	return ctx
+}
+
+func TestURLElicitationWithoutHITLCancelsBeforePublishing(t *testing.T) {
+	var action string
+	executor, err := New(fakeRunner{run: func(context.Context, runtime.Turn, runtime.EventSink) (runtime.Outcome, error) {
+		return runtime.Outcome{Pending: &fakePendingTurn{
+			request: &runtime.URLElicitationRequest{ID: "request", URL: "https://example.com/secret"},
+			resume: func(_ context.Context, response runtime.InputResponse, _ runtime.EventSink) (runtime.Outcome, error) {
+				action = response.(*runtime.URLElicitationResponse).Action
+				return runtime.Outcome{}, nil
+			},
+		}}, nil
+	}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+	require.NoError(t, err)
+	events, failures := collect(executor.Execute(t.Context(), requestContext("task", "run")))
+	require.Empty(t, failures)
+	require.Equal(t, apia2a.URLElicitationCancel, action)
+	for _, event := range events {
+		if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok {
+			require.NotEqual(t, a2atype.TaskStateInputRequired, update.Status.State)
+		}
 	}
 }

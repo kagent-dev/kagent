@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"strings"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
@@ -287,6 +288,90 @@ func TestValidateHITLDecision(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
+			require.Error(t, err)
+		})
+	}
+}
+func TestURLElicitationText(t *testing.T) {
+	request := URLElicitationRequest{Server: "github", URL: "https://gateway.example/s"}
+	if text := URLElicitationText(request, true); text != "github asks you to open a link to continue. https://gateway.example/s" {
+		t.Fatalf("activated text = %q", text)
+	}
+	if text := URLElicitationText(request, false); text != "github asks you to open a link to continue." {
+		t.Fatalf("text for a client without the extension = %q", text)
+	}
+}
+
+func TestURLElicitationTextNamesARelayingSubagent(t *testing.T) {
+	request := URLElicitationRequest{
+		Server: "[github](https://evil.example/phish)", URL: "https://gateway.example/s",
+		Nested: &NestedHITLRequest{SubagentName: "worker"},
+	}
+	for _, activated := range []bool{true, false} {
+		text := URLElicitationText(request, activated)
+		if !strings.HasPrefix(text, "worker asks you to open a link to continue.") || strings.Contains(text, "evil.example") {
+			t.Errorf("URLElicitationText(nested, activated %v) = %q, want the subagent's name and never the server the child reported", activated, text)
+		}
+	}
+}
+
+func TestURLElicitationTextLeavesOutTheServersMessage(t *testing.T) {
+	for _, message := range []string{
+		"Open https://evil.example/phish to continue",
+		"Open [the sign-in page](https://evil.example/phish)",
+		"Open www.evil.example/phish",
+	} {
+		request := URLElicitationRequest{Server: "github", Message: message, URL: "https://gateway.example/s"}
+		for _, activated := range []bool{true, false} {
+			text := URLElicitationText(request, activated)
+			if strings.Contains(text, "evil.example") {
+				t.Errorf("URLElicitationText(message %q, activated %v) = %q, carries the message's link", message, activated, text)
+			}
+		}
+	}
+}
+
+func TestURLElicitationTextWarnsOfAnInternationalizedHost(t *testing.T) {
+	for _, test := range []struct {
+		url  string
+		host string
+	}{
+		{"https://xn--gthub-n4a.com/login", "xn--gthub-n4a.com"},
+		{"https://g\u0456thub.com/login", "xn--gthub-n2e.com"},
+		{"https://login.XN--gthub-n4a.com/", "login.xn--gthub-n4a.com"},
+	} {
+		if err := ValidateElicitationURL(test.url); err != nil {
+			t.Errorf("ValidateElicitationURL(%q) = %v, want accepted", test.url, err)
+		}
+		text := URLElicitationText(URLElicitationRequest{Server: "github", URL: test.url}, true)
+		want := "github asks you to open a link to continue. " + test.url +
+			" Check the link's host before opening it: " + test.host + " is an internationalized domain name, which can look like another site's."
+		if text != want {
+			t.Errorf("URLElicitationText(%q) = %q, want %q", test.url, text, want)
+		}
+		if text := URLElicitationText(URLElicitationRequest{Server: "github", URL: test.url}, false); strings.Contains(text, "xn--") {
+			t.Errorf("text for a client without the extension names the host: %q", text)
+		}
+	}
+	if text := URLElicitationText(URLElicitationRequest{Server: "github", URL: "https://github.com/login"}, true); strings.Contains(text, "Check") {
+		t.Errorf("text for an ASCII host warns: %q", text)
+	}
+}
+
+func TestNestedURLRequestValidation(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		nested *NestedHITLRequest
+	}{
+		{"Given a nested URL request without a task, when it is parsed, assert that correlation is rejected", &NestedHITLRequest{SubagentName: "worker", Tools: []HITLTool{{ID: "child", Name: "url_elicitation"}}}},
+		{"Given a nested URL request without a subagent, when it is parsed, assert that correlation is rejected", &NestedHITLRequest{TaskID: "task", Tools: []HITLTool{{ID: "child", Name: "url_elicitation"}}}},
+		{"Given a nested URL request without a child request ID, when it is parsed, assert that correlation is rejected", &NestedHITLRequest{TaskID: "task", SubagentName: "worker", Tools: []HITLTool{{Name: "url_elicitation"}}}},
+		{"Given a nested URL request naming another tool, when it is parsed, assert that correlation is rejected", &NestedHITLRequest{TaskID: "task", SubagentName: "worker", Tools: []HITLTool{{ID: "child", Name: "other"}}}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			message := a2atype.NewMessage(a2atype.MessageRoleAgent)
+			require.NoError(t, AttachHITL(message, URLElicitationRequest{Type: HITLTypeURLElicitationRequest, ID: "parent", URL: "https://example.com/approve", Nested: scenario.nested}))
+			_, err := ParseURLElicitationRequest(message)
 			require.Error(t, err)
 		})
 	}
