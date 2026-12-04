@@ -412,6 +412,16 @@ spec:
                             work to this binding.
                           minLength: 1
                           type: string
+                        isolation:
+                          description: |-
+                            Isolation selects how the parent runs the subagent. Omitting it is Shared.
+                            Session returns each call's result to the parent from a fresh in-memory ADK
+                            session in the same Actor. The Go ADK implements this mode. BYO images
+                            must implement the binding themselves.
+                          enum:
+                          - Shared
+                          - Session
+                          type: string
                         name:
                           minLength: 1
                           type: string
