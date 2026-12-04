@@ -208,7 +208,8 @@ func TestSandboxTemplateToolFiltersAuthorizedTemplates(t *testing.T) {
 			require.Equal(t, v1alpha3.SandboxTemplateKind, authorizer.resourceType)
 			if test.wantError {
 				require.Equal(t, true, result["isError"])
-				require.Empty(t, result["structuredContent"].(map[string]any)["templates"])
+				// A failed call carries no structured output, so it lists no templates.
+				require.Nil(t, result["structuredContent"])
 				return
 			}
 			require.NotEqual(t, true, result["isError"])

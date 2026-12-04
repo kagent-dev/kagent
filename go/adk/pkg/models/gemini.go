@@ -49,9 +49,13 @@ func NewGeminiModel(ctx context.Context, config GeminiConfig) (model.LLM, error)
 	}
 	client.Transport = &geminiCredentialTransport{base: client.Transport}
 	if config.BaseURL != "" {
-		// An empty APIVersion selects v1beta. A dot is removed by the SDK's
-		// URL.JoinPath, leaving the operator's complete API prefix unchanged.
+		// A dot is removed by the SDK's URL.JoinPath, leaving the operator's
+		// complete API prefix unchanged.
 		options.HTTPOptions = genai.HTTPOptions{BaseURL: config.BaseURL, APIVersion: "."}
+	} else {
+		// The SDK defaults to v1, which lacks the -latest aliases, preview
+		// models, and context caching that v1beta serves.
+		options.HTTPOptions = genai.HTTPOptions{APIVersion: "v1beta"}
 	}
 	llm, err := gemini.NewModel(ctx, config.Model, options)
 	if err != nil {

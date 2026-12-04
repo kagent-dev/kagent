@@ -84,7 +84,8 @@ func TestListAgents(t *testing.T) {
 			require.Equal(t, "Agent", authorizer.resourceType)
 			if test.wantError {
 				require.Equal(t, true, result["isError"])
-				require.Empty(t, result["structuredContent"].(map[string]any)["agents"])
+				// A failed call carries no structured output, so it lists no Agents.
+				require.Nil(t, result["structuredContent"])
 				return
 			}
 			require.NotEqual(t, true, result["isError"])
