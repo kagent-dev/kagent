@@ -2,10 +2,13 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
@@ -158,6 +161,18 @@ const (
 	resumedCall
 )
 
+// cancelRemoteTimeout bounds the best-effort tasks/cancel sent to a remote
+// agent when its caller gives up on a delegation.
+const cancelRemoteTimeout = 10 * time.Second
+
+// remoteClient is the part of *a2aclient.Client a delegation uses. It is an
+// interface so tests can stand in for the remote agent.
+type remoteClient interface {
+	SendStreamingMessage(ctx context.Context, req *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error]
+	GetTask(ctx context.Context, req *a2atype.GetTaskRequest) (*a2atype.Task, error)
+	CancelTask(ctx context.Context, req *a2atype.CancelTaskRequest) (*a2atype.Task, error)
+}
+
 // remoteA2AInput is the typed argument for the remote A2A function tool.
 type remoteA2AInput struct {
 	Request string `json:"request"`
@@ -173,7 +188,13 @@ type remoteA2AState struct {
 	extraHeaders   map[string]string
 	propagateToken bool
 
-	a2aClient *a2aclient.Client
+	// callTimeout bounds one delegation (send and wait for the result) and the
+	// agent card request. Zero means no bound. It is the timeout of the
+	// httpClient passed to NewKAgentRemoteA2ATool, moved off the client so that
+	// the tool, not the transport, ends the call and can cancel the remote task.
+	callTimeout time.Duration
+
+	a2aClient remoteClient
 	agentCard *a2atype.AgentCard
 	initOnce  sync.Once
 	initErr   error
@@ -226,16 +247,24 @@ type remoteA2AResponse struct {
 // The agent card is fetched lazily from baseURL/.well-known/agent.json.
 // If httpClient is nil, a default client is created. The client's transport is
 // wrapped with otelhttp to propagate W3C trace context to subagents.
+//
+// The httpClient's Timeout bounds the whole delegation. When it, or the
+// calling agent's context, ends a delegation before the remote agent has
+// answered, the remote task is cancelled (tasks/cancel) so it does not keep
+// running with nobody waiting for it.
 func NewKAgentRemoteA2ATool(name, description, baseURL string, httpClient *http.Client, extraHeaders map[string]string, propagateToken, isolateSessions bool) (tool.Tool, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{}
 	}
+	callTimeout := httpClient.Timeout
 	httpClient = withOTelTransport(httpClient)
+	httpClient.Timeout = 0
 	state := &remoteA2AState{
 		name:            name,
 		description:     description,
 		baseURL:         baseURL,
 		httpClient:      httpClient,
+		callTimeout:     callTimeout,
 		extraHeaders:    extraHeaders,
 		propagateToken:  propagateToken,
 		isolateSessions: isolateSessions,
@@ -265,7 +294,7 @@ func (s *remoteA2AState) contextIDForCall() string {
 
 // ensureClient lazily resolves the agent card and initialises the A2A client.
 // Initialization is protected by sync.Once to avoid races under concurrent use.
-func (s *remoteA2AState) ensureClient(ctx context.Context) (*a2aclient.Client, error) {
+func (s *remoteA2AState) ensureClient(ctx context.Context) (remoteClient, error) {
 	s.initOnce.Do(func() {
 		resolver := agentcard.NewResolver(s.httpClient)
 
@@ -274,7 +303,9 @@ func (s *remoteA2AState) ensureClient(ctx context.Context) (*a2aclient.Client, e
 			resolveOpts = append(resolveOpts, agentcard.WithRequestHeader(k, v))
 		}
 
-		card, err := resolver.Resolve(ctx, s.baseURL, resolveOpts...)
+		resolveCtx, cancelResolve := s.withCallTimeout(ctx)
+		defer cancelResolve()
+		card, err := resolver.Resolve(resolveCtx, s.baseURL, resolveOpts...)
 		if err != nil {
 			s.initErr = fmt.Errorf("failed to resolve agent card for %s: %w", s.name, err)
 			return
@@ -343,8 +374,9 @@ func (s *remoteA2AState) handleFirstCall(ctx adkagent.Context, requestText strin
 	)
 	message.ContextID = contextID
 
-	sendCtx := remoteCallContext(ctx)
-	result, err := client.SendMessage(sendCtx, &a2atype.SendMessageRequest{Message: message})
+	sendCtx, cancelSend := s.withCallTimeout(remoteCallContext(ctx))
+	defer cancelSend()
+	result, err := s.sendAndWait(sendCtx, client, &a2atype.SendMessageRequest{Message: message})
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "remote agent request failed", "tool", s.name, "error", err)
 		return remoteA2AResponse{Error: fmt.Sprintf("Remote agent '%s' request failed: %v", s.name, err)}, nil
@@ -404,8 +436,9 @@ func (s *remoteA2AState) handleResume(ctx adkagent.Context) (remoteA2AResponse, 
 		return remoteA2AResponse{Error: err.Error()}, nil
 	}
 
-	sendCtx := remoteCallContext(ctx)
-	result, err := client.SendMessage(sendCtx, &a2atype.SendMessageRequest{Message: message})
+	sendCtx, cancelSend := s.withCallTimeout(remoteCallContext(ctx))
+	defer cancelSend()
+	result, err := s.sendAndWait(sendCtx, client, &a2atype.SendMessageRequest{Message: message})
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "remote agent resume failed", "tool", subagentName, "error", err)
 		return remoteA2AResponse{Error: fmt.Sprintf("Remote agent '%s' resume failed: %v", subagentName, err)}, nil
@@ -418,6 +451,89 @@ func (s *remoteA2AState) handleResume(ctx adkagent.Context) (remoteA2AResponse, 
 	// actually used in any A2A call, so falling back to it would report a
 	// session id that doesn't correspond to any real subagent activity.
 	return s.processResult(ctx, contextID, result, resumedCall)
+}
+
+// withCallTimeout derives a context bounded by callTimeout, or ctx itself
+// (with a no-op cancel) when no bound is configured.
+func (s *remoteA2AState) withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.callTimeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, s.callTimeout)
+}
+
+// sendAndWait sends req and waits until the remote agent answers with a message
+// or its task reaches a terminal or input-required state, like a blocking
+// SendMessage. It streams so that the remote task ID is known while the task
+// runs (a blocking call only returns it at the end). If ctx ends first (the
+// delegation timeout, or the calling agent being cancelled), the remote task is
+// cancelled and an error is returned, so an abandoned delegation does not keep
+// running. A remote agent that does not stream is called without streaming,
+// and cannot be cancelled early.
+func (s *remoteA2AState) sendAndWait(ctx context.Context, client remoteClient, req *a2atype.SendMessageRequest) (a2atype.SendMessageResult, error) {
+	taskID := req.Message.TaskID
+	var last a2atype.Event
+	for event, err := range client.SendStreamingMessage(ctx, req) {
+		if err != nil {
+			return nil, s.abandoned(ctx, client, taskID, err)
+		}
+		if id := event.TaskInfo().TaskID; id != "" {
+			taskID = id
+		}
+		switch event.(type) {
+		case *a2atype.Task, *a2atype.Message:
+			last = event
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, s.abandoned(ctx, client, taskID, err)
+	}
+	switch r := last.(type) {
+	case *a2atype.Message:
+		return r, nil
+	case *a2atype.Task:
+		if r.Status.State.Terminal() || r.Status.State == a2atype.TaskStateInputRequired {
+			return r, nil
+		}
+	}
+	if taskID == "" {
+		return nil, nil
+	}
+	// The stream ended on a status update: fetch the settled task.
+	task, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: taskID})
+	if err != nil {
+		return nil, s.abandoned(ctx, client, taskID, err)
+	}
+	if !task.Status.State.Terminal() && task.Status.State != a2atype.TaskStateInputRequired {
+		return nil, fmt.Errorf("remote task %s is still %s after its stream ended", taskID, task.Status.State)
+	}
+	return task, nil
+}
+
+// abandoned returns the error for a delegation that failed with err. When
+// the failure is the context ending (timeout or cancellation) and the remote
+// task is known, it first asks the remote agent to cancel that task, on a
+// context that survives ctx so the request still goes out.
+func (s *remoteA2AState) abandoned(ctx context.Context, client remoteClient, taskID a2atype.TaskID, err error) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return err
+	}
+	cause := "cancelled by its caller"
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		cause = fmt.Sprintf("no result within %s", s.callTimeout)
+	}
+	if taskID == "" {
+		return fmt.Errorf("%s: %w", cause, err)
+	}
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelRemoteTimeout)
+	defer cancel()
+	if _, cancelErr := client.CancelTask(cancelCtx, &a2atype.CancelTaskRequest{ID: taskID}); cancelErr != nil {
+		logging.FromContext(ctx).WarnContext(ctx, "cancel of abandoned remote task failed", "tool", s.name, "task_id", taskID, "error", cancelErr)
+		return fmt.Errorf("%s (cancelling remote task %s failed: %v): %w", cause, taskID, cancelErr, err)
+	}
+	logging.FromContext(ctx).InfoContext(ctx, "cancelled abandoned remote task", "tool", s.name, "task_id", taskID, "cause", cause)
+	return fmt.Errorf("%s (remote task %s cancelled): %w", cause, taskID, err)
 }
 
 // processResult converts a SendMessageResult into a tool return value.
