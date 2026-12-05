@@ -19,8 +19,9 @@ import (
 
 type egressPolicyStoreFunc func(context.Context, string, string) (egress.Access, error)
 
-func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, error) {
-	return f(ctx, instanceID, revision)
+func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, []egress.SessionGrantStatus, error) {
+	access, err := f(ctx, instanceID, revision)
+	return access, nil, err
 }
 
 var _ egress.PolicyStore = egressPolicyStoreFunc(nil)
@@ -112,8 +113,10 @@ func TestEnsureActorEgressPolicyDeniesWhenSubstrateRejectsThePolicy(t *testing.T
 	const kept, removed = "https://api.example.com:443", "https://removed.example.com:443"
 	fake := &egressPolicyFake{}
 	access := egress.Access{Destinations: []string{kept, removed}}
-	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return access, nil })}}
-	reconcile := func() error { return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "revision") }
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string, string) (egress.Access, error) { return access, nil })}}
+	reconcile := func() error {
+		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "instance", "revision")
+	}
 	require.NoError(t, reconcile())
 	require.Len(t, fake.policy.GetRules(), 2)
 

@@ -65,11 +65,12 @@ func TestFilterConflicts(t *testing.T) {
 			filtered, dropped := FilterConflicts(test.base, test.grants)
 			require.Equal(t, test.want, filtered)
 			require.Equal(t, test.dropped, dropped)
-			effective, err := EffectiveAccess(test.base, test.grants)
+			effective, session, err := EffectiveAccess(test.base, test.grants, nil)
 			require.NoError(t, err)
 			want, err := MergeAccess(test.base, test.want)
 			require.NoError(t, err)
 			require.Equal(t, want, effective)
+			require.Empty(t, session)
 			require.Equal(t, beforeBase, test.base)
 			require.Equal(t, beforeGrants, test.grants)
 		})
@@ -102,4 +103,61 @@ func TestFilterConflictsLimits(t *testing.T) {
 	require.Empty(t, filtered.Credentials)
 	require.Equal(t, base.Destinations, filtered.Destinations)
 	require.Equal(t, base.Destinations, dropped)
+}
+
+func TestEffectiveAccessSessionGrants(t *testing.T) {
+	token := Credential{Origin: "https://api.github.com:443", Header: "authorization", URI: "ate-secret://k8s.io/default/team/github/token"}
+	base := canonicalTestAccess(t, []string{"https://model.example.com:443"})
+	scenarios := []struct {
+		name         string
+		grants       Access
+		session      []string
+		destinations []string
+		credentials  []Credential
+		states       []SessionGrantStatus
+	}{
+		{
+			name:         "an uncovered origin",
+			session:      []string{"https://api.github.com"},
+			destinations: []string{"https://api.github.com:443", "https://model.example.com:443"},
+			states:       []SessionGrantStatus{{Origin: "https://api.github.com:443"}},
+		},
+		{
+			name:         "an origin that a wildcard grant with a credential covers",
+			grants:       canonicalTestAccess(t, []string{"https://*.github.com"}),
+			session:      []string{"https://api.github.com:443"},
+			destinations: []string{"https://*.github.com:443", "https://model.example.com:443"},
+			states:       []SessionGrantStatus{{Origin: "https://api.github.com:443", DroppedReason: DroppedCovered}},
+		},
+		{
+			name:         "an origin that an exact grant with a credential covers",
+			grants:       canonicalTestAccess(t, []string{token.Origin}, token),
+			session:      []string{token.Origin},
+			destinations: []string{token.Origin, "https://model.example.com:443"},
+			credentials:  []Credential{token},
+			states:       []SessionGrantStatus{{Origin: token.Origin, DroppedReason: DroppedCovered}},
+		},
+		{
+			name:         "an origin on the base's port with another protocol",
+			session:      []string{"http://model.example.com:443", "https://api.github.com"},
+			destinations: []string{"https://api.github.com:443", "https://model.example.com:443"},
+			states: []SessionGrantStatus{
+				{Origin: "http://model.example.com:443", DroppedReason: DroppedConflict},
+				{Origin: "https://api.github.com:443"},
+			},
+		},
+	}
+	for _, s := range scenarios {
+		t.Run("Given session grants, when merging "+s.name+", assert that only covered or conflicting origins are dropped", func(t *testing.T) {
+			access, states, err := EffectiveAccess(base, s.grants, s.session)
+			require.NoError(t, err)
+			require.Equal(t, s.destinations, access.Destinations)
+			require.Equal(t, s.credentials, access.Credentials)
+			require.Equal(t, s.states, states)
+		})
+	}
+	t.Run("Given a malformed session grant, when merging, assert that the merge fails closed", func(t *testing.T) {
+		_, _, err := EffectiveAccess(base, Access{}, []string{"https://api.github.com/path"})
+		require.Error(t, err)
+	})
 }
