@@ -113,7 +113,8 @@ func saveThroughControllerRestart(t *testing.T, store *database.Client, issuer *
 	t.Cleanup(func() { require.NoError(t, controller.Close()) })
 	identityPath := filepath.Join(t.TempDir(), "name")
 	require.NoError(t, os.WriteFile(identityPath, []byte("session-"+session.Id), 0o600))
-	runtime := runtimetaskstore.New(controller, identityPath)
+	// Controller versions: windowed writes hand the SDK local versions.
+	runtime := runtimetaskstore.NewWithFlush(controller, identityPath, 0, 0)
 
 	task := &a2a.Task{ID: a2a.TaskID(uuid.NewString()), ContextID: session.ContextId, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
 	created, err := runtime.Create(t.Context(), task)

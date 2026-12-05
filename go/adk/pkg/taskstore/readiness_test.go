@@ -124,7 +124,9 @@ func newReadinessStore(t *testing.T, api *readinessServer, available *atomic.Boo
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	identity := filepath.Join(t.TempDir(), "name")
 	require.NoError(t, os.WriteFile(identity, []byte("session-"+uuid.NewString()), 0o600))
-	return New(client, identity)
+	// These tests cover the transport with controller versions; streamed
+	// writes have their own tests.
+	return NewWithFlush(client, identity, 0, 0)
 }
 
 func TestTaskStoreWaitsForTransportRecovery(t *testing.T) {
