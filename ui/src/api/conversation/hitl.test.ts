@@ -117,6 +117,18 @@ describe("readHitlRequest", () => {
     ).toEqual({ kind: "unknown", taskId: "task-1" });
   });
 
+  it("reads the access requests a turn waits on, and refuses one without an id", () => {
+    const wait = (requests: unknown) =>
+      readHitlRequest("task-1", { [HITL_EXTENSION_URI]: { type: "access_request", requests } }, ACTIVE);
+    expect(wait([{ id: "req-1", kind: "egress", key: "http://host:8080" }])).toEqual({
+      kind: "access_request",
+      taskId: "task-1",
+      requests: [{ id: "req-1", kind: "egress", key: "http://host:8080" }],
+    });
+    expect(wait([])).toEqual({ kind: "unknown", taskId: "task-1" });
+    expect(wait([{ kind: "egress", key: "http://host:8080" }])).toEqual({ kind: "unknown", taskId: "task-1" });
+  });
+
   it("carries the subagent that asked, when one did", () => {
     const request = readHitlRequest(
       "task-1",

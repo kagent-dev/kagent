@@ -1,6 +1,7 @@
 import type { Agent, AgentResource } from "./domain/agents";
 import type { Client } from "@connectrpc/connect";
 import type { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb";
+import type { AccessRequestService } from "@/generated/kagent/api/v1/access_requests_pb";
 /**
  * Every call the UI knows how to make, behind a stable id.
  *
@@ -108,6 +109,11 @@ type ScheduledRunRpc<K extends keyof Client<typeof ScheduledRunService>> = {
   output: Awaited<ReturnType<Client<typeof ScheduledRunService>[K]>>;
 };
 
+type AccessRequestRpc<K extends keyof Client<typeof AccessRequestService>> = {
+  input: Parameters<Client<typeof AccessRequestService>[K]>[0];
+  output: Awaited<ReturnType<Client<typeof AccessRequestService>[K]>>;
+};
+
 /**
  * The input and output of every operation, keyed by id.
  *
@@ -129,6 +135,11 @@ export interface OperationMap {
   "scheduledRuns.delete": ScheduledRunRpc<"deleteScheduledRun">;
   "scheduledRuns.trigger": ScheduledRunRpc<"triggerScheduledRun">;
   "scheduledRuns.executions": ScheduledRunRpc<"listScheduledRunExecutions">;
+  /** Access requests and session grants. Agent-written report text is untrusted. */
+  "accessRequests.get": AccessRequestRpc<"getAccessRequest">;
+  "accessRequests.grantForSession": AccessRequestRpc<"grantForSession">;
+  "accessRequests.sessionGrants": AccessRequestRpc<"listSessionGrants">;
+  "accessRequests.revokeSessionGrant": AccessRequestRpc<"revokeSessionGrant">;
   "models.list": { input: NoInput; output: ModelConfig[] };
   "models.get": { input: ResourceRefInput; output: ModelConfig };
   "models.create": { input: { payload: CreateModelConfigRequest }; output: ModelConfig };

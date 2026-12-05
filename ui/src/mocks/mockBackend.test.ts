@@ -59,6 +59,11 @@ const INPUTS = {
   "scheduledRuns.delete": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000003" },
   "scheduledRuns.trigger": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000001", requestId: "sweep-trigger" },
   "scheduledRuns.executions": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000001" },
+  "accessRequests.get": { accessRequestId: "e1f0c2a4-5b6d-4e7f-8a9b-000000000040" },
+  // A different request and grant each, so the concurrent sweep cannot race them.
+  "accessRequests.grantForSession": { accessRequestId: "e1f0c2a4-5b6d-4e7f-8a9b-000000000043", sessionId: "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9" },
+  "accessRequests.sessionGrants": { sessionId: "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9" },
+  "accessRequests.revokeSessionGrant": { sessionId: "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9", key: "https://api.hubapi.com:443" },
   "models.list": {},
   "models.get": { namespace: "kagent", name: "default-model-config" },
   "models.create": {
