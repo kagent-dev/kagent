@@ -96,7 +96,7 @@ func (h *Handler) taskAwareToolCall(next mcp.MethodHandler) mcp.MethodHandler {
 		if err := json.Unmarshal(req.Params.Arguments, &input); err != nil {
 			return toolError(fmt.Errorf("invalid invocation input: %w", err)), nil
 		}
-		task, err := h.invoke(ctx, input, true)
+		task, err := h.invoke(interactionContext(ctx), input, true)
 		if err != nil {
 			return toolError(err), nil
 		}
@@ -308,7 +308,7 @@ func detailedTask(id string, task *a2atype.Task) *getTaskResult {
 	}
 	switch task.Status.State {
 	case a2atype.TaskStateCompleted, a2atype.TaskStateFailed, a2atype.TaskStateRejected, a2atype.TaskStateAuthRequired:
-		callResult, output := invocationResult(task)
+		callResult, output := invocationResult(task, taskText(task))
 		callResult.StructuredContent = output
 		result.Result = callResult
 	}

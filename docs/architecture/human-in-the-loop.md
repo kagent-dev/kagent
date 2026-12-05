@@ -122,9 +122,12 @@ A message without a decision sent to a task paused on a URL elicitation
 declines it; the model gets the message text as the reason, so the person can
 redirect the agent instead of signing in.
 
-The kagent MCP server presents an `auth-required` URL elicitation as an
-`input_required` MCP task with one URL mode input request. Answering it sends
-the URL elicitation response with the same `action`.
+When an MCP client advertises task support, `invoke_agent` presents an
+`auth-required` URL elicitation as an `input_required` MCP task with one
+URL-mode input request. The client answers through `tasks/update`, which
+forwards the same `action` to the agent. A synchronous invocation omits the
+HITL extension. If the agent still reports `auth-required`, the caller
+receives a tool error with the task identity and a link-free explanation.
 
 Only a client that activated the extension can be asked to open a URL. For any
 other caller, such as an agent that calls this one over A2A, the tool call fails

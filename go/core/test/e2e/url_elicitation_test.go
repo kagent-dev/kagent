@@ -2,7 +2,9 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,7 @@ import (
 const signInURL = "https://gateway.example/oauth/proxy/start?s=1"
 
 func TestURLElicitationSurvivesSuspension(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		action    string
 		wantText  string
@@ -37,8 +40,10 @@ func TestURLElicitationSurvivesSuspension(t *testing.T) {
 					return "whoami", "", nil
 				case strings.Contains(result, "jane"):
 					return "", "WHOAMI_JANE", nil
-				default:
+				case strings.Contains(result, "The person did not complete the request"):
 					return "", "WHOAMI_NOT_SIGNED_IN", nil
+				default:
+					return "", "", fmt.Errorf("unexpected whoami result: %s", result)
 				}
 			})
 			template := createMCPDiscoveryTemplate(t, modelURL, server.start(t))
@@ -112,8 +117,16 @@ func (s *signInMCPServer) start(t *testing.T) string {
 			},
 		}, nil, nil
 	})
-	handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, &mcpsdk.StreamableHTTPOptions{Stateless: true})
-	return reachableServerURL(t, startMCPDiscoveryHTTP(t, handler), "/mcp")
+	// Docker Desktop forwards the cluster's connection to a loopback address.
+	// Accept the advertised fixture host on that connection.
+	mux := http.NewServeMux()
+	endpoint := reachableServerURL(t, startMCPDiscoveryHTTP(t, mux), "/mcp")
+	advertised, err := url.Parse(endpoint)
+	require.NoError(t, err)
+	mux.Handle(advertised.Hostname()+"/mcp", mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server {
+		return server
+	}, &mcpsdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true}))
+	return endpoint
 }
 
 func (s *signInMCPServer) received() []string {
