@@ -3,14 +3,15 @@ import type { ReactNode } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
+import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationDataPart, type ConversationMessage, type ConversationPart, type ConversationTurnPhase, type Checkpoint } from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
 import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
-import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
+import { foldApprovals, isCoreToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
 import { useExtensionConversationPartRenderers } from "@/appExtensions";
+import { isReportBlockerPart, ReportBlockerContext, reportBlockerCalls } from "./reportBlocker";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 import { usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 
@@ -80,6 +81,7 @@ function withoutCalls(messages: ConversationMessage[], calls: ReadonlySet<string
 export function ConversationTranscript({
   conversation,
   readOnly = false,
+  canSend = false,
   isLoading = false,
   startingMessage,
   conversationId,
@@ -103,6 +105,8 @@ export function ConversationTranscript({
   conversation: ConversationController;
   /** Suppresses replies, approvals, cancellation, and retry controls. */
   readOnly?: boolean;
+  /** The conversation can take a message, which a card's Resume sends. */
+  canSend?: boolean;
   /** Keeps the history skeleton visible while the conversation record is resolving. */
   isLoading?: boolean;
   /** A new conversation's first message, shown as sent while it is on its way: there is no history to load. */
@@ -173,15 +177,14 @@ export function ConversationTranscript({
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
     const merged = mergeToolMessages(withoutCalls(messages, awaitingCalls), byMessage);
     // Pairs only the tool parts the core draws; an extension draws the rest itself.
-    const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
+    const draws = (part: ConversationPart): part is ConversationDataPart => isCoreToolPart(part, partRenderers);
+    const pairing = pairTaskTools(merged, isLive, draws);
     // After pairing, which reads the records to mark denied calls as not run.
-    const folded = foldApprovals(merged, (part) => !partRenderers[part.dataKind]);
-    // A message holding only results already drawn under their calls has nothing left to show.
-    const drawn = folded.messages.filter(
-      (message) =>
-        message.parts.length === 0 ||
-        !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
-    );
+    const folded = foldApprovals(merged, draws);
+    // Results drawn under their calls, and report_blocker calls (their result's card shows them), draw nothing here.
+    const drawsNothing = (part: ConversationPart) =>
+      draws(part) ? !pairing.has(part) : !partRenderers.tool_call && isReportBlockerPart(part, "tool_call");
+    const drawn = folded.messages.filter((message) => message.parts.length === 0 || !message.parts.every(drawsNothing));
     // A message from the same sender in the same turn continues the one above, under its label.
     const labelledBy = new Map<string, string>();
     drawn.forEach((message, i) => {
@@ -200,6 +203,14 @@ export function ConversationTranscript({
     }
     return last;
   }, [groups]);
+  // An access request takes no answer, so a plain message (Resume) continues its task.
+  const waitsOnAccess = conversation.pendingQuestion?.kind === "access_request";
+  const send = !readOnly && canSend && conversation.phase === "idle" && (!conversation.pendingQuestion || waitsOnAccess)
+    ? conversation.send : undefined;
+  const reportBlocker = useMemo(
+    () => ({ calls: reportBlockerCalls(conversation.messages), send }),
+    [conversation.messages, send],
+  );
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -471,9 +482,11 @@ export function ConversationTranscript({
   }
 
   // A starting conversation reads as sent, like any other send, before its turn exists.
-  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined);
+  const statusLabel = PHASE_LABEL[conversation.turnPhase]
+    ?? (isStarting ? PHASE_LABEL.sending : waitsOnAccess ? PHASE_LABEL.awaiting_input : undefined);
 
   return (
+    <ReportBlockerContext.Provider value={reportBlocker}>
     <div
       ref={scrollRef}
       /*
@@ -604,7 +617,7 @@ export function ConversationTranscript({
           data-testid="conversation-awaiting-owner"
           title="Waiting for the conversation owner to respond"
         />
-      ) : conversation.pendingQuestion ? (
+      ) : conversation.pendingQuestion && !waitsOnAccess ? (
         /*
          * The conversation is holding a question, and that has to be said.
          *
@@ -777,5 +790,6 @@ export function ConversationTranscript({
           </Tooltip>
         </div>
     </div>
+    </ReportBlockerContext.Provider>
   );
 }

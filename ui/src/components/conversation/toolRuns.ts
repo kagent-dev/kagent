@@ -1,4 +1,6 @@
 import { createContext, useContext, useMemo } from "react";
+import type { ExtensionConversationPartRenderers } from "@/appExtensions";
+import { isReportBlockerPart } from "./reportBlocker";
 import { agentToolServerKeys, toolsByName, useAgent, useAgentTemplate, useTools, type ConversationDataPart, type ConversationMessage, type ConversationPart, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(["tool_call", "tool_result", "tool_not_run"]);
@@ -6,6 +8,13 @@ const TOOL_KINDS: ReadonlySet<string> = new Set(["tool_call", "tool_result", "to
 export function isToolPart(part: ConversationPart): part is ConversationDataPart {
   return part.kind === "data" && TOOL_KINDS.has(part.dataKind);
 }
+
+/** A tool part the core draws in a tool run: no extension replaces it, and it is not report_blocker's, which draws its own card. */
+export const isCoreToolPart = (part: ConversationPart, renderers: ExtensionConversationPartRenderers): part is ConversationDataPart =>
+  isToolPart(part) &&
+  !renderers[part.dataKind] &&
+  !isReportBlockerPart(part, "tool_call") &&
+  !isReportBlockerPart(part, "tool_result");
 
 const isToolOnly = (message: ConversationMessage) =>
   message.role === "agent" && message.parts.length > 0 && message.parts.every(isToolPart);
