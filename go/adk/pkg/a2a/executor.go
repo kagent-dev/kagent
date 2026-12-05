@@ -326,6 +326,8 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 				return
 			}
 			reqCtx.Message = resumeMessage
+		} else if reply := BuildURLElicitationReplyMessage(reqCtx.StoredTask, reqCtx.Message); reply != nil {
+			reqCtx.Message = reply
 		}
 
 		structuredResultEmitted := false
@@ -354,6 +356,11 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 				update.Status.Message = BuildHITLStatusMessage(update.Status.Message, hitlActivated)
 				update.Status.Message.TaskID = update.TaskID
 				update.Status.Message.ContextID = update.ContextID
+				// A pause on nothing but a URL elicitation waits on the person
+				// finishing out of band, which A2A names auth-required.
+				if GetURLElicitationRequest(update.Status.Message) != nil {
+					update.Status.State = a2atype.TaskStateAuthRequired
+				}
 			}
 			// Status messages are outbound timeline items regardless of whether they
 			// represent HITL, validation failures, or another runtime status.

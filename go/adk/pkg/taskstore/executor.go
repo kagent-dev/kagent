@@ -236,6 +236,11 @@ func (e *settledExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorCon
 		case <-state.ready:
 		}
 		if state.canceled.Load() {
+			// A new task has no native turn to cancel. A resumed turn still
+			// owns its parked handle until native cancellation finishes.
+			if input.StoredTask == nil && !state.failed.Load() {
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCanceled, nil), nil)
+			}
 			return
 		}
 		if state.superseded.Load() {

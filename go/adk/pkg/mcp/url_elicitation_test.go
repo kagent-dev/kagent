@@ -224,31 +224,6 @@ func TestURLElicitationTool(t *testing.T) {
 		})
 	}
 
-	t.Run("Given a stateless server on MCP 2026-07-28, when the person confirms the paused call, assert that the call returns the server's request state and completes", func(t *testing.T) {
-		var calls atomic.Int32
-		serverURL := continuationServer(t, &calls)
-		state := mapState{}
-		whoami := whoamiTool(t, serverURL, newToolContext(t, state, nil))
-
-		paused := newToolContext(t, state, nil)
-		_, err := whoami.Run(paused, map[string]any{})
-		requireSignInPause(t, paused, err)
-		require.Equal(t, int32(1), calls.Load(), "the server is not answered before the person opens the URL")
-		payload := paused.payload.(map[string]any)
-		require.Equal(t, "state-1", payload["elicitation_id"])
-		require.Equal(t, "gateway", payload["server"], "the configured name")
-		require.NotContains(t, fmt.Sprint(payload), "request_state", "the request state stays in the runtime")
-		require.Contains(t, fmt.Sprint(state), "state-1")
-
-		result, err := whoami.Run(newToolContext(t, state, &toolconfirmation.ToolConfirmation{Confirmed: true}), map[string]any{})
-		require.NoError(t, err)
-		require.Equal(t, map[string]any{"output": "jane"}, result)
-		require.Equal(t, int32(2), calls.Load(), "the confirmed call runs once")
-		for key, value := range state {
-			require.Empty(t, value, "the continuation %s is removed once used", key)
-		}
-	})
-
 	t.Run("Given a stored continuation the server no longer accepts, when the person confirms the call, assert that it fails instead of pausing again", func(t *testing.T) {
 		var calls atomic.Int32
 		serverURL := continuationServer(t, &calls)

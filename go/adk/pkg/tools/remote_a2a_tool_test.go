@@ -263,3 +263,19 @@ func TestHandleInputRequiredWithoutHITLExtensionFails(t *testing.T) {
 		t.Fatalf("SubagentSessionID = %q, want %q", response.SubagentSessionID, "child-context")
 	}
 }
+
+func TestProcessResultFailsAnAuthRequiredSubagentWithoutTheLink(t *testing.T) {
+	s := &remoteA2AState{name: "worker"}
+	task := &a2atype.Task{Status: a2atype.TaskStatus{
+		State:   a2atype.TaskStateAuthRequired,
+		Message: a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("github asks: Sign in https://gateway.example/s")),
+	}}
+
+	ctx := adkagent.NewStrictContextMock(t.Context())
+	response, err := s.processResult(&ctx, "child-context", task)
+
+	if err != nil || response.Status != "failed" || response.Result != "" ||
+		response.Error != "Remote agent 'worker' requested input without a valid HITL extension." {
+		t.Fatalf("response = %#v, err = %v; want a failure without the link", response, err)
+	}
+}
