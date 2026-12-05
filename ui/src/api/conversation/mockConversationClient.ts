@@ -248,7 +248,9 @@ export class MockConversationClient implements ConversationClient {
         "agent",
         structured && parked.kind === "ask_user" && structured.id === parked.requestId
           ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
-          : `I did not catch a choice in that.`,
+          : parked.kind === "access_request"
+            ? "I can reach the sources now. The weekly numbers table is ready."
+            : `I did not catch a choice in that.`,
         parked.taskId,
       );
       answered.push(acknowledgement);
@@ -477,6 +479,8 @@ const PARKED_PREFIX = "kagent.mockConversation.parked.";
 function loadParked(conversationId: string): PendingRequest | undefined {
   try {
     const raw = window.sessionStorage.getItem(PARKED_PREFIX + conversationId);
+    // Null is never touched, so a seeded wait applies; "" is a cleared one.
+    if (raw === null) return SEEDED_PARKED[conversationId];
     return raw ? (JSON.parse(raw) as PendingRequest) : undefined;
   } catch {
     return undefined;
@@ -516,7 +520,7 @@ function readAnswer(
 
 function clearParked(conversationId: string): void {
   try {
-    window.sessionStorage.removeItem(PARKED_PREFIX + conversationId);
+    window.sessionStorage.setItem(PARKED_PREFIX + conversationId, "");
   } catch {
     // See above.
   }
@@ -635,6 +639,35 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
       "seed-task-1",
     ),
   ],
+  // A report_blocker result in each state, wrapped the way each harness sends it.
+  "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9": () => [
+    message("seed-3-user", "user", "Build the weekly numbers table.", "seed-task-3"),
+    ...blockerCall("pending", "mcp__kagent_actor__report_blocker",
+      { target: "https://api.stripe.com/v1/charges", error: "curl: (56) CONNECT tunnel failed, response 403", reason: "I need last week's charges for the revenue table." },
+      { result: [{ type: "text", text: JSON.stringify({ id: accessRequestId(40), kind: "egress", status: "pending",
+        message: "https://api.stripe.com:443 is not granted to this agent. Tell the user what you need and end your turn. The user will tell you when to try again." }) }] }),
+    ...blockerCall("session-grant", "kagent_actor.report_blocker",
+      { arguments: { target: "https://api.hubapi.com/crm/v3/objects/deals", error: "403 Forbidden", reason: "I need the deal counts." } },
+      { result: { result: { content: [], structuredContent: { id: accessRequestId(41), kind: "egress", status: "pending",
+        message: "https://api.hubapi.com:443 is not granted to this agent." } }, error: null } }),
+    ...blockerCall("agent-policy", "report_blocker",
+      { target: "https://pastebin.com/api/api_post.php", error: "403 Forbidden", reason: "I want to share the table as a link." },
+      { content: [{ type: "text", text: JSON.stringify({ id: accessRequestId(42), kind: "egress", status: "pending",
+        message: "https://pastebin.com:443 is not granted to this agent." }) }], isError: false }),
+    ...blockerCall("cluster-internal", "report_blocker",
+      { target: "http://metrics.analytics.svc:9090/api/v1/query", error: "403 Forbidden", reason: "I need the error-rate series." },
+      { result: JSON.stringify({ id: accessRequestId(43), kind: "egress", status: "pending", message: "http://metrics.analytics.svc:9090 is not granted to this agent." }) }),
+    ...blockerCall("no-host", "report_blocker",
+      { target: "secret/warehouse-credentials", error: "secret not found", reason: "I need the warehouse login to run the query." },
+      { result: { status: "not_grantable", message: "kagent can only grant network access, so the user has to fix this another way. Tell the user what you need and end your turn." } }),
+    ...blockerCall("not-grantable", "report_blocker",
+      { target: "http://169.254.169.254/latest/meta-data", error: "connection refused", reason: "I want the instance region." },
+      { result: { kind: "egress", status: "not_grantable", message: "No grant can allow this target. Tell the user what you need and end your turn." } }),
+    ...blockerCall("no-block-found", "report_blocker",
+      { target: "https://api.github.com/repos/kagent-dev/kagent", error: "502 Bad Gateway", reason: "I need the star count." },
+      { result: { kind: "egress", status: "no_block_found", message: "Policy allows https://api.github.com:443. If you called a different scheme, host, or port, report the exact URL you called. Otherwise the failure is not access; treat it as an outage." } }),
+    message("seed-3-reply", "agent", "Some sources are blocked. I asked for access to the ones I need.", "seed-task-3"),
+  ],
   /*
    * An *unnamed* conversation with something said in it.
    *
@@ -660,6 +693,23 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
   ],
 };
 
+const accessRequestId = (n: number) => `e1f0c2a4-5b6d-4e7f-8a9b-${String(n).padStart(12, "0")}`;
+
+/** Turns that end waiting, as a cluster would serve them on first load. */
+const SEEDED_PARKED: Record<string, PendingRequest> = {
+  // The blocked turn ends AUTH_REQUIRED on the pending report_blocker results.
+  "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9": {
+    kind: "access_request",
+    taskId: "seed-task-3",
+    requests: [
+      { id: accessRequestId(40), kind: "egress", key: "https://api.stripe.com:443" },
+      { id: accessRequestId(41), kind: "egress", key: "https://api.hubapi.com:443" },
+      { id: accessRequestId(42), kind: "egress", key: "https://pastebin.com:443" },
+      { id: accessRequestId(43), kind: "egress", key: "http://metrics.analytics.svc:9090" },
+    ],
+  },
+};
+
 function message(
   id: string,
   role: ConversationMessage["role"],
@@ -673,6 +723,15 @@ function message(
     createdAt: new Date().toISOString(),
     parts: [{ kind: "text", text }],
   };
+}
+
+/** A report_blocker call and its result, as two agent messages. */
+function blockerCall(slug: string, name: string, args: Record<string, unknown>, response: Record<string, unknown>) {
+  const id = `call-blocker-${slug}`;
+  return [
+    dataMessage(`seed-3-${slug}-call`, "seed-task-3", "tool_call", { id, name, args }),
+    dataMessage(`seed-3-${slug}-result`, "seed-task-3", "tool_result", { id, name, response }),
+  ];
 }
 
 function dataMessage(

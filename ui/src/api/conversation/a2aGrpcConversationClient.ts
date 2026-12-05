@@ -1015,7 +1015,8 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
     }
 
     // Its text is protocol fallback too; the response's own text records the outcome.
-    if (request?.kind === "url_elicitation") return;
+    // An access request's report_blocker card already shows it.
+    if (request?.kind === "url_elicitation" || request?.kind === "access_request") return;
 
     const decisions = readToolApprovalResponse(message.metadata, message.extensions);
     const answer = readAskUserResponse(message.metadata, message.extensions);

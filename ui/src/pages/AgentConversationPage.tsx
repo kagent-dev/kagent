@@ -864,6 +864,7 @@ export function AgentConversationPage() {
             retryLabel={failureDismisses ? "Dismiss" : undefined}
             // The queue floats over the transcript's foot.
             footInset={queueHeight}
+            canSend={canSend}
             isLoading={instance.isLoading}
             startingMessage={startingMessage}
             conversationId={id}

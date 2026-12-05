@@ -30,7 +30,7 @@ export function CodeBlock({ code, fence }: { code: string; fence?: string }) {
   );
 
   return (
-    <div data-md-code="" data-language={language.id}>
+    <div data-md-code="" data-language={language.id} css={frameStyles(theme, palette)}>
       <div data-md-code-head="">{language.label}</div>
       <div data-md-code-body="" style={{ height }}>
         <Suspense fallback={fallback}>
@@ -52,6 +52,26 @@ export function CodeBlock({ code, fence }: { code: string; fence?: string }) {
 /** The editor height: lines plus its padding. */
 function contentHeight(text: string): number {
   return text.split("\n").length * CODE_METRICS.lineHeight + CODE_METRICS.padding * 2;
+}
+
+function frameStyles(theme: Theme, palette: MarkdownPalette) {
+  return css`
+    border: 1px solid ${palette.codeBorder};
+    border-radius: ${theme.radius.md}px;
+    overflow: hidden;
+    background: ${palette.codeBg};
+    /* The editor hides its caret, so focus shows on the frame. */
+    &:focus-within {
+      outline: 2px solid ${theme.color.primaryText};
+      outline-offset: 2px;
+    }
+    & [data-md-code-head] {
+      padding: 6px 16px 0;
+      font: 600 11px/16px ${theme.font.mono};
+      letter-spacing: 0.04em;
+      color: ${palette.muted};
+    }
+  `;
 }
 
 function fallbackStyles(theme: Theme, palette: MarkdownPalette) {

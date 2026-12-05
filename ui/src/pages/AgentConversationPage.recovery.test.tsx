@@ -523,6 +523,30 @@ describe("queued messages", () => {
     page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("ordinary message", [], expect.any(Function), expect.any(String)));
   });
+
+  // Sending it would continue the task before access is granted, and the agent would block again.
+  it("keeps a queued message queued when the turn ends waiting on access", async () => {
+    lifecycle = READY;
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "after the fetch" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    (conversation as { pendingQuestion?: unknown }).pendingQuestion = {
+      kind: "access_request",
+      taskId: "task-1",
+      requests: [{ id: "req-1", kind: "egress", key: "https://api.github.com:443" }],
+    };
+    page.refresh();
+    await act(async () => { await Promise.resolve(); });
+
+    expect(conversation.sendQueued).not.toHaveBeenCalled();
+    expect(conversation.send).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual([expect.stringContaining("after the fetch")]);
+    expect(composer()).toBeEnabled();
+  });
 });
 
 describe("a crash recovery that does not finish", () => {

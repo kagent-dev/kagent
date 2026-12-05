@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { referenceLabel } from "@/api/domain/agentTemplates";
-import { Alert, Button, Skeleton, Tooltip, Typography } from "antd";
+import { Alert, Button, Skeleton, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronsDownUp, ChevronsUpDown, FileText, Info, Share2 } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FileText, Share2 } from "lucide-react";
 import { useLocation, type To } from "react-router-dom";
 import {
   bindingGroupKind,
@@ -21,6 +21,8 @@ import { iconControlStyles } from "@/components/agent/controlStyles";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
+import { Field } from "./AgentContextField";
+import { SessionGrants } from "./SessionGrants";
 
 const { Text, Paragraph } = Typography;
 
@@ -34,17 +36,6 @@ const CONVERSATION_MIN_HEIGHT = 137;
 /** The list under a server or of sub-agents: unstyled, one row per entry. */
 const toolList = (theme: Theme) =>
   ({ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: theme.space(2) }) as const;
-
-const hintIcon = (theme: Theme) =>
-  ({
-    color: theme.color.textMuted,
-    cursor: "help",
-    flexShrink: 0,
-    borderRadius: 999,
-    transition: "color 120ms ease",
-    "&:hover, &:active": { color: theme.color.text },
-    "&:focus-visible": { outline: `2px solid ${theme.color.textMuted}`, outlineOffset: 2 },
-  }) as const;
 
 // region Component
 
@@ -371,6 +362,7 @@ export function AgentContextPanel({
           ) : null}
         </Field>
       ) : null}
+      {instance ? <SessionGrants sessionId={instance.id} /> : null}
     </div>
   );
 }
@@ -494,55 +486,5 @@ function SubAgentRow({
         </div>
       </dl>
     </li>
-  );
-}
-
-/** A label, with an info icon explaining what it names when there is a `hint`. */
-function Field({
-  label,
-  hint,
-  action,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  /** A control for the whole card, at the label row's far end. */
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <section
-      css={{
-        display: "grid",
-        gap: theme.space(2),
-        padding: `${theme.space(2.5)} ${theme.space(3)}`,
-        background: theme.color.surfaceCard,
-        border: `1px solid ${theme.color.border}`,
-        borderRadius: theme.radius.md,
-        boxShadow: "0 1px 2px rgba(0, 0, 0, 0.06)",
-        minWidth: 0,
-      }}
-    >
-      <span css={{ display: "flex", alignItems: "center", gap: theme.space(1), minHeight: 20 }}>
-        <Text css={{ color: theme.color.textMuted, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.6 }}>
-          {label}
-        </Text>
-        {hint ? (
-          <Tooltip title={hint} trigger={["hover", "focus"]}>
-            <Info
-              size={12}
-              role="img"
-              aria-label={hint}
-              tabIndex={0}
-              data-testid={`conversation-agent-context-hint-${label.toLowerCase().replace(/\s+/g, "-")}`}
-              css={hintIcon(theme)}
-            />
-          </Tooltip>
-        ) : null}
-        {action ? <span css={{ marginInlineStart: "auto" }}>{action}</span> : null}
-      </span>
-      {children}
-    </section>
   );
 }
