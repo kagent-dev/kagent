@@ -82,3 +82,24 @@ describe("ConversationTranscript scrolling", () => {
     expect(view.top()).toBe(800);
   });
 });
+
+describe("ConversationTranscript report_blocker calls", () => {
+  it("draws no message for a lone report_blocker call, whose result card shows it", () => {
+    const call = (id: string, name: string): ConversationMessage => ({
+      id, role: "agent", taskId: "t1", createdAt: "2026-01-01T00:00:00Z",
+      parts: [{ kind: "data", dataKind: "tool_call", data: { id: `call-${id}`, name, args: {} } }],
+    });
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationTranscript
+          conversation={controller({ messages: [message("u1", "user", "first"), call("c1", "mcp__kagent_actor__report_blocker"), message("a1", "agent", "reply"), call("c2", "k8s_get_pods")] })}
+        />
+      </ThemeProvider>,
+    );
+
+    const drawn = screen.getAllByTestId("conversation-message").map((article) => article.getAttribute("data-message-id"));
+    expect(drawn).toEqual(["u1", "a1", "c2"]);
+    expect(screen.getByTestId("conversation-tool-call")).toHaveAttribute("data-tool-name", "k8s_get_pods");
+    expect(screen.getByText("Agent")).toBeInTheDocument();
+  });
+});
