@@ -7,6 +7,9 @@ import (
 	"sync"
 	"time"
 
+	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -92,26 +95,117 @@ func (w *ActorWorkflow) Start(ctx context.Context) error {
 // attempt. Substrate cannot reject a late SuspendActor from an old claim.
 const quiesceAttemptTimeout = database.SessionQuiescenceLease - 30*time.Second
 
+// maxStrandedSuspendAttempts is the number of expired-lease takeovers allowed
+// before a persistently failing suspension is retired without a snapshot, so
+// cancellation and deletion cannot stay blocked forever.
+const maxStrandedSuspendAttempts = 3
+
+func isGRPCNotFound(err error) bool {
+	st, ok := status.FromError(err)
+	return ok && st.Code() == codes.NotFound
+}
+
 // quiesceIdleSession serves post-turn and idle-report suspension alike.
 func (w *ActorWorkflow) quiesceIdleSession(ctx context.Context, work *database.SessionQuiescence) {
 	runtimeCtx, cancel := context.WithTimeout(substrate.WithCallerDeadline(ctx), quiesceAttemptTimeout)
 	snapshot, err := w.suspendRuntime(runtimeCtx, work.Session, work.TaskID != "")
 	cancel()
 	if err != nil {
-		// Keep admission closed. Once the lease expires, a worker takes the
-		// claim over and repeats the reentrant suspension.
 		if ctx.Err() == nil {
 			// Shutdown cancels suspensions without a failure.
 			w.quiescenceFailures.Add(ctx, 1)
 		}
+		if isGRPCNotFound(err) {
+			// There is no Actor to suspend, now or later. Retiring the claim
+			// unblocks cancellation and deletion instead of retrying every lease
+			// interval against a missing Actor.
+			w.retireQuiescence(ctx, work, "missing actor", err)
+			return
+		}
+		if ctx.Err() == nil && work.ReconcileAttempts >= maxStrandedSuspendAttempts {
+			w.handleExhaustedQuiescence(ctx, work, err)
+			return
+		}
+		// Keep admission closed. Once the lease expires, a worker takes the
+		// claim over and repeats the reentrant suspension.
 		logging.FromContext(ctx).ErrorContext(ctx, "runtime boundary outcome unknown", "session_id", work.Session.Id, "version", work.Version, "error", err)
 		return
 	}
+	w.finishQuiescence(ctx, work, snapshot)
+}
+
+// handleExhaustedQuiescence inspects the Actor once before abandoning a
+// suspension that failed across maxStrandedSuspendAttempts lease takeovers.
+// A CRASHED Actor keeps its claim for crash recovery, and a completed SUSPENDED
+// Actor still records its snapshot; otherwise the claim is retired without a
+// snapshot so CancelTask and DeleteSession are not blocked indefinitely.
+func (w *ActorWorkflow) handleExhaustedQuiescence(ctx context.Context, work *database.SessionQuiescence, suspendErr error) {
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	revision, revErr := w.store.GetRuntimeRevision(checkCtx, work.Session.GetPreparedRevision())
+	if revErr == nil {
+		atespace, name := revision.ActorTemplateAtespace, substrate.ActorName(work.Session.GetId())
+		actor, getErr := w.actors.GetActor(checkCtx, atespace, name)
+		if isGRPCNotFound(getErr) {
+			w.retireQuiescence(ctx, work, "missing actor", getErr)
+			return
+		}
+		if getErr == nil && w.verifyActor(checkCtx, work.Session, revision, actor) == nil {
+			switch actor.GetStatus().GetState() {
+			case ateapipb.ActorState_ACTOR_STATE_CRASHED:
+				// Leave crashed runtimes to crash recovery instead of retiring.
+				logging.FromContext(ctx).WarnContext(ctx, "keeping quiescence claim for crashed actor",
+					"session_id", work.Session.Id, "version", work.Version, "attempts", work.ReconcileAttempts, "error", suspendErr)
+				return
+			case ateapipb.ActorState_ACTOR_STATE_SUSPENDED:
+				snapshot := substrate.LatestActorSnapshot(actor)
+				uri := substrate.SnapshotURI(snapshot)
+				if uri != "" &&
+					snapshot.GetFidelity() == ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES &&
+					snapshot.GetDurableSnapshot().GetState() == ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED {
+					w.finishQuiescence(ctx, work, &database.SessionTaskSnapshot{
+						Atespace: atespace,
+						URI:      uri,
+						Fidelity: snapshot.GetFidelity().String(),
+					})
+					return
+				}
+				if work.TaskID == "" && uri == "" {
+					w.finishQuiescence(ctx, work, nil)
+					return
+				}
+			}
+		}
+	}
+
+	logging.FromContext(ctx).ErrorContext(ctx, "abandoning stranded quiescence after repeated failures",
+		"session_id", work.Session.Id, "version", work.Version, "attempts", work.ReconcileAttempts, "error", suspendErr)
+	w.retireQuiescence(ctx, work, "abandoned after repeated failures", suspendErr)
+}
+
+func (w *ActorWorkflow) retireQuiescence(ctx context.Context, work *database.SessionQuiescence, reason string, cause error) {
+	retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	err := w.store.RetireSessionQuiescence(retireCtx, work)
+	cancel()
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return
+		}
+		logging.FromContext(ctx).ErrorContext(ctx, "retire stranded quiescence",
+			"session_id", work.Session.Id, "version", work.Version, "reason", reason, "cause", cause, "error", err)
+		return
+	}
+	logging.FromContext(ctx).InfoContext(ctx, "retired stranded quiescence",
+		"session_id", work.Session.Id, "version", work.Version, "reason", reason, "attempts", work.ReconcileAttempts)
+}
+
+func (w *ActorWorkflow) finishQuiescence(ctx context.Context, work *database.SessionQuiescence, snapshot *database.SessionTaskSnapshot) {
 	// Keep a known snapshot until its reference is stored. Retry database failures
 	// without repeating runtime work; give shutdown one bounded completion attempt.
 	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 5*time.Second) {
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err = w.store.FinishSessionQuiescence(finishCtx, work, snapshot)
+		err := w.store.FinishSessionQuiescence(finishCtx, work, snapshot)
 		finishCancel()
 		if err == nil {
 			return

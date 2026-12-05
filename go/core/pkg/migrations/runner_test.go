@@ -322,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5)
+			expected = append(expected, 2, 3, 4, 5, 6)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -340,7 +340,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 		t.Fatal("session deletion reason is missing")
 	}
 	// Given all built-in migrations, when upgrading, assert that sessions can record idle suspension.
-	for _, column := range []string{"quiescence_requested_at", "quiescence_executor_id", "quiescence_executor_expires_at"} {
+	for _, column := range []string{"quiescence_requested_at", "quiescence_executor_id", "quiescence_executor_expires_at", "quiescence_reconcile_attempts"} {
 		if !testColumnExists(t, dsn, "session", column) {
 			t.Fatalf("session %s is missing", column)
 		}
