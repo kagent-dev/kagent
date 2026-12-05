@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package kagent.api.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
+
+// AccessRequestService shows the access requests from report_blocker and manages session grants.
+// It never changes Agent policy, and it refuses actors and session share holders.
+service AccessRequestService {
+  // Returns an access request with the caller's own reports. Needs a report from the caller.
+  rpc GetAccessRequest(GetAccessRequestRequest) returns (GetAccessRequestResponse);
+  // Allows the request's key in one session that has a report from the caller.
+  // Needs update on the Agent. Granting again re-applies the session's policy.
+  rpc GrantForSession(GrantForSessionRequest) returns (GrantForSessionResponse);
+  // The caller's session's grants. Only the session creator.
+  rpc ListSessionGrants(ListSessionGrantsRequest) returns (ListSessionGrantsResponse);
+  // Removes a session grant and re-applies the session's policy. Only the session creator. If the
+  // apply fails, the grant stays listed with removal_pending, and removing it again retries.
+  rpc RevokeSessionGrant(RevokeSessionGrantRequest) returns (RevokeSessionGrantResponse);
+}
+
+// AccessRequest fields are written by kagent, never by the agent.
+message AccessRequest {
+  string id = 1;
+  // What the reports have in common, such as an origin.
+  string key = 2;
+}
+
+// BlockerReport holds agent-written target and reason. Show them as plain text,
+// labelled as written by the agent.
+message BlockerReport {
+  string id = 1;
+  string session_id = 2;
+  string target = 3;
+  string reason = 4;
+  // How the access request's key stands in the report's session. Unset when the
+  // session no longer exists. kagent writes it.
+  SessionAccess session_access = 5;
+}
+
+// SessionAccess is how an access request's key stands in one session.
+message SessionAccess {
+  // The session's egress policy allows the key, for example after a session grant.
+  bool unblocked = 1;
+  // Why kagent ignores the session's own grant for the key, such as an Agent
+  // policy that already covers it. Empty when there is none.
+  string dropped_reason = 2;
+  // The caller may grant the key in this session now: it is blocked, or its own grant
+  // is in effect (granting again re-applies). False without update on the Agent.
+  bool can_grant = 3;
+}
+
+message GetAccessRequestRequest {
+  string access_request_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetAccessRequestResponse {
+  AccessRequest access_request = 1;
+  // The caller's own reports, newest first, at most 100.
+  repeated BlockerReport reports = 2;
+  // An agent policy: EgressPolicy YAML that allows the key in every session of the Agent,
+  // for the user to apply. A session grant allows it in one session. Empty when the key cannot be allowed.
+  string agent_policy_yaml = 3;
+  // A caution about allowing the key at either level, such as a cluster-internal origin. Empty if none.
+  string warning = 4;
+}
+
+// SessionGrant is a key allowed in one session. kagent writes every field.
+message SessionGrant {
+  // The allowed key, such as an origin.
+  string key = 1;
+  google.protobuf.Timestamp created_at = 2;
+  // Why kagent ignores the grant, such as an Agent policy that already covers it.
+  // Empty when the grant is in effect.
+  string dropped_reason = 3;
+  // The grant is removed, but its runtime has not taken the change. Removing it
+  // again retries.
+  bool removal_pending = 4;
+}
+
+message GrantForSessionRequest {
+  string access_request_id = 1 [(buf.validate.field).string.uuid = true];
+  string session_id = 2 [(buf.validate.field).string.uuid = true];
+}
+
+message GrantForSessionResponse {}
+
+message ListSessionGrantsRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message ListSessionGrantsResponse {
+  // Ordered by key.
+  repeated SessionGrant grants = 1;
+}
+
+message RevokeSessionGrantRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+  string key = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 2048
+  }];
+}
+
+message RevokeSessionGrantResponse {}

@@ -19,8 +19,9 @@ import (
 
 type egressPolicyStoreFunc func(context.Context, string, string) (egress.Access, error)
 
-func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, error) {
-	return f(ctx, instanceID, revision)
+func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, []egress.SessionGrantStatus, error) {
+	access, err := f(ctx, instanceID, revision)
+	return access, nil, err
 }
 
 var _ egress.PolicyStore = egressPolicyStoreFunc(nil)
