@@ -11,9 +11,14 @@ import (
 	"time"
 )
 
-func runDashboard(ctx context.Context, namespace string) {
+func runDashboard(ctx context.Context, namespace, service string) error {
+	if missing := dashboardUIServiceMissing(ctx, namespace, service); missing != "" {
+		fmt.Fprint(os.Stderr, missing)
+		return nil
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, "kubectl", "-n", namespace, "port-forward", "service/kagent-ui", "8082:8080")
+	cmd := exec.CommandContext(ctx, "kubectl", "-n", namespace, "port-forward", "service/"+service, "8082:8080")
 
 	defer func() {
 		cancel()
@@ -26,7 +31,7 @@ func runDashboard(ctx context.Context, namespace string) {
 
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error port-forwarding kagent: %v\n", err)
-		return
+		return nil
 	}
 
 	// Wait for the port-forward to start
@@ -42,4 +47,5 @@ func runDashboard(ctx context.Context, namespace string) {
 
 	fmt.Println("Press the Enter Key to stop the port-forward...")
 	fmt.Scanln() // wait for Enter Key
+	return nil
 }
