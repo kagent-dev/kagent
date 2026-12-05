@@ -19,7 +19,7 @@ func (c *Client) CheckActorEgressPolicy(ctx context.Context, atespace, instanceI
 	if c.cfg.EgressPolicies == nil {
 		return fmt.Errorf("actor egress policy store is required")
 	}
-	access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
+	access, _, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 	if err != nil {
 		return fmt.Errorf("load intended actor egress: %w", err)
 	}
@@ -44,7 +44,7 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, in
 		if err != nil && status.Code(err) != codes.NotFound {
 			return err
 		}
-		access, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
+		access, _, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 		if err != nil {
 			return fmt.Errorf("load intended actor egress: %w", err)
 		}
@@ -72,7 +72,7 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, in
 		}
 		// A source update may have discovered this instance before its Actor
 		// existed. Recheck after applying so creation cannot miss that update.
-		latest, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
+		latest, _, err := c.cfg.EgressPolicies.GetRuntimeEgressPolicy(ctx, instanceID, revision)
 		if err != nil {
 			return fmt.Errorf("reload intended actor egress: %w", err)
 		}
@@ -89,8 +89,8 @@ type EgressClient interface {
 	EnsureActorEgressPolicy(ctx context.Context, atespace, name, instanceID, revision string) error
 }
 
-// ApplyActorEgress updates a running or suspended Actor's policy. It skips a missing, retemplated, or
-// replaced Actor, whose next lifecycle operation applies it. An empty actorUID skips the UID check.
+// ApplyActorEgress updates a running or suspended instance Actor's policy. It skips a missing, retemplated, or
+// replaced Actor; a new Actor gets the stored policy when it is created. An empty actorUID skips the UID check.
 func ApplyActorEgress(ctx context.Context, actors EgressClient, binding ActorBinding, actorUID string) error {
 	actor, err := actors.GetActor(ctx, binding.Atespace, binding.Name)
 	if status.Code(err) == codes.NotFound {

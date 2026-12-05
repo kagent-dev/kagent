@@ -477,7 +477,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		mux.HandleFunc("GET /.well-known/jwks.json", http.NotFound)
 	}
 	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
-	accessRequests := accessrequest.NewService(store)
+	accessRequests := accessrequest.NewService(store, agents, actors)
 	mux.Handle(translator.ActorMCPPath, otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcp.NewActorHandler(accessRequests)), translator.ActorMCPPath))
 	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))
 	server, err := grpcserver.New(grpcserver.Config{
@@ -504,6 +504,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		HarnessService:         kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.Harness{}, &kagentv1alpha3.HarnessList{}, "Harness"),
 		SandboxTemplateService: sandboxTemplates,
 		EgressPolicyService:    kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.EgressPolicy{}, &kagentv1alpha3.EgressPolicyList{}, kagentv1alpha3.EgressPolicyKind),
+		AccessRequestService:   accessRequests,
 		SandboxService:         sandboxes,
 		CheckpointService:      checkpoints,
 		A2AHandler:             gateway,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,8 +20,8 @@ func TestAddBlockerReportDeduplication(t *testing.T) {
 		client := NewClient(db, "public")
 		result, err := client.AddBlockerReport(t.Context(), claimedReport(reportingSession(t, db), "https://api.github.com:443"), testReportLimits)
 		require.NoError(t, err)
-		require.Equal(t, &AccessRequest{ID: result.ID, Kind: "egress", Key: "https://api.github.com:443"}, result)
-		require.Equal(t, storedAccessRequest{Reports: 1}, readAccessRequest(t, db, result.ID))
+		require.Equal(t, &AccessRequest{ID: result.ID, AgentNamespace: "team-a", AgentName: "agent", Kind: "egress", Key: "https://api.github.com:443"}, result)
+		require.Equal(t, 1, reportCount(t, db, result.ID))
 	})
 	t.Run("Given an access request, when another session reports the same key, assert that the access request holds both reports", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -30,7 +31,7 @@ func TestAddBlockerReportDeduplication(t *testing.T) {
 		second, err := client.AddBlockerReport(t.Context(), claimedReport(reportingSession(t, db), "key"), testReportLimits)
 		require.NoError(t, err)
 		require.Equal(t, first.ID, second.ID)
-		require.Equal(t, storedAccessRequest{Reports: 2}, readAccessRequest(t, db, first.ID))
+		require.Equal(t, 2, reportCount(t, db, first.ID))
 	})
 	t.Run("Given an access request, when a recreated Agent with the same name reports the same key, assert that it opens its own request", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -42,7 +43,7 @@ func TestAddBlockerReportDeduplication(t *testing.T) {
 		second, err := client.AddBlockerReport(t.Context(), recreated, testReportLimits)
 		require.NoError(t, err)
 		require.NotEqual(t, first.ID, second.ID)
-		require.Equal(t, storedAccessRequest{Reports: 1}, readAccessRequest(t, db, first.ID))
+		require.Equal(t, 1, reportCount(t, db, first.ID))
 	})
 	t.Run("Given no handler claimed a report, when a session reports it, assert that the report is stored without an access request", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -87,7 +88,7 @@ func TestAddBlockerReportDeduplication(t *testing.T) {
 		for id := range ids {
 			require.Equal(t, first, id)
 		}
-		require.Equal(t, storedAccessRequest{Reports: 10}, readAccessRequest(t, db, first))
+		require.Equal(t, 10, reportCount(t, db, first))
 	})
 	t.Run("Given no session row, when a report arrives for it, assert that it fails as not found and stores nothing", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -223,16 +224,75 @@ func unclaimedReport(session string) BlockerReport {
 	}
 }
 
-type storedAccessRequest struct {
-	Reports int
+func reportCount(t *testing.T, db *pgxpool.Pool, id string) int {
+	t.Helper()
+	return int(countRows(t, db, `SELECT count(*) FROM blocker_report WHERE access_request_id = $1`, id))
 }
 
-func readAccessRequest(t *testing.T, db dbExecutor, id string) storedAccessRequest {
+func TestGetAccessRequest(t *testing.T) {
+	t.Run("Given reports from two creators, when one creator reads the access request, assert that the request and only their report text are returned", func(t *testing.T) {
+		db := setupTestDB(t)
+		client := NewClient(db, "public")
+		aliceSession := reportingSession(t, db)
+		rem := addReportAs(t, client, aliceSession, "alice", "team-a", "agent", "https://api.github.com:443")
+		addReportAs(t, client, reportingSession(t, db), "bob", "team-a", "agent", "https://api.github.com:443")
+
+		got, reports, err := client.GetAccessRequest(t.Context(), rem.ID, "alice")
+		require.NoError(t, err)
+		require.Equal(t, rem, got)
+		require.Len(t, reports, 1)
+		require.Equal(t, StoredBlockerReport{
+			ID: reports[0].ID, SessionID: aliceSession, Target: "https://api.github.com:443", Reason: "reason",
+		}, reports[0])
+		_, reports, err = client.GetAccessRequest(t.Context(), rem.ID, "carol")
+		require.NoError(t, err)
+		require.Empty(t, reports)
+	})
+	t.Run("Given no access request, when reading it, assert that it fails as not found", func(t *testing.T) {
+		db := setupTestDB(t)
+		_, _, err := NewClient(db, "public").GetAccessRequest(t.Context(), uuid.NewString(), "alice")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
+func TestHasBlockerReport(t *testing.T) {
+	t.Run("Given alice's oldest of 101 reports is from one session, when checking that session, assert that it is found though GetAccessRequest lists only the newest 100", func(t *testing.T) {
+		db := setupTestDB(t)
+		client := NewClient(db, "public")
+		oldest := reportingSession(t, db)
+		rem := addReportAs(t, client, oldest, "alice", "team-a", "agent", "key")
+		newer := reportingSession(t, db)
+		for range 100 {
+			addReportAs(t, client, newer, "alice", "team-a", "agent", "key")
+		}
+		_, reports, err := client.GetAccessRequest(t.Context(), rem.ID, "alice")
+		require.NoError(t, err)
+		require.Len(t, reports, 100)
+		require.Equal(t, newer, reports[99].SessionID)
+		found, err := client.HasBlockerReport(t.Context(), rem.ID, oldest, "alice")
+		require.NoError(t, err)
+		require.True(t, found)
+	})
+	t.Run("Given alice reported in one session, when checking another creator or session, assert that neither is found", func(t *testing.T) {
+		db := setupTestDB(t)
+		client := NewClient(db, "public")
+		session := reportingSession(t, db)
+		rem := addReportAs(t, client, session, "alice", "team-a", "agent", "key")
+		found, err := client.HasBlockerReport(t.Context(), rem.ID, session, "bob")
+		require.NoError(t, err)
+		require.False(t, found)
+		found, err = client.HasBlockerReport(t.Context(), rem.ID, reportingSession(t, db), "alice")
+		require.NoError(t, err)
+		require.False(t, found)
+	})
+}
+
+func addReportAs(t *testing.T, client *Client, session, creator, namespace, agent, key string) *AccessRequest {
 	t.Helper()
-	row, err := queryOne(t.Context(), db, `
-        SELECT (SELECT count(*) FROM blocker_report WHERE access_request_id = r.id)::int AS reports
-        FROM access_request r WHERE id = $1
-    `, pgx.RowToStructByName[storedAccessRequest], id)
+	report := claimedReport(session, key)
+	report.Creator = creator
+	report.AgentUID, report.AgentNamespace, report.AgentName = namespace+"/"+agent, namespace, agent
+	rem, err := client.AddBlockerReport(t.Context(), report, testReportLimits)
 	require.NoError(t, err)
-	return row
+	return rem
 }
