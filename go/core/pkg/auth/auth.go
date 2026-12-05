@@ -148,6 +148,10 @@ func AuthnMiddleware(authn AuthProvider) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			session, err := authn.Authenticate(r.Context(), r.Header, r.URL.Query())
 			if err != nil || session == nil {
+				// A2A 1.0.1 and RFC 9110 ask for a challenge on 401 so clients
+				// know which credentials to send. Every provider here takes a
+				// Bearer token.
+				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
 				return
 			}

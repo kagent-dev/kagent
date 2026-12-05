@@ -43,6 +43,7 @@ func NewHTTPHandler(gateway a2asrv.RequestHandler, authenticator auth.AuthProvid
 			switch {
 			case errors.Is(err, a2atype.ErrUnauthenticated):
 				status = http.StatusUnauthorized
+				w.Header().Set("WWW-Authenticate", "Bearer")
 			case errors.Is(err, a2atype.ErrUnauthorized):
 				status = http.StatusForbidden
 			case errors.Is(err, a2atype.ErrTaskNotFound):
@@ -69,6 +70,7 @@ func NewHTTPHandler(gateway a2asrv.RequestHandler, authenticator auth.AuthProvid
 	return auth.AuthnMiddleware(authenticator)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if _, ok := auth.AuthSessionFrom(r.Context()); !ok {
+			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 			return
 		}
