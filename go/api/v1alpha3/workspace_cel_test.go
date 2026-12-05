@@ -1,0 +1,93 @@
+// Copyright 2026 The kagent Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package v1alpha3
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace string) {
+	t.Helper()
+	repositories := func(items ...any) map[string]any {
+		return map[string]any{"repositories": items}
+	}
+	publicRepo := map[string]any{"url": "https://github.com/org/repo.git", "ref": "main"}
+	for _, resource := range []struct {
+		kind   string
+		object ctrlclient.Object
+	}{
+		{"Agent", &Agent{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workspace-agent"}, Spec: AgentSpec{Template: AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: "behavior"}}, HarnessRef: corev1.LocalObjectReference{Name: "runtime"}}}},
+		{"SandboxTemplate", sandboxTemplateForValidation(namespace, "workspace-sandbox", nil)},
+	} {
+		for _, test := range []struct {
+			name      string
+			workspace map[string]any
+			wantError string
+		}{
+			{"omitted", nil, ""},
+			{"empty", map[string]any{}, ""},
+			{"empty-list", map[string]any{"repositories": []any{}}, ""},
+			{"two-repositories", repositories(publicRepo, map[string]any{"url": "https://github.com/org/other.git", "ref": "main"}), "spec.workspace.repositories: Too many"},
+			{"one-repository", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "git-auth", "key": "authorization"}}), ""},
+			{"missing-ref", repositories(map[string]any{"url": "https://github.com/org/repo.git"}), "spec.workspace.repositories[0].ref"},
+			{"http", repositories(map[string]any{"url": "http://github.com/org/repo.git", "ref": "main"}), "spec.workspace.repositories[0].url"},
+			{"credential-url", repositories(map[string]any{"url": "https://token@github.com/org/repo.git", "ref": "main"}), "spec.workspace.repositories[0].url"},
+			{"ref-option", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "--option"}), "spec.workspace.repositories[0].ref"},
+			{"empty-secret-name", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "", "key": "authorization"}}), "spec.workspace.repositories[0].credentialRef"},
+			{"empty-secret-key", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": ""}}), "spec.workspace.repositories[0].credentialRef"},
+			{"optional-secret", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": "authorization", "optional": true}}), "spec.workspace.repositories[0].credentialRef"},
+		} {
+			t.Run(resource.kind+"/"+test.name, func(t *testing.T) {
+				data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(resource.object)
+				require.NoError(t, err)
+				object := &unstructured.Unstructured{Object: data}
+				object.SetAPIVersion(GroupVersion.String())
+				object.SetKind(resource.kind)
+				object.SetName(object.GetName() + "-" + test.name)
+				if test.workspace != nil {
+					require.NoError(t, unstructured.SetNestedMap(object.Object, test.workspace, "spec", "workspace"))
+				}
+				err = cl.Create(t.Context(), object, &ctrlclient.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
+				if test.wantError != "" {
+					require.ErrorContains(t, err, test.wantError)
+					return
+				}
+				require.NoError(t, err)
+				require.NoError(t, cl.Get(t.Context(), ctrlclient.ObjectKeyFromObject(object), object))
+				value, found, err := unstructured.NestedMap(object.Object, "spec", "workspace")
+				require.NoError(t, err)
+				require.Equal(t, test.workspace != nil, found)
+				require.Equal(t, test.workspace, value)
+			})
+		}
+	}
+
+	for _, resource := range []struct {
+		kind   string
+		object ctrlclient.Object
+		path   []string
+	}{
+		{"AgentTemplate", validAgentTemplate(namespace, "workspace-template-rejected", nil), []string{"spec", "workspace"}},
+		{"Agent", &Agent{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "workspace-inline-rejected"}, Spec: AgentSpec{Template: AgentTemplateSource{Inline: validAgentTemplate(namespace, "behavior", nil).Spec.DeepCopy()}, HarnessRef: corev1.LocalObjectReference{Name: "runtime"}}}, []string{"spec", "template", "inline", "workspace"}},
+	} {
+		t.Run(resource.kind+" rejects template workspace", func(t *testing.T) {
+			data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(resource.object)
+			require.NoError(t, err)
+			object := &unstructured.Unstructured{Object: data}
+			object.SetAPIVersion(GroupVersion.String())
+			object.SetKind(resource.kind)
+			require.NoError(t, unstructured.SetNestedMap(object.Object, repositories(publicRepo), resource.path...))
+			err = cl.Create(t.Context(), object, &ctrlclient.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
+			require.ErrorContains(t, err, "unknown field")
+			require.ErrorContains(t, err, "workspace")
+		})
+	}
+}

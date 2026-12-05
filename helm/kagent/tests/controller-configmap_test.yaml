@@ -149,6 +149,17 @@ tests:
       - notMatchRegex:
           path: data["controller.yaml"]
           pattern: automaticRecovery
+      - notMatchRegex:
+          path: data["controller.yaml"]
+          pattern: idleTimeout
+  - it: renders the runtime idle timeout when set
+    template: controller-configmap.yaml
+    set:
+      config.runtimeDefaults.idleTimeout: 60s
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'idleTimeout: 60s'
   - it: renders automatic recovery when enabled
     template: controller-configmap.yaml
     set:
@@ -282,3 +293,26 @@ tests:
           content:
             secretRef:
               name: telemetry-credentials
+
+  - it: uses ui.externalUrl as the push issuer when the UI is enabled
+    template: controller-configmap.yaml
+    set:
+      ui.enabled: true
+      ui.externalUrl: https://kagent.example.com
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'issuer: https://kagent.example.com'
+
+  - it: ignores ui.externalUrl as the push issuer when the UI is disabled
+    template: controller-configmap.yaml
+    set:
+      ui.enabled: false
+      ui.externalUrl: https://kagent.example.com
+    asserts:
+      - notMatchRegex:
+          path: data["controller.yaml"]
+          pattern: 'issuer: https://kagent.example.com'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'issuer: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:'

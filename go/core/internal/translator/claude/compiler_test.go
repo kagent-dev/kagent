@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	claudeconfig "github.com/kagent-dev/kagent/go/harness/claude/config"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -645,4 +647,50 @@ func TestCompileMCPRejectsTokenPassthrough(t *testing.T) {
 	if want := "Claude does not support RemoteMCPServer \"user\" tokenPassthrough"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("expected %q, got %v", want, err)
 	}
+}
+
+func TestCompileIdleTimeout(t *testing.T) {
+	model := v1alpha3.ModelConfigSpec{
+		Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-sonnet-4-5",
+		APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+	}
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    []string
+	}{
+		{name: "Given no runtime idle timeout, when the harness compiles, assert that idle reporting is omitted"},
+		{name: "Given a zero runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", timeout: durationpb.New(0)},
+		{name: "Given a five minute runtime idle timeout, when the harness compiles, assert that the runtime receives it as an environment variable", timeout: durationpb.New(5 * time.Minute), want: []string{"300s"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			settings := testRuntimeDefaults()
+			settings.IdleTimeout = scenario.timeout
+			revision, err := NewCompiler(krt.TestingDummyContext{}, reader, settings).Compile(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(revision.ConfigJSON, []byte("idle_timeout")) {
+				t.Fatalf("idle timeout must not be a config field older images reject: %s", revision.ConfigJSON)
+			}
+			var got []string
+			for _, variable := range revision.Environment {
+				if variable.Name == env.RuntimeIdleTimeout.Name() {
+					got = append(got, variable.Value)
+				}
+			}
+			if !slices.Equal(got, scenario.want) {
+				t.Fatalf("%s = %v, want %v", env.RuntimeIdleTimeout.Name(), got, scenario.want)
+			}
+		})
+	}
+
+	t.Run("Given a Harness env entry for the idle timeout, when the harness compiles, assert that it is rejected", func(t *testing.T) {
+		input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+		input.Harness.Spec.Env = []v1alpha3.RuntimeEnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "1s"}}
+		if _, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(context.Background(), input); err == nil {
+			t.Fatal("a Harness must not override the controller-owned idle timeout")
+		}
+	})
 }

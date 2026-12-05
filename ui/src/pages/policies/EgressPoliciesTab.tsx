@@ -64,12 +64,9 @@ export function EgressPoliciesTab() {
           key: policy.ref,
           origins: policy.resource.spec.destinations.map((entry) => entry.origin),
           auth: sources.length ? sources.map((source) => egressCopy.auth[source]).join(", ") : egressCopy.auth.none,
-          // A refused namespace would undercount its policies, so they show no count.
           usedBy:
-            agents.data &&
-            sandboxTemplates.data &&
-            !agents.data.refused.some((entry) => entry.namespace === policy.namespace)
-              ? policyUsers(policy, agents.data.agents, sandboxTemplates.data).length
+            agents.data && sandboxTemplates.data
+              ? policyUsers(policy, agents.data, sandboxTemplates.data).length
               : undefined,
         };
       }),

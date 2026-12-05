@@ -618,3 +618,40 @@ func TestGRPCServerSpanExportedBeforeStreamEnds(t *testing.T) {
 		t.Fatalf("%d of %d streams ended before their SERVER span was exported", missed, calls)
 	}
 }
+
+func TestReadinessProbeNotifiesHook(t *testing.T) {
+	probe := func(t *testing.T, config ServerConfig, path string) int {
+		t.Helper()
+		srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.readyServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code
+	}
+	for _, scenario := range []struct {
+		name      string
+		path      string
+		wantCode  int
+		wantReady int
+	}{
+		{name: "Given a readiness hook, when the actor probes readiness, assert that the hook runs and readiness succeeds", path: readinessPath, wantCode: http.StatusOK, wantReady: 1},
+		{name: "Given a readiness hook, when another path is requested, assert that the hook does not run", path: "/other", wantCode: http.StatusNotFound},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ready := 0
+			if code := probe(t, ServerConfig{Port: "0", OnReady: func() { ready++ }}, scenario.path); code != scenario.wantCode {
+				t.Fatalf("status = %d, want %d", code, scenario.wantCode)
+			}
+			if ready != scenario.wantReady {
+				t.Fatalf("hook ran %d times, want %d", ready, scenario.wantReady)
+			}
+		})
+	}
+	t.Run("Given no readiness hook, when the actor probes readiness, assert that readiness succeeds", func(t *testing.T) {
+		if code := probe(t, ServerConfig{Port: "0"}, readinessPath); code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", code, http.StatusOK)
+		}
+	})
+}
