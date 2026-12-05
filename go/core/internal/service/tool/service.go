@@ -49,6 +49,7 @@ type Service struct {
 	discoveryStore   DiscoveryStore
 	authorizer       auth.CollectionAuthorizer
 	defaultNamespace string
+	watchNamespaces  []string
 	mcpClient        MCPClient
 }
 
@@ -83,15 +84,20 @@ func NewService(
 	authorizer auth.CollectionAuthorizer,
 	defaultNamespace string,
 	mcpClient MCPClient,
+	watchNamespaces ...string,
 ) *Service {
 	if mcpClient == nil && kubeClient != nil {
 		mcpClient = NewRuntimeMCPClient(kubeClient)
+	}
+	if len(watchNamespaces) == 0 {
+		watchNamespaces = []string{metav1.NamespaceAll}
 	}
 	return &Service{
 		kubeClient:       kubeClient,
 		discoveryStore:   discoveryStore,
 		authorizer:       authorizer,
 		defaultNamespace: defaultNamespace,
+		watchNamespaces:  watchNamespaces,
 		mcpClient:        mcpClient,
 	}
 }
@@ -165,12 +171,23 @@ func (s *Service) visibleServers(ctx context.Context) ([]database.ToolServer, er
 		return nil, serviceerrors.NewInternal("Failed to list ToolServers from database", err)
 	}
 	result := make([]database.ToolServer, 0, len(servers))
+	for _, namespace := range s.watchNamespaces {
+		var remotes v1alpha3.RemoteMCPServerList
+		if err := s.kubeClient.List(ctx, &remotes, client.InNamespace(namespace)); err != nil {
+			return nil, serviceerrors.NewInternal("Failed to list RemoteMCPServers in Kubernetes", err)
+		}
+		for i := range remotes.Items {
+			if remote := &remotes.Items[i]; matcher.Matches(remote) {
+				result = append(result, database.ToolServer{Name: client.ObjectKeyFromObject(remote).String(), GroupKind: remoteMCPServerGVK.GroupKind().String()})
+			}
+		}
+	}
 	for _, server := range servers {
 		namespace, name, ok := strings.Cut(server.Name, "/")
 		if !ok || len(utilvalidation.IsDNS1123Label(namespace)) != 0 || len(utilvalidation.IsDNS1123Subdomain(name)) != 0 {
 			continue
 		}
-		if !supportedDiscoveryKind(server.GroupKind) {
+		if server.GroupKind != "Service" {
 			continue
 		}
 		identity := &metav1.ObjectMeta{Namespace: namespace, Name: name}
@@ -254,7 +271,7 @@ func (s *Service) DeleteToolServer(ctx context.Context, ref types.NamespacedName
 		groupKind = server.GroupKind
 	}
 	if groupKind == "" {
-		return serviceerrors.NewNotFound("ToolServer not found", nil)
+		groupKind = remoteMCPServerGVK.GroupKind().String()
 	}
 
 	var object client.Object
@@ -262,6 +279,12 @@ func (s *Service) DeleteToolServer(ctx context.Context, ref types.NamespacedName
 	case remoteMCPServerGVK.GroupKind().String():
 		object = &v1alpha3.RemoteMCPServer{}
 	case "Service":
+		if err := s.kubeClient.Get(ctx, ref, &v1alpha3.RemoteMCPServer{}); !apierrors.IsNotFound(err) {
+			if err != nil {
+				return serviceerrors.NewInternal("Failed to get RemoteMCPServer", err)
+			}
+			return serviceerrors.NewFailedPrecondition("ToolServer reference matches multiple resource kinds", nil)
+		}
 		object = &corev1.Service{}
 	default:
 		return serviceerrors.NewInvalidArgument("Unknown tool server type", nil)

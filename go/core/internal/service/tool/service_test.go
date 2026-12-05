@@ -106,7 +106,7 @@ func TestServiceDiscoveryAndAuthorization(t *testing.T) {
 		}},
 	}
 	authorizer := &recordingAuthorizer{}
-	service := NewService(toolTestKube(t), store, authorizer, "default", &fakeMCPClient{})
+	service := NewService(toolTestKube(t, &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "server"}}), store, authorizer, "default", &fakeMCPClient{})
 
 	_, err := service.ListTools(context.Background())
 	require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeUnauthenticated))
@@ -289,10 +289,12 @@ func TestListToolServersGroupsByExactIdentity(t *testing.T) {
 			{ID: "orphan", ServerName: "default/absent", GroupKind: "RemoteMCPServer.api.kagent.dev"},
 		},
 	}
-	service := NewService(toolTestKube(t), store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+	kube := toolTestKube(t, &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "shared"}},
+		&v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "empty"}})
+	service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
 	servers, err := service.ListToolServers(toolTestContext())
 	require.NoError(t, err)
-	require.Equal(t, []ToolServer{
+	require.ElementsMatch(t, []ToolServer{
 		{Ref: "default/shared", GroupKind: "RemoteMCPServer.api.kagent.dev", DiscoveredTools: []*v1alpha3.MCPTool{{Name: "first", Description: "first description"}, {Name: "second"}}},
 		{Ref: "default/shared", GroupKind: "Service", DiscoveredTools: []*v1alpha3.MCPTool{{Name: "local"}}},
 		{Ref: "default/empty", GroupKind: "RemoteMCPServer.api.kagent.dev", DiscoveredTools: []*v1alpha3.MCPTool{}},
@@ -305,7 +307,7 @@ func TestListToolServersSkipsToolReadWithoutServers(t *testing.T) {
 	servers, err := service.ListToolServers(toolTestContext())
 	require.NoError(t, err)
 	require.Equal(t, []ToolServer{}, servers)
-	store.servers = []database.ToolServer{{Name: "default/server", GroupKind: "RemoteMCPServer.api.kagent.dev"}}
+	service = NewService(toolTestKube(t, &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "server"}}), store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
 	_, err = service.ListToolServers(toolTestContext())
 	require.ErrorIs(t, err, store.toolsErr)
 }
@@ -331,7 +333,10 @@ func TestDiscoveryScopesBothServerAndFlatToolLists(t *testing.T) {
 		{Attribute: apiauthorization.AttributeName, Operator: apiauthorization.ScopeIn, Values: []string{"allowed"}},
 	}}}}
 	authorizer := &recordingAuthorizer{scope: &scope}
-	service := NewService(toolTestKube(t), store, authorizer, "default", &fakeMCPClient{})
+	kube := toolTestKube(t, &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "allowed"}},
+		&v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "denied"}},
+		&v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "allowed"}})
+	service := NewService(kube, store, authorizer, "default", &fakeMCPClient{})
 	listed, err := service.ListToolServers(toolTestContext())
 	require.NoError(t, err)
 	require.Len(t, listed, 2)
@@ -373,7 +378,6 @@ func TestAmbiguousServerDeletionPreservesBothObjects(t *testing.T) {
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ref.Namespace, Name: ref.Name}},
 	)
 	store := &fakeDiscoveryStore{servers: []database.ToolServer{
-		{Name: ref.String(), GroupKind: remoteMCPServerGVK.GroupKind().String()},
 		{Name: ref.String(), GroupKind: "Service"},
 	}}
 	service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
