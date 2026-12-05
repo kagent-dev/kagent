@@ -1,7 +1,7 @@
 {
   "anthropic": [
     {
-      "name": "claude_access_wait_report",
+      "name": "claude_access_grant_report",
       "match": {
         "match_type": "contains",
         "message": {
@@ -11,14 +11,14 @@
         "tool_names": ["mcp__kagent_actor__report_blocker"]
       },
       "response": {
-        "id": "msg_access_wait_report",
+        "id": "msg_access_grant_report",
         "type": "message",
         "role": "assistant",
         "content": [{
           "type": "tool_use",
-          "id": "toolu_access_wait_report",
+          "id": "toolu_access_grant_report",
           "name": "mcp__kagent_actor__report_blocker",
-          "input": {"target": "https://access-wait.example.com/data", "error": "Could not resolve host", "reason": "The task reads the blocked origin."}
+          "input": {"target": "ACCESS_ORIGIN/data", "error": "wget: download timed out", "reason": "The task reads the test origin."}
         }],
         "model": "claude-sonnet-4-5",
         "stop_reason": "tool_use",
@@ -26,16 +26,16 @@
       }
     },
     {
-      "name": "claude_access_wait_reported",
+      "name": "claude_access_grant_reported",
       "match": {
         "match_type": "contains",
         "message": {
           "role": "user",
-          "content": [{"type": "tool_result", "tool_use_id": "toolu_access_wait_report"}]
+          "content": [{"type": "tool_result", "tool_use_id": "toolu_access_grant_report"}]
         }
       },
       "response": {
-        "id": "msg_access_wait_reported",
+        "id": "msg_access_grant_reported",
         "type": "message",
         "role": "assistant",
         "content": [{"type": "text", "text": "BLOCKER_REPORTED"}],
@@ -45,26 +45,50 @@
       }
     },
     {
-      "name": "claude_access_wait_continued",
+      "name": "claude_access_grant_fetch",
       "match": {
         "match_type": "contains",
         "message": {
           "role": "user",
-          "content": [{"type": "text", "text": "Continue without that origin."}]
+          "content": [{"type": "text", "text": "Fetch the granted origin."}]
         }
       },
       "response": {
-        "id": "msg_access_wait_continued",
+        "id": "msg_access_grant_fetch",
         "type": "message",
         "role": "assistant",
-        "content": [{"type": "text", "text": "ACCESS_WAIT_CONTINUED"}],
+        "content": [{
+          "type": "tool_use",
+          "id": "toolu_access_grant_fetch",
+          "name": "Bash",
+          "input": {"command": "COMMAND"}
+        }],
         "model": "claude-sonnet-4-5",
-        "stop_reason": "end_turn",
-        "usage": {"input_tokens": 20, "output_tokens": 3}
+        "stop_reason": "tool_use",
+        "usage": {"input_tokens": 20, "output_tokens": 5}
       }
     },
     {
-      "name": "claude_access_wait_auxiliary",
+      "name": "claude_access_grant_fetched",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": [{"type": "tool_result", "tool_use_id": "toolu_access_grant_fetch"}]
+        }
+      },
+      "response": {
+        "id": "msg_access_grant_fetched",
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "ORIGIN_FETCHED"}],
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 24, "output_tokens": 3}
+      }
+    },
+    {
+      "name": "claude_access_grant_auxiliary",
       "match": {
         "match_type": "contains",
         "message": {
@@ -73,7 +97,7 @@
         }
       },
       "response": {
-        "id": "msg_access_wait_auxiliary",
+        "id": "msg_access_grant_auxiliary",
         "type": "message",
         "role": "assistant",
         "content": [{"type": "text", "text": "OK"}],
@@ -85,18 +109,18 @@
   ],
   "openai_response": [
     {
-      "name": "codex_access_wait_search",
+      "name": "codex_access_grant_search",
       "match": {"match_type": "contains", "input": "Fetch the blocked origin."},
       "response": {
-        "id": "resp_access_wait_search",
+        "id": "resp_access_grant_search",
         "object": "response",
         "created_at": 1677652292,
         "model": "gpt-5.2-codex",
         "output": [{
-          "id": "ts_access_wait_search",
+          "id": "ts_access_grant_search",
           "type": "tool_search_call",
           "status": "completed",
-          "call_id": "search_access_wait",
+          "call_id": "search_access_grant",
           "execution": "client",
           "arguments": {"query": "mcp__kagent_actor report_blocker", "limit": 10}
         }],
@@ -106,21 +130,21 @@
       }
     },
     {
-      "name": "codex_access_wait_report",
-      "match": {"match_type": "contains", "input": "search_access_wait"},
+      "name": "codex_access_grant_report",
+      "match": {"match_type": "contains", "input": "search_access_grant"},
       "response": {
-        "id": "resp_access_wait_report",
+        "id": "resp_access_grant_report",
         "object": "response",
         "created_at": 1677652293,
         "model": "gpt-5.2-codex",
         "output": [{
-          "id": "fc_access_wait_report",
+          "id": "fc_access_grant_report",
           "type": "function_call",
           "status": "completed",
-          "call_id": "call_access_wait_report",
+          "call_id": "call_access_grant_report",
           "namespace": "mcp__kagent_actor",
           "name": "report_blocker",
-          "arguments": "{\"target\":\"https://access-wait.example.com/data\",\"error\":\"Could not resolve host\",\"reason\":\"The task reads the blocked origin.\"}"
+          "arguments": "{\"target\":\"ACCESS_ORIGIN/data\",\"error\":\"wget: download timed out\",\"reason\":\"The task reads the test origin.\"}"
         }],
         "parallel_tool_calls": false,
         "tools": [],
@@ -128,15 +152,15 @@
       }
     },
     {
-      "name": "codex_access_wait_reported",
+      "name": "codex_access_grant_reported",
       "match": {"match_type": "contains", "input": "is not granted to this agent"},
       "response": {
-        "id": "resp_access_wait_reported",
+        "id": "resp_access_grant_reported",
         "object": "response",
         "created_at": 1677652294,
         "model": "gpt-5.2-codex",
         "output": [{
-          "id": "msg_access_wait_reported",
+          "id": "msg_access_grant_reported",
           "type": "message",
           "status": "completed",
           "role": "assistant",
@@ -148,23 +172,44 @@
       }
     },
     {
-      "name": "codex_access_wait_continued",
-      "match": {"match_type": "contains", "input": "Continue without that origin."},
+      "name": "codex_access_grant_fetch",
+      "match": {"match_type": "contains", "input": "Fetch the granted origin."},
       "response": {
-        "id": "resp_access_wait_continued",
+        "id": "resp_access_grant_fetch",
         "object": "response",
         "created_at": 1677652295,
         "model": "gpt-5.2-codex",
         "output": [{
-          "id": "msg_access_wait_continued",
-          "type": "message",
+          "id": "fc_access_grant_fetch",
+          "type": "function_call",
           "status": "completed",
-          "role": "assistant",
-          "content": [{"type": "output_text", "text": "ACCESS_WAIT_CONTINUED", "annotations": []}]
+          "call_id": "call_access_grant_fetch",
+          "name": "exec_command",
+          "arguments": "CODEX_COMMAND_ARGUMENTS"
         }],
         "parallel_tool_calls": false,
         "tools": [],
-        "usage": {"input_tokens": 20, "output_tokens": 3, "total_tokens": 23}
+        "usage": {"input_tokens": 20, "output_tokens": 7, "total_tokens": 27}
+      }
+    },
+    {
+      "name": "codex_access_grant_fetched",
+      "match": {"match_type": "contains", "input": "EGRESS_DESTINATION_REACHED"},
+      "response": {
+        "id": "resp_access_grant_fetched",
+        "object": "response",
+        "created_at": 1677652296,
+        "model": "gpt-5.2-codex",
+        "output": [{
+          "id": "msg_access_grant_fetched",
+          "type": "message",
+          "status": "completed",
+          "role": "assistant",
+          "content": [{"type": "output_text", "text": "ORIGIN_FETCHED", "annotations": []}]
+        }],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {"input_tokens": 24, "output_tokens": 3, "total_tokens": 27}
       }
     }
   ]

@@ -35,7 +35,7 @@ func TestServiceReport(t *testing.T) {
 	for _, s := range scenarios {
 		t.Run("Given the session's policy, when the actor reports "+s.name+", assert that only a blocked report is stored and the result carries the finding", func(t *testing.T) {
 			store := &reportStore{sessionPolicy: s.policy}
-			result, err := NewService(store).Report(actorContext(t), Input{Target: s.target, Reason: "reason"})
+			result, err := NewService(store, auth.NoopAuthorizer{}, nil).Report(actorContext(t), Input{Target: s.target, Reason: "reason"})
 			require.NoError(t, err)
 			require.Equal(t, s.stored, store.reports)
 			require.Equal(t, s.finding, result.Finding)

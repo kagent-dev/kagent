@@ -32,7 +32,8 @@ func applySourceEgress(ctx context.Context, store actorEgressStore, actors subst
 		group.SetLimit(16)
 		for _, target := range targets {
 			group.Go(func() error {
-				if err := applyActorEgress(ctx, actors, target); err != nil {
+				binding := substrate.ActorBinding{InstanceID: target.ID, Revision: target.Revision, Atespace: target.Atespace, Name: substrate.ActorName(target.ID), TemplateAtespace: target.Atespace, TemplateName: target.TemplateName}
+				if err := substrate.ApplyActorEgress(ctx, actors, binding, target.ActorUID); err != nil {
 					return fmt.Errorf("failed to apply actor %s egress: %w", target.ID, err)
 				}
 				return nil
@@ -46,9 +47,4 @@ func applySourceEgress(ctx context.Context, store actorEgressStore, actors subst
 		}
 		after = targets[len(targets)-1].ID
 	}
-}
-
-func applyActorEgress(ctx context.Context, actors substrate.EgressClient, target database.RuntimeEgressTarget) error {
-	binding := substrate.ActorBinding{InstanceID: target.ID, Revision: target.Revision, Atespace: target.Atespace, Name: substrate.ActorName(target.ID), TemplateAtespace: target.Atespace, TemplateName: target.TemplateName}
-	return substrate.ApplyActorEgress(ctx, actors, binding, target.ActorUID)
 }

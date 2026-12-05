@@ -318,6 +318,17 @@ func TestSessionUpgradeEgressTarget(t *testing.T) {
 		require.Equal(t, "second-actor-template", targets[0].TemplateName)
 	})
 
+	t.Run("Given an upgrade in progress, when an origin is granted to the Session, assert that the grant's actor target is the target revision", func(t *testing.T) {
+		fixture := newUpgradeFixture(t)
+		fixture.begin()
+
+		target, err := fixture.client.AddSessionEgressGrant(t.Context(), fixture.session.Id, "https://api.example.com")
+
+		require.NoError(t, err)
+		require.Equal(t, "second", target.Revision)
+		require.Equal(t, "second-actor-template", target.TemplateName)
+	})
+
 	t.Run("Given no upgrade, when egress targets are listed, assert that the Session is listed under its own revision", func(t *testing.T) {
 		fixture := newUpgradeFixture(t)
 
@@ -340,9 +351,9 @@ func TestSessionUpgradeEgressPolicy(t *testing.T) {
 		}, RecordRevisionOptions{Ready: true})))
 		require.Equal(t, "third", fixture.begin().TargetRevision)
 
-		target, targetErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "third")
-		prepared, preparedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "first")
-		_, unpinnedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "second")
+		target, _, targetErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "third")
+		prepared, _, preparedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "first")
+		_, _, unpinnedErr := fixture.client.GetRuntimeEgressPolicy(t.Context(), fixture.session.Id, "second")
 
 		require.NoError(t, targetErr)
 		require.Equal(t, []string{"https://api.example.com:443"}, target.Destinations, "the target's base applies before the upgrade commits")

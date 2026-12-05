@@ -119,7 +119,7 @@ func TestActorEgressSkipsStaleOrMissingActors(t *testing.T) {
 					return test.applyErr
 				},
 			}
-			err := applyActorEgress(t.Context(), actors, database.RuntimeEgressTarget{ID: "actor", Revision: "revision", Atespace: "team", TemplateName: "runtime", ActorUID: "uid"})
+			err := substrate.ApplyActorEgress(t.Context(), actors, substrate.ActorBinding{InstanceID: "actor", Revision: "revision", Atespace: "team", Name: substrate.ActorName("actor"), TemplateAtespace: "team", TemplateName: "runtime"}, "uid")
 			if test.wantErr {
 				require.Error(t, err)
 			} else {

@@ -1,5 +1,7 @@
-// Package accessrequest records what agents ask for with report_blocker, and groups
-// blocked reports into access requests for approval.
+// Package accessrequest records what agents ask for with report_blocker, keeps a session's
+// blocked reports as its access requests, and allows a key at one of two levels: a
+// session grant, which kagent stores and applies to one session, or an agent policy,
+// an EgressPolicy the user adds to the Agent for every session.
 package accessrequest
 
 import (
@@ -8,10 +10,12 @@ import (
 	"fmt"
 	"strings"
 
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
-	"github.com/kagent-dev/kagent/go/core/internal/egress"
 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
+	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
 const (
@@ -22,8 +26,12 @@ const (
 
 type Store interface {
 	runtimeauth.SessionStore
-	egress.PolicyStore
+	sessionGrantStore
 	AddBlockerReport(ctx context.Context, report database.BlockerReport, limit int) (*database.AccessRequest, error)
+	// GetAccessRequest fails with ErrNotFound unless creator created the request's live session.
+	GetAccessRequest(ctx context.Context, id, creator string) (*database.StoredAccessRequest, error)
+	// GetSession fails with ErrNotFound unless userID created the live session.
+	GetSession(ctx context.Context, id, userID string) (*apiv1.Session, error)
 }
 
 var _ Store = (*database.Client)(nil)
@@ -63,12 +71,14 @@ type Result struct {
 }
 
 type Service struct {
-	store  Store
-	egress egressHandler
+	store         Store
+	authorizer    auth.Authorizer
+	sessionEgress sessionEgress
 }
 
-func NewService(store Store) *Service {
-	return &Service{store: store, egress: egressHandler{grants: store}}
+// NewService checks session grants with authorizer and applies them to actors.
+func NewService(store Store, authorizer auth.Authorizer, actors substrate.EgressClient) *Service {
+	return &Service{store: store, authorizer: authorizer, sessionEgress: sessionEgress{store: store, actors: actors}}
 }
 
 // Report triages a report_blocker call from the calling actor's session. Only a blocked
@@ -82,7 +92,7 @@ func (s *Service) Report(ctx context.Context, in Input) (Result, error) {
 	if target == "" {
 		return Result{}, serviceerrors.NewInvalidArgument("target is required", nil)
 	}
-	finding, err := s.egress.Triage(ctx, target, session.Id, session.PreparedRevision)
+	finding, err := s.sessionEgress.Triage(ctx, target, session.Id)
 	if err != nil {
 		return Result{}, serviceerrors.NewInternal("Failed to triage the report", err)
 	}

@@ -183,3 +183,35 @@ func readAccessRequests(t *testing.T, db dbExecutor) []storedAccessRequest {
 	require.NoError(t, err)
 	return rows
 }
+
+func TestGetAccessRequest(t *testing.T) {
+	client := NewClient(setupTestDB(t), "public")
+	ctx := t.Context()
+	sessionFixture(t, client, ctx, "team-a", "revision", "assistant", "kagent")
+	session, _, err := client.CreateSession(ctx, newSessionRequest(uuid.NewString(), "assistant", "kagent", "name"), "request")
+	require.NoError(t, err)
+	opened, err := client.AddBlockerReport(ctx, blockedReport(session.Id, "https://api.github.com:443"), testRequestLimit)
+	require.NoError(t, err)
+	t.Run("Given alice's session has an access request, when alice reads it, assert that it holds the report's text and the session's Agent", func(t *testing.T) {
+		got, err := client.GetAccessRequest(ctx, opened.ID, "alice")
+		require.NoError(t, err)
+		require.Equal(t, &StoredAccessRequest{
+			AccessRequest: AccessRequest{ID: opened.ID, Kind: "egress", Key: "https://api.github.com:443"},
+			SessionID:     session.Id, Target: "https://api.github.com:443", Reason: "reason",
+			AgentNamespace: "team-a", AgentName: "assistant",
+		}, got)
+	})
+	t.Run("Given alice's session has an access request, when bob reads it, assert that it is not found", func(t *testing.T) {
+		_, err := client.GetAccessRequest(ctx, opened.ID, "bob")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+	t.Run("Given no access request, when alice reads one, assert that it is not found", func(t *testing.T) {
+		_, err := client.GetAccessRequest(ctx, uuid.NewString(), "alice")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+	t.Run("Given alice's session is deleted, when alice reads its access request, assert that it is not found", func(t *testing.T) {
+		require.NoError(t, deleteSession(ctx, client, session.Id))
+		_, err := client.GetAccessRequest(ctx, opened.ID, "alice")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
