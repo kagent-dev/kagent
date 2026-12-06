@@ -47,9 +47,13 @@ export function ConversationComposer({
   variant = "docked",
   autoFocus = false,
   canAttach,
+  enqueue,
+  onRestoreQueuedMessages,
   ref,
 }: {
   send: (text: string, files: File[]) => Promise<void>;
+  enqueue?: (text: string) => boolean;
+  onRestoreQueuedMessages?: () => string | undefined;
   isStreaming?: boolean;
   /** Absent before a conversation exists — there is no stream to stop. */
   onCancel?: ConversationController["cancel"];
@@ -113,6 +117,7 @@ export function ConversationComposer({
 }) {
   const theme = useTheme();
   const [draft, setDraft] = useState("");
+  const draftRef = useRef(draft);
   // One state so a staging pass sets the files and its error together.
   const [staged, setStaged] = useState<{ files: File[]; error?: string }>({ files: [] });
   const files = canAttach ? staged.files : [];
@@ -150,11 +155,19 @@ export function ConversationComposer({
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || isStreaming || disabled) return;
+    if ((!text && !files.length) || disabled) return;
+    if (isStreaming) {
+      if (files.length || !text || !enqueue?.(text)) return;
+      dictation.abort();
+      setDraft("");
+      draftRef.current = "";
+      return;
+    }
     dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
     setDraft("");
+    draftRef.current = "";
     setStaged({ files: [] });
     await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
   }
@@ -226,7 +239,26 @@ export function ConversationComposer({
           autoFocus={autoFocus}
           data-testid="conversation-input"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            draftRef.current = event.target.value;
+            setDraft(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "ArrowUp" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+              draftRef.current !== "" || !onRestoreQueuedMessages
+            ) return;
+            const restored = onRestoreQueuedMessages();
+            if (restored === undefined) return;
+            event.preventDefault();
+            draftRef.current = restored;
+            setDraft(restored);
+            requestAnimationFrame(() => {
+              const input = inputRef.current?.resizableTextArea?.textArea;
+              input?.focus();
+              input?.setSelectionRange(restored.length, restored.length);
+            });
+          }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
             const { files: pasted, types } = event.clipboardData;
@@ -305,13 +337,22 @@ export function ConversationComposer({
             </Tooltip>
           ) : null}
           {isStreaming && onCancel ? (
-            <Button
+            <>
+              <Button
               data-testid="conversation-cancel"
               icon={<Square size={14} />}
               onClick={() => void onCancel()}
             >
               Stop
-            </Button>
+              </Button>
+              {enqueue ? <Button
+                type="primary"
+                data-testid="conversation-send"
+                icon={<Send size={14} />}
+                disabled={disabled || draft.trim() === "" || files.length > 0}
+                onClick={() => void submit()}
+              >Queue</Button> : null}
+            </>
           ) : (
             <Button
               type="primary"
@@ -335,6 +376,11 @@ export function ConversationComposer({
           css={{ color: theme.color.dangerText, fontSize: 13 }}
         >
           {dictation.error}
+        </div>
+      ) : null}
+      {isStreaming && files.length > 0 ? (
+        <div role="status" data-testid="conversation-queue-attachment-note" css={{ color: theme.color.textMuted, fontSize: 13 }}>
+          Attachments can’t be queued. They’ll stay here until the current response finishes.
         </div>
       ) : null}
     </div>
