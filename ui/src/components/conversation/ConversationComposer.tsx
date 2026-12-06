@@ -70,9 +70,13 @@ export function ConversationComposer({
   autoFocus = false,
   canAttach,
   keepDraftOnSend = false,
+  enqueue,
+  onRestoreQueuedMessages,
   ref,
 }: {
   send: (text: string, files: File[]) => Promise<void>;
+  enqueue?: (text: string) => boolean;
+  onRestoreQueuedMessages?: () => string | undefined;
   isStreaming?: boolean;
   /** Absent before a conversation exists — there is no stream to stop. */
   onCancel?: ConversationController["cancel"];
@@ -127,6 +131,7 @@ export function ConversationComposer({
 }) {
   const theme = useTheme();
   const [draft, setDraft] = useState("");
+  const draftRef = useRef(draft);
   // One state so a staging pass sets the files and its error together.
   const [staged, setStaged] = useState<{ files: File[]; error?: string }>({ files: [] });
   const files = canAttach ? staged.files : [];
@@ -170,12 +175,22 @@ export function ConversationComposer({
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || isStreaming || disabled || holdSend) return;
+    if ((!text && !files.length) || disabled) return;
+    if (isStreaming) {
+      if (files.length || !text || !enqueue?.(text)) return;
+      dictation.abort();
+      setDraft("");
+      draftRef.current = "";
+      setStacked(false);
+      return;
+    }
+    if (holdSend) return;
     dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
     if (!keepDraftOnSend) {
       setDraft("");
+      draftRef.current = "";
       setStacked(false);
       setStaged({ files: [] });
     }
@@ -285,6 +300,7 @@ export function ConversationComposer({
           data-testid="conversation-input"
           value={draft}
           onChange={(event) => {
+            draftRef.current = event.target.value;
             setDraft(event.target.value);
             if (!event.target.value) setStacked(false);
           }}
@@ -295,6 +311,22 @@ export function ConversationComposer({
             const oneLine = ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
               .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
             if (box.value && height > oneLine + 4) setStacked(true);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "ArrowUp" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+              draftRef.current !== "" || !onRestoreQueuedMessages
+            ) return;
+            const restored = onRestoreQueuedMessages();
+            if (restored === undefined) return;
+            event.preventDefault();
+            draftRef.current = restored;
+            setDraft(restored);
+            requestAnimationFrame(() => {
+              const input = inputRef.current?.resizableTextArea?.textArea;
+              input?.focus();
+              input?.setSelectionRange(restored.length, restored.length);
+            });
           }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
@@ -384,16 +416,33 @@ export function ConversationComposer({
           ) : null}
           {/* Icon only when narrow, so every button fits on one row; the tooltip names it then. */}
           {isStreaming && onCancel ? (
-            <Tooltip title={narrow ? "Stop" : undefined}>
-              <Button
-                data-testid="conversation-cancel"
-                aria-label="Stop"
-                icon={<Square size={14} />}
-                onClick={() => void onCancel()}
-              >
-                {narrow ? null : "Stop"}
-              </Button>
-            </Tooltip>
+            <>
+              <Tooltip title={narrow ? "Stop" : undefined}>
+                <Button
+                  data-testid="conversation-cancel"
+                  aria-label="Stop"
+                  icon={<Square size={14} />}
+                  onClick={() => void onCancel()}
+                >
+                  {narrow ? null : "Stop"}
+                </Button>
+              </Tooltip>
+              {enqueue ? (
+                <Tooltip title={narrow ? "Queue" : undefined}>
+                  <Button
+                    type="primary"
+                    data-testid="conversation-send"
+                    aria-label="Queue"
+                    icon={<Send size={14} />}
+                    disabled={disabled || draft.trim() === "" || files.length > 0}
+                    css={{ "&:disabled": { opacity: 1 } }}
+                    onClick={() => void submit()}
+                  >
+                    {narrow ? null : "Queue"}
+                  </Button>
+                </Tooltip>
+              ) : null}
+            </>
           ) : (
             <Tooltip title={narrow ? SEND_TOOLTIP : undefined}>
               <Button
@@ -420,6 +469,11 @@ export function ConversationComposer({
           css={{ color: theme.color.dangerText, fontSize: 13 }}
         >
           {dictation.error}
+        </div>
+      ) : null}
+      {isStreaming && files.length > 0 ? (
+        <div role="status" data-testid="conversation-queue-attachment-note" css={{ color: theme.color.textMuted, fontSize: 13 }}>
+          Attachments can’t be queued. They’ll stay here until the current response finishes.
         </div>
       ) : null}
     </div>

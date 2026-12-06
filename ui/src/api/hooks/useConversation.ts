@@ -118,6 +118,8 @@ export interface ConversationController {
    */
   pendingQuestion?: PendingRequest;
   send: (text: string, files?: readonly File[]) => Promise<void>;
+  /** Sends a queued text and reports whether the server accepted its turn. */
+  sendQueued: (text: string, files?: readonly File[]) => Promise<boolean>;
   cancel: () => Promise<void>;
   /**
    * Gives up a pending question without answering it.
@@ -260,9 +262,9 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       send: ConversationSend,
       answering = pendingRef.current?.key === key ? pendingRef.current : null,
       messageId = randomId(),
-    ) => {
+    ): Promise<boolean> => {
       const { text, hitl, displayParts, files } = send;
-      if (!conversation || !key || (!text.trim() && !files?.length)) return;
+      if (!conversation || !key || (!text.trim() && !files?.length)) return false;
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -473,6 +475,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
         // a failure or a cancellation that arrived first.
         if (!cancelWhenNamed) dispatch({ type: "settle" });
       }
+      return named && !refused && !timedOut && !controller.signal.aborted && !cancelWhenNamed;
     },
     // Keyed on the address, not the ref object — the ref is rebuilt every render,
     // and depending on it would rebuild `run` (and so the composer's handler) each
@@ -558,9 +561,11 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     [key, run],
   );
   const send = useCallback(
-    (text: string, files?: readonly File[]) => run({ text, files }),
+    async (text: string, files?: readonly File[]) => { await run({ text, files }); },
     [run],
   );
+  // Queued messages are never answers: a parked question is not resumed by them.
+  const sendQueued = useCallback((text: string, files?: readonly File[]) => run({ text, files }, null), [run]);
 
   const refreshTranscript = useCallback(async () => {
     if (!conversation || !key) return;
@@ -656,6 +661,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           : ("idle" as const),
       pendingQuestion: myQuestion?.request,
       send,
+      sendQueued,
       cancel,
       dismissQuestion,
       answerQuestion,
@@ -670,6 +676,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       myQuestion,
       isDismissing,
       send,
+      sendQueued,
       cancel,
       dismissQuestion,
       answerQuestion,
