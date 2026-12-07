@@ -144,7 +144,7 @@ func TestCompileAgentActorCapabilities(t *testing.T) {
 		return result, digest
 	}
 	capabilities := func(add, drop []corev1.Capability) *v1alpha3.HarnessSecurityContext {
-		return &v1alpha3.HarnessSecurityContext{Capabilities: &corev1.Capabilities{Add: add, Drop: drop}}
+		return &v1alpha3.HarnessSecurityContext{Capabilities: &v1alpha3.HarnessCapabilities{Add: add, Drop: drop}}
 	}
 	_, defaultDigest := compile(t, nil)
 

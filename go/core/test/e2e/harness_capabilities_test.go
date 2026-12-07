@@ -31,13 +31,17 @@ func TestHarnessCapabilities(t *testing.T) {
 	kube := interactionKubeClient(t)
 	base := &v1alpha3.Harness{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: "kagent"}, base))
-	createHarness := func(t *testing.T, add ...corev1.Capability) *v1alpha3.Harness {
-		t.Helper()
+	harnessWith := func(capabilities v1alpha3.HarnessCapabilities) *v1alpha3.Harness {
 		harness := &v1alpha3.Harness{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "capabilities-", Namespace: "kagent"},
 			Spec:       *base.Spec.DeepCopy(),
 		}
-		harness.Spec.SecurityContext = &v1alpha3.HarnessSecurityContext{Capabilities: &corev1.Capabilities{Add: add}}
+		harness.Spec.SecurityContext = &v1alpha3.HarnessSecurityContext{Capabilities: &capabilities}
+		return harness
+	}
+	createHarness := func(t *testing.T, capabilities v1alpha3.HarnessCapabilities) *v1alpha3.Harness {
+		t.Helper()
+		harness := harnessWith(capabilities)
 		require.NoError(t, kube.Create(t.Context(), harness))
 		t.Cleanup(func() {
 			if err := kube.Delete(context.Background(), harness); err != nil && !apierrors.IsNotFound(err) {
@@ -49,7 +53,7 @@ func TestHarnessCapabilities(t *testing.T) {
 
 	t.Run("Given a Harness that adds SETUID and SETGID, when its agent reads its own capabilities in a Session, assert that the bounding set holds both", func(t *testing.T) {
 		t.Parallel()
-		harness := createHarness(t, "SETUID", "SETGID")
+		harness := createHarness(t, v1alpha3.HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETGID"}})
 		recorder := startCapabilitiesMock(t)
 		model := createInteractionModel(t, kube, reachableModelURL(t, recorder.URL), nil)
 		template := &v1alpha3.AgentTemplate{
@@ -72,9 +76,23 @@ func TestHarnessCapabilities(t *testing.T) {
 		require.NotZero(t, bounding&(1<<7), "bounding set %#x lacks SETUID", bounding)
 	})
 
-	t.Run("Given a Harness that adds a capability Substrate does not allow, when an Agent selects it, assert that the Agent is not Compatible and its status names the capability", func(t *testing.T) {
+	t.Run("Given a Harness that adds a capability Substrate does not allow, when it is created, assert that admission rejects it and names the capability", func(t *testing.T) {
 		t.Parallel()
-		harness := createHarness(t, "NET_ADMIN")
+		harness := harnessWith(v1alpha3.HarnessCapabilities{Add: []corev1.Capability{"NET_ADMIN"}})
+
+		err := kube.Create(t.Context(), harness)
+
+		if err == nil {
+			require.NoError(t, kube.Delete(context.Background(), harness))
+		}
+		require.ErrorContains(t, err, `Unsupported value: "NET_ADMIN"`)
+	})
+
+	// Admission does not check how a dropped name is spelled; the Substrate
+	// adapter does, when the ActorTemplate is built.
+	t.Run("Given a Harness that drops a capability spelled with the CAP_ prefix, when an Agent selects it, assert that the Agent is not Compatible and its status names the capability", func(t *testing.T) {
+		t.Parallel()
+		harness := createHarness(t, v1alpha3.HarnessCapabilities{Drop: []corev1.Capability{"CAP_KILL"}})
 		model := createInteractionModel(t, kube, startInteractionMock(t), nil)
 		agent := &v1alpha3.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "capabilities-", Namespace: "kagent"},
@@ -103,7 +121,7 @@ func TestHarnessCapabilities(t *testing.T) {
 		})
 		require.NoError(t, err, "last conditions: %+v", agent.Status.Conditions)
 		require.Equal(t, "ActorTemplateInvalid", compatible.Reason)
-		require.Contains(t, compatible.Message, `capability "NET_ADMIN" cannot be added`)
+		require.Contains(t, compatible.Message, `capability "CAP_KILL" cannot be dropped`)
 		require.False(t, apimeta.IsStatusConditionTrue(agent.Status.Conditions, v1alpha3.AgentConditionReady))
 	})
 }

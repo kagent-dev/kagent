@@ -132,13 +132,32 @@ type HarnessWorkload struct {
 	Args []string `json:"args,omitempty"`
 }
 
+// HarnessCapabilities adds and drops Linux capabilities, with the fields of a
+// Kubernetes container's securityContext.capabilities. The lists are our own so
+// that they can carry the limits Substrate enforces.
+type HarnessCapabilities struct {
+	// Add lists capabilities granted on top of the actor's default set. Only
+	// the names Substrate lets a container add are accepted.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Enum=AUDIT_WRITE;CHOWN;DAC_OVERRIDE;FOWNER;FSETID;KILL;NET_BIND_SERVICE;SETFCAP;SETGID;SETPCAP;SETUID;SYS_CHROOT
+	// +optional
+	Add []corev1.Capability `json:"add,omitempty"`
+
+	// Drop lists capabilities removed from the actor's default set, named
+	// without the CAP_ prefix. ALL removes the whole set.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Drop []corev1.Capability `json:"drop,omitempty"`
+}
+
 // HarnessSecurityContext sets the security options of each actor that runs an
 // agent on a Harness.
 type HarnessSecurityContext struct {
 	// Capabilities adds and drops Linux capabilities relative to the actor's
 	// default set. Drop applies first, so dropping ALL and adding names gives
-	// exactly those names. Substrate accepts only a fixed list of names in add;
-	// an Agent whose Harness adds another is reported as not Compatible.
+	// exactly those names.
 	//
 	// What the runtime's process holds depends on the user its image runs as.
 	// A process that runs as root, as a BYO image or a workload image
@@ -148,7 +167,7 @@ type HarnessSecurityContext struct {
 	// as newuidmap for a rootless container engine. The non-root behaviour was
 	// verified on the gVisor sandbox class only.
 	// +optional
-	Capabilities *corev1.Capabilities `json:"capabilities,omitempty"`
+	Capabilities *HarnessCapabilities `json:"capabilities,omitempty"`
 }
 
 // HarnessSpec defines a reusable runtime and its infrastructure policy.

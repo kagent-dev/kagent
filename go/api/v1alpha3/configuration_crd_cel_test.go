@@ -306,7 +306,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	t.Run("Given a Harness that adds and drops capabilities, when it is created, assert that both lists are stored", func(t *testing.T) {
 		harness := validHarness(namespace, "capabilities", HarnessSpec{
 			Kagent: &KagentHarness{},
-			SecurityContext: &HarnessSecurityContext{Capabilities: &corev1.Capabilities{
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{
 				Add: []corev1.Capability{"SETUID", "SETGID"}, Drop: []corev1.Capability{"ALL"},
 			}},
 		})
@@ -317,6 +317,62 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		stored := &Harness{}
 		require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(harness), stored))
 		require.Equal(t, want, stored.Spec.SecurityContext)
+	})
+
+	manyCapabilities := make([]corev1.Capability, 65)
+	for i := range manyCapabilities {
+		manyCapabilities[i] = corev1.Capability(fmt.Sprintf("NAME_%d", i))
+	}
+	for _, scenario := range []struct {
+		name, id     string
+		capabilities HarnessCapabilities
+		want         string
+	}{
+		{
+			name: "adds a capability Substrate does not allow", id: "add-not-allowed",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "NET_ADMIN"}},
+			want:         `Unsupported value: "NET_ADMIN"`,
+		},
+		{
+			name: "adds ALL", id: "add-all",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"ALL"}},
+			want:         `Unsupported value: "ALL"`,
+		},
+		{
+			name: "adds a capability twice", id: "add-twice",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETUID"}},
+			want:         `Duplicate value: "SETUID"`,
+		},
+		{
+			name: "drops a capability twice", id: "drop-twice",
+			capabilities: HarnessCapabilities{Drop: []corev1.Capability{"KILL", "KILL"}},
+			want:         `Duplicate value: "KILL"`,
+		},
+		{
+			name: "drops more capabilities than Substrate accepts", id: "drop-too-many",
+			capabilities: HarnessCapabilities{Drop: manyCapabilities},
+			want:         "must have at most 64 items",
+		},
+	} {
+		t.Run("Given a Harness that "+scenario.name+", when it is created, assert that admission rejects it", func(t *testing.T) {
+			harness := validHarness(namespace, "capabilities-"+scenario.id, HarnessSpec{
+				Kagent:          &KagentHarness{},
+				SecurityContext: &HarnessSecurityContext{Capabilities: &scenario.capabilities},
+			})
+
+			err := cl.Create(ctx, harness)
+
+			require.ErrorContains(t, err, scenario.want)
+		})
+	}
+
+	t.Run("Given a Harness that drops a name that is not a Linux capability, when it is created, assert that it is stored for Substrate to judge", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities-drop-unknown", HarnessSpec{
+			Kagent:          &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{Drop: []corev1.Capability{"NOT_A_CAPABILITY"}}},
+		})
+
+		require.NoError(t, cl.Create(ctx, harness))
 	})
 
 	cases := []struct {

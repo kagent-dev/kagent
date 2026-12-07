@@ -296,6 +296,10 @@ spec:
       add: [SETUID, SETGID]
 ```
 
+Admission accepts in `add` only the names Substrate allows a container to add,
+and refuses a repeated name or more than 64 names in either list, so a Harness
+with such a list is rejected when it is applied.
+
 The central compiler copies both lists into the revision, sorted and without
 repeats, so they participate in the digest and their order does not. A Harness
 without the field compiles to the revision it had before. Substrate applies
@@ -362,9 +366,10 @@ against Substrate's 32,768-character limit. Configuration and Agent Card
 payloads use the separate [bootstrap bundle](#configuration-delivery) budget.
 The environment-value check counts Unicode code points after JSON encoding,
 including its escaping.
-ActorTemplate construction also checks each added capability against the names
-Substrate allows a container to add, and its error names the capability.
-A dropped capability is checked for its spelling only: upper case, without the
+ActorTemplate construction checks capabilities again at the Substrate boundary,
+and its error names the capability. An added capability must be one Substrate
+allows, which admission already enforces for a Harness applied with the current
+CRD. A dropped capability is checked for its spelling: upper case, without the
 `CAP_` prefix, and at most 64 of them. Whether it is a Linux capability is left
 to Substrate.
 Oversized values and refused capabilities produce `Compatible=False` with reason
