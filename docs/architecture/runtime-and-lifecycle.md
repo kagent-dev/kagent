@@ -163,10 +163,18 @@ answers or cancels it first. Other lifecycle work or a checkpoint in progress
 returns `ABORTED`. Repeating the call while an upgrade is pending joins it and
 keeps its target, even if the Agent has published a newer revision since.
 
-Every revision of an Agent runs on the same kind of harness, because an Agent's
-`harnessRef` and a Harness's type are immutable. The target therefore reads the
-conversation in the format the source wrote it. The image may still differ, and
-a runtime loads the conversation when a turn runs, not when it starts, so the
+An upgrade stays on one kind of harness, so the target reads the conversation in
+the format the source wrote it. An Agent's `harnessRef` and a Harness's type are
+immutable, but a Harness can be deleted and created again under the same name
+with another type. Each revision therefore records its harness type, and
+admission returns `FAILED_PRECONDITION` when the target's differs from the
+Session's. The type is not part of the revision's identity. A revision recorded
+before the type was stored has none until the controller next observes it, and
+an upgrade to or from such a revision is admitted. A Session follows one Agent
+identity: an Agent deleted and created again under the same name has no revision
+its earlier Sessions can upgrade to.
+
+The image may still differ between revisions, and a runtime loads the conversation when a turn runs, not when it starts, so the
 upgrade does not prove that the new image can continue the conversation.
 
 The upgrade starts the new runtime before committing, to show that the target

@@ -20,14 +20,24 @@ type SessionUpgrade struct {
 	TargetRevision string
 }
 
+// sameHarness reports whether an Actor's durable state can move between two
+// revisions. A revision recorded before harness types were stored has none, and
+// its Session may run for as long as its user keeps it, so an unknown type is
+// accepted: the Harness API already forbids changing the type in place, and the
+// upgraded runtime must still start on the Actor's volumes before the upgrade
+// commits.
+func sameHarness(source, target string) bool {
+	return source == "" || target == "" || source == target
+}
+
 // BeginSessionUpgrade admits or joins an upgrade under the session lock and pins
 // the target revision until the upgrade commits or aborts. The target is the
 // Agent's latest successful revision when the upgrade is admitted; a repeated
 // call joins the admitted upgrade and keeps its target.
 //
 // ErrFailedPrecondition means the upgrade cannot start until the caller changes
-// something: the Agent has no usable revision, or a turn is running or waiting
-// for input. ErrConflict means other lifecycle work owns the Session. Callers
+// something: the Agent has no usable revision, its latest revision runs on
+// another harness, or a turn is running or waiting for input. ErrConflict means other lifecycle work owns the Session. Callers
 // authorize access.
 func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID string) (*SessionUpgrade, error) {
 	var upgrade *SessionUpgrade
@@ -65,12 +75,21 @@ func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID string) (*Se
 			upgrade, err = toSessionUpgrade(row, "")
 			return err
 		}
-		_, err = getAvailableRuntimeRevisionForUpdate(ctx, tx, target)
+		targetRevision, err := getAvailableRuntimeRevisionForUpdate(ctx, tx, target)
 		if err = notFoundOr(err); errors.Is(err, ErrNotFound) || errors.Is(err, ErrObjectDeleting) || errors.Is(err, ErrConflict) {
 			return fmt.Errorf("revision %s is not an available Agent revision: %w", target, ErrFailedPrecondition)
 		}
 		if err != nil {
 			return err
+		}
+		sourceHarness, err := queryOne(ctx, tx, `SELECT harness_type FROM agent_revision WHERE revision = $1`,
+			pgx.RowTo[string], derefStr(row.PreparedRevision))
+		if err != nil {
+			return fmt.Errorf("get prepared revision harness: %w", err)
+		}
+		if !sameHarness(sourceHarness, targetRevision.HarnessType) {
+			return fmt.Errorf("session runs on the %s harness and revision %s uses %s; its state cannot move between harnesses: %w",
+				sourceHarness, target, targetRevision.HarnessType, ErrFailedPrecondition)
 		}
 		if err := admitSessionUpgrade(ctx, tx, row); err != nil {
 			return err

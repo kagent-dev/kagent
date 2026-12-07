@@ -182,6 +182,7 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 		return nil, &WorkerPoolNotFoundError{WorkerPool: workerKey}
 	}
 	result.AgentName = agent.Name
+	result.HarnessType = harnessType(harness)
 	if workspace != nil {
 		result.GoldenAccess = &goldenAccess
 	}

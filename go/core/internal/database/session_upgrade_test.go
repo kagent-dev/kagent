@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -70,6 +71,57 @@ func TestSessionUpgradeAdmission(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, "second", upgrade.TargetRevision)
+	})
+}
+
+func TestSessionUpgradeHarnessAdmission(t *testing.T) {
+	t.Run("Given a Session whose Agent now runs on another harness, when an upgrade begins, assert that it is refused and the Session stays on its revision", func(t *testing.T) {
+		fixture := newUpgradeFixture(t)
+		fixture.publishOn("third", "codex")
+
+		_, err := fixture.client.BeginSessionUpgrade(t.Context(), fixture.session.Id)
+
+		require.ErrorIs(t, err, ErrFailedPrecondition)
+		require.ErrorContains(t, err, "kagent")
+		require.ErrorContains(t, err, "codex")
+		fixture.assertIdleOn("first")
+	})
+
+	t.Run("Given a Session on a revision recorded without a harness, when an upgrade begins, assert that it is admitted", func(t *testing.T) {
+		fixture := newUpgradeFixtureOn(t, "")
+
+		upgrade, err := fixture.client.BeginSessionUpgrade(t.Context(), fixture.session.Id)
+
+		require.NoError(t, err)
+		require.Equal(t, "second", upgrade.TargetRevision)
+	})
+
+	t.Run("Given a latest revision recorded without a harness, when an upgrade begins, assert that it is admitted", func(t *testing.T) {
+		fixture := newUpgradeFixture(t)
+		fixture.publishOn("third", "")
+
+		upgrade, err := fixture.client.BeginSessionUpgrade(t.Context(), fixture.session.Id)
+
+		require.NoError(t, err)
+		require.Equal(t, "third", upgrade.TargetRevision)
+	})
+}
+
+func TestSessionUpgradeAgentIdentity(t *testing.T) {
+	t.Run("Given a Session whose Agent was deleted and recreated under the same name, when an upgrade begins, assert that it is refused and the Session stays on its revision", func(t *testing.T) {
+		fixture := newUpgradeFixture(t)
+		recreated := AgentDefinition{Namespace: "team-a", AgentName: "assistant", AgentUID: "recreated-uid", DesiredRevision: "recreated"}
+		require.NoError(t, fixture.client.UpsertAgentDefinition(t.Context(), recreated))
+		require.NoError(t, recordErr(fixture.client.RecordRuntimeRevision(t.Context(), RuntimeRevision{
+			Revision: "recreated", Namespace: "team-a", AgentName: "assistant", AgentUID: "recreated-uid", HarnessType: "kagent",
+			SourceSnapshot: []byte("{}"), AgentCard: &a2apb.AgentCard{}, EgressDestinations: []string{},
+			ActorTemplateAtespace: "team-a", ActorTemplateName: "recreated-actor-template", ActorTemplateUID: "recreated-actor-uid",
+		}, RecordRevisionOptions{Ready: true})))
+
+		_, err := fixture.client.BeginSessionUpgrade(t.Context(), fixture.session.Id)
+
+		require.ErrorIs(t, err, ErrFailedPrecondition)
+		fixture.assertIdleOn("first")
 	})
 }
 
@@ -316,8 +368,15 @@ type upgradeFixture struct {
 
 func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	t.Helper()
+	return newUpgradeFixtureOn(t, "kagent")
+}
+
+// newUpgradeFixtureOn records revision "first" with the given harness type;
+// "second" is recorded on kagent.
+func newUpgradeFixtureOn(t *testing.T, harness string) *upgradeFixture {
+	t.Helper()
 	client := NewClient(setupTestDB(t), "public")
-	sessionFixture(t, client, t.Context(), "team-a", "first", "assistant", "kagent")
+	sessionFixture(t, client, t.Context(), "team-a", "first", "assistant", harness)
 	session, _, err := client.CreateSession(t.Context(), newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
 	require.NoError(t, err)
 	session, err = markSessionReady(t.Context(), client, session.Id, "agent.example")
@@ -330,7 +389,14 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 // publish makes revision the Agent's latest successful revision.
 func (f *upgradeFixture) publish(revision string) {
 	f.t.Helper()
-	sessionFixture(f.t, f.client, f.t.Context(), "team-a", revision, "assistant", "kagent")
+	f.publishOn(revision, "kagent")
+}
+
+// publishOn makes a revision recorded with the given harness type the Agent's
+// latest successful revision.
+func (f *upgradeFixture) publishOn(revision, harness string) {
+	f.t.Helper()
+	sessionFixture(f.t, f.client, f.t.Context(), "team-a", revision, "assistant", harness)
 }
 
 func (f *upgradeFixture) begin() *SessionUpgrade {

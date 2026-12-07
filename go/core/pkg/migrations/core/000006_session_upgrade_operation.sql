@@ -23,7 +23,22 @@ AND NOT EXISTS (SELECT 1 FROM runtime_instance i
     WHERE i.prepared_revision = r.revision OR i.target_revision = r.revision)
 AND NOT EXISTS (SELECT 1 FROM session_checkpoint c WHERE c.prepared_revision = r.revision);
 
+-- An upgrade keeps the Actor's volumes, which only the harness that wrote them
+-- can read. Each revision records its harness so an upgrade to another one is
+-- refused. Revisions recorded before this column hold '' until the controller
+-- next observes them; a revision whose Agent is gone keeps ''.
+ALTER TABLE agent_revision ADD COLUMN harness_type TEXT NOT NULL DEFAULT '';
+CREATE OR REPLACE VIEW agent_runtime_revision AS
+    SELECT r.*, a.agent_name, a.agent_uid, a.agent_card, a.harness_type
+    FROM runtime_revision r JOIN agent_revision a USING (revision) WHERE r.kind = 'agent';
+
 -- +goose Down
+
+DROP VIEW agent_runtime_revision;
+CREATE VIEW agent_runtime_revision AS
+    SELECT r.*, a.agent_name, a.agent_uid, a.agent_card
+    FROM runtime_revision r JOIN agent_revision a USING (revision) WHERE r.kind = 'agent';
+ALTER TABLE agent_revision DROP COLUMN harness_type;
 
 -- Fails while any upgrade is still in flight, rather than rewriting its
 -- operation into one the older binary would execute differently.
