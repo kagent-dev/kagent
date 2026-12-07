@@ -1,10 +1,4 @@
-import {
-  CalendarClock,
-  Boxes,
-  LayoutDashboard,
-  MessageSquareText,
-  ShieldCheck,
-} from "lucide-react";
+import { Boxes, LayoutDashboard, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { paths } from "@/router/routes";
@@ -55,7 +49,7 @@ export const coreNavItems: NavItem[] = [
     icon: resourceIcons.agent,
     order: 200,
   },
-  { key: "scheduledRuns", label: "Schedules", path: paths.scheduledRuns, icon: CalendarClock, order: 275 },
+  { key: "scheduledRuns", label: "Schedules", path: paths.scheduledRuns, icon: resourceIcons.schedule, order: 275 },
   
   { key: "models", label: "Models", path: paths.models, icon: resourceIcons.model, order: 300 },
   {
@@ -76,7 +70,7 @@ export const coreNavItems: NavItem[] = [
     key: "prompts",
     label: "Prompts",
     path: paths.prompts,
-    icon: MessageSquareText,
+    icon: resourceIcons.prompt,
     order: 500,
   },
   {

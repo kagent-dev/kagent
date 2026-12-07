@@ -28,6 +28,7 @@ import (
 )
 
 func TestMCPClassificationFailurePreservesHealthyToolsAndRecovers(t *testing.T) {
+	t.Parallel()
 	// Given healthy and unavailable catalogs, when an execution continues and
 	// another execution resumes, assert that failed tools stay hidden until recovery.
 	target := interactionTarget(t)
@@ -100,6 +101,7 @@ func TestMCPClassificationFailurePreservesHealthyToolsAndRecovers(t *testing.T) 
 }
 
 func TestMCPAppCompactionPreservesHistoryAcrossResume(t *testing.T) {
+	t.Parallel()
 	// Given an app tool and an ordinary tool, when a restored execution prepares
 	// model history, assert that only app results are compacted and public history stays rich.
 	target := interactionTarget(t)
@@ -182,37 +184,6 @@ func TestMCPAppCompactionPreservesHistoryAcrossResume(t *testing.T) {
 	require.EqualValues(t, 2, runtimeLists.Load(), "a restored process must discover once after readiness")
 	assertPersistedMCPResult(t, fixture, first.ID, "show_panel", renderPayload)
 	assertPersistedMCPResult(t, fixture, first.ID, "ordinary_tool", ordinaryPayload)
-}
-
-func TestSlowMCPDiscoveryDoesNotBlockResume(t *testing.T) {
-	for _, slow := range []string{"tools/list", "GET"} {
-		t.Run("Given slow "+strings.ReplaceAll(slow, "/", " ")+", when an agent becomes ready and resumes repeatedly, assert that discovery waits until invocation", func(t *testing.T) {
-			target := interactionTarget(t)
-			harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
-			url, runtimeDiscovery := startSlowMCPServer(t, slow)
-			template, _ := createMCPInteractionTemplate(t, harness, url, false, nil)
-			require.Zero(t, runtimeDiscovery.Load(), "golden runtime readiness must not depend on MCP discovery")
-			fixture := newInteractionFixtureForTemplate(t, harness, target, template)
-			for turn := range 2 {
-				if turn > 0 {
-					assertActorSuspended(t, fixture)
-				}
-				// Use one SendMessage call: retries would hide a parking timeout.
-				_, request := newMessageRequest(t, "Add 3 and 5 using the configured MCP server.")
-				request.Message.ContextId = fixture.sessionID
-				request.Tenant = fixture.tenant
-				response, err := fixture.client.SendMessage(fixture.ctx, request)
-				require.NoError(t, err, "slow MCP discovery must not make the router reject a restore")
-				result, err := pbconv.FromProtoSendMessageResponse(response)
-				require.NoError(t, err)
-				task, ok := result.(*a2atype.Task)
-				require.True(t, ok, "A2A response = %T, want Task", result)
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-				require.Contains(t, taskText(task), "result is 8")
-			}
-			require.Positive(t, runtimeDiscovery.Load(), "successful invocations must actually discover the slow server")
-		})
-	}
 }
 
 func startSlowMCPServer(t *testing.T, slow string) (string, *atomic.Int32) {

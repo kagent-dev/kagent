@@ -8,6 +8,7 @@ import {
 } from "@/api";
 import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { matchesQuery } from "@/components/table/listTable";
@@ -23,15 +24,12 @@ import { Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Container } from "lucide-react";
 import { useMemo } from "react";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
 import { QuickstartEmptyState } from "./QuickstartEmptyState";
 
 /** The filters this tab offers, which `useListView` keeps in the URL. */
 const FILTER_IDS = ["ns"] as const;
 
-
-function describeLoss(count: number): string {
-  return `${count} Agent(s) directly reference this Harness. They cannot prepare updated configuration until it is restored or replaced. Their last successful revisions and existing conversations are retained.`;
-}
 
 const { Text } = Typography;
 
@@ -118,9 +116,9 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 56,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
         <RowActionsMenu
           kind="harness"
@@ -133,7 +131,7 @@ export function HarnessesTab() {
             onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
             },
-            description: agents.error || !agents.data ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
+            description: harnessDeleteWarning(agents.error || !agents.data ? undefined : referenced(row).length),
           }}
         />
       ),
@@ -204,7 +202,6 @@ export function HarnessesTab() {
             emptyText: loadFailure || !view.isNarrowed ? " " : "No harnesses match those filters.",
           }}
           pagination={false}
-          size="small"
           onRow={() => linkRow()}
         />
       )}

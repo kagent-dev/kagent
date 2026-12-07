@@ -236,7 +236,7 @@ export function AgentTemplateForm({
           {readOnly && draft.modelConfig?.name ? (
             <div data-testid="template-form-model" css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
               <ResourceLink
-                to={buildPath(paths.modelEdit, {
+                to={buildPath(paths.modelDetail, {
                   namespace: draft.modelConfig.namespace || namespace,
                   name: draft.modelConfig.name,
                 })}

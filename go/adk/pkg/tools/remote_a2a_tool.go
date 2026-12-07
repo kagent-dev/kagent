@@ -431,7 +431,7 @@ func (s *remoteA2AState) processResult(ctx adkagent.Context, contextID string, r
 		}, nil
 	case *a2atype.Task:
 		switch r.Status.State {
-		case a2atype.TaskStateInputRequired:
+		case a2atype.TaskStateInputRequired, a2atype.TaskStateAuthRequired:
 			return s.handleInputRequired(ctx, r, contextID), nil
 		case a2atype.TaskStateFailed:
 			text, err := extractTextFromTask(r)

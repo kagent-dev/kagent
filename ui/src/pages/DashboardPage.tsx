@@ -5,6 +5,7 @@ import { Card, Empty, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
+import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
 import { DashboardCard, type DashboardCardStat } from "@/components/dashboard/DashboardCard";
@@ -162,6 +163,7 @@ export function DashboardPage() {
   return (
     <PageFrame
       title="Dashboard"
+      icon={LayoutDashboard}
       actions={
         <Space size={8}>
           {/* An empty install offers the Quickstart in the page body instead; the hidden button keeps the header from shifting. */}

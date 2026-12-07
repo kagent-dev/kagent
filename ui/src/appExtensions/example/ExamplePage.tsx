@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card, Typography } from "antd";
 import { css, useTheme } from "@emotion/react";
+import { Puzzle } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import {
@@ -41,6 +42,7 @@ export function ExamplePage() {
   return (
     <PageFrame
       title="Example"
+      icon={Puzzle}
       description="A page contributed by the Example App Extension."
     >
       <div

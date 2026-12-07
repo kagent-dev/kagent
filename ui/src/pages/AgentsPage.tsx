@@ -7,6 +7,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
@@ -205,7 +206,8 @@ export function AgentsTab() {
       {
         title: conversations.widerReadRefused !== undefined ? "Your conversations" : "Visible conversations",
         key: "conversations",
-        width: 140,
+        width: 190,
+        onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byNumber<Agent>((row) => conversationCounts.get(row.ref) ?? 0),
         sortOrder: sortOrderFor(view, "conversations"),
         render: (_, row) => {
@@ -226,9 +228,9 @@ export function AgentsTab() {
         },
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
-        width: 56,
+        width: 64, align: "center",
         render: (_, row) => (
           <RowActionsMenu
             kind="agent"

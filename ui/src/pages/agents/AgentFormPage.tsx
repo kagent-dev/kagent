@@ -11,6 +11,7 @@ import {
   type AgentSpec,
 } from "@/api";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import {
   draftFromSpec,
@@ -70,6 +71,7 @@ export function AgentFormPage() {
       <BackLink to={agentsTab} resource="Agents" />
       <PageFrame
         title={editing ? `Edit agent ${name}` : "New agent"}
+        icon={resourceIcons.agent}
         description="An agent pairs inline or shared behavior with a platform-managed harness."
       >
         {!editing && namespaces.error ? (
@@ -354,8 +356,14 @@ export function AgentForm({
           empty={
             <span>
               No harnesses in this namespace.{" "}
-              <Button type="link" size="small" css={{ padding: 0 }} onClick={() => setCreatingHarness(true)}>
-                Create a harness
+              <Button
+                type="link"
+                size="small"
+                css={{ padding: 0 }}
+                data-testid="agent-form-harness-empty-create"
+                onClick={() => setCreatingHarness(true)}
+              >
+                New harness
               </Button>
             </span>
           }

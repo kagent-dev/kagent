@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// Request identity is added by whichever component resolves it, never here.
 	Telemetry tracing.RuntimeTelemetry
 	Flush     func(context.Context) error
+	// OnReady, when set, runs synchronously before each readiness probe succeeds,
+	// so it must not block. Substrate probes readiness on each actor wakeup.
+	OnReady func()
 }
 
 // A2AServer wraps the A2A server with health endpoints and graceful shutdown.
@@ -178,18 +181,31 @@ func NewA2AServer(agentCard a2atype.AgentCard, executor a2asrv.AgentExecutor, lo
 			Handler:   handler,
 			Protocols: protocols,
 		},
-		readyServer: &http.Server{Addr: ":8081", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/readyz" {
-				http.NotFound(w, r)
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-		})},
+		readyServer:  &http.Server{Addr: readinessAddr, Handler: readinessHandler(config.OnReady)},
 		grpcServer:   grpcServer,
 		healthServer: healthServer,
 		logger:       logger,
 		config:       config,
 	}, nil
+}
+
+const (
+	readinessAddr = ":8081"
+	readinessPath = "/readyz"
+)
+
+// readinessHandler serves the actor readiness probe, notifying onReady first.
+func readinessHandler(onReady func()) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != readinessPath {
+			http.NotFound(w, r)
+			return
+		}
+		if onReady != nil {
+			onReady()
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 }
 
 // rpcEndWait bounds the wait for stats.End, for a call that never starts a

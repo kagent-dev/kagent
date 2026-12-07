@@ -57,6 +57,8 @@ type gatewayTestStore struct {
 	initialID        string
 	listedIDs        []string
 	revoked          bool
+	queuedResumes    []string
+	onRevoke         func()
 	reverts          int
 	onRevert         func()
 	revertErr        error
@@ -88,6 +90,9 @@ func (s *gatewayTestStore) ReserveSessionDispatch(_ context.Context, _ string, _
 }
 
 func (s *gatewayTestStore) RevokeSessionDispatch(ctx context.Context, _ string, _ uuid.UUID, _ string) (bool, error) {
+	if s.onRevoke != nil {
+		s.onRevoke()
+	}
 	s.revokeCalls++
 	s.revokeContextErr = ctx.Err()
 	return s.revoked, nil
@@ -197,6 +202,7 @@ type gatewayTestRuntime struct {
 	getTaskCalls   int
 	subscribeEvent a2atype.Event
 	streamState    a2atype.TaskState
+	streamErr      error
 	subscribeErr   error
 	subscribeCalls int
 	cancelErr      error
@@ -254,6 +260,10 @@ func (r *gatewayTestRuntime) SendStreamingMessage(_ context.Context, _ a2aclient
 		r.onStream(req)
 	}
 	return func(yield func(a2atype.Event, error) bool) {
+		if r.streamErr != nil {
+			yield(nil, r.streamErr)
+			return
+		}
 		if r.task != nil {
 			yield(r.task, nil)
 			return
@@ -1051,4 +1061,165 @@ func TestGatewayUnusedStreamDoesNotReserveDispatch(t *testing.T) {
 	_ = gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest())
 	require.Zero(t, store.reserveCalls)
 	require.Nil(t, dialer.session)
+}
+
+func TestGatewayClosesRouterBeforeRevokingDispatch(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		name := "Given a failed unary send, when revoking dispatch, assert that the router connection is closed"
+		if streaming {
+			name = "Given a failed streaming send, when revoking dispatch, assert that the router connection is closed"
+		}
+		t.Run(name, func(t *testing.T) {
+			runtime := &gatewayTestRuntime{onSend: func() error { return context.Canceled }, streamErr: context.Canceled}
+			store := &gatewayTestStore{session: gatewayTestSession(), revoked: true, onRevoke: func() {
+				require.True(t, runtime.destroyed, "revocation must not begin before closing the failed request")
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
+			if streaming {
+				for _, err := range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					require.Error(t, err)
+				}
+			} else {
+				_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+				require.Error(t, err)
+			}
+			require.Equal(t, 1, store.revokeCalls)
+		})
+	}
+}
+
+func TestGatewaySuccessfulSendDoesNotQueueResumeRecovery(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		for _, state := range []a2atype.TaskState{
+			a2atype.TaskStateInputRequired, a2atype.TaskStateAuthRequired,
+			a2atype.TaskStateCompleted, a2atype.TaskStateFailed,
+		} {
+			mode := "unary"
+			if streaming {
+				mode = "streaming"
+			}
+			t.Run("Given an unused dispatch, when a "+mode+" send returns "+string(state)+", assert that resume recovery is not queued", func(t *testing.T) {
+				task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: state}}
+				runtime := &gatewayTestRuntime{task: task}
+				store := &gatewayTestStore{session: gatewayTestSession(), task: task, revoked: true, onRevoke: func() {
+					require.True(t, runtime.destroyed)
+				}}
+				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
+				req := gatewayTestRequest()
+				req.Message.TaskID = task.ID
+				if streaming {
+					count := 0
+					for event, err := range gateway.SendStreamingMessage(gatewayTestContext(), req) {
+						require.NoError(t, err)
+						require.Equal(t, task, event)
+						count++
+						break // A caller can stop as soon as it receives its result.
+					}
+					require.Equal(t, 1, count)
+				} else {
+					result, err := gateway.SendMessage(gatewayTestContext(), req)
+					require.NoError(t, err)
+					require.Equal(t, task, result)
+				}
+				require.Equal(t, 1, store.revokeCalls, "successful sends still revoke unused dispatches")
+				require.Empty(t, store.queuedResumes, "successful waiting or terminal replies use normal post-turn suspension")
+			})
+		}
+	}
+}
+
+func TestGatewayFailedDeliveryQueuesResumeRecoveryOnlyForUnacceptedInput(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		streaming bool
+		dialFails bool
+		sendErr   error
+		stopEarly bool
+		accepted  bool
+	}{
+		{name: "unary cancellation", sendErr: context.Canceled},
+		{name: "unary timeout", sendErr: context.DeadlineExceeded},
+		{name: "unary router failure", sendErr: a2atype.ErrInternalError},
+		{name: "unary dial failure", dialFails: true},
+		{name: "streaming cancellation", streaming: true, sendErr: context.Canceled},
+		{name: "streaming router failure", streaming: true, sendErr: a2atype.ErrInternalError},
+		{name: "streaming dial failure", streaming: true, dialFails: true},
+		{name: "premature stream end", streaming: true},
+		{name: "stopped observation", streaming: true, stopEarly: true},
+		{name: "unary failure after acceptance", sendErr: context.Canceled, accepted: true},
+		{name: "streaming failure after acceptance", streaming: true, sendErr: context.Canceled, accepted: true},
+	} {
+		t.Run("Given a "+scenario.name+", when the send ends, assert that only unaccepted input queues resume recovery", func(t *testing.T) {
+			task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}}
+			runtime := &gatewayTestRuntime{task: task, streamErr: scenario.sendErr, onSend: func() error { return scenario.sendErr }}
+			store := &gatewayTestStore{session: gatewayTestSession(), task: task, revoked: !scenario.accepted, onRevoke: func() {
+				if !scenario.dialFails {
+					require.True(t, runtime.destroyed, "close the router before queueing recovery")
+				}
+			}}
+			dialer := &gatewayTestDialer{client: gatewayTestClient(t, runtime)}
+			if scenario.dialFails {
+				dialer.err = errors.New("dial failed")
+			}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, dialer, "")
+			var sendErr error
+			if scenario.streaming {
+				for event, err := range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					sendErr = err
+					if scenario.stopEarly {
+						require.NoError(t, err)
+						require.Equal(t, task, event)
+						break
+					}
+				}
+			} else {
+				_, sendErr = gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+			}
+			if !scenario.stopEarly {
+				require.Error(t, sendErr)
+			}
+			require.Equal(t, 1, store.revokeCalls)
+			require.NoError(t, store.revokeContextErr)
+			if scenario.accepted || scenario.dialFails {
+				require.Empty(t, store.queuedResumes, "accepted input and local dial failures never queue recovery")
+			} else {
+				require.Equal(t, []string{gatewayTestID}, store.queuedResumes)
+			}
+		})
+	}
+}
+
+func TestGatewayFailedCancelQueuesResumeRecovery(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		dialFails bool
+		terminal  bool
+		cancelErr error
+		want      []string
+	}{
+		{name: "canceled CancelTask", cancelErr: context.Canceled, want: []string{gatewayTestID}},
+		{name: "router failure", cancelErr: a2atype.ErrInternalError, want: []string{gatewayTestID}},
+		{name: "dial failure", dialFails: true},
+		{name: "terminal task", terminal: true},
+		{name: "successful cancel"},
+	} {
+		t.Run("Given a "+scenario.name+", when canceling a task, assert that resume recovery follows only failures after dialing", func(t *testing.T) {
+			state := a2atype.TaskStateInputRequired
+			if scenario.terminal {
+				state = a2atype.TaskStateCompleted
+			}
+			task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: state}}
+			runtime := &gatewayTestRuntime{task: task, cancelErr: scenario.cancelErr}
+			store := &gatewayTestStore{session: gatewayTestSession(), task: task}
+			dialer := &gatewayTestDialer{client: gatewayTestClient(t, runtime)}
+			if scenario.dialFails {
+				dialer.err = errors.New("dial failed")
+			}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, dialer, "")
+
+			_, _ = gateway.CancelTask(gatewayTestContext(), &a2atype.CancelTaskRequest{ID: task.ID})
+
+			require.Equal(t, scenario.want, store.queuedResumes)
+		})
+	}
 }

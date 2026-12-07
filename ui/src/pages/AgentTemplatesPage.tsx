@@ -12,10 +12,11 @@ import { QuickstartEmptyState } from "@/pages/agents/QuickstartEmptyState";
 import { useListView } from "@/components/table/useListView";
 import { byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
-import { buildPath, mcpServerTo, paths } from "@/router/routes";
+import { buildPath, mcpServerReferencesTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import {
@@ -147,7 +148,7 @@ export function AgentTemplatesTab() {
           return model.name ? (
             <ResourceLink
               mono
-              to={buildPath(paths.modelEdit, { namespace: model.namespace || row.namespace, name: model.name })}
+              to={buildPath(paths.modelDetail, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
               data-testid={`template-model-${row.name}`}
               css={{ fontSize: 12 }}
@@ -201,7 +202,7 @@ export function AgentTemplatesTab() {
                   {index === 0 ? <Text css={{ color: theme.color.textMuted, fontSize: 12, marginRight: 6 }}>from</Text> : null}
                   <ResourceLink
                     mono
-                    to={mcpServerTo(server)}
+                    to={mcpServerReferencesTo(server, server.namespace === row.namespace ? row.name : undefined)}
                     state={backLinkState(location, "Templates")}
                     data-testid={`template-tool-server-${row.name}-${server.name}`}
                     css={{ fontSize: 12 }}
@@ -216,9 +217,9 @@ export function AgentTemplatesTab() {
         },
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
-        width: 56,
+        width: 64, align: "center",
         render: (_, row) => (
           <RowActionsMenu
             kind="agent template"

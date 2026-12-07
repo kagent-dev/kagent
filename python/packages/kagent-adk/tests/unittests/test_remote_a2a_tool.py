@@ -282,6 +282,19 @@ class TestFirstCall:
 
         assert result == "something broke"
 
+    async def test_auth_required_task_fails_without_the_link(self):
+        """A subagent paused on a URL elicitation fails the call instead of handing its link to the model."""
+        tool = _make_tool()
+        task = _make_task(TaskState.TASK_STATE_AUTH_REQUIRED, text="github asks: Sign in https://gateway.example/s")
+        p, _ = _patch_client(tool, _async_yield((task, None)))
+        try:
+            result = await tool.run_async(args={"request": "go"}, tool_context=MockToolContext().as_tool_context())
+        finally:
+            p.stop()
+
+        assert result["status"] == "failed"
+        assert "gateway.example" not in str(result)
+
     async def test_context_id_sent_in_outgoing_message(self):
         """The receiving Agent assigns the first conversation ID."""
         tool = _make_tool()

@@ -24,6 +24,7 @@ const (
 	TaskStoreService_UpdateTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/UpdateTask"
 	TaskStoreService_ListTasks_FullMethodName  = "/kagent.runtime.v1.TaskStoreService/ListTasks"
 	TaskStoreService_SettleTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/SettleTask"
+	TaskStoreService_ReportIdle_FullMethodName = "/kagent.runtime.v1.TaskStoreService/ReportIdle"
 )
 
 // TaskStoreServiceClient is the client API for TaskStoreService service.
@@ -44,6 +45,11 @@ type TaskStoreServiceClient interface {
 	// at this saved version and publishes its task state and history atomically.
 	// Runtime pause/suspend and checkpoint snapshot readiness are independent.
 	SettleTask(ctx context.Context, in *TaskStoreServiceSettleTaskRequest, opts ...grpc.CallOption) (*TaskStoreServiceSettleTaskResponse, error)
+	// ReportIdle asks the control plane to suspend a session whose runtime woke
+	// without receiving work. It also settles results the runtime saved but never
+	// settled. OK means the suspension request is durably queued. Aborted and
+	// FailedPrecondition mean the session is busy; retry while idle.
+	ReportIdle(ctx context.Context, in *TaskStoreServiceReportIdleRequest, opts ...grpc.CallOption) (*TaskStoreServiceReportIdleResponse, error)
 }
 
 type taskStoreServiceClient struct {
@@ -104,6 +110,16 @@ func (c *taskStoreServiceClient) SettleTask(ctx context.Context, in *TaskStoreSe
 	return out, nil
 }
 
+func (c *taskStoreServiceClient) ReportIdle(ctx context.Context, in *TaskStoreServiceReportIdleRequest, opts ...grpc.CallOption) (*TaskStoreServiceReportIdleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TaskStoreServiceReportIdleResponse)
+	err := c.cc.Invoke(ctx, TaskStoreService_ReportIdle_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TaskStoreServiceServer is the server API for TaskStoreService service.
 // All implementations must embed UnimplementedTaskStoreServiceServer
 // for forward compatibility.
@@ -122,6 +138,11 @@ type TaskStoreServiceServer interface {
 	// at this saved version and publishes its task state and history atomically.
 	// Runtime pause/suspend and checkpoint snapshot readiness are independent.
 	SettleTask(context.Context, *TaskStoreServiceSettleTaskRequest) (*TaskStoreServiceSettleTaskResponse, error)
+	// ReportIdle asks the control plane to suspend a session whose runtime woke
+	// without receiving work. It also settles results the runtime saved but never
+	// settled. OK means the suspension request is durably queued. Aborted and
+	// FailedPrecondition mean the session is busy; retry while idle.
+	ReportIdle(context.Context, *TaskStoreServiceReportIdleRequest) (*TaskStoreServiceReportIdleResponse, error)
 	mustEmbedUnimplementedTaskStoreServiceServer()
 }
 
@@ -146,6 +167,9 @@ func (UnimplementedTaskStoreServiceServer) ListTasks(context.Context, *TaskStore
 }
 func (UnimplementedTaskStoreServiceServer) SettleTask(context.Context, *TaskStoreServiceSettleTaskRequest) (*TaskStoreServiceSettleTaskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SettleTask not implemented")
+}
+func (UnimplementedTaskStoreServiceServer) ReportIdle(context.Context, *TaskStoreServiceReportIdleRequest) (*TaskStoreServiceReportIdleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportIdle not implemented")
 }
 func (UnimplementedTaskStoreServiceServer) mustEmbedUnimplementedTaskStoreServiceServer() {}
 func (UnimplementedTaskStoreServiceServer) testEmbeddedByValue()                          {}
@@ -258,6 +282,24 @@ func _TaskStoreService_SettleTask_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskStoreService_ReportIdle_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskStoreServiceReportIdleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskStoreServiceServer).ReportIdle(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskStoreService_ReportIdle_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskStoreServiceServer).ReportIdle(ctx, req.(*TaskStoreServiceReportIdleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TaskStoreService_ServiceDesc is the grpc.ServiceDesc for TaskStoreService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -284,6 +326,10 @@ var TaskStoreService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SettleTask",
 			Handler:    _TaskStoreService_SettleTask_Handler,
+		},
+		{
+			MethodName: "ReportIdle",
+			Handler:    _TaskStoreService_ReportIdle_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
