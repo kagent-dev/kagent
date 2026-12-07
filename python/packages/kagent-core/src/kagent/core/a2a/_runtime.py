@@ -151,8 +151,9 @@ class A2AServer:
 
 
 async def _drain_until_suspended(store: KAgentTaskStore, timeout: float) -> None:
-    # A session that is gone will never be suspended, so the process may exit now.
-    if await store.drain(timeout):
+    # If the control plane will not suspend this runtime, because the session is
+    # gone or the report failed for good, nothing will, so the process may exit now.
+    if not await store.drain(timeout):
         return
     # Otherwise keep serving: exiting before the suspension would crash the
     # Actor. The suspension stops this process, and Substrate kills it at the

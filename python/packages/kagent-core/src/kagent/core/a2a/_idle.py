@@ -187,22 +187,24 @@ class IdleMonitor:
     async def report_now(self) -> bool:
         """Stop any countdown and report idle until accepted, even when disabled.
 
-        Returns whether this runtime's session is gone, so nothing will suspend it.
+        Returns whether the report was accepted, so the control plane will
+        suspend this runtime. It is not when the session is gone or the report
+        fails for good.
         """
         self._disarm()
         session_id = await self._current_session_id()
         if session_id is None:
-            return True
+            return False
         return await self._report_until_done(session_id, lambda: True)
 
     async def _report_until_done(self, session_id: str, current: Callable[[], bool]) -> bool:
-        """Report idle while current() holds; return whether the session is gone."""
+        """Report idle while current() holds; return whether the report was accepted."""
         backoff = _INITIAL_BACKOFF_SECONDS
         while current():
             # A restored snapshot can run an old timer before its probe. Never
             # report a session that this runtime no longer belongs to.
             if await self._current_session_id() != session_id:
-                return True
+                return False
             if not current():
                 return False
             try:
@@ -214,14 +216,14 @@ class IdleMonitor:
                     # reporting without suspending this runtime.
                     log = logger.info if code in _TERMINAL_CODES else logger.error
                     log("idle report stopped: %s %s", code.name, error.details())
-                    return code in _TERMINAL_CODES
+                    return False
                 logger.debug("idle report deferred: %s %s", code.name, error.details())
             except Exception:
                 logger.exception("idle report failed")
                 return False
             else:
                 logger.info("reported idle session %s", session_id)
-                return False
+                return True
             await self._sleep(jittered(backoff, self._jitter()))
             backoff = next_backoff(backoff)
         return False

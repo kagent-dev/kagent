@@ -645,8 +645,20 @@ func TestDrain(t *testing.T) {
 		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
 	})
 
-	for _, code := range []codes.Code{codes.NotFound, codes.PermissionDenied} {
-		t.Run("Given an idle runtime, when it drains and ReportIdle returns "+code.String()+", assert that the runtime may exit", func(t *testing.T) {
+	t.Run("Given a turn that reaches its boundary before the drain timeout, when its teardown outlasts the timeout, assert that the turn keeps its result", func(t *testing.T) {
+		drain := newDrainFixture(t, drainFinishesThenTearsDown)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drain.drain(10 * time.Millisecond)
+
+		task := receive(t, turn)
+		require.Equal(t, a2a.TaskStateCompleted, task.Status.State)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+	})
+
+	for _, code := range []codes.Code{codes.NotFound, codes.PermissionDenied, codes.InvalidArgument} {
+		t.Run("Given an idle runtime, when it drains and ReportIdle returns "+code.String()+", assert that nothing will suspend it and the runtime may exit", func(t *testing.T) {
 			drain := newDrainFixture(t, drainCompletes)
 			drain.idle.respond(func(int, time.Duration) error { return status.Error(code, "gone") })
 
@@ -662,7 +674,8 @@ func TestDrain(t *testing.T) {
 		drain.idle.writeIdentity(nil)
 
 		// Drain returns at once, or this test times out.
-		drain.wrapper.Drain(t.Context(), time.Hour)
+		drain.wrapper.drainTimeout = time.Hour
+		drain.wrapper.Drain(t.Context())
 
 		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
 		_, _, err := drain.wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser)}})
@@ -691,6 +704,9 @@ const (
 	// drainRunsUntilCanceled ends the turn only when its context ends, with
 	// its own failure, as a native executor would.
 	drainRunsUntilCanceled
+	// drainFinishesThenTearsDown completes the turn at once, then returns only
+	// when its context ends, as a native executor still cleaning up would.
+	drainFinishesThenTearsDown
 )
 
 type drainFixture struct {
@@ -712,6 +728,13 @@ func newDrainFixture(t *testing.T, behavior drainBehavior) *drainFixture {
 	t.Cleanup(f.stopping)
 	f.wrapper = store.WrapExecutor(a2asrv.AgentExecutorFunc(func(ctx context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 		return func(yield func(a2a.Event, error) bool) {
+			if behavior == drainFinishesThenTearsDown {
+				// The boundary precedes started, so the drain begins after it.
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCompleted, nil), nil)
+				f.started <- struct{}{}
+				<-ctx.Done()
+				return
+			}
 			f.started <- struct{}{}
 			switch behavior {
 			case drainCompletes:
@@ -747,10 +770,11 @@ func (f *drainFixture) send(body string) <-chan *a2a.Task {
 // drain starts Drain and returns a channel that closes when it returns. Drain
 // is stopped when the test ends.
 func (f *drainFixture) drain(timeout time.Duration) <-chan struct{} {
+	f.wrapper.drainTimeout = timeout
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.wrapper.Drain(f.ctx, timeout)
+		f.wrapper.Drain(f.ctx)
 	}()
 	f.t.Cleanup(func() {
 		f.stopping()

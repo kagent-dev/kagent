@@ -40,6 +40,12 @@ func WithIdleMonitor(monitor *IdleMonitor) ExecutorOption {
 	return func(e *settledExecutor) { e.idle = monitor }
 }
 
+// WithDrainTimeout bounds how long Drain lets an in-flight turn run before it
+// fails the turn.
+func WithDrainTimeout(timeout time.Duration) ExecutorOption {
+	return func(e *settledExecutor) { e.drainTimeout = timeout }
+}
+
 type settledExecutor struct {
 	a2asrv.PassthroughCallInterceptor
 	a2asrv.AgentExecutor
@@ -54,6 +60,8 @@ type settledExecutor struct {
 	// draining refuses new sends; aborted fails any native run that has not
 	// returned. Both only ever become true. See Drain.
 	draining, aborted bool
+	// drainTimeout is how long Drain lets an in-flight turn run.
+	drainTimeout time.Duration
 }
 
 // Before allocates per-call persistence coordination without creating tasks or
@@ -288,12 +296,27 @@ func (e *settledExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorCon
 			return
 		}
 		nativeStarted = true
-		boundary := false
-		for event, err := range settledEvents(e.AgentExecutor.Execute(nativeCtx, input)) {
-			if errors.Is(context.Cause(nativeCtx), errDrainDeadline) {
+		drained := func() bool { return errors.Is(context.Cause(nativeCtx), errDrainDeadline) }
+		// finished records whether the native run reached its boundary before the
+		// drain deadline. settledEvents holds the boundary until the run returns,
+		// so the deadline may pass while a finished run tears down.
+		finished := false
+		native := func(yield func(a2a.Event, error) bool) {
+			for event, err := range e.AgentExecutor.Execute(nativeCtx, input) {
+				if err == nil && boundaryEvent(event) {
+					finished = !drained()
+				}
+				if !yield(event, err) {
+					return
+				}
+			}
+		}
+		for event, err := range settledEvents(native) {
+			// After the deadline, only a boundary reached before it gets through.
+			early := finished && err == nil && boundaryEvent(event)
+			if drained() && !early {
 				break
 			}
-			boundary = err == nil && boundaryEvent(event)
 			if !yield(event, err) {
 				return
 			}
@@ -301,7 +324,7 @@ func (e *settledExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorCon
 		// The native run may end with its own error or status for the canceled
 		// context. Replace that with the drain's failure, which tells the user to
 		// resend, unless the run reached its boundary first.
-		if !boundary && errors.Is(context.Cause(nativeCtx), errDrainDeadline) {
+		if drained() && !finished {
 			yield(drainAbortedEvent(input), nil)
 		}
 	}
@@ -405,18 +428,24 @@ func (e *settledExecutor) Cleanup(ctx context.Context, input *a2asrv.ExecutorCon
 	activity.Settled()
 }
 
+// OnReady runs before each readiness probe succeeds; see IdleMonitor.OnReady.
+func (e *settledExecutor) OnReady() {
+	e.idle.OnReady()
+}
+
 // Drain runs after SIGTERM while the servers keep serving, and returns when the
 // process may exit. A runtime without a session identity is never suspended, so
 // Drain returns at once. Otherwise it:
 //   - refuses new sends,
-//   - lets the in-flight turn finish, failing it once timeout passes,
+//   - lets the in-flight turn finish, failing it once the drain timeout passes,
 //   - reports the runtime idle, so the control plane suspends it.
 //
 // The idle monitor's activity decides when work has ended, as it does for idle
 // suspension: each send and CancelTask stays active until Cleanup settles it.
 // Exiting before that suspension would crash the Actor and lose the turn, so
-// Drain then waits for ctx. It returns early only when the session is gone.
-func (e *settledExecutor) Drain(ctx context.Context, timeout time.Duration) {
+// Drain then waits for ctx. It returns early when nothing will suspend the
+// runtime.
+func (e *settledExecutor) Drain(ctx context.Context) {
 	if _, err := e.store.sessionID(); err != nil {
 		return
 	}
@@ -425,7 +454,7 @@ func (e *settledExecutor) Drain(ctx context.Context, timeout time.Duration) {
 	e.mu.Unlock()
 	// Read after refusing sends, so no admission can follow it.
 	quiet := e.idle.Inactive()
-	deadline := time.NewTimer(timeout)
+	deadline := time.NewTimer(e.drainTimeout)
 	defer deadline.Stop()
 	select {
 	case <-quiet:
@@ -439,9 +468,10 @@ func (e *settledExecutor) Drain(ctx context.Context, timeout time.Duration) {
 			return
 		}
 	}
-	// Ask the control plane to suspend this runtime. A session that is gone
-	// will never be suspended, so the process may exit now.
-	if gone := e.idle.ReportNow(ctx); gone {
+	// Ask the control plane to suspend this runtime. If it will not, because
+	// the session is gone or the report failed for good, nothing will suspend
+	// the runtime, so the process may exit now.
+	if !e.idle.ReportNow(ctx) {
 		return
 	}
 	// Otherwise keep serving: exiting before the suspension would crash the

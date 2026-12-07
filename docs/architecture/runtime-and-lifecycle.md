@@ -412,8 +412,9 @@ Actor running when its worker exits crashes, so a session runtime drains:
    (default `1200s`, `1s` to `1500s`, passed as `KAGENT_DRAIN_TIMEOUT`) it is
    canceled and ends `FAILED`, not `CANCELED`, with a message to resend.
 4. The runtime calls `ReportIdle`, even with the idle timer disabled, and serves
-   until suspended. It exits early only on `NOT_FOUND`, `PERMISSION_DENIED`, or
-   a changed session identity.
+   until suspended once it is accepted. Otherwise nothing will suspend it, so it
+   exits at once: on `NOT_FOUND`, `PERMISSION_DENIED`, a changed session
+   identity, or any other error that is not retried.
 
 Runtimes without a session identity, and any runtime on a second SIGTERM, stop
 at once.

@@ -125,7 +125,7 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 	}
 	tasks := runtimetaskstore.New(controller, apia2a.RuntimeIdentityPath)
 	idle := runtimetaskstore.NewIdleMonitor(tasks, cfg.IdleTimeout, log)
-	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush, runtimetaskstore.WithIdleMonitor(idle))
+	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush, runtimetaskstore.WithIdleMonitor(idle), runtimetaskstore.WithDrainTimeout(cfg.DrainTimeout))
 	executor = runtimeExecutor
 	// Append any caller-supplied handler options.
 	handlerOpts := append(handlerOptions(tasks, runtimeExecutor), cfg.HandlerOpts...)
@@ -139,8 +139,7 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 		Telemetry:        cfg.Telemetry,
 		Flush:            cfg.Flush,
 		MaxContentLength: cfg.MaxContentLength,
-		OnReady:          idle.OnReady,
-		Drain:            func(ctx context.Context) { runtimeExecutor.Drain(ctx, cfg.DrainTimeout) },
+		Lifecycle:        runtimeExecutor,
 	}
 
 	a2aServer, err := server.NewA2AServer(buildAgentCard(cfg), executor, log, serverConfig, handlerOpts...)

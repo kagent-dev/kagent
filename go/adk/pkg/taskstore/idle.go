@@ -297,10 +297,11 @@ func (m *IdleMonitor) attempt(ctx context.Context, generation uint64, id string,
 }
 
 // ReportNow stops any countdown, then calls ReportIdle until the control plane
-// accepts it, even when the countdown is disabled. It reports whether this
-// runtime's session is gone, so nothing will suspend the runtime. It returns
-// false when ctx ends or the report fails for good. A nil monitor reports nothing.
-func (m *IdleMonitor) ReportNow(ctx context.Context) (gone bool) {
+// accepts it, even when the countdown is disabled. It reports whether the
+// report was accepted, so the control plane will suspend this runtime. It
+// returns false when the session is gone, the report fails for good, or ctx
+// ends. A nil monitor reports nothing.
+func (m *IdleMonitor) ReportNow(ctx context.Context) (accepted bool) {
 	if m == nil {
 		return false
 	}
@@ -309,11 +310,11 @@ func (m *IdleMonitor) ReportNow(ctx context.Context) (gone bool) {
 	m.mu.Unlock()
 	id, err := m.sessionID()
 	if err != nil {
-		return true
+		return false
 	}
 	for delay := firstIdleReportDelay; ; delay = min(2*delay, maxIdleReportDelay) {
-		if retry, gone := m.reportOnce(ctx, id); !retry {
-			return gone
+		if retry, accepted := m.reportOnce(ctx, id); !retry {
+			return accepted
 		}
 		wait := make(chan struct{})
 		stop := m.clock.AfterFunc(jitter(delay), func() { close(wait) })
@@ -327,9 +328,9 @@ func (m *IdleMonitor) ReportNow(ctx context.Context) (gone bool) {
 }
 
 // reportOnce makes one ReportIdle call for session id. It reports whether a
-// later call may succeed, and whether the session is gone, so nothing will
-// suspend this runtime. The countdown and ReportNow schedule retries.
-func (m *IdleMonitor) reportOnce(ctx context.Context, id string) (retry, gone bool) {
+// later call may succeed, and whether the control plane accepted this one. The
+// countdown and ReportNow schedule retries.
+func (m *IdleMonitor) reportOnce(ctx context.Context, id string) (retry, accepted bool) {
 	// A restored snapshot can carry a report into another session or fork.
 	// Never report a session that this runtime no longer belongs to.
 	current, err := m.sessionID()
@@ -344,11 +345,11 @@ func (m *IdleMonitor) reportOnce(ctx context.Context, id string) (retry, gone bo
 		return true, false
 	case code == codes.OK:
 		// Suspension is queued.
-		return false, false
+		return false, true
 	case code == codes.NotFound, code == codes.PermissionDenied:
 		// This runtime's session is gone.
 		m.logger.InfoContext(ctx, "idle runtime report stopped", "code", code.String(), "error", err)
-		return false, true
+		return false, false
 	default:
 		m.logger.ErrorContext(ctx, "report idle runtime", "code", code.String(), "error", err)
 		return false, false

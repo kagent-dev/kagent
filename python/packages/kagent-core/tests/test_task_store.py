@@ -545,11 +545,11 @@ async def test_drain_refuses_sends_and_waits_for_the_turn(runtime):
     runner.release.set()
     async with asyncio.timeout(5):
         result = await turn
-        gone = await drain
+        accepted = await drain
     assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
     assert service.settlements == [service.version]
     assert service.idle_reports == [service.session_id]
-    assert not gone
+    assert accepted
 
 
 async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
@@ -558,7 +558,7 @@ async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
     await eventually(lambda: runner.calls == 1)
 
     async with asyncio.timeout(5):
-        gone = await store.drain(0.05)
+        accepted = await store.drain(0.05)
         result = await turn
 
     assert runner.stopped.is_set(), "the native run must be canceled"
@@ -567,18 +567,20 @@ async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
     assert service.task.status.state == a2a.TASK_STATE_FAILED
     assert service.settlements == [service.version]
     assert service.idle_reports == [service.session_id]
-    assert not gone
+    assert accepted
 
 
-@pytest.mark.parametrize("code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.PERMISSION_DENIED])
-async def test_drain_reports_a_gone_session(runtime, code):
+@pytest.mark.parametrize(
+    "code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.INVALID_ARGUMENT]
+)
+async def test_drain_reports_that_nothing_will_suspend_the_runtime(runtime, code):
     service, store, _, _ = runtime
     service.idle_error = code
 
     async with asyncio.timeout(5):
-        gone = await store.drain(3600)
+        accepted = await store.drain(3600)
 
-    assert gone
+    assert not accepted
     assert service.idle_reports == [service.session_id]
 
 

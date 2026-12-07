@@ -332,21 +332,21 @@ func TestIdleMonitorInactive(t *testing.T) {
 
 func TestIdleMonitorReportNow(t *testing.T) {
 	for _, scenario := range []struct {
-		code codes.Code
-		gone bool
+		code     codes.Code
+		accepted bool
 	}{
-		{code: codes.OK},
-		{code: codes.NotFound, gone: true},
-		{code: codes.PermissionDenied, gone: true},
+		{code: codes.OK, accepted: true},
+		{code: codes.NotFound},
+		{code: codes.PermissionDenied},
 		{code: codes.Unauthenticated},
 	} {
-		t.Run("Given a disabled idle timer, when the runtime reports now and ReportIdle returns "+scenario.code.String()+", assert that it reports once and whether the session is gone", func(t *testing.T) {
+		t.Run("Given a disabled idle timer, when the runtime reports now and ReportIdle returns "+scenario.code.String()+", assert that it reports once and whether the report was accepted", func(t *testing.T) {
 			idle := newIdleFixture(t, 0)
 			idle.respond(func(int, time.Duration) error { return status.Error(scenario.code, "response") })
 
-			gone := idle.monitor.ReportNow(t.Context())
+			accepted := idle.monitor.ReportNow(t.Context())
 
-			require.Equal(t, scenario.gone, gone)
+			require.Equal(t, scenario.accepted, accepted)
 			require.Len(t, idle.reports(), 1)
 			require.Equal(t, []string{idle.session}, idle.sessions())
 		})
@@ -360,29 +360,29 @@ func TestIdleMonitorReportNow(t *testing.T) {
 			}
 			return nil
 		})
-		gone := make(chan bool, 1)
+		accepted := make(chan bool, 1)
 
-		go func() { gone <- idle.monitor.ReportNow(t.Context()) }()
+		go func() { accepted <- idle.monitor.ReportNow(t.Context()) }()
 
 		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
 		idle.clock.Advance(firstIdleReportDelay)
-		require.False(t, receive(t, gone))
+		require.True(t, receive(t, accepted))
 		reports := idle.reports()
 		require.Len(t, reports, 2)
 		require.GreaterOrEqual(t, reports[1]-reports[0], firstIdleReportDelay/2)
 	})
 
-	t.Run("Given a retrying report, when its context ends, assert that it stops without reporting the session gone", func(t *testing.T) {
+	t.Run("Given a retrying report, when its context ends, assert that it stops without the report accepted", func(t *testing.T) {
 		idle := newIdleFixture(t, 0)
 		idle.respond(func(int, time.Duration) error { return status.Error(codes.Unavailable, "controller restarting") })
 		ctx, stop := context.WithCancel(t.Context())
-		gone := make(chan bool, 1)
-		go func() { gone <- idle.monitor.ReportNow(ctx) }()
+		accepted := make(chan bool, 1)
+		go func() { accepted <- idle.monitor.ReportNow(ctx) }()
 		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
 
 		stop()
 
-		require.False(t, receive(t, gone))
+		require.False(t, receive(t, accepted))
 		require.Len(t, idle.reports(), 1)
 	})
 
@@ -390,17 +390,17 @@ func TestIdleMonitorReportNow(t *testing.T) {
 		idle := newIdleFixture(t, testIdleTimeout)
 		idle.monitor.OnReady()
 
-		require.False(t, idle.monitor.ReportNow(t.Context()))
+		require.True(t, idle.monitor.ReportNow(t.Context()))
 
 		idle.clock.Advance(time.Hour)
 		require.Len(t, idle.reports(), 1)
 	})
 
-	t.Run("Given no session identity, when the runtime reports now, assert that the session is gone without a report", func(t *testing.T) {
+	t.Run("Given no session identity, when the runtime reports now, assert that it is not accepted and nothing is reported", func(t *testing.T) {
 		idle := newIdleFixture(t, 0)
 		idle.writeIdentity(nil)
 
-		require.True(t, idle.monitor.ReportNow(t.Context()))
+		require.False(t, idle.monitor.ReportNow(t.Context()))
 
 		require.Empty(t, idle.reports())
 	})

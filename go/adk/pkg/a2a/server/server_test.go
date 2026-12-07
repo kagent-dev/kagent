@@ -700,7 +700,7 @@ func TestReadinessProbeNotifiesHook(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			ready := 0
-			if code := probe(t, ServerConfig{Port: "0", OnReady: func() { ready++ }}, scenario.path); code != scenario.wantCode {
+			if code := probe(t, ServerConfig{Port: "0", Lifecycle: lifecycleFuncs{onReady: func() { ready++ }}}, scenario.path); code != scenario.wantCode {
 				t.Fatalf("status = %d, want %d", code, scenario.wantCode)
 			}
 			if ready != scenario.wantReady {
@@ -741,6 +741,24 @@ func TestShutdownDrains(t *testing.T) {
 	})
 }
 
+// lifecycleFuncs is a Lifecycle built from optional functions.
+type lifecycleFuncs struct {
+	onReady func()
+	drain   func(context.Context)
+}
+
+func (l lifecycleFuncs) OnReady() {
+	if l.onReady != nil {
+		l.onReady()
+	}
+}
+
+func (l lifecycleFuncs) Drain(ctx context.Context) {
+	if l.drain != nil {
+		l.drain(ctx)
+	}
+}
+
 type shutdownFixture struct {
 	t            *testing.T
 	server       *A2AServer
@@ -756,14 +774,14 @@ func newShutdownFixture(t *testing.T) *shutdownFixture {
 	t.Helper()
 	f := &shutdownFixture{t: t, signals: make(chan os.Signal, 4), draining: make(chan struct{}), finish: make(chan struct{}), stopped: make(chan error, 1)}
 	server, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", ShutdownTimeout: 5 * time.Second,
-		Drain: func(ctx context.Context) {
+		Lifecycle: lifecycleFuncs{drain: func(ctx context.Context) {
 			f.drainContext = ctx
 			close(f.draining)
 			select {
 			case <-f.finish:
 			case <-ctx.Done():
 			}
-		}})
+		}}})
 	require.NoError(t, err)
 	server.httpServer.Addr = "127.0.0.1:0"
 	server.readyServer.Addr = "127.0.0.1:0"

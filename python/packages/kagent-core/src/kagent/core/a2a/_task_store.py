@@ -26,6 +26,7 @@ _PERSISTED = "kagent.task_store.persisted"
 _NATIVE_SETTLED = "kagent.task_store.native_settled"
 _PRODUCER = "kagent.task_store.producer"
 _FAILED_SAVE = "kagent.task_store.failed_save"
+# Mirror RuntimeIdentityPath and DispatchHeader in go/api/a2a/runtime.go.
 _IDENTITY_PATH = Path("/run/kagent/identity/name")
 _DISPATCH_HEADER = "x-kagent-dispatch-id"
 # Mirror RuntimeDrainingReason and RuntimeDrainAbortedMessage in go/api/a2a/runtime.go.
@@ -66,9 +67,9 @@ class KAgentTaskStore(TaskStore):
 
         New sends are refused. A native run still going after timeout seconds
         fails. The idle monitor's activity decides when work has ended, as it
-        does for idle suspension. Returns whether the session is gone, so the
-        process may exit; otherwise the control plane suspends this runtime,
-        which ends it.
+        does for idle suspension. Returns whether the control plane accepted
+        the idle report, so it will suspend this runtime, which ends it.
+        Otherwise nothing will suspend the runtime, so the process may exit.
         """
         self.draining = True
         try:

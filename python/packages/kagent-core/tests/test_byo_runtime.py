@@ -217,9 +217,10 @@ async def test_drain_keeps_serving_until_a_second_sigterm(unused_tcp_port, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_drain_returns_when_the_session_is_gone(unused_tcp_port, tmp_path):
+@pytest.mark.parametrize("code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.INVALID_ARGUMENT])
+async def test_drain_returns_when_nothing_will_suspend_the_runtime(unused_tcp_port, tmp_path, code):
     async with _DrainRuntime(unused_tcp_port, tmp_path) as runtime:
-        runtime.storage.idle_error = grpc.StatusCode.NOT_FOUND
+        runtime.storage.idle_error = code
 
         async with asyncio.timeout(5):
             await runtime.server._drain(asyncio.Event())
