@@ -11,6 +11,8 @@ import (
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/model/gemini"
 	"google.golang.org/genai"
+
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
 // GeminiConfig configures the native Gemini API client.
@@ -24,6 +26,7 @@ type GeminiConfig struct {
 const (
 	geminiAPIKeyHeader          = "x-goog-api-key"
 	geminiCredentialPlaceholder = "kagent-gemini-placeholder"
+	geminiDefaultAPIVersion     = "v1beta"
 )
 
 // NewGeminiModel supports custom endpoints with independently configured authentication.
@@ -49,9 +52,13 @@ func NewGeminiModel(ctx context.Context, config GeminiConfig) (model.LLM, error)
 	}
 	client.Transport = &geminiCredentialTransport{base: client.Transport}
 	if config.BaseURL != "" {
-		// An empty APIVersion selects v1beta. A dot is removed by the SDK's
-		// URL.JoinPath, leaving the operator's complete API prefix unchanged.
+		// An empty APIVersion selects the SDK default. A dot is removed by the
+		// SDK's URL.JoinPath, leaving the operator's complete API prefix unchanged.
 		options.HTTPOptions = genai.HTTPOptions{BaseURL: config.BaseURL, APIVersion: "."}
+	} else if env.GoogleGenAIAPIVersion.Get() == "" {
+		// The SDK defaults to v1 since genai v1.80. Stay on the beta surface
+		// unless the operator selects a version explicitly.
+		options.HTTPOptions.APIVersion = geminiDefaultAPIVersion
 	}
 	llm, err := gemini.NewModel(ctx, config.Model, options)
 	if err != nil {

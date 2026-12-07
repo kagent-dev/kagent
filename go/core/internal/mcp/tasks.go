@@ -308,9 +308,7 @@ func detailedTask(id string, task *a2atype.Task) *getTaskResult {
 	}
 	switch task.Status.State {
 	case a2atype.TaskStateCompleted, a2atype.TaskStateFailed, a2atype.TaskStateRejected, a2atype.TaskStateAuthRequired:
-		callResult, output := invocationResult(task, taskText(task))
-		callResult.StructuredContent = output
-		result.Result = callResult
+		result.Result, _ = invocationResult(task, taskText(task))
 	}
 	return result
 }
