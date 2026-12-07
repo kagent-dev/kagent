@@ -77,6 +77,7 @@ export function AgentTemplateForm({
   namespace,
   hasUnshownFields,
   readOnly = false,
+  readOnlyAs = "text",
   embedded = false,
   hideExplainer = false,
   namespaceField,
@@ -92,6 +93,8 @@ export function AgentTemplateForm({
   hasUnshownFields?: boolean;
   /** Render the same fields as text, for the details page before Edit is pressed. */
   readOnly?: boolean;
+  /** How read-only values show: as text (the details page), or in the create form's inputs, disabled. */
+  readOnlyAs?: "text" | "inputs";
   /** Inline in an Agent: only spec fields, since an inline template has no name or labels. */
   embedded?: boolean;
   /** Leaves out the "what is a template" banner, for a view that already sits in context. */
@@ -118,12 +121,17 @@ export function AgentTemplateForm({
   // Read-only placeholders say "Not set": a grey example in a borderless input reads as a value.
   const placeholder = (example: string) => (readOnly ? "Not set" : example);
 
-  const readOnlyInput = readOnly
-    ? ({ readOnly: true, variant: "borderless" } as const)
-    : {};
-  const readOnlySelect = readOnly
-    ? ({ open: false, variant: "borderless", suffixIcon: null } as const)
-    : {};
+  const asInputs = readOnly && readOnlyAs === "inputs";
+  const readOnlyInput = asInputs
+    ? ({ disabled: true } as const)
+    : readOnly
+      ? ({ readOnly: true, variant: "borderless" } as const)
+      : {};
+  const readOnlySelect = asInputs
+    ? ({ disabled: true, open: false, loading: false } as const)
+    : readOnly
+      ? ({ open: false, variant: "borderless", suffixIcon: null } as const)
+      : {};
 
   const modelOptions = (models.data ?? []).map((model) => {
     const name = model.ref;
@@ -233,7 +241,7 @@ export function AgentTemplateForm({
 
         <Field readOnly={readOnly} label="Model configuration" required={modelRequired} extra={modelHelp} {...fieldFor("model")}>
           {/* The value is the link while reading; following it mid-edit would drop the draft. */}
-          {readOnly && draft.modelConfig?.name ? (
+          {readOnly && !asInputs && draft.modelConfig?.name ? (
             <div data-testid="template-form-model" css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
               <ResourceLink
                 to={buildPath(paths.modelDetail, {
@@ -399,7 +407,26 @@ export function AgentTemplateForm({
             </div>
 
             {/* Read-only, the prompt is one framed block; long lines scroll inside it. */}
-            {draft.promptSource === "inline" && readOnly && draft.systemPrompt ? (
+            {draft.promptSource === "inline" && asInputs ? (
+              // Read-only rather than disabled, so it can still take focus and scroll; long lines scroll inside it.
+              <Input.TextArea
+                data-testid="template-form-prompt"
+                aria-label="System prompt"
+                value={draft.systemPrompt}
+                readOnly
+                wrap="off"
+                autoSize={{ minRows: 1, maxRows: 12 }}
+                placeholder="Not set"
+                // Looks like the disabled fields around it.
+                css={{
+                  "&&": { background: theme.color.surfaceSubtle, cursor: "default" },
+                  fontFamily: theme.font.mono,
+                  fontSize: 12,
+                  whiteSpace: "pre",
+                  overflowX: "auto",
+                }}
+              />
+            ) : draft.promptSource === "inline" && readOnly && draft.systemPrompt ? (
               <CodeBlock code={draft.systemPrompt} fence="text" testId="template-form-prompt" />
             ) : draft.promptSource === "inline" ? (
               <Input.TextArea

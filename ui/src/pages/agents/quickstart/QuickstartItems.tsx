@@ -3,11 +3,10 @@ import type { AgentTemplateSpec } from "@/api/domain/agentTemplates";
 import type { AgentTemplateDraft } from "@/components/agent-template-form/agentTemplateDraft";
 import { halfway } from "@/theme/theme";
 import { useTheme } from "@emotion/react";
-import { Alert, Button, Checkbox, ConfigProvider, Tag, Typography } from "antd";
+import { Alert, Button, Tag, Tooltip, Typography } from "antd";
 import { Ban, CircleCheck, CircleX, Eye, LoaderCircle, Plus, RotateCw, type LucideIcon } from "lucide-react";
-import { useId, type MouseEvent, type ReactNode } from "react";
-import { checkboxStyles } from "@/components/agent/controlStyles";
-import { isPending, isPresent, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
+import { useId, type ReactNode } from "react";
+import { isPending, unavailableReason, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
 
 const { Text } = Typography;
 
@@ -24,76 +23,43 @@ export interface Item {
   title: string;
   description: string;
   status: ItemStatus;
-  preselected: boolean;
   /** The built-in skill a template brings. */
   skill?: { name: string; summary: string };
   create: () => Promise<unknown>;
   details?: () => ItemDetails | undefined;
 }
 
-/** Matches `createLabel`: a retry icon when every item has already been tried. */
+export const SKILL_TOOLTIP = "Built into kagent. The kagent-tools image ships this skill, so there's nothing to install.";
+
+/** One width for a row's create button and the status that replaces it, so the row never reflows. */
+const SLOT_WIDTH = 140;
+
+/** A retry icon when every item has already been tried. */
 export function CreateIcon({ items }: { items: Item[] }) {
   const retry = items.length > 0 && items.every((item) => item.status.kind === "done");
   return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
 }
 
-/** The list's toolbar: one box that selects all or none, the picked count, and a button that opens a create form. */
-export function SelectionBar({
-  items,
-  isChosen,
-  onSelect,
-  createLabel,
-  createTestId,
-  onCreate,
-}: {
-  items: Item[];
-  isChosen: (item: Item) => boolean;
-  onSelect: (items: Item[], value: boolean) => void;
-  createLabel: string;
-  createTestId: string;
-  onCreate: () => void;
-}) {
+/** The list's toolbar: a button that opens the step's create form. */
+export function FormBar({ label, testId, onOpen }: { label: string; testId: string; onOpen: () => void }) {
   const theme = useTheme();
   const { color } = theme;
   const accentPress = `color-mix(in srgb, ${color.accentBg} 64%, ${color.accentBorder})`;
-  const pending = items.filter((item) => isPending(item.status));
-  const selected = pending.filter(isChosen).length;
-  const all = pending.length > 0 && selected === pending.length;
   return (
-    <div
-      data-testid="quickstart-selection-bar"
-      css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: theme.space(2), minHeight: 24 }}
-    >
-      {pending.length > 0 ? (
-        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3), paddingInlineStart: `calc(${theme.space(4)} + 1px)` }}>
-          {/* Lined up with the rows' boxes. Like the conversation list: the count once any are picked, never "Select none". */}
-          <Checkbox
-            checked={all}
-            indeterminate={selected > 0 && !all}
-            onChange={() => onSelect(pending, !all)}
-            data-testid="quickstart-select-all"
-            css={checkboxStyles(theme)}
-          >
-            <Text data-testid="quickstart-selected-count" css={{ color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }}>
-              {selected > 0 ? `${selected} of ${pending.length} selected` : "Select all"}
-            </Text>
-          </Checkbox>
-        </div>
-      ) : null}
+    <div data-testid="quickstart-toolbar" css={{ display: "flex", justifyContent: "flex-end", minHeight: 24 }}>
       <Button
         size="small"
         icon={<Plus size={14} aria-hidden />}
-        data-testid={createTestId}
-        onClick={onCreate}
+        data-testid={testId}
+        onClick={onOpen}
         css={{
-          marginLeft: "auto",
-          // Accent-tinted, so it reads as the bar's action without competing with the primary Create below.
+          // Accent-tinted, so it reads as the bar's action without competing with the solid create buttons.
           "&&": { background: color.accentBg, borderColor: color.accentBorder, color: color.accentText },
           "&&:hover": { background: halfway(color.accentBg, accentPress), color: color.accentText },
           "&&:active": { background: accentPress, color: color.accentText },
         }}
       >
-        {createLabel}
+        {label}
       </Button>
     </div>
   );
@@ -138,118 +104,96 @@ export function GroupedItemList({ first, ...props }: ListProps & { first?: strin
 
 export function ItemList({
   items,
-  isChosen,
   busy,
-  onToggle,
+  createLabel,
+  onCreate,
   onDetails,
   action,
 }: {
   items: Item[];
-  isChosen: (item: Item) => boolean;
   busy: string[];
-  onToggle: (id: string, value: boolean) => void;
+  /** Each row that can still be created gets its own button with this label. */
+  createLabel?: string;
+  onCreate?: (item: Item) => void;
   /** Opens the details of an item that has them. */
   onDetails?: (item: Item) => void;
-  /** A control shown at the end of every row, such as the button that creates it. */
+  /** A control in place of the row's own create button, such as the step's main Create. */
   action?: ReactNode;
 }) {
-  const { color } = useTheme();
   return (
-    // The tick changes in one frame when a row locks, instead of fading out.
-    <ConfigProvider theme={{ components: { Checkbox: { motionDurationFast: "0s", motionDurationMid: "0s", motionDurationSlow: "0s" } } }}>
-      <div
-        css={{
-          display: "grid",
-          gap: 8,
-          // A made row keeps a solid grey tick, so it reads as done rather than unpicked (white tick 5.1:1 dark, 3.5:1 light).
-          "& .ant-checkbox-disabled.ant-checkbox-checked": {
-            background: color.borderStrong,
-            borderColor: color.borderStrong,
-            "&::after": { borderColor: "#ffffff" },
-          },
-        }}
-      >
-        {items.map((item) => (
-          <ItemRow
-            key={item.id}
-            item={item}
-            checked={isPending(item.status) ? isChosen(item) : isPresent(item.status)}
-            creating={busy.includes(item.id)}
-            disabled={!isPending(item.status)}
-            onToggle={(value) => onToggle(item.id, value)}
-            onDetails={onDetails && item.details ? () => onDetails(item) : undefined}
-            action={action}
-          />
-        ))}
-      </div>
-    </ConfigProvider>
+    <div css={{ display: "grid", gap: 8 }}>
+      {items.map((item) => (
+        <ItemRow
+          key={item.id}
+          item={item}
+          creating={busy.includes(item.id)}
+          createLabel={createLabel}
+          onCreate={onCreate ? () => onCreate(item) : undefined}
+          onDetails={onDetails && item.details ? () => onDetails(item) : undefined}
+          action={action}
+        />
+      ))}
+    </div>
   );
 }
 
 function ItemRow({
   item,
-  checked,
   creating,
-  disabled,
-  onToggle,
+  createLabel,
+  onCreate,
   onDetails,
   action,
 }: {
   item: Item;
-  checked: boolean;
   creating: boolean;
-  disabled: boolean;
-  onToggle: (value: boolean) => void;
+  createLabel?: string;
+  onCreate?: () => void;
   onDetails?: () => void;
   action?: ReactNode;
 }) {
   const theme = useTheme();
   const { color } = theme;
   const testId = `quickstart-item-${item.title}`;
-  const interactive = !disabled;
   const id = useId();
   const failure = item.status.kind === "done" && item.status.outcome.state === "failed" ? item.status.outcome.message : undefined;
-  const reason = item.status.kind === "unavailable" ? item.status.reason : undefined;
-  const describedBy = [`${id}-description`, `${id}-status`, failure || reason ? `${id}-note` : undefined].filter(Boolean).join(" ");
-  const badge = <StatusBadge id={`${id}-status`} status={item.status} creating={creating} testId={`${testId}-status`} />;
-  const stop = (event: MouseEvent) => event.stopPropagation();
-  // The status takes the action's place while creating, so the row shows one state at a time.
-  const shownAction = creating ? undefined : action;
-  // A div, not a label: antd's Checkbox renders its own label. Its clicks stop at the span so they don't toggle twice.
+  const reason = unavailableReason(item.status);
+  const pending = isPending(item.status);
+  // A pending row shows its create button, which stays in place as "Creating…" until the outcome replaces it.
+  const slot = pending && action ? (creating ? <StatusBadge status={item.status} creating testId={`${testId}-status`} /> : action) : pending && onCreate ? (
+    <Button
+      type="primary"
+      size="small"
+      icon={item.status.kind === "done" ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />}
+      loading={creating}
+      aria-label={creating ? `Creating ${item.title}` : `Create ${item.title}`}
+      aria-describedby={`${id}-description`}
+      data-testid={`${testId}-create`}
+      onClick={onCreate}
+      css={{ width: SLOT_WIDTH, justifyContent: "center" }}
+    >
+      {creating ? "Creating…" : item.status.kind === "done" ? "Retry" : createLabel}
+    </Button>
+  ) : (
+    <StatusBadge status={item.status} creating={creating} testId={`${testId}-status`} />
+  );
   return (
     <div
-      onClick={interactive ? () => onToggle(!checked) : undefined}
       data-testid={testId}
       data-state={item.status.kind === "done" ? item.status.outcome.state : item.status.kind}
       css={{
         display: "grid",
-        gridTemplateColumns: "auto minmax(0, 1fr) auto",
+        gridTemplateColumns: "minmax(0, 1fr) auto",
         columnGap: theme.space(3),
-        rowGap: 2,
-        alignItems: "start",
+        rowGap: theme.space(2),
+        alignItems: "center",
         padding: `${theme.space(3)} ${theme.space(4)}`,
         borderRadius: theme.radius.sm,
         border: `1px solid ${color.border}`,
-        background: isPending(item.status) ? color.bgElevated : color.bg,
-        cursor: interactive ? "pointer" : "default",
-        "@media (max-width: 640px)": { gridTemplateColumns: "auto minmax(0, 1fr)" },
-        ...(interactive
-          ? {
-              "&:hover": { background: color.rowHoverBg, borderColor: halfway(color.border, color.borderStrong) },
-              "&:active": { background: color.rowPressBg, borderColor: color.borderStrong },
-            }
-          : {}),
+        background: pending ? color.bgElevated : color.bg,
+        "@media (max-width: 640px)": { gridTemplateColumns: "minmax(0, 1fr)" },
       }}
     >
-      <span onClick={stop} css={{ marginTop: 2 }}>
-        <Checkbox
-          checked={checked}
-          disabled={disabled}
-          onChange={(event) => onToggle(event.target.checked)}
-          aria-label={item.title}
-          aria-describedby={describedBy}
-        />
-      </span>
       <div css={{ minWidth: 0, display: "grid", gap: 2 }}>
         <Text strong css={{ fontFamily: theme.font.mono, fontSize: 13, color: color.text }}>
           {item.title}
@@ -257,90 +201,111 @@ function ItemRow({
         <Text id={`${id}-description`} css={{ color: color.textMuted }}>{item.description}</Text>
         {item.skill ? (
           <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 }}>
-            {/* Blue with a border, so it stands out on the white row and on the grey one of a made item. */}
-            <Tag css={{ marginInlineEnd: 0, background: color.infoBg, borderColor: color.infoBorder, color: color.infoText }}>
-              kagent skill
-            </Tag>
+            {/* Focusable, so its tooltip opens from the keyboard too. */}
+            <Tooltip title={SKILL_TOOLTIP} trigger={["hover", "focus"]}>
+              <Tag
+                tabIndex={0}
+                data-testid={`${testId}-skill`}
+                css={{
+                  marginInlineEnd: 0,
+                  cursor: "help",
+                  background: color.infoBg,
+                  borderColor: color.infoBorder,
+                  color: color.infoText,
+                  "&:hover": { background: halfway(color.infoBg, `color-mix(in srgb, ${color.infoBg} 70%, ${color.infoBorder})`) },
+                  "&:active": { background: `color-mix(in srgb, ${color.infoBg} 70%, ${color.infoBorder})` },
+                  "&:focus-visible": { outline: `2px solid ${color.primaryText}`, outlineOffset: 2 },
+                }}
+              >
+                kagent skill
+              </Tag>
+            </Tooltip>
             <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>{item.skill.name}</Text>
             <Text css={{ color: color.textMuted, fontSize: 12 }}>{item.skill.summary}</Text>
           </div>
         ) : null}
         {failure !== undefined ? (
-          <Text id={`${id}-note`} css={{ color: color.dangerText, fontSize: 12, wordBreak: "break-word" }} data-testid={`${testId}-error`}>
+          <Text css={{ color: color.dangerText, fontSize: 12, wordBreak: "break-word" }} data-testid={`${testId}-error`}>
             {failure}
           </Text>
         ) : null}
         {reason !== undefined ? (
-          <Text id={`${id}-note`} css={{ color: color.textMuted, fontSize: 12 }} data-testid={`${testId}-reason`}>
+          <Text css={{ color: color.warningText, fontSize: 12 }} data-testid={`${testId}-reason`}>
             {reason}
           </Text>
         ) : null}
       </div>
-      {shownAction || onDetails ? (
-        <div
-          onClick={stop}
-          css={{
-            display: "flex",
-            alignItems: "center",
-            gap: theme.space(3),
-            alignSelf: "center",
-            cursor: "default",
-            "@media (max-width: 640px)": { gridColumn: "2" },
-          }}
-        >
-          {/* Beside a create button the empty slot would only squeeze the text; the status takes the button's place. */}
-          {shownAction && item.status.kind === "new" ? null : badge}
-          {onDetails ? (
-            <Button
-              size="small"
-              icon={<Eye size={14} aria-hidden />}
-              aria-label={`Details of ${item.title}`}
-              data-testid={`${testId}-details`}
-              onClick={onDetails}
-            >
-              Details
-            </Button>
-          ) : null}
-          {shownAction}
-        </div>
-      ) : (
-        badge
-      )}
+      <div css={{ display: "flex", alignItems: "center", gap: theme.space(3), "@media (max-width: 640px)": { flexWrap: "wrap" } }}>
+        {slot}
+        {onDetails ? (
+          <Button
+            size="small"
+            icon={<Eye size={14} aria-hidden />}
+            aria-label={`Details of ${item.title}`}
+            data-testid={`${testId}-details`}
+            onClick={onDetails}
+          >
+            Details
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
 
-/** State as icon and text together, never colour alone. */
-function StatusBadge({ id, status, creating, testId }: { id: string; status: ItemStatus; creating: boolean; testId: string }) {
-  const { color } = useTheme();
-  const slot = {
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    alignSelf: "center",
-    gap: 6,
-    // As wide as the longest state, "Could not create", so a state change never rewraps the row's text.
-    minWidth: "9.5em",
-    whiteSpace: "nowrap",
-    fontSize: 13,
-    gridColumn: "auto",
-    "@media (max-width: 640px)": { gridColumn: "2", justifyContent: "flex-start", alignSelf: "start" },
-  } as const;
-  const badge = (Icon: LucideIcon, text: string, ink: string) => (
-    <span id={id} data-testid={testId} css={{ ...slot, color: ink }}>
-      <Icon size={15} aria-hidden />
-      {text}
-    </span>
-  );
-  if (creating) return badge(LoaderCircle, "Creating", color.textMuted);
-  if (status.kind === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
-  if (status.kind === "unavailable") return badge(Ban, "Not available", color.textMuted);
+/** State as icon and text together, never colour alone, in a pill as wide as the create button. */
+function StatusBadge({ status, creating, testId }: { status: ItemStatus; creating: boolean; testId: string }) {
+  const theme = useTheme();
+  const { color } = theme;
+  const pill = (Icon: LucideIcon, text: string, tone: { ink: string; bg: string; border: string }, tip?: string) => {
+    const body = (
+      <span
+        data-testid={testId}
+        tabIndex={tip ? 0 : undefined}
+        aria-label={tip ? `${text}. ${tip}` : undefined}
+        css={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 6,
+          width: SLOT_WIDTH,
+          height: 24,
+          boxSizing: "border-box",
+          borderRadius: theme.radius.sm - 2,
+          border: `1px solid ${tone.border}`,
+          background: tone.bg,
+          color: tone.ink,
+          fontSize: 13,
+          whiteSpace: "nowrap",
+          ...(tip
+            ? {
+                cursor: "help",
+                "&:hover": { background: halfway(tone.bg, `color-mix(in srgb, ${tone.bg} 70%, ${tone.border})`) },
+                "&:active": { background: `color-mix(in srgb, ${tone.bg} 70%, ${tone.border})` },
+                "&:focus-visible": { outline: `2px solid ${color.primaryText}`, outlineOffset: 2 },
+              }
+            : {}),
+        }}
+      >
+        <Icon size={14} aria-hidden />
+        {text}
+      </span>
+    );
+    return tip ? <Tooltip title={tip} trigger={["hover", "focus"]}>{body}</Tooltip> : body;
+  };
+  const muted = { ink: color.textMuted, bg: "transparent", border: color.border };
+  const success = { ink: color.successText, bg: color.successBg, border: color.successBorder };
+  const warning = { ink: color.warningText, bg: color.warningBg, border: color.warningBorder };
+  const danger = { ink: color.dangerText, bg: color.dangerBg, border: color.dangerBorder };
+  if (creating) return pill(LoaderCircle, "Creating…", muted);
+  if (status.kind === "exists") return pill(CircleCheck, "Already exists", muted);
+  if (status.kind === "unavailable") return pill(Ban, "Not available", warning, unavailableReason(status));
   if (status.kind === "done") {
-    if (status.outcome.state === "created") return badge(CircleCheck, "Created", color.successText);
-    if (status.outcome.state === "exists") return badge(CircleCheck, "Already exists", color.textMuted);
-    return badge(CircleX, "Could not create", color.dangerText);
+    if (status.outcome.state === "created") return pill(CircleCheck, "Created", success);
+    if (status.outcome.state === "exists") return pill(CircleCheck, "Already exists", muted);
+    return pill(CircleX, "Could not create", danger);
   }
-  return <span id={id} data-testid={testId} css={slot} />;
+  return <span data-testid={testId} css={{ width: SLOT_WIDTH }} />;
 }
 
 /** The step's last run: how many failed, and why when it was a refusal. */

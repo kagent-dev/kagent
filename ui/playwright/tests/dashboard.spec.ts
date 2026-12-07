@@ -79,17 +79,35 @@ test("dashboard: an empty install leads to the Quickstart, and a failed one does
   await loadPage(page, routes.dashboard, { scenario: "empty", title: "Dashboard" });
   const gettingStarted = page.getByTestId("dashboard-getting-started");
 
-  await test.step("1. the figures give way to the getting-started view", async () => {
+  await test.step("1. the figures give way to the welcome banner, its links and the six page cards", async () => {
     await expect(gettingStarted).toBeVisible();
     await expect(page.getByTestId("dashboard-summary-grid")).toHaveCount(0);
     await expect(page.getByTestId("dashboard-header-quickstart")).toBeHidden();
-    await expect(gettingStarted.getByRole("link")).toHaveCount(7);
+    await expect(gettingStarted.getByRole("heading", { name: "Welcome to kagent!" })).toBeVisible();
+    await expect(page.getByTestId("dashboard-quickstart")).toHaveText("Get started");
     // The same docs page the sidebar links to.
     const docs = await page.getByTestId("sidebar-docs").getAttribute("href");
-    await expect(page.getByTestId("dashboard-docs")).toHaveAttribute("href", docs!);
+    const outside = {
+      "dashboard-substrate-link": "https://ate.dev/",
+      "dashboard-docs": docs!,
+      "dashboard-github": "https://github.com/kagent-dev/kagent",
+      "dashboard-community": "https://kagent.dev/community",
+      "dashboard-cncf-link": "https://www.cncf.io/projects/kagent/",
+    };
+    for (const [testId, href] of Object.entries(outside)) {
+      await expect(page.getByTestId(testId)).toHaveAttribute("href", href);
+      await expect(page.getByTestId(testId)).toHaveAttribute("target", "_blank");
+    }
+    const cards = gettingStarted.locator("[data-testid^='dashboard-card-']");
+    await expect(cards).toHaveCount(6);
+    await expect(page.getByTestId("dashboard-card-substrate")).toHaveCount(0);
+    await expect(page.getByTestId("dashboard-card-agents")).toContainText("One template, plus one harness");
+    // Three to a row, so the six cards fill two rows.
+    const tops = await cards.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(2);
   });
 
-  await test.step("2. View Quickstart opens the Quickstart", async () => {
+  await test.step("2. Get started opens the Quickstart", async () => {
     await page.getByTestId("dashboard-quickstart").click();
     await expect(page).toHaveURL(/\/agents\/quickstart$/);
     await expect(page.getByTestId("quickstart")).toBeVisible();

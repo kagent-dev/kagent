@@ -29,8 +29,6 @@ export interface Specialist {
   systemPrompt: string;
   read: string[];
   write: string[];
-  /** Selected when the step opens. */
-  preselected: boolean;
 }
 
 const PROMPT_INCLUDES = [
@@ -70,7 +68,6 @@ export const SPECIALISTS: readonly Specialist[] = [
       "k8s_patch_resource", "k8s_patch_status", "k8s_remove_annotation", "k8s_remove_label", "k8s_rollout",
       "k8s_scale",
     ],
-    preselected: true,
   },
   {
     key: "helm",
@@ -81,7 +78,6 @@ export const SPECIALISTS: readonly Specialist[] = [
     systemPrompt: specialistPrompt("You are a Helm specialist. You help users inspect, troubleshoot, upgrade and uninstall Helm releases."),
     read: ["helm_get_release", "helm_list_releases"],
     write: ["helm_repo_add", "helm_repo_update", "helm_uninstall", "helm_upgrade"],
-    preselected: true,
   },
   {
     key: "istio",
@@ -95,7 +91,6 @@ export const SPECIALISTS: readonly Specialist[] = [
       "istio_proxy_status", "istio_version", "istio_waypoint_status", "istio_ztunnel_config",
     ],
     write: ["istio_apply_waypoint", "istio_delete_waypoint"],
-    preselected: true,
   },
   {
     key: "argo-rollouts",
@@ -109,7 +104,6 @@ export const SPECIALISTS: readonly Specialist[] = [
       "argo_verify_kubectl_plugin_install",
     ],
     write: ["argo_pause_rollout", "argo_promote_rollout", "argo_set_rollout_image", "argo_verify_gateway_plugin"],
-    preselected: true,
   },
   {
     key: "kubescape",
@@ -125,7 +119,6 @@ export const SPECIALISTS: readonly Specialist[] = [
       "kubescape_list_vulnerability_manifests",
     ],
     write: [],
-    preselected: false,
   },
   {
     key: "prometheus",
@@ -139,7 +132,6 @@ export const SPECIALISTS: readonly Specialist[] = [
       "prometheus_targets_tool",
     ],
     write: [],
-    preselected: false,
   },
 ];
 
@@ -236,6 +228,20 @@ export function specialistUnavailable(
       : `This install has no ${specialist.skill} skill.`;
   }
   return undefined;
+}
+
+/** Why an agent can't be created yet: the one thing it is missing, and where to make it. */
+export type AgentNeed = { harness: string } | { template: string } | { specialist: true };
+
+export function agentNeedReason(need: AgentNeed): string {
+  if ("harness" in need) return `Create the ${need.harness} harness first, in the Harness step.`;
+  if ("template" in need) return `Create the ${need.template} template first, in the Templates step.`;
+  return "Create at least one specialist template first, in the Templates step.";
+}
+
+/** The text every place shows for a Not available item: its row, its pill's tooltip and its Details. */
+export function unavailableReason(status: ItemStatus): string | undefined {
+  return status.kind === "unavailable" ? status.reason : undefined;
 }
 
 /** What one create did. "exists" covers a resource found in the list or refused as AlreadyExists. */

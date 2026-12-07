@@ -4,7 +4,9 @@ import { buildPath, paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
 import { Button, Skeleton, Tooltip, Typography } from "antd";
 import { Eye, MessageSquarePlus } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { backLinkState } from "@/router/backLink";
 
 const { Text } = Typography;
 
@@ -22,6 +24,10 @@ export function DoneList({ namespace, names }: { namespace: string; names: strin
 function DoneRow({ namespace, name }: { namespace: string; name: string }) {
   const theme = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  // The pages it opens lead back to this summary.
+  const back = backLinkState(location, "Quickstart");
+  const agentPath = buildPath(paths.agent, { namespace, name });
   // Re-reads while the controller prepares a revision, so the status turns ready on its own.
   const agent = useAgent(namespace, name);
   const testId = `quickstart-done-${name}`;
@@ -42,7 +48,9 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
       }}
     >
       <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3), minWidth: 0 }}>
-        <Text strong css={{ fontFamily: theme.font.mono, fontSize: 13 }}>{name}</Text>
+        <ResourceLink to={agentPath} state={back} mono data-testid={`${testId}-link`} css={{ fontSize: 13, fontWeight: 600 }}>
+          {name}
+        </ResourceLink>
         {/* A fixed-size placeholder, so the row keeps its height while the first read runs. */}
         {agent.data ? (
           <AgentStatusTag agent={agent.data} testId={`${testId}-status`} />
@@ -59,7 +67,8 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
         <Button
           icon={<Eye size={16} aria-hidden />}
           data-testid={`${testId}-open`}
-          onClick={() => void navigate(buildPath(paths.agent, { namespace, name }))}
+          size="large"
+          onClick={() => void navigate(agentPath, { state: back })}
         >
           Details
         </Button>
@@ -69,7 +78,8 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
             icon={<MessageSquarePlus size={16} aria-hidden />}
             data-testid={`${testId}-chat`}
             disabled={!agent.data || !isAgentRunnable(agent.data)}
-            onClick={() => void navigate(buildPath(paths.agentNewConversation, { namespace, name }))}
+            size="large"
+            onClick={() => void navigate(buildPath(paths.agentNewConversation, { namespace, name }), { state: back })}
           >
             New conversation
           </Button>
