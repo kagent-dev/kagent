@@ -174,8 +174,9 @@ an upgrade to or from such a revision is admitted. A Session follows one Agent
 identity: an Agent deleted and created again under the same name has no revision
 its earlier Sessions can upgrade to.
 
-The image may still differ between revisions, and a runtime loads the conversation when a turn runs, not when it starts, so the
-upgrade does not prove that the new image can continue the conversation.
+The image may still differ between revisions, and a runtime loads the
+conversation when a turn runs, not when it starts, so the upgrade does not prove
+that the new image can continue the conversation.
 
 The upgrade starts the new runtime before committing, to show that the target
 revision boots on the Actor's existing volumes. A runtime that stays up for a
