@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath" "testing"
+	"path/filepath"
+	"testing"
+
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
