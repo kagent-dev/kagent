@@ -140,9 +140,13 @@ type HarnessSecurityContext struct {
 	// exactly those names. Substrate accepts only a fixed list of names in add;
 	// an Agent whose Harness adds another is reported as not Compatible.
 	//
-	// The built-in runtimes do not run as root, so the capabilities are not
-	// held by the runtime's own process. They bound what a setuid-root program
-	// it starts can gain, such as newuidmap for a rootless container engine.
+	// What the runtime's process holds depends on the user its image runs as.
+	// A process that runs as root, as a BYO image or a workload image
+	// override may, holds the resulting capabilities itself. The built-in
+	// runtimes do not run as root, so their process holds none of them: the
+	// capabilities bound what a setuid-root program it starts can gain, such
+	// as newuidmap for a rootless container engine. The non-root behaviour was
+	// verified on the gVisor sandbox class only.
 	// +optional
 	Capabilities *corev1.Capabilities `json:"capabilities,omitempty"`
 }

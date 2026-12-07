@@ -302,10 +302,17 @@ without the field compiles to the revision it had before. Substrate applies
 `drop` first, then `add`, to the container's default set; `drop: [ALL]` with an
 `add` list gives exactly that list.
 
-The built-in runtimes run as a non-root user, so the capabilities are not held
-by the runtime's own process. They are its bounding set: what a setuid-root
-program it starts can gain. Adding `SETUID` and `SETGID` is what lets
-`newuidmap` and `newgidmap` work, which a rootless container engine needs.
+What the runtime's process holds depends on the user its image runs as.
+Substrate writes the resulting capabilities into the container's bounding,
+effective and permitted sets. A process that runs as root, as a BYO image or a
+`workload.image` override may, therefore holds them itself: adding
+`DAC_OVERRIDE` or `SYS_CHROOT` gives that process the capability directly.
+
+The built-in runtimes run as a non-root user, so their process holds none of
+them. For it the capabilities are the bounding set: what a setuid-root program
+it starts can gain. Adding `SETUID` and `SETGID` is what lets `newuidmap` and
+`newgidmap` work, which a rootless container engine needs. This non-root
+behaviour was verified on the gVisor sandbox class only.
 
 Harness and SandboxTemplate snapshot locations require Substrate's
 `PerTemplateSnapshotLocation` preview gate; configuration bootstrap requires
