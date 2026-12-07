@@ -31,6 +31,10 @@ func TestControllerConfig(t *testing.T) {
 		{"null list item", "kubernetes: {watchNamespaces: [null]}", true},
 		{"negative capture limit", "runtimeDefaults: {telemetry: {maxCaptureBytes: -1}}", true},
 		{"invalid telemetry endpoint", "runtimeDefaults: {telemetry: {traces: {endpoint: 'file:///private'}}}", true},
+		{"disabled runtime idle timeout", "runtimeDefaults: {idleTimeout: 0s}", false},
+		{"runtime idle timeout", "runtimeDefaults: {idleTimeout: 1s}", false},
+		{"negative runtime idle timeout", "runtimeDefaults: {idleTimeout: -1s}", true},
+		{"subsecond runtime idle timeout", "runtimeDefaults: {idleTimeout: 500ms}", true},
 		{"null", "logging: null", false},
 		{"type", "kubernetes: {leaderElection: 'false'}", true},
 		{"alias", "logging: &log {level: info}\nruntimeDefaults: {logging: *log}", false},
@@ -211,11 +215,12 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 		name, input    string
 		leaderElection bool
 		idleTTL        time.Duration
+		runtimeIdle    time.Duration
 		limit          *int64
 	}{
-		{name: "omitted", input: "{}", leaderElection: true, idleTTL: 7 * 24 * time.Hour},
-		{name: "null", input: "kubernetes: {leaderElection: null}\nsessions: {idleTtl: null}\nruntimeDefaults: {maxContentLength: null}\ndatabase: {pool: {minConns: null}}", leaderElection: true, idleTTL: 7 * 24 * time.Hour},
-		{name: "explicit zero", input: "kubernetes: {leaderElection: false}\nsessions: {idleTtl: 0s}\nruntimeDefaults: {maxContentLength: 0}\ndatabase: {pool: {minConns: 0}}", limit: new(int64(0))},
+		{name: "omitted", input: "{}", leaderElection: true, idleTTL: 7 * 24 * time.Hour, runtimeIdle: 5 * time.Minute},
+		{name: "null", input: "kubernetes: {leaderElection: null}\nsessions: {idleTtl: null}\nruntimeDefaults: {maxContentLength: null, idleTimeout: null}\ndatabase: {pool: {minConns: null}}", leaderElection: true, idleTTL: 7 * 24 * time.Hour, runtimeIdle: 5 * time.Minute},
+		{name: "explicit zero", input: "kubernetes: {leaderElection: false}\nsessions: {idleTtl: 0s}\nruntimeDefaults: {maxContentLength: 0, idleTimeout: 0s}\ndatabase: {pool: {minConns: 0}}", limit: new(int64(0))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &configv1.ControllerConfig{}
@@ -226,6 +231,7 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 			require.Equal(t, tc.leaderElection, cfg.GetKubernetes().GetLeaderElection())
 			require.Equal(t, tc.idleTTL, cfg.GetSessions().GetIdleTtl().AsDuration())
 			require.Equal(t, tc.limit, cfg.GetRuntimeDefaults().MaxContentLength)
+			require.Equal(t, tc.runtimeIdle, cfg.GetRuntimeDefaults().GetIdleTimeout().AsDuration())
 			require.Zero(t, cfg.GetDatabase().GetPool().GetMinConns())
 			require.Zero(t, cfg.GetSessions().GetShareMaxTtl().AsDuration())
 		})

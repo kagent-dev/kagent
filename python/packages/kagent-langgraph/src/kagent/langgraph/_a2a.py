@@ -5,7 +5,10 @@ with A2A protocol support for LangGraph workflows.
 """
 
 import faulthandler
+from collections.abc import Callable
+from typing import Any
 
+from a2a.server.agent_execution.context import RequestContext
 from a2a.types import AgentCard
 from google.protobuf.json_format import ParseDict
 from kagent.core import AsyncControllerClient, KAgentConfig, bootstrap
@@ -37,6 +40,7 @@ class KAgentApp:
         config: KAgentConfig,
         executor_config: LangGraphAgentExecutorConfig | None = None,
         tracing: bool = True,
+        context_factory: Callable[[RequestContext], Any] | None = None,
     ):
         """Initialize the KAgent application.
 
@@ -46,6 +50,8 @@ class KAgentApp:
             config: KAgent configuration
             executor_config: Optional executor configuration
             tracing: Enable OpenTelemetry via kagent.core.telemetry
+            context_factory: Optional per-request builder of the graph's runtime
+                context (``context_schema``); see ``LangGraphAgentExecutor``
 
         """
         self._graph = graph
@@ -54,6 +60,7 @@ class KAgentApp:
 
         self.executor_config = executor_config or LangGraphAgentExecutorConfig()
         self._enable_tracing = tracing
+        self._context_factory = context_factory
 
     def build(self) -> A2AServer:
         attach_hitl_agent_extension(self.agent_card)
@@ -62,6 +69,7 @@ class KAgentApp:
             graph=self._graph,
             app_name=self.config.app_name,
             config=self.executor_config,
+            context_factory=self._context_factory,
         )
 
         # Create task store

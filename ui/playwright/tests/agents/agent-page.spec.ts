@@ -59,6 +59,7 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     await expect(page.getByTestId("agent-rail-identity")).toContainText("shared-brain");
     await expect(page.getByTestId("agent-name")).toHaveText("shared-brain");
     await expect(page.getByTestId("structure-harness")).toContainText("kagent/k8s-agent");
+    await expect(page.getByTestId("agent-actions").getByRole("link", { name: "New agent from this" })).toHaveAttribute("href", /^\/agents\/new\?from=/);
   });
 
   await test.step("3. it lists its own conversation and not the mirror's", async () => {
@@ -620,7 +621,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
     // The schedule's own page, so the link is navigation rather than a URL that
     // happens to parse.
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
@@ -634,7 +635,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     // The cadence text, which is as far from the link as the row gets.
     await row.getByText("Every day at 09:00").click();
     await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("3. an agent nothing schedules offers to create one", async () => {
@@ -647,7 +648,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
 
     const create = page.getByTestId("agent-schedules-create");
     await expect(create).toHaveAttribute("href", "/schedules/new");
-    await expect(create).toContainText("Create a schedule");
+    await expect(create).toContainText("New schedule");
   });
 
   await test.step("4. a failed read says so, and does not claim there are none", async () => {
@@ -788,7 +789,7 @@ test("agents: the structure links to the harness, the MCP server and a tool, and
     await server.getByTestId("structure-tool-server-kagent/kagent-tool-server-toggle").click();
     await server.getByTestId("structure-tool-link-kagent/kagent-tool-server-k8s_get_pods").click();
     await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?.*k8s_get_pods/);
-    await expect(page.getByTestId("mcp-server-search-term")).toContainText("k8s_get_pods");
+    await expect(page.getByTestId("mcp-server-search-input")).toHaveValue("k8s_get_pods");
     await page.getByTestId("mcp-server-back").click();
     await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
   });
@@ -840,8 +841,8 @@ test("agents: overview is the default tab, and every tab is reachable by click a
 });
 
 test("agents: the header puts New conversation last, and keeps Delete well apart from Edit", async ({ page }) => {
-  // Wide enough for the title and all three actions on one row; narrower widths wrap them.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Wide enough for the title and all four actions on one row; narrower widths wrap them.
+  await page.setViewportSize({ width: 1680, height: 900 });
   await loadPage(page, agentPage(agents.k8s));
   await expectSettled(page);
   const title = page.getByTestId("agent-name");
@@ -849,34 +850,37 @@ test("agents: the header puts New conversation last, and keeps Delete well apart
   const edit = page.getByTestId("agent-edit");
   const newChat = page.getByTestId("agent-new-chat");
 
-  await test.step("1. the actions share the title's row, in the order Delete, Edit, New conversation", async () => {
+  await test.step("1. the actions share the title's row, in the order Delete, New agent from this, Edit, New conversation", async () => {
     await expect(remove).toBeVisible();
     await expect(edit).toBeVisible();
     await expect(newChat).toBeVisible();
     const [t, d, e, n] = await Promise.all([title, remove, edit, newChat].map((l) => l.boundingBox()));
     if (!t || !d || !e || !n) throw new Error("header controls are not laid out");
     expect(Math.abs(t.y + t.height / 2 - (d.y + d.height / 2))).toBeLessThan(t.height);
-    expect(d.x + d.width).toBeLessThan(e.x);
+    const copy = await page.getByTestId("agent-copy").boundingBox();
+    if (!copy) throw new Error("the copy button is not laid out");
+    expect(d.x + d.width).toBeLessThan(copy.x);
+    expect(copy.x + copy.width).toBeLessThan(e.x);
     expect(e.x + e.width).toBeLessThan(n.x);
     // Far enough from Edit that a slip does not land on Delete.
     expect(e.x - (d.x + d.width)).toBeGreaterThanOrEqual(24);
   });
 
-  await test.step("2. a narrow window wraps the header without a sideways scroll", async () => {
-    await page.setViewportSize({ width: 600, height: 900 });
-    await expect(newChat).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-      .toBe(true);
-    await page.setViewportSize({ width: 1280, height: 720 });
-  });
-
-  await test.step("3. Delete still asks first", async () => {
+  await test.step("2. Delete still asks first", async () => {
     await remove.click();
     await expect(dialog(page)).toContainText("Existing conversations keep their prepared revisions");
     await dialog(page).getByRole("button", { name: "Keep" }).click();
     await expect(dialog(page)).toBeHidden();
     await expect(remove).toBeVisible();
+  });
+
+  // Last, so no click follows the resize: Firefox applies it after the call returns.
+  await test.step("3. a narrow window wraps the header without a sideways scroll", async () => {
+    await page.setViewportSize({ width: 600, height: 900 });
+    await expect(newChat).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      .toBe(true);
   });
 });
 

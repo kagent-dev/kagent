@@ -164,7 +164,8 @@ func (c *crashedTurn) assertRecovered(t *testing.T) *ateapipb.Actor {
 
 // A worker is lost during a turn and the client calls RevertSession, as chat's
 // Recover does. The crashed Actor returns to its last durable snapshot.
-func TestSessionRevertCrashedRuntime(t *testing.T) {
+// Exclusive: it deletes a worker pod, which would crash unrelated Actors.
+func TestExclusiveSessionRevertCrashedRuntime(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		crash := crashDuringTurn(t, harness, target)
@@ -187,7 +188,8 @@ func TestSessionRevertCrashedRuntime(t *testing.T) {
 // A worker is lost during a turn. The next send recovers the crashed Actor to its
 // last durable snapshot and is answered by the restored runtime; the client calls
 // nothing but SendMessage. Requires sessions.automaticRecovery.
-func TestSessionSendRecoversCrashedRuntime(t *testing.T) {
+// Exclusive: it deletes a worker pod, which would crash unrelated Actors.
+func TestExclusiveSessionSendRecoversCrashedRuntime(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		crash := crashDuringTurn(t, harness, target)

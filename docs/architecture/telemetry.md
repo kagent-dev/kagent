@@ -33,6 +33,7 @@ The registry describes the contract the runtimes are moving to. [Who emits what]
 | Metric | Unit | Counts |
 | --- | --- | --- |
 | `kagent.session.quiescence.claimed` | `{session}` | Session quiescence claims |
+| `kagent.session.quiescence.failed` | `{attempt}` | Session suspension attempts that failed |
 | `kagent.push.delivery.claimed` | `{attempt}` | Push delivery attempts, including retries |
 
 The first claim after a wake uses `kagent.worker.trigger` = `signal`, `recovery`,
@@ -137,6 +138,16 @@ stable HTTP and current GenAI conventions. Duplicate a2a-sdk spans are always di
 default to off through the upstream ADK environment settings. CrewAI's independent anonymous exporter is
 also disabled before import.
 
+Both ADK runtimes pin their ADK telemetry schema through `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN`: the Go
+runtime defaults it to `otel_semconv_1_44` and the Python runtime to `2`, which both ADKs read as the
+OpenTelemetry GenAI aligned schema. An explicit value in `Harness.spec.env` wins, and `otel_semconv_1_36`
+restores the legacy schema. The ADKs match only the legacy values and read anything else as their current
+default, so a pin holds only while the ADK release keeps that default. An ADK bump that changes it moves
+the pin in a separate, deliberate change. `TestADKContentCapture` and `TestADKToolCallAndStreamSchema` fail
+when the Go schema changes: they check the `invoke_workflow` root span, one
+`gen_ai.client.inference.operation.details` event per model call, structured `gen_ai.*` message and tool
+call values, and one output message per streamed response.
+
 Propagation follows `OTEL_PROPAGATORS` in both directions: a format that is not
 listed is neither extracted from incoming requests nor injected into outgoing
 ones, including what the process adds itself. The default `tracecontext` therefore
@@ -211,7 +222,7 @@ Each A2A `SendMessage` or `SendStreamingMessage` request opens one span in the i
 
 For a native harness, Claude Code or Codex, nothing does: the native runtime emits no agent invocation, and kagent's harness runtime writes the model and tool spans. The request span is therefore the GenAI conventions' `invoke_agent` operation, named `invoke_agent <gen_ai.agent.name>`, and it is the anchor consumers should read.
 
-For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
+For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The Go ADK also opens an `invoke_workflow <root agent>` span around every run, which parents the root `invoke_agent` span and carries the same `gen_ai.conversation.id`. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
 
 `a2a.request` stays separate from the SERVER span because it can end and export before a quiescent event leaves the process. The gateway may suspend the Actor on that event while the SERVER span is still open.
 
@@ -221,7 +232,7 @@ The provider and model on this span let a consumer attribute a turn to its model
 
 The runtime resource carries `service.name` and `service.namespace` from the compiled agent identity, plus `kagent.runtime`, `gen_ai.provider.name`, `gen_ai.request.model` and the agent identity as the GenAI conventions' `gen_ai.main_agent` entity: `gen_ai.main_agent.name` and `gen_ai.main_agent.id`. The conventions keep `gen_ai.agent.*` for the agent a span invokes, which in a process with sub-agents is not always the main one. The harness adapters merge the agent identity, `kagent.runtime`, `service.namespace` and `kagent.genai.producer=runtime` into `OTEL_RESOURCE_ATTRIBUTES` for the native child process, so its spans report the same agent and namespace while keeping its own `service.name`. They leave out the provider and model, because Claude Code copies resource attributes onto every span and a consumer would count each one as a model call. Conversation, task, and user identity never appear on a resource, since one runtime process serves many of each.
 
-The Go ADK stamps `gen_ai.conversation.id`, `a2a.task.id` and a trusted `user.id` on the spans beneath the request span. `user.id` is the user ID the gateway forwards in `x-user-id`. Hashing it is an operator decision. Earlier releases sent it as `enduser.id`, which semantic conventions v1.45.0 deprecated. Claude Code spans carry their own `user.id`, a hash of the Claude account, so read the trusted user from the invocation span.
+The Go ADK stamps `gen_ai.conversation.id`, `a2a.task.id` and a trusted `user.id` on the spans beneath the request span. In both ADK runtimes `gen_ai.conversation.id` is always the A2A context ID, including on `invoke_workflow`, `generate_content` and `compact_events` spans. With the actor-local session store, the ADK session reports that context ID while storage keeps a private key, so the ADK records the public ID wherever it reports the session. `user.id` is the user ID the gateway forwards in `x-user-id`. Hashing it is an operator decision. Earlier releases sent it as `enduser.id`, which semantic conventions v1.45.0 deprecated. Claude Code spans carry their own `user.id`, a hash of the Claude account, so read the trusted user from the invocation span.
 
 The Python runtimes open the same span in the scope `kagent.core.a2a`, from the request handler every `kagent.*` package builds, with the same names, attributes and completion rules. `a2a.request` belongs to the Python ADK and OpenAI Agents, which emit their own `invoke_agent`, and `invoke_agent <agent>` to LangGraph, CrewAI and BYO images. The a2a-sdk runs every request of a task on one long-lived producer, so execution takes its request's span from the call context rather than from the ambient context. The span flushes before a quiescent event leaves the Python runtime over gRPC. Python keeps `kagent.runtime` on the resource only.
 
@@ -310,7 +321,9 @@ CI runs it in the e2e job and uploads the report with the e2e logs. It reports o
 ## Blind spots
 
 - The runtimes still emit the keys listed under [Who emits what](#who-emits-what) that are outside the contract. All of them are written by upstream libraries.
-- The Go ADK writes tool arguments and results (`gcp.vertex.agent.tool_call_args`, `gcp.vertex.agent.tool_response`) whatever the capture setting, fixed upstream by [google/adk-go#1634](https://github.com/google/adk-go/issues/1634). Until then, drop them in a Collector if needed.
+- The Go ADK records a streamed model reply as one `gen_ai.output.messages` entry per chunk, followed by the full reply, which alone carries the finish reason and any tool calls ([google/adk-go#2785](https://github.com/google/adk-go/issues/2785)). Keep only the message with a finish reason, in a consumer or a Collector.
+- The Go ADK ends the `execute_tool` span of a call that pauses for approval as an error, with the Go type name as `error.type` ([google/adk-go#2786](https://github.com/google/adk-go/issues/2786)). Do not alert on the status of Go ADK `execute_tool` spans alone.
+- The Go ADK records `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` as structured values, while the other runtimes write JSON strings. Both forms follow the conventions. A Collector can convert the strings with `ParseJSON`. The Go ADK also drops a value over its size limit instead of cutting it, and sets no `kagent.capture.*_truncated`.
 - A turn that pauses for input still ends its gateway CLIENT span as canceled.
 - The Python ADK writes `gen_ai.usage.*` on `call_llm` as well as on its `generate_content` child, so a consumer that sums usage over every span counts each model call twice. Count usage on spans with `gen_ai.operation.name`, or delete usage from `call_llm` spans of the `gcp.vertex.agent` scope in a Collector.
 - `google-adk` caps `opentelemetry-api` and `-sdk` at 1.42.1 ([google/adk-python#7433](https://github.com/google/adk-python/issues/7433)). The upstream GenAI instrumentations need 1.43, so the workspace lock overrides the cap and the shipped image runs the newer SDK. A plain `pip install kagent-adk` still resolves within the cap, since the ADK runtime needs no GenAI instrumentation.

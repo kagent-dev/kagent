@@ -5,8 +5,17 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
+
+	"github.com/kagent-dev/kagent/go/adk/pkg/outputschema"
 )
+
+// capabilitiesFor keeps Go ADK's earlier choice for adapters that report no
+// Google backend: only a Gemini model gets set_model_response next to tools.
+func capabilitiesFor(name string) model.Capabilities {
+	return model.Capabilities{AcceptsOutputSchemaAndTools: !outputschema.IsGeminiModelName(name)}
+}
 
 // structuredOutputName identifies kagent's response format to providers. It is
 // an API request label, not a field in the generated result.

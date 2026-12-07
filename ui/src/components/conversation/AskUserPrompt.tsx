@@ -21,14 +21,35 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Radio, Space } from "antd";
 import { useTheme } from "@emotion/react";
-import { Check, ShieldAlert, X } from "lucide-react";
-import type { PendingRequest, ToolApprovalDecision } from "@/api";
+import { Check, ExternalLink, ShieldAlert, X } from "lucide-react";
+import type { HitlTool, PendingRequest, ToolApprovalDecision, URLElicitationAction } from "@/api";
+
+/** The server's message and its link. The URL was validated when the request was read. */
+function URLElicitationLink({ elicitation }: { elicitation: NonNullable<HitlTool["urlElicitation"]> }) {
+  return (
+    <div data-testid="conversation-url-elicitation">
+      {elicitation.message ? <div>{elicitation.message}</div> : null}
+      <a href={elicitation.url} target="_blank" rel="noopener noreferrer">
+        <ExternalLink size={13} /> Open link
+      </a>
+    </div>
+  );
+}
+
+// A column that never grows past its container: long words and choice labels wrap.
+const fitsColumn = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  overflowWrap: "anywhere",
+  "& .ant-radio-wrapper, & .ant-checkbox-wrapper": { whiteSpace: "normal" },
+} as const;
 
 export function AskUserPrompt({
   request,
   isBusy,
   onAnswer,
   onToolApproval,
+  onUrlElicitation,
   onDismiss,
   onAnswered,
 }: {
@@ -37,6 +58,7 @@ export function AskUserPrompt({
   isBusy: boolean;
   onAnswer: (answers: readonly string[][]) => void;
   onToolApproval: (decisions: readonly ToolApprovalDecision[]) => void;
+  onUrlElicitation: (action: URLElicitationAction) => void;
   onDismiss: () => void;
   /**
    * The answer has gone, and the caret belongs somewhere else now.
@@ -126,11 +148,58 @@ export function AskUserPrompt({
     onAnswered?.();
   }
 
+  function answerUrlElicitation(action: URLElicitationAction) {
+    if (request.kind !== "url_elicitation" || isSent || isBusy) return;
+    setSent(true);
+    onUrlElicitation(action);
+    onAnswered?.();
+  }
+
   const discard = (
     <Button size="small" data-testid="conversation-dismiss-question" onClick={onDismiss}>
-      {request.kind === "tool_approval" ? "Cancel request" : "Discard the question"}
+      {request.kind === "tool_approval" || request.kind === "url_elicitation"
+        ? "Cancel request"
+        : "Discard the question"}
     </Button>
   );
+
+  if (request.kind === "url_elicitation") {
+    return (
+      <Alert
+        type="info"
+        icon={<ExternalLink size={18} />}
+        showIcon
+        data-testid="conversation-awaiting-reply"
+        data-kind="url_elicitation"
+        title={`${request.server || "An MCP server"} asks you to open a link to continue`}
+        description={
+          <div css={{ display: "grid", gap: theme.space(3), marginBlockStart: theme.space(2) }}>
+            <URLElicitationLink elicitation={request} />
+            <Space size={8} wrap>
+              <Button
+                type="primary"
+                size="small"
+                data-testid="conversation-url-elicitation-accept"
+                disabled={isSent || isBusy}
+                onClick={() => answerUrlElicitation("accept")}
+              >
+                I've finished
+              </Button>
+              <Button
+                size="small"
+                data-testid="conversation-url-elicitation-decline"
+                disabled={isSent || isBusy}
+                onClick={() => answerUrlElicitation("decline")}
+              >
+                Decline
+              </Button>
+              {discard}
+            </Space>
+          </div>
+        }
+      />
+    );
+  }
 
   if (request.kind === "tool_approval") {
     const title = request.askedBy
@@ -145,7 +214,7 @@ export function AskUserPrompt({
         data-kind="tool_approval"
         title={title}
         description={
-          <div css={{ display: "grid", gap: theme.space(3), marginBlockStart: theme.space(2) }}>
+          <div css={[fitsColumn, { gap: theme.space(3), marginBlockStart: theme.space(2) }]}>
             {request.hint ? <div>{request.hint}</div> : null}
             {request.tools.map((tool) => {
               const decision = toolDecisions.get(tool.id);
@@ -154,6 +223,7 @@ export function AskUserPrompt({
                   key={tool.id}
                   css={{
                     display: "grid",
+                    gridTemplateColumns: "minmax(0, 1fr)",
                     gap: theme.space(1),
                     padding: theme.space(3),
                     border: `1px solid ${theme.color.border}`,
@@ -183,7 +253,7 @@ export function AskUserPrompt({
                           disabled={isSent || isBusy}
                           onClick={() => setToolDecision(tool.id, true)}
                         >
-                          Allow
+                          {tool.urlElicitation ? "Done" : "Allow"}
                         </Button>
                         <Button
                           size="small"
@@ -198,6 +268,12 @@ export function AskUserPrompt({
                       </Space>
                     ) : null}
                   </div>
+                  {tool.urlElicitation ? (
+                    <>
+                      <div>{tool.urlElicitation.server || "An MCP server"} asks you to open a link; approve once you have finished there.</div>
+                      <URLElicitationLink elicitation={tool.urlElicitation} />
+                    </>
+                  ) : null}
                   {decision === false ? (
                     <Input.TextArea
                       data-testid={`conversation-approval-reason-${tool.id}`}
@@ -249,7 +325,7 @@ export function AskUserPrompt({
                         disabled={isSent || isBusy}
                         onClick={approveTools}
                       >
-                        Approve
+                        {request.tools[0].urlElicitation ? "I've finished" : "Approve"}
                       </Button>
                       <Button
                         danger
@@ -319,9 +395,9 @@ export function AskUserPrompt({
           : "The agent asked you something and is waiting"
       }
       description={
-        <div css={{ display: "grid", gap: theme.space(4), marginBlockStart: theme.space(2) }}>
+        <div css={[fitsColumn, { gap: theme.space(4), marginBlockStart: theme.space(2) }]}>
           {questions.map((question, index) => (
-            <div key={`${question.question}-${index}`} css={{ display: "grid", gap: theme.space(2) }}>
+            <div key={`${question.question}-${index}`} css={[fitsColumn, { gap: theme.space(2) }]}>
               <div data-testid="conversation-question" css={{ fontWeight: 500 }}>
                 {question.question}
               </div>
@@ -387,7 +463,7 @@ export function AskUserPrompt({
             </div>
           ))}
 
-          <Space size={8}>
+          <Space size={8} wrap>
             <Button
               type="primary"
               size="small"

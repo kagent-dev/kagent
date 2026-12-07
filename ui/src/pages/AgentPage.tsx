@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Skeleton, Space, Table, Tabs, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { MessageSquarePlus, Pencil } from "lucide-react";
+import { Copy, MessageSquarePlus, Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
@@ -42,6 +42,7 @@ import {
 import { RenameConversationButton } from "@/components/agent-instances/RenameConversationButton";
 import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView, type SortState } from "@/components/table/useListView";
 import { clickableRow } from "@/components/table/rowClick";
@@ -52,6 +53,7 @@ import {
   paginationFor,
   sortOrderFor,
 } from "@/components/table/listTable";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 
 const { Text, Title } = Typography;
 
@@ -316,7 +318,7 @@ export function AgentPage() {
       },
       ...withExtensionColumns([], extensionColumns),
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
         width: 96,
         render: (_, row) => {
@@ -436,6 +438,9 @@ export function AgentPage() {
                       "@media (max-width: 900px)": { background: "transparent" },
                     }}
                   />
+                  <Link to={copyPath(paths.agentNew, agent)}>
+                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
+                  </Link>
                   <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
                     <Button icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
                   </Link>
@@ -580,7 +585,6 @@ export function AgentPage() {
             data-testid="conversations-own-only"
           />
         ) : null}
-
 
         <Tabs
           data-testid="agent-activity-tabs"

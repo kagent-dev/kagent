@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import { dataRows, expectPageTitle, expectSettled, loadPage, rowNamed, routes } from "../../helpers/app";
-import { LIFECYCLE_TIMEOUT, anyDialog, dialog, expectLoading, optionNamed, pressOnce } from "../../helpers/resource";
+import { LIFECYCLE_TIMEOUT, anyDialog, dialog, expectLoading, optionNamed, pressOnce, rowAction } from "../../helpers/resource";
 
 /**
  * Egress policies: list, create, attach to an agent, see it in "Used by", edit, delete.
@@ -51,7 +51,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
   await test.step("3. every policy is listed with its origins, auth and users", async () => {
     await expectPageTitle(page, "Policies");
     await expect(page.getByTestId("policies-tabs").getByRole("tab", { name: "Egress Policies" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("img", { name: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts." })).toBeVisible();
+    await expect(page.getByRole("img", { name: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts." })).toBeVisible();
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
     // github-api is used by the release-notes agent and the python-sandbox template.
     const github = rowNamed(page, "github-api");
@@ -71,7 +71,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
   });
 
   await test.step("5. the form checks the CRD's rules before saving", async () => {
-    await page.getByRole("button", { name: "Create egress policy" }).click();
+    await page.getByRole("button", { name: "New egress policy" }).click();
     await expectPageTitle(page, "New egress policy");
     // Create is held back beside a note; a field is flagged once it is left.
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
@@ -126,6 +126,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await expect(rowNamed(page, "https://api.example.com")).toContainText('"Bearer "');
     await expect(destinations).toContainText("https://*.example.org");
     await expect(page.getByTestId("egress-policy-users")).toContainText("No agents or sandbox templates list this policy.");
+    await expect(page.getByRole("link", { name: "New egress policy from this" })).toHaveAttribute("href", `/policies/egress/new?from=kagent%2F${CREATED}`);
   });
 
   await test.step("7. an agent attaches the policy from its own namespace", async () => {
@@ -168,7 +169,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
 
   await test.step("10. an edit replaces the destinations", async () => {
     await backToListSettled(page);
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await rowAction(page, `kagent/${CREATED}`, "edit");
     await expect(page.getByTestId("egress-form-name")).toHaveAttribute("readonly", "");
     await expect(page.getByTestId("egress-destination-0-origin")).toHaveValue("https://api.example.com");
     await page.getByRole("button", { name: "Remove destination 2" }).click();

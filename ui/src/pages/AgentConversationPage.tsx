@@ -9,7 +9,7 @@ import { ShareDialog } from "@/components/conversation/ShareDialog";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
-import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { ConversationDetailsModal } from "@/components/conversation/ConversationDetailsModal";
 import { SnapshotDetailsModal } from "@/components/conversation/SnapshotDetailsModal";
 import { SnapshotRenameDialog } from "@/components/conversation/SnapshotRenameDialog";
@@ -31,10 +31,10 @@ import { autoTitleFrom } from "@/components/agent-instances/instanceLabels";
 import { useLiveTranscript } from "@/api/hooks/useLiveTranscript";
 import { useInvalidateConversations } from "@/api/hooks/useInvalidateConversations";
 import { useCheckpoints } from "@/api/hooks/useCheckpoints";
-import type { AgentInstance, Checkpoint } from "@/api";
+import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
-import { handOffFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
+import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";
 import { isMockMode } from "@/api/config";
@@ -113,6 +113,21 @@ interface SavedMarks {
 
 /** Stable, so a page with nothing saved does not re-derive its marks every render. */
 const NO_MARKS: SavedMarks = { marks: new Map() };
+
+/** The first message as the reader's own bubble, drawn the way a send draws it. */
+function startingMessageFor({ text, files }: FirstMessage): ConversationMessage {
+  return {
+    id: "starting-message",
+    role: "user",
+    parts: [
+      ...(text ? [{ kind: "text" as const, text }] : []),
+      ...files
+        .filter((file) => !(file instanceof LinkFile))
+        .map((file) => ({ kind: "file" as const, name: file.name, mediaType: mediaTypeOf(file), size: file.size, blob: file })),
+    ],
+    createdAt: new Date().toISOString(),
+  };
+}
 
 export function AgentConversationPage() {
   const theme = useTheme();
@@ -389,6 +404,17 @@ export function AgentConversationPage() {
    * is refused while the first is in flight.
    */
   const firstMessage = useRef<FirstMessage | undefined>(undefined);
+  // Shown as sent from the first frame, as any send is; the history read before sending has nothing to show.
+  const [arrivedWith, setArrivedWith] = useState(() => {
+    const message = id ? peekFirstMessage(id) : undefined;
+    return { id, message: message && startingMessageFor(message) };
+  });
+  // Dropped on leaving, so coming back reads the history rather than showing it as sent again.
+  if (arrivedWith.message && arrivedWith.id !== id) setArrivedWith({ id, message: undefined });
+  const startingMessage =
+    arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError && !instance.error
+      ? arrivedWith.message
+      : undefined;
   useEffect(() => {
     if (!id) return;
     firstMessage.current ??= takeFirstMessage(id);
@@ -515,6 +541,7 @@ export function AgentConversationPage() {
           // them. At `space(6)` the gutters sat in more air than they are wide, which
           // read as three separated panels rather than one page.
           ...agentSurfaceRow,
+          ...agentSurfaceToFoot,
           /*
            * `flex-start`, not `stretch`.
            *
@@ -616,7 +643,7 @@ export function AgentConversationPage() {
              * is in the same place in every conversation and stays there while one
              * loads.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
           }}
         >
           {/* The panel's own controls. What the agent is doing sits at the leading
@@ -667,6 +694,7 @@ export function AgentConversationPage() {
           <ConversationTranscript
             conversation={conversation}
             isLoading={instance.isLoading}
+            startingMessage={startingMessage}
             conversationId={id}
             onOpenCheckpoint={openSnapshot}
             onRenameCheckpoint={renameSnapshot}
@@ -699,7 +727,9 @@ export function AgentConversationPage() {
               position: "sticky",
               bottom: 0,
               flexShrink: 0,
-              paddingBlockEnd: theme.space(2),
+              paddingBlockEnd: theme.space(4),
+              // Cancels the panel gap: the transcript's own 16px is the space above the box, matching the 16px below.
+              marginBlockStart: `calc(-1 * ${theme.space(2)})`,
               background: `linear-gradient(to bottom, transparent, ${theme.color.bg} ${theme.space(4)})`,
               display: "grid",
               // Tight: the status line belongs to the box above it and reads as its
@@ -722,7 +752,10 @@ export function AgentConversationPage() {
               // itself. A conversation holding a question keeps its composer, because
               // the box is how the question is answered — the answer names the parked
               // turn and resumes it.
-              disabled={!canSend}
+              // Not while the first message is starting: it reads as sent, like any other send.
+              disabled={!canSend && !startingMessage}
+              holdSend={Boolean(startingMessage)}
+              autoFocus={Boolean(arrivedWith.message)}
             />
 
           </div>

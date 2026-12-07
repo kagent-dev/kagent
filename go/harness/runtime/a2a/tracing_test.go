@@ -381,7 +381,7 @@ func linkAttribute(link sdktrace.Link, key string) string {
 	return ""
 }
 
-// Cancel publishes its canceled event as soon as the executor releases the
+// Execute publishes its canceled event as soon as the executor releases the
 // Actor, and the gateway may suspend the Actor on that event. The segment has
 // to be exported before the event is yielded, not merely before execution
 // returns.
@@ -397,27 +397,30 @@ func TestCancellationExportsBeforeYieldingItsEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	done := make(chan struct{})
+	cancelDone := make(chan []error, 1)
 	go func() {
-		defer close(done)
-		collect(executor.Execute(recorder.segment(context.Background()), requestContext("task-cancel-order", "hello")))
+		<-started
+		_, errs := collect(executor.Cancel(t.Context(), requestContext("task-cancel-order", "ignored")))
+		cancelDone <- errs
 	}()
-	<-started
 
 	events := 0
-	for event, err := range executor.Cancel(t.Context(), requestContext("task-cancel-order", "ignored")) {
+	for event, err := range executor.Execute(recorder.segment(t.Context()), requestContext("task-cancel-order", "hello")) {
 		if err != nil {
-			t.Fatalf("cancellation error = %v", err)
+			t.Fatalf("execution error = %v", err)
+		}
+		update, ok := event.(*a2atype.TaskStatusUpdateEvent)
+		if !ok || update.Status.State != a2atype.TaskStateCanceled {
+			continue
 		}
 		events++
-		if _, ok := event.(*a2atype.TaskStatusUpdateEvent); !ok {
-			t.Fatalf("cancellation event = %#v", event)
-		}
 		if exported := len(recorder.exporter.GetSpans()); exported != 1 {
 			t.Fatalf("exported %d spans when the canceled event was published, want the segment already exported", exported)
 		}
 	}
-	<-done
+	if errs := <-cancelDone; len(errs) != 0 {
+		t.Fatalf("cancel errors = %v", errs)
+	}
 	if events != 1 {
 		t.Fatalf("cancellation yielded %d events, want one", events)
 	}

@@ -22,8 +22,20 @@ import (
 // WrapExecutor emits a terminal/waiting event only after the native executor
 // returns. Cleanup acknowledges the saved version so the API can publish it.
 // The independent lifecycle worker may then pause or suspend an idle actor.
-func (s *Store) WrapExecutor(executor a2asrv.AgentExecutor, runtime tracing.Runtime, flush func(context.Context) error) *settledExecutor {
-	return &settledExecutor{AgentExecutor: executor, store: s, runtime: runtime, flush: flush, pending: make(map[a2a.TaskID][]*execution)}
+func (s *Store) WrapExecutor(executor a2asrv.AgentExecutor, runtime tracing.Runtime, flush func(context.Context) error, options ...ExecutorOption) *settledExecutor {
+	wrapper := &settledExecutor{AgentExecutor: executor, store: s, runtime: runtime, flush: flush, pending: make(map[a2a.TaskID][]*execution)}
+	for _, option := range options {
+		option(wrapper)
+	}
+	return wrapper
+}
+
+// ExecutorOption configures the executor returned by WrapExecutor.
+type ExecutorOption func(*settledExecutor)
+
+// WithIdleMonitor pauses idle reporting while sends and cancellations run.
+func WithIdleMonitor(monitor *IdleMonitor) ExecutorOption {
+	return func(e *settledExecutor) { e.idle = monitor }
 }
 
 type settledExecutor struct {
@@ -32,6 +44,7 @@ type settledExecutor struct {
 	store   *Store
 	runtime tracing.Runtime
 	flush   func(context.Context) error
+	idle    *IdleMonitor
 	mu      sync.Mutex
 	pending map[a2a.TaskID][]*execution
 	// admitted is a send that passed Before but has not reached Execute yet.
@@ -64,6 +77,7 @@ func (e *settledExecutor) Before(ctx context.Context, call *a2asrv.CallContext, 
 		busy := len(e.pending) != 0 || e.admitted != nil
 		if !busy {
 			e.admitted = state
+			state.idle = e.idle.Begin()
 		}
 		e.mu.Unlock()
 		if busy {
@@ -72,16 +86,49 @@ func (e *settledExecutor) Before(ctx context.Context, call *a2asrv.CallContext, 
 		// Release the slot if the call ends before the SDK starts execution.
 		context.AfterFunc(ctx, func() { e.release(state) })
 	}
+	if _, ok := request.Payload.(*a2a.CancelTaskRequest); ok {
+		// The SDK may answer a cancellation without running the executor, so the
+		// call's end ends its activity unless Cancel has started.
+		e.mu.Lock()
+		state.idle = e.idle.Begin()
+		e.mu.Unlock()
+		context.AfterFunc(ctx, func() { e.endUnstarted(state) })
+	}
 	return context.WithValue(ctx, executionKey{}, state), nil, nil
 }
 
 func (e *settledExecutor) release(state *execution) {
 	e.mu.Lock()
+	var activity *IdleActivity
 	if e.admitted == state {
 		e.admitted = nil
 		state.abandoned = true
+		activity, state.idle = state.idle, nil
 	}
 	e.mu.Unlock()
+	activity.End()
+}
+
+// endUnstarted ends the activity of a call that ended before its execution
+// started. The SDK detaches execution from the call, so once it starts only
+// Cleanup may end its activity.
+func (e *settledExecutor) endUnstarted(state *execution) {
+	e.mu.Lock()
+	var activity *IdleActivity
+	if !state.started {
+		activity, state.idle = state.idle, nil
+	}
+	e.mu.Unlock()
+	activity.End()
+}
+
+// detachIdle takes state's idle activity, so only the caller ends it.
+func (e *settledExecutor) detachIdle(state *execution) *IdleActivity {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	activity := state.idle
+	state.idle = nil
+	return activity
 }
 
 type executionKey struct{}
@@ -94,6 +141,9 @@ type execution struct {
 	boundary   atomic.Int64
 	cleaned    bool // guarded by settledExecutor.mu
 	abandoned  bool // guarded by settledExecutor.mu; its call ended before Execute
+	started    bool // guarded by settledExecutor.mu; Execute or Cancel began
+	// idle is this call's idle-monitor activity; guarded by settledExecutor.mu.
+	idle *IdleActivity
 }
 
 func executionFailed(ctx context.Context) bool {
@@ -186,6 +236,11 @@ func (e *settledExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorCon
 		case <-state.ready:
 		}
 		if state.canceled.Load() {
+			// A new task has no native turn to cancel. A resumed turn still
+			// owns its parked handle until native cancellation finishes.
+			if input.StoredTask == nil && !state.failed.Load() {
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCanceled, nil), nil)
+			}
 			return
 		}
 		if state.superseded.Load() {
@@ -238,6 +293,12 @@ func (e *settledExecutor) track(ctx context.Context, taskID a2a.TaskID) {
 			// slot went to another send. Cancel it before native work starts.
 			state.superseded.Store(true)
 		}
+		state.started = true
+		if state.idle == nil {
+			// A detached execution whose call already ended is still local
+			// activity until Cleanup.
+			state.idle = e.idle.Begin()
+		}
 		e.pending[taskID] = append(e.pending[taskID], state)
 		e.mu.Unlock()
 	}
@@ -251,6 +312,9 @@ func (e *settledExecutor) Cleanup(ctx context.Context, input *a2asrv.ExecutorCon
 	if !ok {
 		return
 	}
+	// End this call's activity on every path, after settlement when it settles.
+	activity := e.detachIdle(state)
+	defer activity.End()
 	e.mu.Lock()
 	state.cleaned = true
 	version := state.boundary.Load()
@@ -291,7 +355,9 @@ func (e *settledExecutor) Cleanup(ctx context.Context, input *a2asrv.ExecutorCon
 	}
 	if settleErr != nil {
 		logging.FromContext(finish).ErrorContext(finish, "settle runtime task boundary", "task_id", input.TaskID, "error", settleErr)
+		return
 	}
+	activity.Settled()
 }
 
 // flushWithin bounds one flush: settlement's context has no deadline, and a

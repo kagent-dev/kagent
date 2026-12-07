@@ -327,7 +327,9 @@ var ErrSendNotAccepted = a2atype.NewError(a2atype.ErrUnsupportedOperation, "inpu
 
 // RevokeSend releases an unused attempt. A true result proves that the input was
 // not accepted, allowing the gateway to distinguish rejection from uncertainty.
-func (s *InteractionService) RevokeSend(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, id uuid.UUID) (bool, error) {
+// A failed delivery that the runtime never accepted may have interrupted an
+// actor resume, so it queues resume recovery. The message is never replayed.
+func (s *InteractionService) RevokeSend(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, id uuid.UUID, deliveryFailed bool) (bool, error) {
 	session, err := s.messageSession(ctx, agent, message)
 	if err != nil {
 		return false, err
@@ -336,7 +338,17 @@ func (s *InteractionService) RevokeSend(ctx context.Context, agent types.Namespa
 	if err != nil {
 		return false, interactionStoreError(ctx, err)
 	}
+	if revoked && deliveryFailed {
+		s.sessions.workflow.QueueResumeRecovery(ctx, session.Id)
+	}
 	return revoked, nil
+}
+
+// QueueResumeRecovery schedules resume recovery after a CancelTask call
+// failed past dialing. Cancellation can wake an actor waiting for input. The
+// caller already authorized the session.
+func (s *InteractionService) QueueResumeRecovery(ctx context.Context, session *apiv1.Session) {
+	s.sessions.workflow.QueueResumeRecovery(ctx, session.Id)
 }
 
 // RecoverRejectedSend runs after the runtime refused a send it never accepted. A
