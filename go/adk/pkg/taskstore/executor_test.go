@@ -113,7 +113,12 @@ func TestInvocationOwnershipWhenNativeNeverStarts(t *testing.T) {
 				return nil
 			})
 			wrapper := (&Store{}).WrapExecutor(native, test.runtime, nil)
-			wrapper.Execute(ctx, input)(func(_ a2a.Event, err error) bool {
+			var canceledBoundary bool
+			wrapper.Execute(ctx, input)(func(event a2a.Event, err error) bool {
+				if update, ok := event.(*a2a.TaskStatusUpdateEvent); ok && update.Status.State == a2a.TaskStateCanceled {
+					canceledBoundary = true
+					return true
+				}
 				if err != nil {
 					require.ErrorIs(t, err, sdktaskstore.ErrConcurrentModification)
 					return false
@@ -129,6 +134,7 @@ func TestInvocationOwnershipWhenNativeNeverStarts(t *testing.T) {
 				}
 				return !test.stopYield
 			})
+			require.Equal(t, test.canceled, canceledBoundary)
 			if test.runtime == tracing.RuntimeADKGo {
 				require.Empty(t, exporter.GetSpans(), "the wrapper must not finish ADK's transport span")
 				ended, err := invocation.EndTransport(ctx, tracing.Result{})

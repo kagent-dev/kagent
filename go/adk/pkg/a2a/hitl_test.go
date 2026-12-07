@@ -294,6 +294,7 @@ func TestBuildResumeHITLMessageAskUser(t *testing.T) {
 		State: a2atype.TaskStateInputRequired,
 		Message: AttachHitlExtension(a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("Answer required")), &apia2a.AskUserRequest{
 			Type: HITLTypeAskUserRequest, ID: "confirm-1",
+			Questions: []apia2a.HITLQuestion{{Question: "Which database?"}},
 		}),
 	}}
 	resume, err := BuildResumeHITLMessage(stored, incoming)
@@ -595,6 +596,7 @@ func TestBuildResumeHITLMessageURLElicitation(t *testing.T) {
 		State:   a2atype.TaskStateInputRequired,
 		Message: BuildHITLStatusMessage(urlElicitationConfirmationMessage(), true),
 	}}
+	authRequired := &a2atype.Task{Status: a2atype.TaskStatus{State: a2atype.TaskStateAuthRequired, Message: stored.Status.Message}}
 	for _, test := range []struct {
 		action    string
 		confirmed bool
@@ -603,6 +605,9 @@ func TestBuildResumeHITLMessageURLElicitation(t *testing.T) {
 		{apia2a.URLElicitationDecline, false},
 		{apia2a.URLElicitationCancel, false},
 	} {
+		if _, err := BuildResumeHITLMessage(authRequired, hitlDecisionMessage(&apia2a.URLElicitationResponse{Type: apia2a.HITLTypeURLElicitationResponse, ID: "confirm-1", Action: test.action})); err != nil {
+			t.Fatalf("%s: an auth-required pause cannot be answered: %v", test.action, err)
+		}
 		incoming := hitlDecisionMessage(&apia2a.URLElicitationResponse{Type: apia2a.HITLTypeURLElicitationResponse, ID: "confirm-1", Action: test.action})
 		if !IsHITLResponse(incoming) {
 			t.Fatalf("%s: a URL elicitation response is not a HITL response", test.action)
