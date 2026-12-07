@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import { describe, expect, it, vi } from "vitest";
 import { DeleteResourceButton } from "./DeleteResourceButton";
+import { waitForDialogsToClose } from "@/testDialogs";
 
 describe("deletion confirmation", () => {
   it("deletes normally unless the user explicitly chooses to stop active turns", async () => {
@@ -33,7 +34,7 @@ describe("deletion confirmation", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Stop active turns and delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(onDelete).toHaveBeenLastCalledWith(true));
-    await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+    await waitForDialogsToClose();
 
     fireEvent.click(screen.getByTestId("delete-test"));
     expect(await screen.findByRole("checkbox", { name: "Stop active turns and delete" })).not.toBeChecked();
@@ -53,7 +54,7 @@ describe("deletion confirmation", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Stop active turns and delete" }));
     expect(screen.getByRole("checkbox")).toBeChecked();
     fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
-    await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+    await waitForDialogsToClose();
 
     fireEvent.click(screen.getByTestId("delete-test"));
     expect(await screen.findByRole("checkbox", { name: "Stop active turns and delete" })).not.toBeChecked();

@@ -9,6 +9,7 @@ import { themeFor } from "@/theme/theme";
 import { AgentTemplateNewPage } from "./AgentTemplateNewPage";
 import { AgentTemplateDetailsPage } from "./AgentTemplateDetailsPage";
 import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
+import { waitForDialogsToClose } from "@/testDialogs";
 
 const api = vi.hoisted(() => ({
   createAgentTemplate: vi.fn(),
@@ -268,7 +269,7 @@ describe("new agent template page", () => {
 
     finish();
     await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitForDialogsToClose();
   });
 
   it("cancels and goes back to the list when nothing was entered", async () => {

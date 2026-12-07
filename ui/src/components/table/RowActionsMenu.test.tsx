@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AppExtensionsProvider, type AppExtensionConfig, type ExtensionRowAction } from "@/appExtensions";
 import { RowActionsMenu } from "./RowActionsMenu";
 import { copyPath } from "./copyFrom";
+import { waitForDialogsToClose } from "@/testDialogs";
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -138,7 +139,7 @@ describe("RowActionsMenu", () => {
     const onDelete = renderMenu();
     fireEvent.click(await screen.findByTestId("row-delete-ns/web"));
     fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Keep" })).not.toBeInTheDocument());
+    await waitForDialogsToClose();
     expect(onDelete).not.toHaveBeenCalled();
   });
 });
