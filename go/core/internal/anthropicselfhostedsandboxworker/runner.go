@@ -133,8 +133,9 @@ func (r *Runner) handleClaim(ctx context.Context, w assignment) {
 	}
 	call, cancel := context.WithTimeout(cleanup, dbTimeout)
 	defer cancel()
-	if errors.Is(err, errHeartbeatRejected) {
-		err = r.store.park(call, w)
+	stopped := errors.Is(err, errHeartbeatStopped)
+	if stopped || errors.Is(err, errHeartbeatRejected) || errors.Is(err, errCredentialUnreadable) {
+		err = r.store.park(call, w, stopped)
 	} else {
 		err = r.store.release(call, w, delay)
 	}
@@ -172,7 +173,7 @@ func (r *Runner) complete(ctx context.Context, w assignment) {
 func (r *Runner) serve(ctx context.Context, w assignment, env Environment) error {
 	secret, err := r.cipher.Open(nil, nil, w.credential, []byte(w.id))
 	if err != nil {
-		return errors.New("decrypt assignment credential")
+		return errCredentialUnreadable
 	}
 	token := string(secret)
 	if token == "" {
@@ -185,15 +186,24 @@ func (r *Runner) serve(ctx context.Context, w assignment, env Environment) error
 		}
 	}
 	group, live := errgroup.WithContext(ctx)
-	relay, stopRelay := context.WithCancel(live)
-	defer stopRelay()
+	relay, stopRelay := context.WithCancelCause(live)
+	defer stopRelay(nil)
 	heartbeatReady, eventsReady := make(chan struct{}), make(chan struct{})
 	eventsDone := make(chan struct{})
 	commandWake := make(chan struct{}, 1)
 	var activity atomic.Int64
 	markActivity(&activity)
+	var heartbeatStopped bool
 	group.Go(func() error { return r.renew(live, w) })
-	group.Go(func() error { return r.heartbeat(live, w, auth, heartbeatReady, stopRelay) })
+	group.Go(func() error {
+		err := r.heartbeat(live, w, auth, heartbeatReady, stopRelay)
+		heartbeatStopped = errors.Is(err, errHeartbeatStopped)
+		if heartbeatStopped {
+			// The relay drains before canceling the group; shutdown may already have canceled it.
+			return nil
+		}
+		return err
+	})
 	group.Go(func() error {
 		defer close(eventsDone)
 		err := await(relay, heartbeatReady)
@@ -215,9 +225,14 @@ func (r *Runner) serve(ctx context.Context, w assignment, env Environment) error
 		}
 		// Stop reading SSE before we flush recorded calls under the PostgreSQL claim.
 		<-eventsDone
-		return r.failExpiredCommands(live, w, auth)
+		cause := context.Cause(relay)
+		return errors.Join(cause, r.drainCommands(live, w, auth, cause))
 	})
-	return group.Wait()
+	err = group.Wait()
+	if heartbeatStopped && !errors.Is(err, errHeartbeatStopped) {
+		return errors.Join(errHeartbeatStopped, err)
+	}
+	return err
 }
 
 func (r *Runner) renew(ctx context.Context, w assignment) error {
@@ -307,15 +322,19 @@ func (r *Runner) runCommands(live, ctx context.Context, w assignment, env Enviro
 	return ctx.Err()
 }
 
-func (r *Runner) failExpiredCommands(ctx context.Context, w assignment, auth []option.RequestOption) error {
+func (r *Runner) drainCommands(ctx context.Context, w assignment, auth []option.RequestOption, cause error) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*apiTimeout)
 	defer cancel()
+	message := "Command did not finish before the sandbox worker's heartbeat lease expired."
+	if errors.Is(cause, errHeartbeatStopped) {
+		message = "Command did not finish before the sandbox worker's assignment stopped."
+	}
 	for {
 		call, done := context.WithTimeout(ctx, dbTimeout)
 		c, err := r.store.nextCommand(call, w)
 		done()
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errHeartbeatExpired
+			return nil
 		}
 		if err != nil {
 			return err
@@ -324,7 +343,7 @@ func (r *Runner) failExpiredCommands(ctx context.Context, w assignment, auth []o
 			if c.phase == "running" && c.processID != "" {
 				r.killExpiredProcess(ctx, w, c.processID)
 			}
-			if err := r.result(ctx, w, c, "Command did not finish before the sandbox worker's heartbeat lease expired.", true); err != nil {
+			if err := r.result(ctx, w, c, message, true); err != nil {
 				return err
 			}
 			continue

@@ -1,9 +1,10 @@
 {{- $adapter := .Values.experimentalAnthropicSandboxes -}}
 {{- if and (kindIs "slice" $adapter.environments) $adapter.environments -}}
-{{- if or (eq .Values.config.database.schema "kagent_anthropic") (eq .Values.config.database.vectorSchema "kagent_anthropic") -}}
-{{- fail "kagent_anthropic is reserved for the Anthropic sandbox adapter" -}}
-{{- end -}}
 {{- $name := printf "%s-anthropic-sandboxes" (include "kagent.fullname" .) -}}
+{{- $auth := .Values.config.server.auth -}}
+{{- if and (eq $auth.mode "trusted-proxy") (not $auth.serviceAccount) -}}
+{{- fail "the Anthropic sandbox adapter in trusted-proxy mode requires config.server.auth.serviceAccount.authority" -}}
+{{- end -}}
 {{- $postgres := .Values.database.postgres -}}
 {{- $skipMigrations := include "kagent.database.skipMigrations" . -}}
 {{- $imageRoot := dict "registry" ($adapter.image.registry | default .Values.registry) "repository" $adapter.image.repository "tag" (coalesce $adapter.image.tag .Values.tag .Chart.Version) -}}
@@ -31,7 +32,9 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/anthropic-sandboxes-configmap.yaml") . | sha256sum }}
     spec:
       {{- with include "kagent.imagePullSecrets" (dict "root" .) }}{{ . | nindent 6 }}{{- end }}
-      {{- if $postgres.clientCertificate.enabled }}
+      {{- if $auth.serviceAccount }}
+      serviceAccountName: {{ $name | quote }}
+      {{- else if $postgres.clientCertificate.enabled }}
       serviceAccountName: {{ include "kagent.controller.serviceAccountName" . | quote }}
       {{- end }}
       automountServiceAccountToken: false
@@ -51,7 +54,7 @@ spec:
             {{- toYaml $security | nindent 12 }}
           env:
             - name: ANTHROPIC_SANDBOX_DATABASE_SCHEMA
-              value: kagent_anthropic
+              value: {{ .Values.config.database.schema | quote }}
             - name: ANTHROPIC_SANDBOX_DATABASE_ROLE
               value: {{ .Values.config.database.owner.role | quote }}
             - name: ANTHROPIC_SANDBOX_DATABASE_URL
@@ -81,8 +84,12 @@ spec:
                   fieldPath: metadata.namespace
             - name: ANTHROPIC_SANDBOX_KAGENT_URL
               value: {{ printf "http://%s" (include "kagent.controllerServiceAuthority" .) | quote }}
+            {{- if $auth.serviceAccount }}
+            - name: ANTHROPIC_SANDBOX_KAGENT_TOKEN_FILE
+              value: /var/run/kagent-invocation/token
+            {{- end }}
             - name: ANTHROPIC_SANDBOX_DATABASE_SCHEMA
-              value: kagent_anthropic
+              value: {{ .Values.config.database.schema | quote }}
             - name: ANTHROPIC_SANDBOX_DATABASE_ROLE
               value: {{ .Values.config.database.readWrite.role | quote }}
             - name: ANTHROPIC_SANDBOX_DATABASE_URL
@@ -108,6 +115,11 @@ spec:
             - name: environments
               mountPath: /credentials/environments
               readOnly: true
+            {{- if $auth.serviceAccount }}
+            - name: invocation-token
+              mountPath: /var/run/kagent-invocation
+              readOnly: true
+            {{- end }}
             {{- if $postgres.clientCertificate.enabled }}
             - name: postgres-readwrite-certificate
               mountPath: /run/postgres.podcert.ate.dev
@@ -117,17 +129,36 @@ spec:
         - name: config
           configMap:
             name: {{ $name }}-config
+        {{- if $auth.serviceAccount }}
+        - name: invocation-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: kagent-invocation
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         - name: environments
           projected:
             sources:
+              {{- $seen := dict }}
               {{- range $index, $environment := $adapter.environments }}
+              {{- $ref := $environment.environmentSecretRef | default dict }}
+              {{- $secret := required (printf "experimentalAnthropicSandboxes.environments[%d].environmentSecretRef.name is required" $index) $ref.name }}
+              {{- if or (gt (len $secret) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $secret)) }}
+              {{- fail (printf "invalid environment Secret name %q" $secret) }}
+              {{- end }}
+              {{- if hasKey $seen $secret }}
+              {{- fail (printf "duplicate environment Secret reference %q" $secret) }}
+              {{- end }}
+              {{- $_ := set $seen $secret true }}
               - secret:
-                  name: {{ required (printf "experimentalAnthropicSandboxes.environments[%d].environmentSecretRef is required" $index) $environment.environmentSecretRef | quote }}
+                  name: {{ $secret | quote }}
                   items:
-                    - key: environment-id
-                      path: {{ printf "%d/environment-id" $index | quote }}
-                    - key: environment-key
-                      path: {{ printf "%d/environment-key" $index | quote }}
+                    - key: {{ $ref.idKey | default "environment-id" | quote }}
+                      path: {{ printf "%s/environment-id" $secret | quote }}
+                    - key: {{ $ref.credentialKey | default "environment-key" | quote }}
+                      path: {{ printf "%s/environment-key" $secret | quote }}
               {{- end }}
         {{- if $postgres.clientCertificate.enabled }}
         {{- if not $skipMigrations }}

@@ -24,7 +24,7 @@ tests:
       namespace: workloads
     set:
       experimentalAnthropicSandboxes.environments:
-        - environmentSecretRef: environment
+        - environmentSecretRef: {name: environment}
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -35,7 +35,7 @@ tests:
     set:
       experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
       experimentalAnthropicSandboxes.environments:
-        - environmentSecretRef: environment
+        - environmentSecretRef: {name: environment}
     asserts:
       - notExists:
           path: spec.template.spec.containers[0].env[?(@.name == "KAGENT_ANTHROPIC_SANDBOX_MANAGED_ENCRYPTION_SECRET")]

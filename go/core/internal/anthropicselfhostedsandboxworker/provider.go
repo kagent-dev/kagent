@@ -20,6 +20,8 @@ import (
 
 var errSessionEnded = errors.New("provider session ended")
 var errHeartbeatRejected = errors.New("provider heartbeat rejected; waiting for redispatch")
+var errHeartbeatStopped = errors.New("provider assignment stopped; waiting for redispatch")
+var errCredentialUnreadable = errors.New("decrypt assignment credential")
 var errResultRetryable = errors.New("temporary tool result delivery failure")
 
 func bearer(token string) []option.RequestOption {
@@ -108,10 +110,10 @@ func (r *Runner) poll(ctx context.Context, env Environment) {
 
 func (r *Runner) acceptOffer(ctx context.Context, w assignment, token string) error {
 	w.credential = r.cipher.Seal(nil, nil, []byte(token), []byte(w.id))
-	if err := r.store.enqueue(ctx, w); err != nil || token == "" {
+	if err := r.store.enqueue(ctx, w); err != nil {
 		return err
 	}
-	previous, err := r.store.parkedCredential(ctx, w)
+	previous, acknowledged, err := r.store.parkedCredential(ctx, w)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -119,10 +121,13 @@ func (r *Runner) acceptOffer(ctx context.Context, w assignment, token string) er
 		return err
 	}
 	decoded, err := r.cipher.Open(nil, nil, previous, []byte(w.id))
-	if err != nil {
-		return errors.New("decrypt parked assignment credential")
-	}
-	if string(decoded) == token {
+	// According to docs token "may be" empty".
+	if token == "" {
+		if acknowledged || err != nil {
+			return nil
+		}
+		w.credential = previous
+	} else if acknowledged && err == nil && string(decoded) == token {
 		return nil
 	}
 	return r.store.refreshCredential(ctx, w, previous)
@@ -149,7 +154,7 @@ func (r *Runner) acknowledge(ctx context.Context, w assignment, env Environment)
 	return r.store.ack(call, w)
 }
 
-func (r *Runner) heartbeat(ctx context.Context, w assignment, auth []option.RequestOption, ready chan<- struct{}, stopRelay context.CancelFunc) error {
+func (r *Runner) heartbeat(ctx context.Context, w assignment, auth []option.RequestOption, ready chan<- struct{}, stopRelay context.CancelCauseFunc) error {
 	expected := w.heartbeat
 	if expected == "" {
 		expected = "NO_HEARTBEAT"
@@ -164,7 +169,7 @@ func (r *Runner) heartbeat(ctx context.Context, w assignment, auth []option.Requ
 			deadline = apiDeadline
 		}
 		if !started.Before(deadline) {
-			stopRelay()
+			stopRelay(errHeartbeatExpired)
 			return nil
 		}
 		// Complete an in-flight heartbeat and save its continuation token on shutdown.
@@ -173,13 +178,10 @@ func (r *Runner) heartbeat(ctx context.Context, w assignment, auth []option.Requ
 			EnvironmentID: w.environment, ExpectedLastHeartbeat: anthropic.String(expected),
 		}, auth...)
 		cancel()
-		if providerStatus(err, 404) || providerStatus(err, 410) ||
+		if providerStatus(err, http.StatusNotFound) || providerStatus(err, http.StatusGone) ||
 			(response != nil && response.State == anthropic.BetaSelfHostedWorkHeartbeatResponseStateStopped) {
-			// A stopped Work item doesn't close the session.
-			if first {
-				close(ready)
-			}
-			return nil
+			stopRelay(errHeartbeatStopped)
+			return errHeartbeatStopped
 		}
 		if err != nil {
 			if providerStatus(err, http.StatusUnauthorized) || providerStatus(err, http.StatusPreconditionFailed) {

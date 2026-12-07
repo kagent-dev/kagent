@@ -59,14 +59,10 @@ func (p Postgres) Manifest() (string, error) {
 		"${SUBSTRATE_NAMESPACE}", substrateNamespace, "${POSTGRES_IMAGE}", p.Image).Replace(manifest), nil
 }
 
-// SetupScript returns core, Anthropic adapter, Substrate and additional application setup in one transaction.
+// SetupScript returns Kagent, Substrate and additional application setup in one transaction.
 func (p Postgres) SetupScript() SQLScript {
 	var sql strings.Builder
-	// Reserve the adapter schema even when disabled so a later Helm upgrade
-	// can enable it without granting the owner database-wide CREATE privileges.
-	sql.WriteString("BEGIN;\n" + kagentsetup.SQL() +
-		"\n\\set kagent_schema kagent_anthropic\n" + kagentsetup.SQL() +
-		"\n\\set kagent_schema " + kagentsetup.Schema + "\n" + substratesetup.SQL() + "\n")
+	sql.WriteString("BEGIN;\n" + kagentsetup.SQL() + "\n" + substratesetup.SQL() + "\n")
 	args := append(kagentsetup.DefaultConfig().PSQLArgs(), substratesetup.DefaultConfig().PSQLArgs()...)
 	for _, script := range p.ExtraSetup {
 		sql.WriteString(script.SQL + "\n")
