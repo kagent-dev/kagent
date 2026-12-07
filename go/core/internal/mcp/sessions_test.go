@@ -749,7 +749,7 @@ func TestGetSessionReplyFallsBackToHistory(t *testing.T) {
 
 	output := structured[GetSessionOutput](t, callTool(t, server, getSessionToolName, map[string]any{"session_id": testSessionID}))
 	require.Equal(t, "The answer is 4.", output.Turns[0].Reply)
-	_, invoked := invocationResult(task)
+	_, invoked := invocationResult(task, taskText(task))
 	require.Equal(t, invoked.Text, output.Turns[0].Reply, "get_session answers the reply invoke_agent does")
 }
 

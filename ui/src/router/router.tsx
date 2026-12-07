@@ -8,6 +8,7 @@ import { coreNavItems } from "@/components/Structure/navItems";
 import { env } from "@/env";
 import { paths } from "./routes";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
+import { AgentPageOrChatRedirect } from "./AgentPageOrChatRedirect";
 import type { AppExtensionConfig } from "@/appExtensions";
 import {
   applyNavOverrides,
@@ -20,9 +21,9 @@ import {
 import { DashboardPage } from "@/pages/DashboardPage";
 import { AgentsLandingPage } from "@/pages/agents/AgentsLandingPage";
 import { HarnessEditPage, HarnessNewPage } from "@/pages/agents/HarnessNewPage";
+import { HarnessDetailsPage } from "@/pages/agents/HarnessDetailsPage";
 import { AgentNewConversationPage } from "@/pages/AgentNewConversationPage";
 import { UnmappedConversationsPage } from "@/pages/UnmappedConversationsPage";
-import { AgentPage } from "@/pages/AgentPage";
 import { AgentFormPage } from "@/pages/agents/AgentFormPage";
 import { AgentDetailsPage } from "@/pages/AgentDetailsPage";
 import { AgentConversationPage } from "@/pages/AgentConversationPage";
@@ -31,9 +32,11 @@ import { AgentTemplateNewPage } from "@/pages/AgentTemplateNewPage";
 import { AgentTemplateDetailsPage } from "@/pages/AgentTemplateDetailsPage";
 import { ModelsPage } from "@/pages/ModelsPage";
 import { ModelNewPage } from "@/pages/ModelNewPage";
+import { ModelDetailsPage } from "@/pages/ModelDetailsPage";
 import { ModelEditPage } from "@/pages/ModelEditPage";
 import { McpServersPage } from "@/pages/McpServersPage";
 import { McpServerNewPage } from "@/pages/McpServerNewPage";
+import { McpServerDetailsPage } from "@/pages/McpServerDetailsPage";
 import { PromptsPage } from "@/pages/PromptsPage";
 import { PoliciesPage } from "@/pages/policies/PoliciesPage";
 import { EgressPolicyDetailsPage } from "@/pages/policies/EgressPolicyDetailsPage";
@@ -65,7 +68,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   // namespace, and the router takes the first match.
   { key: "agentsUnmapped", path: paths.agentsUnmapped, element: <UnmappedConversationsPage /> },
   { key: "agentNew", path: paths.agentNew, element: <AgentFormPage /> },
-  { key: "agent", path: paths.agent, element: <AgentPage /> },
+  { key: "agent", path: paths.agent, element: <AgentPageOrChatRedirect /> },
   { key: "agentEdit", path: paths.agentEdit, element: <AgentFormPage /> },
   { key: "agentNewConversation", path: paths.agentNewConversation, element: <AgentNewConversationPage /> },
   /* After the static `/agents/...` segments, which must win over this pattern. */
@@ -73,6 +76,7 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   { key: "agentConversation", path: paths.agentConversation, element: <AgentConversationPage /> },
   { key: "harnessNew", path: paths.harnessNew, element: <HarnessNewPage /> },
   { key: "harnessEdit", path: paths.harnessEdit, element: <HarnessEditPage /> },
+  { key: "harness", path: paths.harness, element: <HarnessDetailsPage /> },
   { key: "agentTemplates", path: paths.agentTemplates, element: <Navigate to={`${paths.agents}?tab=templates`} replace /> },
   {
     key: "agentTemplateNew",
@@ -87,9 +91,11 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   },
   { key: "models", path: paths.models, element: <ModelsPage /> },
   { key: "modelNew", path: paths.modelNew, element: <ModelNewPage /> },
+  { key: "modelDetail", path: paths.modelDetail, element: <ModelDetailsPage /> },
   { key: "modelEdit", path: paths.modelEdit, element: <ModelEditPage /> },
   { key: "mcpServers", path: paths.mcpServers, element: <McpServersPage /> },
   { key: "mcpServerNew", path: paths.mcpServerNew, element: <McpServerNewPage /> },
+  { key: "mcpServer", path: paths.mcpServer, element: <McpServerDetailsPage /> },
   { key: "policies", path: paths.policies, element: <PoliciesPage /> },
   { key: "egressPolicyNew", path: paths.egressPolicyNew, element: <EgressPolicyNewPage /> },
   { key: "egressPolicyDetail", path: paths.egressPolicyDetail, element: <EgressPolicyDetailsPage /> },

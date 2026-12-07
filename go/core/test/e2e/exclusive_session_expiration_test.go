@@ -29,10 +29,10 @@ import (
 	configloader "github.com/kagent-dev/kagent/go/core/pkg/config"
 )
 
-// Keep the parent sequential so controller rollouts cannot overlap other tests.
+// Exclusive: controller rollouts must not overlap other tests.
 // Harness subtests run in parallel to share the idle period and expiration sweep.
 // The API endpoint must survive pod replacement (NodePort or ingress).
-func TestSessionIdleExpiration(t *testing.T) {
+func TestExclusiveSessionIdleExpiration(t *testing.T) {
 	target := interactionTarget(t)
 	setSessionExpirationPolicy(t, target, "30s", "5s")
 	forEachHarness(t, func(t *testing.T, harness testHarness) {

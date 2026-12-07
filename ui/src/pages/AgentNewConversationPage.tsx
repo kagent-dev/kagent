@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Alert, Button, Space, Typography } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Space, Typography } from "antd";
 
 const { Text } = Typography;
 import { useTheme } from "@emotion/react";
@@ -7,7 +7,12 @@ import { useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { agentPageUrl } from "@/components/agent/agentUrl";
-import { ConversationComposer } from "@/components/conversation/ConversationComposer";
+import {
+  ConversationComposer,
+  type ConversationComposerHandle,
+} from "@/components/conversation/ConversationComposer";
+import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
+import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useAgentTakesFiles, useOwnAgentConversations } from "@/api";
 import { randomId } from "@/api/randomId";
@@ -40,8 +45,7 @@ import { handOffFirstMessage } from "@/api/conversation/attachments";
  * a second copy of the turn machinery living on a page that has no transcript to put
  * the result in. The text is handed over in memory and `AgentConversationPage` sends it once on
  * arrival — which also means the reader sees their own words in the transcript they
- * will keep reading, rather than watching them disappear from one page and reappear on
- * another.
+ * will keep reading.
  */
 export function AgentNewConversationPage() {
   const theme = useTheme();
@@ -54,16 +58,11 @@ export function AgentNewConversationPage() {
 
   const [isCreating, setCreating] = useState(false);
   const [error, setError] = useState<Error>();
-  /*
-   * The message the failed attempt was carrying.
-   *
-   * Kept so a retry does not ask the reader to type it again. The commonest failure
-   * here is `ResourceExhausted: no free workers available`, which is about the cluster
-   * rather than about anything they wrote — and losing their message to it would be
-   * the page punishing them for the pool being full.
-   */
-  const [lastAttempt, setLastAttempt] = useState<{ text: string; files: File[] }>();
-
+  const composerRef = useRef<ConversationComposerHandle>(null);
+  // Disabling the box drops its focus; give it back once a failed create re-enables it.
+  useEffect(() => {
+    if (error && !isCreating) composerRef.current?.focus();
+  }, [error, isCreating]);
   /*
    * One id for this draft, however many times sending is attempted.
    *
@@ -77,7 +76,6 @@ export function AgentNewConversationPage() {
     if (!namespace || !name) return;
     setCreating(true);
     setError(undefined);
-    setLastAttempt({ text, files });
     try {
       const created = await apiClient.agentInstances.create({
         agent: { namespace, name },
@@ -104,7 +102,8 @@ export function AgentNewConversationPage() {
         data-testid="agent-surface"
         css={{
           display: "flex",
-          gap: theme.space(6),
+          ...agentSurfaceRow,
+          ...agentSurfaceToFoot,
           /*
            * `flex-start`, not `stretch`.
            *
@@ -149,7 +148,7 @@ export function AgentNewConversationPage() {
              * is one centred box had a scrollbar with nothing to scroll to. The same
              * measurement the conversation itself uses, for the same reason.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
           }}
         >
           {error ? (
@@ -165,23 +164,8 @@ export function AgentNewConversationPage() {
               description={
                 <span css={{ display: "grid", gap: theme.space(2) }}>
                   <span>{error.message}</span>
-                  {/* A worker frees the moment another conversation finishes, so the
-                      same request often succeeds seconds later. The retry carries the
-                      message that failed and reuses the same request id, so a failure
-                      that actually reached the controller cannot become a second
-                      conversation. */}
-                  {lastAttempt ? (
-                    <span>
-                      <Button
-                        size="small"
-                        loading={isCreating}
-                        onClick={() => void startWith(lastAttempt.text, lastAttempt.files)}
-                        data-testid="new-conversation-retry"
-                      >
-                        Try again
-                      </Button>
-                    </span>
-                  ) : null}
+                  {/* The box keeps the draft and Send reuses the request id, so Send is the retry. */}
+                  <span>Your message is still below. Press Send to try again.</span>
                 </span>
               }
             />
@@ -220,89 +204,19 @@ export function AgentNewConversationPage() {
             </Text>
           </div>
 
-          {/*
-            Bounded, and lit.
-
-            The box stretched to whatever width the window had, which on a wide screen
-            put the send button a long way from the words being typed and made the one
-            thing this page is for look like a page-wide banner. A measure is what a
-            single input wants; the same one a paragraph wants, for the same reason.
-
-            The glow says "start here" without another line of text asking for
-            attention. It is the brand colour rather than a rainbow — the page already
-            carries that colour in its background wash, and two unrelated palettes on
-            one screen read as decoration rather than emphasis.
-          */}
+          {/* Bounded: a field as wide as the window puts Send far from the words. */}
           <div
             data-testid="new-conversation-composer"
-            /*
-             * The whole panel is the target, not just the field inside it.
-             *
-             * The panel is drawn as one control and is mostly padding, so a click an
-             * inch from the text landed on a `div` and did nothing — the reader has to
-             * aim at the line itself to start typing, which is not what a box this size
-             * looks like it is asking for.
-             *
-             * `onMouseDown` rather than `onClick`, and the default prevented: by the
-             * time a click completes the browser has already moved focus to whatever
-             * was pressed, so focusing afterwards is a second move and the caret
-             * flickers. Anything that takes focus on its own — the send button, the
-             * field — is left alone.
-             */
-            onMouseDown={(event) => {
-              const target = event.target as HTMLElement;
-              if (target.closest("button, textarea, input, a")) return;
-              event.preventDefault();
-              event.currentTarget.querySelector("textarea")?.focus();
-            }}
-            css={{
-              cursor: "text",
-              width: "100%",
-              maxWidth: 640,
-              marginInline: "auto",
-              borderRadius: theme.radius.lg,
-              padding: theme.space(2),
-              /*
-               * One surface, not a box inside a glowing box.
-               *
-               * The first version wrapped the composer in a lit panel and left the
-               * field's own border on, so there were two purple outlines a few pixels
-               * apart with the send button stranded outside the inner one — three
-               * shapes where a reader sees one control. This *is* the control: it
-               * carries the edge and the glow, and the field and button inside it are
-               * transparent so they read as parts of it rather than things sitting on
-               * it.
-               */
-              background: theme.color.bgElevated,
-              border: `1px solid ${theme.color.primary}59`,
-              /* A ring close in, and a wider one further out. The near ring is what
-                 makes the edge read as lit rather than merely coloured; the far one is
-                 the glow, kept weak enough to be noticed without being looked at. */
-              boxShadow: `0 0 0 4px ${theme.color.primary}1A, 0 10px 36px -18px ${theme.color.primary}99`,
-              transition: "border-color 200ms ease, box-shadow 200ms ease",
-              "&:focus-within": {
-                borderColor: `${theme.color.primary}A6`,
-                boxShadow: `0 0 0 5px ${theme.color.primary}2E, 0 14px 44px -16px ${theme.color.primary}CC`,
-              },
-              /* The field is the surface, so it brings no edge, fill or ring of its
-                 own — including the one antd draws on focus, which would reappear
-                 inside the border above. */
-              "& textarea": {
-                background: "transparent",
-                border: "none",
-                boxShadow: "none",
-                paddingInline: theme.space(2),
-                resize: "none",
-              },
-              "& textarea:focus": { boxShadow: "none", border: "none" },
-            }}
+            css={{ width: "100%", maxWidth: 640, marginInline: "auto" }}
           >
             <ConversationComposer
+              ref={composerRef}
               send={startWith}
-              isStreaming={isCreating}
               variant="inviting"
               canAttach={canAttach}
-              disabled={!namespace || !name}
+              // Disabled while creating, with the text left in place until the conversation page takes it.
+              disabled={!namespace || !name || isCreating}
+              keepDraftOnSend
               // This page is two lines of text and this box. Arriving with the caret
               // already in it is the difference between a page that is ready and one
               // that wants a click first for no reason it can explain.
@@ -310,6 +224,13 @@ export function AgentNewConversationPage() {
             />
           </div>
         </Space>
+
+        {/* The same panel as the conversation page, without the conversation card: there is none yet. */}
+        {namespace && name ? (
+          <AgentContextAside>
+            <AgentContextPanel agentRef={{ namespace, name }} />
+          </AgentContextAside>
+        ) : null}
       </div>
     </PageFrame>
   );

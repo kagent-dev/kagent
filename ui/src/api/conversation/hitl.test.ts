@@ -8,6 +8,8 @@ import {
   readToolApprovalResponse,
   toolApprovalAnswer,
   toolApprovalText,
+  isSafeElicitationURL,
+  urlElicitationAnswer,
 } from "./hitl";
 
 /**
@@ -313,3 +315,104 @@ function readMultiple() {
   if (request?.kind !== "ask_user") throw new Error("expected an ask_user request");
   return request.questions;
 }
+
+const SIGN_IN_URL = "https://gateway.example/oauth/proxy/start?s=1";
+
+function urlElicitationRequest(fields: Record<string, unknown>) {
+  return readHitlRequest(
+    "task-1",
+    {
+      [HITL_EXTENSION_URI]: {
+        type: "url_elicitation_request",
+        id: "confirm-1",
+        server: "github",
+        message: "Sign in to github",
+        url: SIGN_IN_URL,
+        elicitation_id: "e1",
+        ...fields,
+      },
+    },
+    ACTIVE,
+  );
+}
+
+describe("URL elicitation", () => {
+  it("reads the server, its message, the link and the correlation id", () => {
+    expect(urlElicitationRequest({})).toEqual({
+      kind: "url_elicitation",
+      taskId: "task-1",
+      requestId: "confirm-1",
+      server: "github",
+      message: "Sign in to github",
+      url: SIGN_IN_URL,
+    });
+  });
+
+  it("refuses a request with no correlation id", () => {
+    expect(urlElicitationRequest({ id: "" })).toEqual({ kind: "unknown", taskId: "task-1" });
+  });
+
+  it.each([
+    ["javascript:alert(1)"],
+    ["data:text/html,<script>alert(1)</script>"],
+    ["http://gateway.example/start"],
+    ["https://user@gateway.example/start"],
+    ["https://user:secret@gateway.example/start"],
+    ["not a url"],
+    [42],
+  ])("refuses the unsafe link %s rather than offering it", (url) => {
+    expect(urlElicitationRequest({ url })).toEqual({ kind: "unknown", taskId: "task-1" });
+  });
+
+  it.each([
+    ["https://gateway.example/start"],
+    ["http://localhost:8080/callback"],
+    ["http://127.0.0.1/callback"],
+    ["http://[::1]:9000/callback"],
+  ])("accepts the link %s that the runtime accepts", (url) => {
+    expect(isSafeElicitationURL(url)).toBe(true);
+  });
+
+  it("reads a call's validated URL elicitation in a shared approval and drops an unsafe one", () => {
+    const request = readHitlRequest(
+      "task-1",
+      {
+        [HITL_EXTENSION_URI]: {
+          type: "tool_approval_request",
+          tools: [
+            {
+              id: "confirm-1",
+              name: "whoami",
+              args: {},
+              url_elicitation: { type: "url_elicitation_request", id: "confirm-1", server: "github", url: SIGN_IN_URL },
+            },
+            {
+              id: "confirm-2",
+              name: "whoami",
+              args: {},
+              url_elicitation: { type: "url_elicitation_request", id: "confirm-2", server: "github", url: "javascript:alert(1)" },
+            },
+            { id: "confirm-3", name: "delete_file", args: {} },
+          ],
+        },
+      },
+      ACTIVE,
+    );
+    expect(request).toMatchObject({ kind: "tool_approval" });
+    const tools = request?.kind === "tool_approval" ? request.tools : [];
+    expect(tools.map((tool) => tool.urlElicitation)).toEqual([
+      { server: "github", message: undefined, url: SIGN_IN_URL },
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("answers with the request id and the action under the extension's URI", () => {
+    expect(urlElicitationAnswer("confirm-1", "accept")).toEqual({
+      [HITL_EXTENSION_URI]: { type: "url_elicitation_response", id: "confirm-1", action: "accept" },
+    });
+    expect(urlElicitationAnswer("confirm-1", "decline")).toEqual({
+      [HITL_EXTENSION_URI]: { type: "url_elicitation_response", id: "confirm-1", action: "decline" },
+    });
+  });
+});

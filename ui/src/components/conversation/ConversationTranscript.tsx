@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
@@ -7,6 +7,7 @@ import {
   isSendNotAccepted,
   mayNeedRecovery,
   type ConversationController,
+  type ConversationMessage,
   type ConversationTurnPhase,
   type Checkpoint,
   type ConversationRecap,
@@ -65,6 +66,7 @@ export function ConversationTranscript({
   conversation,
   readOnly = false,
   isLoading = false,
+  startingMessage,
   conversationId,
   onAnswered,
   onOpenCheckpoint,
@@ -86,6 +88,8 @@ export function ConversationTranscript({
   readOnly?: boolean;
   /** Keeps the history skeleton visible while the conversation record is resolving. */
   isLoading?: boolean;
+  /** A new conversation's first message, shown as sent while it is on its way: there is no history to load. */
+  startingMessage?: ConversationMessage;
   /**
    * Opens a saved boundary's record, where its name and the rename live. Absent when
    * read-only, as the two below are, which leaves the line as a mark and nothing more.
@@ -136,11 +140,16 @@ export function ConversationTranscript({
   conversationId?: string;
 }) {
   const theme = useTheme();
+  const isStarting = Boolean(startingMessage);
+  const messages = useMemo(
+    () => (conversation.messages.length || !startingMessage ? conversation.messages : [startingMessage]),
+    [conversation.messages, startingMessage],
+  );
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
   const groups = useMemo(
-    () => groupByCheckpoint(conversation.messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
-    [conversation.messages, checkpointByMessage],
+    () => groupByCheckpoint(messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
+    [messages, checkpointByMessage],
   );
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
@@ -154,6 +163,12 @@ export function ConversationTranscript({
   const scrollRef = useRef<HTMLDivElement>(null);
   const turnCount = useMemo(() => userTurnCount(conversation.messages), [conversation.messages]);
   const { show: showRecap, collapsed: recapCollapsed, toggle: toggleRecap } = useAwayRecap({ recap, turnCount, target: recapTarget ?? scrollRef, onAway });
+  // 0 for overlay scrollbars, the bar's width for classic ones; `scrollbarGutter: stable` keeps it fixed.
+  const [gutter, setGutter] = useState(0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el) setGutter(el.offsetWidth - el.clientWidth);
+  });
   const [isAtBottom, setAtBottom] = useState(true);
   /** How far short of the end still counts as being at it. */
   const AT_BOTTOM_SLACK = 32;
@@ -309,7 +324,7 @@ export function ConversationTranscript({
   }, [conversation.messages, conversation.turnPhase]);
 
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
-  if (isLoading || conversation.isLoadingHistory) {
+  if ((isLoading || conversation.isLoadingHistory) && !isStarting) {
     return (
       <div data-testid="conversation-loading" css={{ flex: 1, minHeight: 0 }}>
         <Skeleton active paragraph={{ rows: 4 }} />
@@ -331,7 +346,8 @@ export function ConversationTranscript({
     );
   }
 
-  const statusLabel = conversation.recapping ? "Recapping…" : PHASE_LABEL[conversation.turnPhase];
+  // A starting conversation reads as sent, like any other send, before its turn exists.
+  const statusLabel = conversation.recapping ? "Recapping…" : (PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined));
 
   return (
     <div
@@ -352,7 +368,11 @@ export function ConversationTranscript({
         overflowY: "auto",
         // Clear of the messages, which run to the right edge — the reader's own align
         // that way, so an unpadded bar sits on top of them.
-        paddingInlineEnd: theme.space(3),
+        // Pulled into the gutter so the messages sit as far from the toggle as the left
+        // side does; a classic bar gets a little air on both sides instead.
+        scrollbarGutter: "stable",
+        paddingInlineEnd: gutter ? theme.space(1) : 10,
+        marginInlineEnd: gutter ? 0 : -10,
         ...scrollbarStyles(theme),
       }}
     >
@@ -360,6 +380,8 @@ export function ConversationTranscript({
       data-testid="conversation-transcript"
       css={{
         display: "grid",
+        // Not `auto`, which grows to the widest table and scrolls the whole transcript sideways.
+        gridTemplateColumns: "minmax(0, 1fr)",
         gap: theme.space(4),
         /*
          * Messages sit at the *bottom* of the space, not the top.
@@ -378,7 +400,7 @@ export function ConversationTranscript({
         minHeight: "100%",
       }}
     >
-      {conversation.messages.length === 0 ? (
+      {messages.length === 0 ? (
         <Empty
           data-testid="conversation-empty"
           description="No messages yet. Ask the agent something."
@@ -478,6 +500,7 @@ export function ConversationTranscript({
           isBusy={conversation.phase === "streaming"}
           onAnswer={(answers) => void conversation.answerQuestion(answers)}
           onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
+          onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
           onDismiss={() => void conversation.dismissQuestion()}
           onAnswered={onAnswered}
         />
@@ -534,7 +557,7 @@ export function ConversationTranscript({
         became exactly what a reader sees as a gap between the last answer and the box
         they reply in. A sentinel still has to exist for the scroll effect to aim at.
       */}
-      <div ref={bottomRef} css={{ height: 1 }} />
+      <div ref={bottomRef} />
 
     </div>
 

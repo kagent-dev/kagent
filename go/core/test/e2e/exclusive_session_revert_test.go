@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
@@ -37,12 +39,35 @@ type crashedTurn struct {
 	getTask         *a2apb.GetTaskRequest
 	before          *a2apb.Task
 	stopTurn        context.CancelFunc
-	turnDone        chan error
+	turnDone        chan sentTurn
+	worker          *corev1.Pod
+}
+
+// sentTurn is the outcome of the second turn's send.
+type sentTurn struct {
+	response *a2apb.SendMessageResponse
+	err      error
 }
 
 // crashDuringTurn holds the second turn's model call open, so the Actor is still
 // running when its worker is deleted, and returns once the Actor is CRASHED.
 func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedTurn {
+	t.Helper()
+	crash := blockTurnOnOwnWorker(t, harness, target)
+	// A zero grace period kills the runtime without letting it drain.
+	crash.deleteWorker(t, new(int64(0)))
+	err := wait.PollUntilContextTimeout(crash.fixture.ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+		actor, err := findSubstrateActor(ctx, crash.fixture.system, crash.namespace, crash.name)
+		return actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_CRASHED, err
+	})
+	require.NoError(t, err)
+	return crash
+}
+
+// blockTurnOnOwnWorker completes one turn, then holds the second turn's model
+// call open indefinitely. It returns once the Actor runs that turn on a worker
+// that hosts no other Actor.
+func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string) *crashedTurn {
 	t.Helper()
 	cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_agent.json", interactionMocks)
 	require.NoError(t, err)
@@ -79,7 +104,7 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 	require.Equal(t, a2a.TaskStateCompleted, task.Status.State)
 	assertActorSuspended(t, fixture)
 	crash := &crashedTurn{fixture: fixture, getTask: &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: string(task.ID)},
-		revert: &apiv1.RevertSessionRequest{SessionId: fixture.sessionID}, turnDone: make(chan error, 1)}
+		revert: &apiv1.RevertSessionRequest{SessionId: fixture.sessionID}, turnDone: make(chan sentTurn, 1)}
 	crash.before, err = fixture.client.GetTask(fixture.ctx, crash.getTask)
 	require.NoError(t, err)
 	session, err := fixture.sessions.GetSession(fixture.ctx, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
@@ -91,7 +116,10 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 	var turnCtx context.Context
 	turnCtx, crash.stopTurn = context.WithCancel(fixture.ctx)
 	t.Cleanup(crash.stopTurn)
-	go func() { _, err := sendMessageWithRetry(turnCtx, fixture.client, turn); crash.turnDone <- err }()
+	go func() {
+		response, err := sendMessageWithRetry(turnCtx, fixture.client, turn)
+		crash.turnDone <- sentTurn{response: response, err: err}
+	}()
 	select {
 	case <-blocked:
 	case <-time.After(time.Minute):
@@ -126,21 +154,21 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 			break
 		}
 	}
-	kube := interactionKubeClient(t)
-	pod := &corev1.Pod{}
-	require.NoError(t, kube.Get(fixture.ctx, ctrlclient.ObjectKey{
+	crash.worker = &corev1.Pod{}
+	require.NoError(t, interactionKubeClient(t).Get(fixture.ctx, ctrlclient.ObjectKey{
 		Namespace: assignment.GetWorkerNamespace(), Name: assignment.GetWorkerPod(),
-	}, pod))
-	require.NotEmpty(t, pod.UID)
-	require.NoError(t, kube.Delete(fixture.ctx, pod, &ctrlclient.DeleteOptions{
-		GracePeriodSeconds: new(int64(0)), Preconditions: &metav1.Preconditions{UID: &pod.UID},
-	}))
-	err = wait.PollUntilContextTimeout(fixture.ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
-		actor, err := findSubstrateActor(ctx, fixture.system, crash.namespace, crash.name)
-		return actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_CRASHED, err
-	})
-	require.NoError(t, err)
+	}, crash.worker))
+	require.NotEmpty(t, crash.worker.UID)
 	return crash
+}
+
+// deleteWorker deletes the Actor's worker pod. A nil grace period uses the pod's
+// own, so the worker drains its runtimes as a scale-down or rollout would.
+func (c *crashedTurn) deleteWorker(t *testing.T, grace *int64) {
+	t.Helper()
+	require.NoError(t, interactionKubeClient(t).Delete(c.fixture.ctx, c.worker, &ctrlclient.DeleteOptions{
+		GracePeriodSeconds: grace, Preconditions: &metav1.Preconditions{UID: &c.worker.UID},
+	}))
 }
 
 // assertRecovered checks the Actor was restored in place, the completed turn kept
@@ -162,9 +190,60 @@ func (c *crashedTurn) assertRecovered(t *testing.T) *ateapipb.Actor {
 	return recovered
 }
 
+// Exclusive: it deletes a worker pod, which would drain unrelated Actors.
+//
+// A worker shuts down during a turn whose model call never returns. The runtime
+// drains instead of exiting: once config.runtimeDefaults.drainTimeout passes
+// (5s in CI), the turn fails with a message to resend, and the Actor is
+// suspended rather than crashed, so the next send resumes it on another worker.
+// The drain is shared runtime code and the deadline is a slow path, so one
+// harness covers it; unit tests cover each runtime's drain.
+func TestExclusiveSessionTurnDrainsOnWorkerShutdown(t *testing.T) {
+	target := interactionTarget(t)
+	t.Run("Given a turn whose model call never returns, when its worker shuts down, assert that the turn fails with the drain message and the Actor is suspended", func(t *testing.T) {
+		turn := blockTurnOnOwnWorker(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, target)
+
+		turn.deleteWorker(t, nil)
+
+		var sent sentTurn
+		select {
+		case sent = <-turn.turnDone:
+		case <-time.After(2 * time.Minute):
+			t.Fatal("the drained turn never ended")
+		}
+		require.NoError(t, sent.err, "the turn's stream must survive the drain")
+		result, err := pbconv.FromProtoSendMessageResponse(sent.response)
+		require.NoError(t, err)
+		failed, ok := result.(*a2a.Task)
+		require.True(t, ok, "response = %T", result)
+		require.Equal(t, a2a.TaskStateFailed, failed.Status.State)
+		require.Equal(t, apia2a.RuntimeDrainAbortedMessage, statusText(failed), "only the drain fails a turn with this message")
+		assertActorSuspended(t, turn.fixture)
+		retained, err := turn.fixture.client.GetTask(turn.fixture.ctx, turn.getTask)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(turn.before, retained), "the drain preserves the completed task and its history")
+		_, _, next := turn.fixture.send(t, "What is 2+2?")
+		require.Equal(t, a2a.TaskStateCompleted, next.Status.State)
+		require.Contains(t, taskText(next), "4")
+	})
+}
+
+// statusText joins the text parts of task's status message.
+func statusText(task *a2a.Task) string {
+	if task.Status.Message == nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, part := range task.Status.Message.Parts {
+		text.WriteString(part.Text())
+	}
+	return text.String()
+}
+
 // A worker is lost during a turn and the client calls RevertSession, as chat's
 // Recover does. The crashed Actor returns to its last durable snapshot.
-func TestSessionRevertCrashedRuntime(t *testing.T) {
+// Exclusive: it deletes a worker pod, which would crash unrelated Actors.
+func TestExclusiveSessionRevertCrashedRuntime(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		crash := crashDuringTurn(t, harness, target)
@@ -187,7 +266,8 @@ func TestSessionRevertCrashedRuntime(t *testing.T) {
 // A worker is lost during a turn. The next send recovers the crashed Actor to its
 // last durable snapshot and is answered by the restored runtime; the client calls
 // nothing but SendMessage. Requires sessions.automaticRecovery.
-func TestSessionSendRecoversCrashedRuntime(t *testing.T) {
+// Exclusive: it deletes a worker pod, which would crash unrelated Actors.
+func TestExclusiveSessionSendRecoversCrashedRuntime(t *testing.T) {
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		crash := crashDuringTurn(t, harness, target)

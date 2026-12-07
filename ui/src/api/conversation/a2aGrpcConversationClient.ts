@@ -1006,6 +1006,9 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
       return;
     }
 
+    // Its text is protocol fallback too; the response's own text records the outcome.
+    if (request?.kind === "url_elicitation") return;
+
     const decisions = readToolApprovalResponse(message.metadata, message.extensions);
     const answer = readAskUserResponse(message.metadata, message.extensions);
     const question = answer ? pendingQuestions.get(answer.requestId) : undefined;

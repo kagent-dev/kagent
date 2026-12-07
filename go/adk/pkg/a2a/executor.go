@@ -339,8 +339,16 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 		e.cancelRecap()
 		finishTitle := e.startTitle(ctx, reqCtx.Message, sessionID, created)
 
-		hitlActivated := HitlActivated(ctx)
-		if hitlActivated && IsHITLResponse(reqCtx.Message) {
+		hitlActivated := apia2a.HITLActive(ctx)
+		if hitlActivated && apia2a.DeclaresHITLResponse(reqCtx.Message) {
+			// HITLResponseInterceptor rejects an invalid decision before the task
+			// changes; one that reaches the executor fails the task before it
+			// is published as working.
+			resumeMessage, err := BuildResumeHITLMessage(reqCtx.StoredTask, reqCtx.Message)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
 			// a2a-go appends the inbound decision before invoking the executor. The
 			// original decision is re-emitted once for history/audit, while the
 			// transformed FunctionResponses are what ADK must consume.
@@ -349,12 +357,9 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 			if !yield(decision, nil) {
 				return
 			}
-			resumeMessage, err := BuildResumeHITLMessage(reqCtx.StoredTask, reqCtx.Message)
-			if err != nil {
-				yield(nil, err)
-				return
-			}
 			reqCtx.Message = resumeMessage
+		} else if reply := BuildURLElicitationReplyMessage(reqCtx.StoredTask, reqCtx.Message); reply != nil {
+			reqCtx.Message = reply
 		}
 
 		structuredResultEmitted := false
@@ -383,6 +388,11 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 				update.Status.Message = BuildHITLStatusMessage(update.Status.Message, hitlActivated)
 				update.Status.Message.TaskID = update.TaskID
 				update.Status.Message.ContextID = update.ContextID
+				// A pause on nothing but a URL elicitation waits on the person
+				// finishing out of band, which A2A names auth-required.
+				if GetURLElicitationRequest(update.Status.Message) != nil {
+					update.Status.State = a2atype.TaskStateAuthRequired
+				}
 			}
 			// Status messages are outbound timeline items regardless of whether they
 			// represent HITL, validation failures, or another runtime status.

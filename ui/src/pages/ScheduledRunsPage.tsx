@@ -2,7 +2,7 @@ import { useTheme } from "@emotion/react";
 import { useMemo, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { DataPill } from "@/components/form/DataPill";
-import { ArrowLeft, CalendarClock, ChevronsDownUp, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
+import { ArrowLeft, CalendarClock, ChevronsDownUp, Copy, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { invoke } from "@/api/operations";
@@ -14,7 +14,11 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { SearchInput } from "@/components/table/SearchInput";
 import { PageControls, usePageStack } from "@/components/table/PageControls";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { clickableRow, useExpandedRows } from "@/components/table/rowClick";
+import { clickableRow, linkRow, useExpandedRows } from "@/components/table/rowClick";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { RowLink } from "@/components/table/RowLink";
+import { copyIdPath } from "@/components/table/copyFrom";
 import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { linkStyles } from "@/components/common/linkStyles";
 import { buildPath, paths } from "@/router/routes";
@@ -28,17 +32,16 @@ function time(value: Timestamp | undefined) {
 export function ScheduledRunsPage() {
   const theme = useTheme();
   const invalidate = useInvalidateScheduledRuns();
-  const navigate = useNavigate();
   const page = usePageStack("schedules", "pages");
   const runs = useApiResource(["scheduledRuns.list", page.current],
     () => invoke("scheduledRuns.list", { page: { limit: 25, pageToken: page.current } }), { refreshInterval: 10000 });
 
   const scheduledRuns = runs.data?.scheduledRuns ?? [];
 
-  return <PageFrame title="Schedules" description="Run an agent automatically. Each execution starts a new conversation."
+  return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation."
     actions={<Space size={8}>
       <Link to={paths.scheduledRunNew}>
-        <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">New Schedule</Button>
+        <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">New schedule</Button>
       </Link>
       <RefreshButton onRefresh={runs.refresh} what="Schedules" loading={runs.isValidating} iconOnly /></Space>}>
     <Space orientation="vertical" css={{ display: "flex", ...linkStyles(theme) }} size="middle">
@@ -52,8 +55,8 @@ export function ScheduledRunsPage() {
         dataSource={scheduledRuns} locale={{ emptyText: runs.error
           ? <span data-testid="schedules-unavailable">Schedules unavailable</span>
           : <span data-testid="schedules-empty">No schedules were found.</span> }} columns={[
-          { title: "Name", key: "name", render: (_, row) => <Link data-testid={`schedule-link-${row.config?.name || row.id}`}
-            to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</Link> },
+          { title: "Name", key: "name", render: (_, row) => <RowLink data-testid={`schedule-link-${row.config?.name || row.id}`}
+            to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</RowLink> },
           { title: "Agent", key: "agent", render: (_, row) => `${row.agent?.name ?? "—"} on ${row.agent?.namespace ?? "—"}` },
           { title: "Schedule", key: "schedule", render: (_, row) => row.config ? scheduleDescription(row.config.schedule) : "—" },
           { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
@@ -61,23 +64,18 @@ export function ScheduledRunsPage() {
           { title: "Next execution (local)", key: "next", render: (_, row) => time(row.nextExecutionTime) },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
-          { title: "", key: "actions", width: 76, render: (_, row) => {
-            const name = row.config?.name || row.id;
-            return <Space size={0}>
-              <Link to={buildPath(paths.scheduledRunEdit, { id: row.id })}>
-                <Button type="text" size="small" icon={<Pencil size={14} />}
-                  data-testid={`edit-${name}`} aria-label={`Edit schedule ${name}`} />
-              </Link>
-              <DeleteResourceButton kind="schedule" name={name}
-                description="Stops future executions. Accepted executions continue; history and conversations are retained."
-                onDelete={async () => { await invoke("scheduledRuns.delete", { scheduledRunId: row.id }); }}
-                onDeleted={invalidate} />
-            </Space>;
-          } },
+          { title: actionsColumnTitle, key: "actions", width: 64, align: "center", render: (_, row) => (
+            <RowActionsMenu kind="schedule" name={row.config?.name || row.id}
+              editTo={buildPath(paths.scheduledRunEdit, { id: row.id })}
+              copyTo={copyIdPath(paths.scheduledRunNew, row.id)}
+              remove={{
+                description: "Stops future executions. Accepted executions continue; history and conversations are retained.",
+                onDelete: async () => { await invoke("scheduledRuns.delete", { scheduledRunId: row.id }); },
+                onDeleted: invalidate,
+              }} />
+          ) },
         ]}
-        // The Name cell stays a link, so the row is reachable by keyboard; the guard
-        // sees that link — and the row's edit and delete — and leaves them alone.
-        onRow={(row) => clickableRow(() => void navigate(buildPath(paths.scheduledRun, { id: row.id })))} />
+        onRow={() => linkRow()} />
       <PageControls testId="schedules-pages" page={page} hasNext={Boolean(runs.data?.page?.nextPageToken)}
         onNext={() => page.next(runs.data?.page?.nextPageToken ?? "")} onBack={page.back} isLoading={runs.isLoading} />
     </Space>
@@ -159,6 +157,8 @@ function ScheduledRunDetails({ id }: { id: string }) {
      before Refresh, and Delete not beside it at all. */
   const controls = <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2), justifyContent: "flex-end" }}>
     <Link to={paths.scheduledRuns}><Button data-testid="schedule-back" icon={<ArrowLeft size={14} />}>Back</Button></Link>
+    {schedule && <Link to={copyIdPath(paths.scheduledRunNew, id)}>
+      <Button data-testid="schedule-copy" icon={<Copy size={14} />}>New schedule from this</Button></Link>}
     <Button data-testid="schedule-edit" icon={<Pencil size={14} />} disabled={disabled}
       onClick={() => void navigate(buildPath(paths.scheduledRunEdit, { id }))}>Edit</Button>
     {/* One control, two labels: it is the same toggle whichever way it reads, so a
@@ -176,7 +176,10 @@ function ScheduledRunDetails({ id }: { id: string }) {
     <div css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start",
       justifyContent: "space-between", gap: theme.space(4), marginBottom: theme.space(6) }}>
       <div css={{ flex: "1 1 320px", minWidth: 0 }}>
-        <Typography.Title level={2} css={{ margin: 0 }} data-testid="page-title">{config?.name || "Schedule"}</Typography.Title>
+        <Typography.Title level={2} css={{ margin: 0, display: "flex", alignItems: "center", gap: theme.space(3) }} data-testid="page-title">
+          <CalendarClock size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
+          {config?.name ? `Schedule: ${config.name}` : "Schedule"}
+        </Typography.Title>
         {/* What the schedule is, in one line under its name: whether it is running,
             how often, and in whose clock. The rest is in the list below. */}
         {schedule && config && <Space size={8} wrap data-testid="schedule-meta" css={{ marginTop: theme.space(2) }}>

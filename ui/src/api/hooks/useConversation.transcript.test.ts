@@ -480,6 +480,34 @@ describe("useConversation and a question the conversation is holding", () => {
     expect(seen[0].taskId).toBeUndefined();
   });
 
+  it.each(["accept", "decline"] as const)("retries the original URL %s decision after the stream fails", async (action) => {
+    const seen: SendMessageInput[] = [];
+    setConversationClientFactory(() => client({
+      seen,
+      awaitingReply: {
+        kind: "url_elicitation", taskId: "parked", requestId: "sign-in", server: "github",
+        url: "https://gateway.example/sign-in",
+      },
+      reply: () => seen.length === 1 ? [
+        { type: "status", state: "working", taskId: "parked" },
+        { type: "error", error: new Error("connection lost") },
+      ] : [{ type: "status", state: "completed", taskId: "parked" }],
+    }));
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.pendingQuestion?.kind).toBe("url_elicitation"));
+    await act(() => result.current.answerUrlElicitation(action));
+    expect(result.current.pendingQuestion).toBeUndefined();
+    await act(() => result.current.retry());
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toMatchObject({
+      taskId: "parked", messageId: seen[0].messageId, text: seen[0].text,
+      hitl: { "https://kagent.dev/extensions/hitl/v1": {
+        type: "url_elicitation_response", id: "sign-in", action,
+      } },
+    });
+  });
+
   it("resumes a parked tool call with its structured approval decision", async () => {
     const seen: SendMessageInput[] = [];
     setConversationClientFactory(() =>

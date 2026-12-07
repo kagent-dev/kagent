@@ -1,14 +1,20 @@
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
-import { Link } from "react-router-dom";
-import { Pencil, Plus } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import { Plus } from "lucide-react";
 import { Button, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
+import { backLinkState } from "@/router/backLink";
 import { apiClient, parseRef, useModels, type ModelConfig } from "@/api";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyPath } from "@/components/table/copyFrom";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
@@ -54,6 +60,7 @@ export function ModelsPage() {
   const theme = useTheme();
   const { data, isLoading, error, isEmpty, refresh } = useModels();
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
 
   const models = useMemo(() => data ?? [], [data]);
 
@@ -119,7 +126,15 @@ export function ModelsPage() {
         key: "name",
         sorter: byText<ModelConfig>((row) => parseRef(row.ref).name),
         sortOrder: sortOrderFor(view, "name"),
-        render: (_, row) => parseRef(row.ref).name,
+        render: (_, row) => (
+          <RowLink
+            to={buildPath(paths.modelDetail, parseRef(row.ref))}
+            state={backLinkState(location, "Models")}
+            data-testid={`model-link-${parseRef(row.ref).name}`}
+          >
+            {parseRef(row.ref).name}
+          </RowLink>
+        ),
       },
       {
         title: "Namespace",
@@ -150,39 +165,32 @@ export function ModelsPage() {
         render: (_, row) => row.spec.apiKeySecret ?? "—",
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
-        width: 48,
+        width: 64, align: "center",
         render: (_, row) => {
           const { namespace, name } = parseRef(row.ref);
           return (
-            <Space size={0}>
-              <Link to={buildPath(paths.modelEdit, { namespace, name })}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<Pencil size={14} />}
-                  data-testid={`edit-${name}`}
-                  aria-label={`Edit model configuration ${name}`}
-                />
-              </Link>
-              <DeleteResourceButton
-                kind="model configuration"
-                name={name}
-                onDelete={() => apiClient.models.remove(namespace, name)}
-                onDeleted={refresh}
-              />
-            </Space>
+            <RowActionsMenu
+              kind="model"
+              namespace={namespace}
+              name={name}
+              editTo={buildPath(paths.modelEdit, { namespace, name })}
+              editState={backLinkState(location, "Models")}
+              copyTo={copyPath(paths.modelNew, { namespace, name })}
+              remove={{ onDelete: () => apiClient.models.remove(namespace, name), onDeleted: refresh }}
+            />
           );
         },
       },
     ],
-    [refresh, view],
+    [refresh, view, location],
   );
 
   return (
     <PageFrame
       title="Models"
+      icon={resourceIcons.model}
       description="Model configurations available to agents."
       actions={
         <Space size={8}>
@@ -193,7 +201,7 @@ export function ModelsPage() {
               list itself belongs to the page, so it survives whatever frames it. */}
           <Link to={paths.modelNew}>
             <Button type="primary" icon={<Plus size={14} />} data-testid="models-new">
-              New Model
+              New model
             </Button>
           </Link>
           <RefreshButton onRefresh={refresh} what="Models" loading={isLoading} iconOnly />
@@ -258,6 +266,7 @@ export function ModelsPage() {
                 ? "No model configurations match those filters."
                 : " ",
           }}
+          onRow={() => linkRow()}
         />
       </Space>
     </PageFrame>

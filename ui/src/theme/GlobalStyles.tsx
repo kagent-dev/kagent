@@ -1,10 +1,16 @@
-import { Global, css, useTheme } from "@emotion/react";
+import { Global, css, keyframes, useTheme } from "@emotion/react";
 import { dataPillLook } from "@/components/form/dataPillLook";
-import { pillBorder } from "./theme";
+import { overlayShadow, pillBorder } from "./theme";
 
 
 // antd's own "down" icon, as a mask so it takes the theme colour.
 const CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='64 64 896 896'%3E%3Cpath d='M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z'/%3E%3C/svg%3E") center / contain no-repeat`;
+// A heavier right-pointing chevron for table rows, which turns down when the row opens.
+const ROW_CHEVRON_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / 16px no-repeat`;
+
+// An expanded row's opening: from nothing to its natural size, which `interpolate-size` allows.
+const rowCellOpen = keyframes({ from: { paddingBlock: 0 } });
+const rowContentOpen = keyframes({ from: { height: 0, opacity: 0 } });
 
 export function GlobalStyles() {
   const theme = useTheme();
@@ -101,6 +107,10 @@ export function GlobalStyles() {
         .ant-layout-header {
           background: ${theme.color.surfaceNav};
         }
+        /* Popovers and popconfirms take the overlay ring and shadow; antd gives them neither token. */
+        .ant-popover .ant-popover-container {
+          box-shadow: ${overlayShadow(c)};
+        }
 
         ${statusTag("success", c.successBg, c.successBorder, c.successText)}
         ${statusTag("processing", c.infoBg, c.infoBorder, c.infoText)}
@@ -145,11 +155,29 @@ export function GlobalStyles() {
           > .ant-table-cell {
           cursor: pointer;
         }
+        /* Clicks here open, expand or sort; a double-click should not select text. */
+        .ant-table-wrapper .ant-table-tbody .ant-table-row.clickable-table-row > .ant-table-cell,
+        .ant-table-wrapper .ant-table-thead > tr > th {
+          user-select: none;
+        }
 
-        /* Pressed rows, menu items and options: the row tint at twice the hover's strength. */
+        /* Pressed rows, menu items and options: the row tint at twice the hover's strength.
+           A row is not pressed while one of its own controls is. */
         .ant-table-wrapper
           .ant-table-tbody
-          .ant-table-row.clickable-table-row:active
+          .ant-table-row.clickable-table-row:not(.link-table-row):active:not(:has(
+            button:not(.ant-table-row-expand-icon):active,
+            [role="button"]:active,
+            a:active
+          ))
+          > .ant-table-cell,
+        .ant-table-wrapper
+          .ant-table-tbody
+          .ant-table-row.link-table-row:active:not(:has(
+            button:active,
+            [role="button"]:active,
+            a:not([data-row-link]):active
+          ))
           > .ant-table-cell,
         .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):not(.ant-dropdown-menu-item-danger):active,
         .ant-select-item-option:not(.ant-select-item-option-disabled):not(.ant-select-item-option-selected):active {
@@ -161,47 +189,105 @@ export function GlobalStyles() {
           transition: none;
         }
 
-        /*
-         * The expand control is part of its row, not a target of its own.
-         *
-         * Where the whole row expands, this button did the same thing as the row while
-         * hovering and pressing differently from it — two overlapping affordances for one
-         * action, and the smaller one won on the mouse. It keeps its shape and its
-         * plus/minus, and takes the row's states.
-         */
-        /* Class-based for the reason the hover rules above are: a virtual body has no
-           tr for this to match, so keying off the row class covers both bodies. */
-        .ant-table-wrapper
-          .ant-table-row.clickable-table-row
-          .ant-table-row-expand-icon {
+        /* The whole expand cell toggles its row, so the icon is a bare chevron showing
+           state, not a button: it points down once the row opens and darkens with the row. */
+        .ant-table-wrapper .ant-table-row-expand-icon,
+        .ant-table-wrapper .ant-table-row-expand-icon:hover,
+        .ant-table-wrapper .ant-table-row-expand-icon:active,
+        .ant-table-wrapper .ant-table-row-expand-icon:focus {
+          width: 20px;
+          height: 20px;
           cursor: pointer;
-          transition: none;
-          /* Transparent at rest, not only on hover: the control ships with a white fill,
-             so suppressing the fill on hover alone swapped one difference for another —
-             it read as a small white square that vanished under the mouse. Letting the
-             row's own background show through is what makes it part of the row. */
-          background: transparent;
-          color: inherit;
-          border-color: ${theme.color.border};
-          box-shadow: none;
-        }
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:hover,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:active,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:focus,
-        .ant-table-wrapper
-          tr.clickable-table-row
-          .ant-table-row-expand-icon:focus-visible {
-          color: inherit;
-          border-color: ${theme.color.border};
+          border-color: transparent;
           background: transparent;
           box-shadow: none;
           outline: none;
+          color: ${c.textMuted};
+          transition: none;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon:focus-visible {
+          outline: 2px solid ${c.primaryText};
+          outline-offset: 1px;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon::after {
+          display: none;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon::before {
+          inset: 0;
+          width: auto;
+          height: auto;
+          background: currentColor;
+          mask: ${ROW_CHEVRON_MASK};
+          -webkit-mask: ${ROW_CHEVRON_MASK};
+          transform: none;
+          transition: transform 120ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-row-expand-icon-expanded::before {
+          transform: rotate(90deg);
+        }
+        /* Sort arrows sit beside their title, not pushed to the column's far edge. */
+        .ant-table-wrapper .ant-table-column-sorters {
+          justify-content: flex-start;
+          gap: ${theme.space(2)};
+        }
+        .ant-table-wrapper .ant-table-column-sorters > .ant-table-column-title {
+          flex: 0 1 auto;
+        }
+        /* No column dividers in headers: a hovered column's tint already marks it, and antd's
+           short divider looked broken against that tint. !important beats antd's long :not() chain. */
+        .ant-table-wrapper .ant-table-thead > tr > th::before {
+          display: none !important;
+        }
+        /* An expanded row's content sits a level below its row. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > .ant-table-cell,
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:hover > .ant-table-cell {
+          background: ${c.surfaceRecessed};
+          box-shadow: inset 0 8px 8px -8px rgba(21, 25, 39, 0.16);
+        }
+        /* Every expanded row slides open and shut over 100ms. antd hides a closed row with an inline
+           display: none; the discrete display transition keeps it on screen while it shrinks. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row {
+          opacity: 1;
+          transition: opacity 100ms ease-out, display 100ms allow-discrete;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td {
+          interpolate-size: allow-keywords;
+          transition: padding-block 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td > * {
+          height: auto;
+          overflow-x: visible;
+          overflow-y: clip;
+          transition: height 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] {
+          opacity: 0;
+          transition-timing-function: ease-in;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] > td {
+          padding-block: 0;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row[style*="display: none"] > td > * {
+          height: 0;
+        }
+        /* Opening is a keyframe animation: it restarts each time antd shows the row again. */
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:not([style*="display: none"]) > td {
+          animation: ${rowCellOpen} 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row:not([style*="display: none"]) > td > * {
+          animation: ${rowContentOpen} 100ms ease-out;
+        }
+        .ant-table-wrapper .ant-table-row:hover .ant-table-row-expand-icon {
+          color: ${c.text};
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .ant-table-wrapper .ant-table-row-expand-icon::before,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td,
+          .ant-table-wrapper .ant-table-tbody > tr.ant-table-expanded-row > td > * {
+            transition: none;
+            animation: none;
+          }
         }
 
         /* Focus shows on the field's frame (antd's border and glow), never as a browser ring on the bare input inside it. */

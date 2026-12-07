@@ -321,7 +321,7 @@ class KAgentRemoteA2ATool(BaseTool):
             self._last_context_id = context_id
         state = task.status.state if task.status else None
 
-        if state == TaskState.TASK_STATE_INPUT_REQUIRED:
+        if state in (TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_AUTH_REQUIRED):
             return self._handle_input_required(task, tool_context, context_id)
 
         if state == TaskState.TASK_STATE_FAILED:
@@ -429,7 +429,7 @@ class KAgentRemoteA2ATool(BaseTool):
 
         task_state = task.status.state if task.status else None
 
-        if task_state == TaskState.TASK_STATE_INPUT_REQUIRED:
+        if task_state in (TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_AUTH_REQUIRED):
             return self._handle_input_required(task, tool_context)
 
         if task_state == TaskState.TASK_STATE_FAILED:

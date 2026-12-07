@@ -230,6 +230,64 @@ func TestTaskUpdateTranslatesAskUserResponse(t *testing.T) {
 	}
 }
 
+func TestTaskWaitingOnAURLElicitation(t *testing.T) {
+	status := adka2a.BuildHITLStatusMessage(adka2a.AttachHitlExtension(
+		a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("Sign in to github")),
+		&apia2a.URLElicitationRequest{
+			Type: apia2a.HITLTypeURLElicitationRequest, ID: "sign-in", Server: "github",
+			Message: "Sign in to github", URL: "https://gateway.example/s",
+		},
+	), true)
+	paused := &a2atype.Task{ID: testTaskID, ContextID: testSessionID, Status: a2atype.TaskStatus{State: a2atype.TaskStateAuthRequired, Message: status}}
+
+	t.Run("Given a task auth-required on a URL elicitation, when MCP reads it, assert that it waits on a URL-mode input request for that link", func(t *testing.T) {
+		result := detailedTask("task-ref", paused)
+
+		if result.Status != "input_required" || result.Result != nil {
+			t.Fatalf("task = %#v, want input_required without a result", result)
+		}
+		request, ok := result.InputRequests[status.ID].(*mcp.ElicitParams)
+		if !ok || request.Mode != "url" || request.URL != "https://gateway.example/s" || request.ElicitationID != "sign-in" {
+			t.Fatalf("input requests = %#v", result.InputRequests)
+		}
+	})
+
+	t.Run("Given a task auth-required on a URL elicitation, when the MCP client accepts it, assert that the agent gets the URL elicitation response", func(t *testing.T) {
+		gateway := &fakeGateway{task: paused}
+		h := &Handler{gateway: gateway, sessions: testSessionService()}
+		ref, err := encodeTaskReference(taskReference{SessionID: testSessionID, TaskID: testTaskID})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := h.updateTask(authContext(), nil, &updateTaskParams{
+			ParamsBase: taskParamsBase(), TaskID: ref,
+			InputResponses: mcp.InputResponseMap{status.ID: &mcp.ElicitResult{Action: "accept"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		gateway.mu.Lock()
+		defer gateway.mu.Unlock()
+		response := adka2a.GetURLElicitationResponse(gateway.reply)
+		if response == nil || response.ID != "sign-in" || response.Action != apia2a.URLElicitationAccept {
+			t.Fatalf("URL elicitation response = %#v", response)
+		}
+	})
+
+	t.Run("Given a task auth-required on something other than a URL elicitation, when MCP reads it, assert that it is a failed result", func(t *testing.T) {
+		other := &a2atype.Task{ID: testTaskID, ContextID: testSessionID, Status: a2atype.TaskStatus{
+			State: a2atype.TaskStateAuthRequired, Message: a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("Log in")),
+		}}
+
+		result := detailedTask("task-ref", other)
+
+		if result.Status != "completed" || result.Result == nil || !result.Result.IsError {
+			t.Fatalf("task = %#v, want a completed error", result)
+		}
+	})
+}
+
 func TestTaskCapableToolCallReturnsDurableHandle(t *testing.T) {
 	gateway := &fakeGateway{}
 	h, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: gateway}})
@@ -583,6 +641,8 @@ func (*fakeSessionWorkflow) Revert(_ context.Context, session *apiv1.Session) (*
 func (*fakeSessionWorkflow) Delete(_ context.Context, session *apiv1.Session, _ bool) (*apiv1.Session, error) {
 	return session, nil
 }
+
+func (*fakeSessionWorkflow) QueueResumeRecovery(context.Context, string) {}
 
 func testSessionService() *sessionsvc.Service {
 	return sessionsvc.NewService(&fakeSessionStore{}, &auth.NoopAuthorizer{}, &fakeSessionWorkflow{})

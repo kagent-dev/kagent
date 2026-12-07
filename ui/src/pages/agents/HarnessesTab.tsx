@@ -1,6 +1,7 @@
 import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
+import { useLocation } from "react-router-dom";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -16,16 +17,17 @@ import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import { matchesQuery } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
+import { backLinkState } from "@/router/backLink";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
 
 /** The filters this tab offers, which `useListView` keeps in the URL. */
 const FILTER_IDS = ["ns"] as const;
 
-
-function describeLoss(count: number): string {
-  return `${count} Agent(s) directly reference this Harness. They cannot prepare updated configuration until it is restored or replaced. Their last successful revisions and existing conversations are retained.`;
-}
 
 const { Text } = Typography;
 
@@ -40,6 +42,7 @@ export function HarnessesTab() {
   const loadFailure = namespaceFailure ?? harnesses.error;
 
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
   const selectedNamespaces = view.selected("ns");
 
   const rows = harnesses.data ?? [];
@@ -63,7 +66,7 @@ export function HarnessesTab() {
 
 
   const agents = useAgentsAcrossNamespaces(namespaceDenied ? null : namespaces.data?.map(row => row.name));
-  const referenced = (harness: Harness) => (agents.data?.agents ?? []).filter(agent =>
+  const referenced = (harness: Harness) => (agents.data ?? []).filter(agent =>
     agent.namespace === harness.namespace && agent.resource.spec.harnessRef.name === harness.name);
 
   const invalidateTemplates = useInvalidateAgentTemplates();
@@ -75,7 +78,13 @@ export function HarnessesTab() {
       key: "name",
       render: (_: unknown, row: Harness) => (
         <Space orientation="vertical" size={0}>
-          <Text css={{ fontFamily: theme.font.mono }}>{row.name}</Text>
+          <RowLink
+            to={buildPath(paths.harness, { namespace: row.namespace, name: row.name })}
+            state={backLinkState(location, "Harnesses")}
+            data-testid={`harness-link-${row.name}`}
+          >
+            {row.name}
+          </RowLink>
           <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{row.namespace}</Text>
         </Space>
       ),
@@ -101,9 +110,9 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 56,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
         <RowActionsMenu
           kind="harness"
@@ -116,7 +125,7 @@ export function HarnessesTab() {
             onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
             },
-            description: agents.error || !agents.data || agents.data.refused.length ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
+            description: harnessDeleteWarning(agents.error || !agents.data ? undefined : referenced(row).length),
           }}
         />
       ),
@@ -178,7 +187,7 @@ export function HarnessesTab() {
           dataSource={loadFailure ? [] : filtered}
           locale={loadFailure ? { emptyText: " " } : undefined}
           pagination={false}
-          size="small"
+          onRow={() => linkRow()}
         />
       )}
     </Space>

@@ -406,8 +406,22 @@ message RuntimeDefaultsConfig {
   // Per-agent runtime limits, in Kubernetes quantity notation.
   optional string cpu = 8 [(buf.validate.field).string.min_len = 1];
   optional string memory = 9 [(buf.validate.field).string.min_len = 1];
+  // How long a session runtime may stay awake without receiving work before it
+  // asks the control plane to suspend it. Zero disables idle reporting.
+  google.protobuf.Duration idle_timeout = 10 [(buf.validate.field).cel = {
+    id: "runtime_defaults.idle_timeout"
+    message: "idle_timeout must be zero or at least 1s"
+    expression: "this == duration('0s') || this >= duration('1s')"
+  }];
+  // How long a session runtime that receives SIGTERM keeps running its
+  // in-flight turn before it fails the turn. It must end before the worker's
+  // own shutdown budget, so the runtime can still be suspended.
+  google.protobuf.Duration drain_timeout = 11 [(buf.validate.field).duration = {
+    gte: {seconds: 1}
+    lte: {seconds: 1500}
+  }];
   // Omitted or false keeps chat recaps enabled.
-  bool disable_recaps = 10;
+  bool disable_recaps = 12;
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.

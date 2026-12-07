@@ -464,6 +464,47 @@ describe("A2AGrpcConversationClient.send", () => {
     });
   });
 
+  it.each([TaskState.INPUT_REQUIRED, TaskState.AUTH_REQUIRED])(
+    "keeps a URL elicitation out of the message transcript in state %s",
+    async (state) => {
+      const events = await turn([
+        statusFrame({
+          state,
+          message: {
+            messageId: "url-request",
+            role: Role.AGENT,
+            parts: [text("github asks: Sign in https://gateway.example/start")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_request",
+                id: "confirm-1",
+                server: "github",
+                message: "Sign in",
+                url: "https://gateway.example/start",
+              },
+            },
+          },
+        }),
+      ]);
+
+      expect(transcript(events)).toEqual([]);
+      expect(events).toContainEqual({
+        type: "status",
+        state: "input_required",
+        taskId: "task-1",
+        awaiting: {
+          kind: "url_elicitation",
+          taskId: "task-1",
+          requestId: "confirm-1",
+          server: "github",
+          message: "Sign in",
+          url: "https://gateway.example/start",
+        },
+      });
+    },
+  );
+
   it("does not let echoed fallback text replace a locally rendered decision", async () => {
     const events = await turn(
       [
@@ -1069,6 +1110,55 @@ describe("A2AGrpcConversationClient.history", () => {
             },
           },
         ],
+      }),
+    ]);
+  });
+
+  it("replays a completed URL elicitation as the reader's answer without the request's protocol text", async () => {
+    serveTasks([
+      {
+        id: "task-1",
+        contextId: CONVERSATION.id,
+        status: { state: TaskState.COMPLETED, timestamp: { seconds: 1767225600n } },
+        history: [
+          {
+            messageId: "request",
+            role: Role.AGENT,
+            parts: [text("github asks: Sign in https://gateway.example/start")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_request",
+                id: "confirm-1",
+                server: "github",
+                url: "https://gateway.example/start",
+              },
+            },
+          },
+          {
+            messageId: "response",
+            role: Role.USER,
+            parts: [text("Finished at the link from github")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_response",
+                id: "confirm-1",
+                action: "accept",
+              },
+            },
+          },
+        ],
+        artifacts: [],
+      },
+    ]);
+
+    const { messages } = await new A2AGrpcConversationClient().history(CONVERSATION);
+    expect(messages).toEqual([
+      expect.objectContaining({
+        id: "response",
+        role: "user",
+        parts: [{ kind: "text", text: "Finished at the link from github" }],
       }),
     ]);
   });

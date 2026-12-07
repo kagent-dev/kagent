@@ -96,7 +96,7 @@ func (h *Handler) taskAwareToolCall(next mcp.MethodHandler) mcp.MethodHandler {
 		if err := json.Unmarshal(req.Params.Arguments, &input); err != nil {
 			return toolError(fmt.Errorf("invalid invocation input: %w", err)), nil
 		}
-		task, err := h.invoke(ctx, input, true)
+		task, err := h.invoke(interactionContext(ctx), input, true)
 		if err != nil {
 			return toolError(err), nil
 		}
@@ -166,7 +166,7 @@ func (h *Handler) updateTask(ctx context.Context, _ *mcp.ServerSession, params *
 	if err != nil {
 		return nil, err
 	}
-	if task.Status.State != a2atype.TaskStateInputRequired {
+	if !waitsForInput(task) {
 		return &completeTaskResult{ResultType: "complete"}, nil
 	}
 	key := inputRequestKey(task)
@@ -302,23 +302,38 @@ func taskToMCP(id string, task *a2atype.Task) taskFields {
 
 func detailedTask(id string, task *a2atype.Task) *getTaskResult {
 	result := &getTaskResult{taskFields: taskToMCP(id, task), ResultType: "complete"}
-	switch task.Status.State {
-	case a2atype.TaskStateInputRequired:
+	if waitsForInput(task) {
 		result.InputRequests = inputRequests(task)
+		return result
+	}
+	switch task.Status.State {
 	case a2atype.TaskStateCompleted, a2atype.TaskStateFailed, a2atype.TaskStateRejected, a2atype.TaskStateAuthRequired:
-		callResult, output := invocationResult(task)
-		callResult.StructuredContent = output
-		result.Result = callResult
+		result.Result, _ = invocationResult(task, taskText(task))
 	}
 	return result
 }
 
+// waitsForInput reports whether the task waits on something MCP can ask for:
+// any input-required pause, or an auth-required pause on a URL elicitation,
+// which MCP carries as a URL-mode input request.
+func waitsForInput(task *a2atype.Task) bool {
+	switch task.Status.State {
+	case a2atype.TaskStateInputRequired:
+		return true
+	case a2atype.TaskStateAuthRequired:
+		return adka2a.GetURLElicitationRequest(task.Status.Message) != nil
+	default:
+		return false
+	}
+}
+
 func taskStatus(task *a2atype.Task) string {
+	if waitsForInput(task) {
+		return "input_required"
+	}
 	switch task.Status.State {
 	case a2atype.TaskStateSubmitted, a2atype.TaskStateWorking:
 		return "working"
-	case a2atype.TaskStateInputRequired:
-		return "input_required"
 	case a2atype.TaskStateCanceled:
 		return "cancelled"
 	default:
@@ -337,6 +352,11 @@ func taskCreatedAt(task *a2atype.Task) time.Time {
 }
 
 func inputRequests(task *a2atype.Task) mcp.InputRequestMap {
+	if request := adka2a.GetURLElicitationRequest(task.Status.Message); request != nil {
+		return mcp.InputRequestMap{inputRequestKey(task): &mcp.ElicitParams{
+			Mode: "url", Message: a2aText(task.Status.Message), URL: request.URL, ElicitationID: request.ID,
+		}}
+	}
 	message := "Agent requires input."
 	if task.Status.Message != nil {
 		if text := a2aText(task.Status.Message); text != "" {
@@ -410,6 +430,11 @@ func elicitationMessage(task *a2atype.Task, response *mcp.ElicitResult) (*a2atyp
 		return nil, fmt.Errorf("unsupported elicitation action")
 	}
 	message := a2atype.NewMessageForTask(a2atype.MessageRoleUser, task, a2atype.NewTextPart("Tool approval response."))
+	if request := adka2a.GetURLElicitationRequest(task.Status.Message); request != nil {
+		return adka2a.AttachHitlExtension(message, &apia2a.URLElicitationResponse{
+			Type: apia2a.HITLTypeURLElicitationResponse, ID: request.ID, Action: response.Action,
+		}), nil
+	}
 	if request := adka2a.GetAskUserRequest(task.Status.Message); request != nil {
 		answers := make([]apia2a.AskUserAnswer, len(request.Questions))
 		var text []string
