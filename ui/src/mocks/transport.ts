@@ -645,6 +645,7 @@ const PB_OPERATION_BY_NAME: Record<AgentInstanceOperation, RuntimeOperation> = {
   resume: RuntimeOperation.RESUME,
   delete: RuntimeOperation.DELETE,
   revert: RuntimeOperation.REVERT,
+  upgrade: RuntimeOperation.UPGRADE,
   unknown: RuntimeOperation.NONE,
 };
 
