@@ -44,7 +44,7 @@ func (r *recordingRunner) Run(ctx context.Context, cmd Command) (string, error) 
 		return valuesManifest(map[string]any{}), nil
 	}
 	if cmd.Program == "helm" && cmd.Args[0] == "template" {
-		return "kind: Deployment\nspec: {template: {spec: {serviceAccountName: existing-controller}}}", nil
+		return controllerManifest + "kind: Deployment\nspec: {template: {spec: {serviceAccountName: existing-controller}}}", nil
 	}
 	return "", nil
 }
@@ -78,6 +78,7 @@ func TestPlanAndApply(t *testing.T) {
 					cfg.Kagent.Values = []string{"controller.replicas=2"}
 					cfg.Database.ExtraSetup = []SQLScript{{SQL: "SELECT 'application setup';", Args: []string{"--set=app_schema=app"}}}
 				}
+
 				runner := &recordingRunner{}
 				kube := fake.NewSimpleClientset()
 				client := NewClient(runner, kube)
@@ -175,6 +176,38 @@ func TestPlanAndApply(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPlanRegistersWorkerPostgresCertificates(t *testing.T) {
+	runner := &recordingRunner{run: func(cmd Command) (string, error) {
+		if cmd.Args[0] == "show" {
+			return "{}", nil
+		}
+		if cmd.Args[1] == "kagent-install-values" {
+			return valuesManifest(map[string]any{}), nil
+		}
+		return controllerManifest + "kind: Deployment\nspec: {template: {spec: {serviceAccountName: existing-controller}}}\n---\n" + workerManifest, nil
+	}}
+
+	plan, err := NewClient(runner, fake.NewSimpleClientset()).Plan(t.Context(), testConfig())
+
+	require.NoError(t, err)
+	podcert := plan.Steps()[3].(ChartInstall)
+	require.Subset(t, podcert.Chart.Values, []string{
+		"postgresClients[2]=team/tenant-anthropic-sandboxes=kagent_owner_user",
+		"postgresClients[3]=team/tenant-anthropic-sandboxes=kagent_readwrite_user",
+	})
+}
+
+func TestPlanRejectsWorkerOutsideBundledDatabaseNamespace(t *testing.T) {
+	runner := &recordingRunner{run: func(Command) (string, error) {
+		worker := strings.Replace(workerManifest, "kind: Deployment\n", "kind: Deployment\nmetadata: {namespace: elsewhere}\n", 1)
+		return controllerManifest + "kind: Deployment\nspec: {template: {spec: {serviceAccountName: existing-controller}}}\n---\n" + worker, nil
+	}}
+
+	_, err := NewClient(runner, fake.NewSimpleClientset()).Plan(t.Context(), testConfig())
+
+	require.ErrorContains(t, err, `worker must use the bundled PostgreSQL installation namespace "team"`)
 }
 
 func TestPlanCopiesInputsAndSteps(t *testing.T) {
