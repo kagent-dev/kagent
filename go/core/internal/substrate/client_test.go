@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -291,6 +292,96 @@ func (f *listWorkersFake) ListWorkers(_ context.Context, in *ateapipb.ListWorker
 		Workers:       []*ateapipb.Worker{{WorkerPod: name}},
 		NextPageToken: next,
 	}, nil
+}
+
+func TestDialRetriesUntilAteAPIStarts(t *testing.T) {
+	// Given an ate-api server that accepts its first connection only after a
+	// dial attempt has already timed out, when the controller dials, assert
+	// that it connects on a later attempt instead of failing startup.
+	cert := newTestTLSCert(t)
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0o600))
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	})))
+	t.Cleanup(func() {
+		srv.Stop()
+		_ = lis.Close()
+	})
+
+	const serverStartDelay = 200 * time.Millisecond
+	go func() {
+		time.Sleep(serverStartDelay)
+		_ = srv.Serve(lis)
+	}()
+
+	start := time.Now()
+	client, err := Dial(t.Context(), Config{
+		AteAPIEndpoint: lis.Addr().String(),
+		CAFile:         caFile,
+		DialTimeout:    50 * time.Millisecond,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	require.GreaterOrEqual(t, time.Since(start), serverStartDelay)
+}
+
+func TestDialRetriesUntilTheStartupBudgetEnds(t *testing.T) {
+	// Given a startup context that outlives the retry budget, when ate-api is
+	// never reachable, assert that dialing retries and then reports both the
+	// budget expiry and the last connection failure.
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		err := dialWithRetry(t.Context(), func(context.Context) error {
+			attempts++
+			return errors.New("connection refused")
+		})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "connection refused")
+		require.GreaterOrEqual(t, attempts, 2)
+	})
+}
+
+func TestDialStopsRetryingOnceAteAPIIsReady(t *testing.T) {
+	// Given a server that refuses the first two attempts, when dialing, assert
+	// that it succeeds on the third attempt and does not retry further.
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		err := dialWithRetry(t.Context(), func(context.Context) error {
+			attempts++
+			if attempts < 3 {
+				return errors.New("connection refused")
+			}
+			return nil
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, 3, attempts)
+	})
+}
+
+func TestDialStopsRetryingWhenTheContextEnds(t *testing.T) {
+	// Given a startup context that is canceled during the first attempt, when
+	// ate-api is unreachable, assert that dialing returns immediately instead
+	// of waiting out the startup budget.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	attempts := 0
+	err := dialWithRetry(ctx, func(context.Context) error {
+		attempts++
+		cancel()
+		return errors.New("connection refused")
+	})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "connection refused")
+	require.Equal(t, 1, attempts)
 }
 
 func TestListWorkersPageReturnsOnePageAndItsToken(t *testing.T) {

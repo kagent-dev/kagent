@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -19,6 +20,15 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/kagent-dev/kagent/go/pkg/logging"
+)
+
+const (
+	defaultDialTimeout       = 10 * time.Second
+	startupRetryBudget       = 2 * time.Minute
+	startupRetryInitialDelay = 500 * time.Millisecond
+	startupRetryMaxDelay     = 5 * time.Second
 )
 
 // Client wraps ate-api Control gRPC.
@@ -28,17 +38,18 @@ type Client struct {
 	cfg  Config
 }
 
-// Dial connects to the ate-api server.
+// Dial connects to the ate-api server. A connection that is not ready within
+// DialTimeout is retried with backoff until the context ends or the startup
+// budget elapses, because Substrate and cluster DNS can become ready after the
+// controller process starts.
 func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	if cfg.AteAPIEndpoint == "" {
 		return nil, fmt.Errorf("substrate: ate-api endpoint is required")
 	}
 	dialTimeout := cfg.DialTimeout
 	if dialTimeout <= 0 {
-		dialTimeout = 10 * time.Second
+		dialTimeout = defaultDialTimeout
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-	defer cancel()
 
 	tlsConfig, err := clientTLSConfig(cfg.CAFile, cfg.ClientCertFile)
 	if err != nil {
@@ -48,6 +59,11 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	// metrics only; a CLIENT span there would be a trace root.
 	opts := []grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
+		// Kagent never consumes gRPC service config. Resolving it adds a TXT
+		// lookup after the address lookup on the startup path; a DNS server
+		// that answers TXT slowly keeps the connection out of READY even
+		// though the address is known, which surfaced as a crash loop.
+		grpc.WithDisableServiceConfig(),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(noop.NewTracerProvider()))),
 	}
 
@@ -55,9 +71,14 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("substrate: dial ate-api %q: %w", cfg.AteAPIEndpoint, err)
 	}
-	// NewClient stays idle until Connect() or an RPC; waitConnReady enforces DialTimeout.
-	conn.Connect()
-	if err := waitConnReady(dialCtx, conn); err != nil {
+	connect := func(ctx context.Context) error {
+		attemptCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+		defer cancel()
+		// NewClient stays idle until Connect() or an RPC; waitConnReady bounds the attempt.
+		conn.Connect()
+		return waitConnReady(attemptCtx, conn)
+	}
+	if err := dialWithRetry(ctx, connect); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("substrate: dial ate-api %q: %w", cfg.AteAPIEndpoint, err)
 	}
@@ -67,6 +88,36 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 		conn:          conn,
 		cfg:           cfg,
 	}, nil
+}
+
+// dialWithRetry waits for connect to succeed, retrying with capped backoff.
+// The budget bounds a permanently unreachable dependency so the process can
+// exit instead of hanging forever; the caller's context still wins when it
+// ends earlier.
+func dialWithRetry(ctx context.Context, connect func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, startupRetryBudget)
+	defer cancel()
+
+	start := time.Now()
+	delay := startupRetryInitialDelay
+	var lastErr error
+	for attempt := 1; ; attempt++ {
+		err := connect(ctx)
+		if err == nil {
+			if attempt > 1 {
+				logging.FromContext(ctx).InfoContext(ctx, "connected to ate-api", "attempts", attempt, "elapsed_ms", time.Since(start).Milliseconds())
+			}
+			return nil
+		}
+		lastErr = err
+		logging.FromContext(ctx).WarnContext(ctx, "ate-api not ready", "error", err, "attempt", attempt, "elapsed_ms", time.Since(start).Milliseconds())
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("ate-api not ready after %s: %w", time.Since(start).Round(time.Second), errors.Join(lastErr, ctx.Err()))
+		case <-time.After(delay):
+			delay = min(2*delay, startupRetryMaxDelay)
+		}
+	}
 }
 
 func clientTLSConfig(caFile, clientCertFile string) (*tls.Config, error) {

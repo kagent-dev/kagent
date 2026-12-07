@@ -135,6 +135,16 @@ The Helm chart's startup probe allows about ten minutes for the connection
 checks, migrations, and controller startup. The readiness probe controls when
 the pod receives Service traffic.
 
+After database setup, the controller dials Substrate's `ate-api` endpoint. It
+waits up to two minutes for that endpoint to become ready, retrying connection
+failures with exponential backoff capped at five seconds, so a Substrate or
+cluster-DNS rollout that finishes after the controller process starts does not
+crash the pod. Missing or malformed certificate files still fail immediately
+because they are detected before dialing. The dial disables gRPC service-config
+lookups: kagent never consumes service config, and the extra DNS TXT query that
+resolution otherwise performs kept the connection out of READY on cluster DNS
+servers that answer it slowly.
+
 Push settings live under `push` (`config.push` in Helm). Set
 `push.signingPrivateKeyFile` to an unencrypted PKCS#8 Ed25519 PEM key to enable
 JWT signing. Helm mounts the Secret named by `controller.push.signing.secretName`.
