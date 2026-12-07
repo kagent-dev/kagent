@@ -384,7 +384,7 @@ export function AgentConversationPage() {
     conversationId: string;
     message: QueuedMessage;
     accepted: boolean;
-    restoredOnStop: boolean;
+    stopped: boolean;
   }>());
   const failedQueuedMessageRef = useRef(new Map<string, string>());
   const [drainRevision, setDrainRevision] = useState(0);
@@ -430,16 +430,9 @@ export function AgentConversationPage() {
 
   const cancelTurn = useCallback(async () => {
     if (id) {
-      const current = [...(queueRef.current.get(id) ?? [])];
+      const current = queueRef.current.get(id) ?? [];
       const active = activeQueuedSendsRef.current.get(id);
-      if (
-        active?.conversationId === id &&
-        !active.accepted &&
-        !current.some((message) => message.id === active.message.id)
-      ) {
-        current.unshift(active.message);
-        active.restoredOnStop = true;
-      }
+      if (active && !active.accepted) active.stopped = true;
       composerRef.current?.restore(
         current.map(({ text }) => text).join("\n"),
         [...current.flatMap(({ files }) => files)],
@@ -460,25 +453,23 @@ export function AgentConversationPage() {
     if (queueRef.current.get(id)?.[0]?.id !== head.id) return;
     drainingConversationsRef.current.add(id);
     updateQueueFor(id, (current) => current[0]?.id === head.id ? current.slice(1) : current);
-    const active = { conversationId: id, message: head, accepted: false, restoredOnStop: false };
+    const active = { conversationId: id, message: head, accepted: false, stopped: false };
     activeQueuedSendsRef.current.set(id, active);
+    const returnRefusedHead = () => {
+      if (!mountedRef.current || active.accepted) return;
+      if (active.stopped && activeConversationIdRef.current === id && composerRef.current) {
+        composerRef.current.restore(head.text, head.files);
+        return;
+      }
+      failedQueuedMessageRef.current.set(id, head.id);
+      updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
+    };
     void (async () => {
       try {
         const accepted = await sendQueued(head.text, head.files, () => { active.accepted = true; });
-        if (!mountedRef.current) return;
-        if (!accepted) {
-          if (!active.accepted && !active.restoredOnStop) {
-            failedQueuedMessageRef.current.set(id, head.id);
-            updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
-          }
-          return;
-        }
+        if (!accepted) returnRefusedHead();
       } catch {
-        if (!mountedRef.current) return;
-        if (!active.accepted && !active.restoredOnStop) {
-          failedQueuedMessageRef.current.set(id, head.id);
-          updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
-        }
+        returnRefusedHead();
       } finally {
         if (activeQueuedSendsRef.current.get(id) === active) activeQueuedSendsRef.current.delete(id);
         drainingConversationsRef.current.delete(id);

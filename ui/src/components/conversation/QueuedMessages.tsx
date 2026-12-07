@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { useTheme } from "@emotion/react";
 import { Paperclip, Trash2 } from "lucide-react";
+import { LinkFile } from "@/api/conversation/attachments";
 
 export interface QueuedMessage {
   id: string;
@@ -28,7 +29,8 @@ export function QueuedMessages({
         Queued messages
       </div>
       {messages.map((message) => {
-        const attachmentNames = message.files.map((file) => file.name).join(", ");
+        const attachments = message.files.filter((file) => !(file instanceof LinkFile));
+        const attachmentNames = attachments.map((file) => file.name).join(", ");
         const label = message.text || attachmentNames;
         return (
           <div
@@ -45,7 +47,7 @@ export function QueuedMessages({
           >
             <div css={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
               {message.text ? <div>{message.text}</div> : null}
-              {message.files.map((file, index) => (
+              {attachments.map((file, index) => (
                 <div
                   key={`${file.name}-${index}`}
                   css={{ display: "flex", alignItems: "center", gap: theme.space(1), color: theme.color.textMuted, fontSize: 13 }}

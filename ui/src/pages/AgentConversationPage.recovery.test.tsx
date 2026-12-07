@@ -232,6 +232,42 @@ describe("queued messages", () => {
     expect(composer()).toHaveValue("queued message\ndraft below");
   });
 
+  it.each([
+    { outcome: "refuses", accept: false, restored: "in flight" },
+    { outcome: "accepts", accept: true, restored: "" },
+  ])("after Stop on an in-flight queued send, restores it only when the server $outcome it", async ({ accept, restored }) => {
+    lifecycle = READY;
+    let finishSend!: (named: boolean) => void;
+    let acceptSend!: () => void;
+    vi.mocked(conversation.sendQueued).mockImplementationOnce((_text, _files, onAccepted) => {
+      (conversation as { phase: string }).phase = "streaming";
+      acceptSend = () => onAccepted?.();
+      return new Promise<boolean>((resolve) => { finishSend = resolve; });
+    });
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "in flight" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
+    page.refresh();
+
+    fireEvent.click(screen.getByTestId("conversation-cancel"));
+    expect(composer()).toHaveValue("");
+
+    if (accept) acceptSend();
+    (conversation as { phase: string }).phase = "idle";
+    await act(async () => { finishSend(accept); });
+    page.refresh();
+
+    expect(composer()).toHaveValue(restored);
+    expect(screen.queryByTestId("queued-messages")).toBeNull();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a queued message visible when the conversation refuses it", async () => {
     lifecycle = READY;
     const page = renderPage();

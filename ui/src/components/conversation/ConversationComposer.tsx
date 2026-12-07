@@ -178,23 +178,25 @@ export function ConversationComposer({
     setStaged((current) => stageFiles(current.files, incoming));
   }
 
+  function restoreDraft(text: string, restoredFiles: readonly File[]) {
+    const nextDraft = [text, draftRef.current].filter(Boolean).join("\n");
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    const attachments = restoredFiles.filter((file) => !(file instanceof LinkFile));
+    if (attachments.length) {
+      setStaged((current) => ({ files: [...attachments, ...current.files] }));
+    }
+    requestAnimationFrame(() => {
+      const input = inputRef.current?.resizableTextArea?.textArea;
+      input?.focus();
+      input?.setSelectionRange(nextDraft.length, nextDraft.length);
+    });
+  }
+
   useImperativeHandle(ref, () => ({
     focus: () => inputRef.current?.focus(),
-    restore: (text, restoredFiles) => {
-      const nextDraft = [text, draftRef.current].filter(Boolean).join("\n");
-      draftRef.current = nextDraft;
-      setDraft(nextDraft);
-      const attachments = restoredFiles.filter((file) => !(file instanceof LinkFile));
-      if (attachments.length) {
-        setStaged((current) => ({ files: [...attachments, ...current.files] }));
-      }
-      requestAnimationFrame(() => {
-        const input = inputRef.current?.resizableTextArea?.textArea;
-        input?.focus();
-        input?.setSelectionRange(nextDraft.length, nextDraft.length);
-      });
-    },
-  }), []);
+    restore: restoreDraft,
+  }));
 
   async function submit() {
     const text = draft.trim();
@@ -345,17 +347,7 @@ export function ConversationComposer({
             const restored = onRestoreQueuedMessages();
             if (restored === undefined) return;
             event.preventDefault();
-            draftRef.current = restored.text;
-            setDraft(restored.text);
-            const attachments = restored.files.filter((file) => !(file instanceof LinkFile));
-            if (attachments.length) {
-              setStaged((current) => ({ files: [...attachments, ...current.files] }));
-            }
-            requestAnimationFrame(() => {
-              const input = inputRef.current?.resizableTextArea?.textArea;
-              input?.focus();
-              input?.setSelectionRange(restored.text.length, restored.text.length);
-            });
+            restoreDraft(restored.text, restored.files);
           }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
