@@ -127,9 +127,9 @@ Substrate settlement and the complete multi-replica rollout remain acceptance wo
 Editing an Agent never moves an existing Session. A Session whose Agent has a
 newer successful revision reports it as `available_revision`, and
 `UpgradeSession` (`kagent session upgrade`) moves the Session there on request.
-An optional `target_revision` selects a specific revision of the same Agent;
-without it the upgrade targets the latest successful one. A Session already on
-the target is returned unchanged.
+The target is always the Agent's latest successful revision when the upgrade is
+admitted, so a Session cannot move to an older or unbuilt revision. A Session
+already on that revision is returned unchanged.
 
 The upgrade keeps the Session's Actor and repoints it at the target revision's
 ActorTemplate, so the Actor's volumes, and with them the conversation and
@@ -159,12 +159,19 @@ sequenceDiagram
 Admission requires a conversation with nothing in flight. A running turn, or a
 turn waiting for input or approval, returns `FAILED_PRECONDITION`: the waiting
 process holds state the new revision's process cannot answer, so the caller
-answers or cancels it first. Other lifecycle work, a checkpoint in progress, or
-an upgrade to a different target returns `ABORTED`.
+answers or cancels it first. Other lifecycle work or a checkpoint in progress
+returns `ABORTED`. Repeating the call while an upgrade is pending joins it and
+keeps its target, even if the Agent has published a newer revision since.
 
-The upgrade starts the new runtime before committing, because a revision may be
-unable to load the conversation the previous one wrote. A runtime that stays up
-for a short settle window is suspended again, and that suspension's snapshot
+Every revision of an Agent runs on the same kind of harness, because an Agent's
+`harnessRef` and a Harness's type are immutable. The target therefore reads the
+conversation in the format the source wrote it. The image may still differ, and
+a runtime loads the conversation when a turn runs, not when it starts, so the
+upgrade does not prove that the new image can continue the conversation.
+
+The upgrade starts the new runtime before committing, to show that the target
+revision boots on the Actor's existing volumes. A runtime that stays up for a
+short settle window is suspended again, and that suspension's snapshot
 replaces the snapshot of the latest settled task boundary, so checkpoints and
 crash recovery restore the upgraded state. A runtime that crashes, or a template
 Substrate rejects, rolls the Actor back to its previous template, policy and
@@ -176,6 +183,17 @@ other lifecycle operations. Repeating the call continues it from whichever step
 the Actor reached. Deletion may supersede a pending upgrade; it verifies the
 recorded Actor UID rather than the template, because the Actor may already be
 on the target.
+
+An attempt that ends while the target runtime may be running, because the caller
+disconnected or the attempt timed out, says nothing about the target. The
+workflow suspends the Actor where it is and leaves the upgrade pending rather
+than rolling it back. If that suspension also fails and nobody repeats the call,
+the runtime's [idle report](#idle-wakeups) still reaches the Session: idle
+suspension may claim a Session whose upgrade is pending while no attempt is in
+flight, and suspends the Actor on whichever revision it reached without changing
+the upgrade or the latest task boundary's snapshot. An attempt and an idle
+suspension exclude each other, so a repeated call made during the suspension
+returns `ABORTED` and succeeds afterwards.
 
 The upgraded runtime finds the previous revision's bootstrap bundle on its
 volume, fetches the bundle of its new template, and replaces the saved one. A
@@ -455,7 +473,8 @@ post-turn suspension.
 
 On expiry with no local activity, the runtime calls Actor-authenticated
 `TaskStoreService.ReportIdle`. The controller requires a `READY` session with
-no lifecycle op, live dispatch, active turn, or creating checkpoint; it returns
+no lifecycle op other than an upgrade no attempt is executing, and no live
+dispatch, active turn, or creating checkpoint; it returns
 `OK` once requested (idempotently if already pending or claimed) and
 `ABORTED`/`FAILED_PRECONDITION` while busy. A turn whose result was saved but
 never settled (a failed `SettleTask`, or a runtime restart) is not busy: the

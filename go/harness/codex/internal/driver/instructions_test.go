@@ -37,13 +37,24 @@ func TestResumedThreadInstructions(t *testing.T) {
 		require.NotContains(t, fixture.resumeThread("Reply at length."), "thread/inject_items", "the next turn must not repeat them")
 	})
 
-	t.Run("Given a thread whose instructions were never recorded, when a turn resumes it, assert that the configured instructions are added to its history", func(t *testing.T) {
+	t.Run("Given a thread whose instructions were never recorded, when a turn resumes it, assert that the configured instructions are added once as the current ones, without claiming a change", func(t *testing.T) {
 		fixture := newInstructionFixture(t)
 
 		requests := fixture.resumeThread("Reply at length.")
 
 		require.Contains(t, requests, `"method":"thread/inject_items"`)
-		require.Contains(t, requests, "Reply at length.")
+		require.Contains(t, requests, "current developer instructions. They take precedence over any earlier developer instructions.\\n\\nReply at length.")
+		require.NotContains(t, requests, "were updated")
+		require.NotContains(t, fixture.resumeThread("Reply at length."), "thread/inject_items", "the next turn must not repeat them")
+	})
+
+	t.Run("Given a thread whose instructions were never recorded, when a turn resumes it without instructions, assert that the thread is told none apply", func(t *testing.T) {
+		fixture := newInstructionFixture(t)
+
+		requests := fixture.resumeThread("")
+
+		require.Contains(t, requests, `"method":"thread/inject_items"`)
+		require.Contains(t, requests, "currently has no developer instructions")
 	})
 
 	t.Run("Given a thread started under instructions, when a turn resumes it after they were removed, assert that the thread is told they no longer apply", func(t *testing.T) {

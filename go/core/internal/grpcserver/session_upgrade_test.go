@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,12 +26,12 @@ import (
 // own behavior is covered where it lives.
 type upgradeTestWorkflow struct {
 	healthyRuntimeWorkflow
-	targets []string
-	err     error
+	upgraded []string
+	err      error
 }
 
-func (w *upgradeTestWorkflow) Upgrade(_ context.Context, session *apiv1.Session, target string) (*apiv1.Session, error) {
-	w.targets = append(w.targets, target)
+func (w *upgradeTestWorkflow) Upgrade(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	w.upgraded = append(w.upgraded, session.GetId())
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -82,39 +81,24 @@ func TestUpgradeSessionThroughGRPC(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
-	revision := strings.Repeat("ab", 32)
+	t.Run("Given the Session's creator, when they upgrade it, assert that the workflow upgrades that Session and it is returned", func(t *testing.T) {
+		fixture := newUpgradeGRPCFixture(t)
 
-	for _, target := range []string{"", revision} {
-		t.Run(fmt.Sprintf("Given the Session's creator, when they upgrade it to revision %q, assert that the workflow receives that target and the Session is returned", target), func(t *testing.T) {
-			fixture := newUpgradeGRPCFixture(t)
+		response, err := fixture.client.UpgradeSession(fixture.owner, &apiv1.UpgradeSessionRequest{SessionId: fixture.session.Id})
 
-			response, err := fixture.client.UpgradeSession(fixture.owner, &apiv1.UpgradeSessionRequest{SessionId: fixture.session.Id, TargetRevision: target})
+		require.NoError(t, err)
+		require.Equal(t, fixture.session.Id, response.GetSession().GetId())
+		require.Equal(t, []string{fixture.session.Id}, fixture.workflow.upgraded)
+	})
 
-			require.NoError(t, err)
-			require.Equal(t, fixture.session.Id, response.GetSession().GetId())
-			require.Equal(t, []string{target}, fixture.workflow.targets)
-		})
-	}
+	t.Run("Given a malformed Session ID, when the upgrade is requested, assert that it is rejected as invalid before any upgrade starts", func(t *testing.T) {
+		fixture := newUpgradeGRPCFixture(t)
 
-	for _, test := range []struct {
-		name    string
-		request *apiv1.UpgradeSessionRequest
-	}{
-		{name: "a malformed Session ID", request: &apiv1.UpgradeSessionRequest{SessionId: "invalid"}},
-		{name: "a target that is not a revision digest", request: &apiv1.UpgradeSessionRequest{TargetRevision: "latest"}},
-	} {
-		t.Run("Given "+test.name+", when the upgrade is requested, assert that it is rejected as invalid before any upgrade starts", func(t *testing.T) {
-			fixture := newUpgradeGRPCFixture(t)
-			if test.request.SessionId == "" {
-				test.request.SessionId = fixture.session.Id
-			}
+		_, err := fixture.client.UpgradeSession(fixture.owner, &apiv1.UpgradeSessionRequest{SessionId: "invalid"})
 
-			_, err := fixture.client.UpgradeSession(fixture.owner, test.request)
-
-			require.Equal(t, codes.InvalidArgument, status.Code(err))
-			require.Empty(t, fixture.workflow.targets)
-		})
-	}
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.Empty(t, fixture.workflow.upgraded)
+	})
 
 	t.Run("Given a read-only share of the Session, when its holder requests an upgrade, assert that permission is denied and nothing is upgraded", func(t *testing.T) {
 		fixture := newUpgradeGRPCFixture(t)
@@ -125,7 +109,7 @@ func TestUpgradeSessionThroughGRPC(t *testing.T) {
 		_, err = fixture.client.UpgradeSession(readOnly, &apiv1.UpgradeSessionRequest{SessionId: fixture.session.Id})
 
 		require.Equal(t, codes.PermissionDenied, status.Code(err))
-		require.Empty(t, fixture.workflow.targets)
+		require.Empty(t, fixture.workflow.upgraded)
 	})
 
 	t.Run("Given another user's Session, when a user without access requests an upgrade, assert that the Session is not found and nothing is upgraded", func(t *testing.T) {
@@ -134,7 +118,7 @@ func TestUpgradeSessionThroughGRPC(t *testing.T) {
 		_, err := fixture.client.UpgradeSession(fixture.visitor, &apiv1.UpgradeSessionRequest{SessionId: fixture.session.Id})
 
 		require.Equal(t, codes.NotFound, status.Code(err))
-		require.Empty(t, fixture.workflow.targets)
+		require.Empty(t, fixture.workflow.upgraded)
 	})
 
 	for _, test := range []struct {

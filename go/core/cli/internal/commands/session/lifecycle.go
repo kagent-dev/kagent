@@ -37,12 +37,10 @@ type DeleteCfg struct {
 	Force        bool
 }
 
-// UpgradeCfg configures a Session upgrade. An empty Revision selects the Agent's
-// latest revision.
+// UpgradeCfg configures a Session upgrade.
 type UpgradeCfg struct {
 	OutputFormat string
 	SessionID    string
-	Revision     string
 }
 
 // runCreate creates a Session.
@@ -166,7 +164,7 @@ func upgradeSession(
 	out io.Writer,
 ) error {
 	response, err := client.UpgradeSession(ctx, &apiv1.UpgradeSessionRequest{
-		SessionId: cfg.SessionID, TargetRevision: cfg.Revision,
+		SessionId: cfg.SessionID,
 	})
 	switch status.Code(err) {
 	case codes.Aborted:
@@ -268,6 +266,5 @@ revision cannot run the Session, it stays on its current revision.`,
 			return runUpgrade(cmd.Context(), options, cfg, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&cfg.Revision, "revision", "", "Agent revision to upgrade to (the latest when omitted)")
 	return cmd
 }

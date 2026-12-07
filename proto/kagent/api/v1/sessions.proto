@@ -128,11 +128,6 @@ message RevertSessionResponse {
 
 message UpgradeSessionRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
-  // Revision to adopt. Empty selects the Agent's latest successful revision
-  // when the upgrade is admitted.
-  string target_revision = 2 [(buf.validate.field).string = {
-    pattern: "^([0-9a-f]{64})?$"
-  }];
 }
 
 message UpgradeSessionResponse {

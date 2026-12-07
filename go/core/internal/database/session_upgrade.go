@@ -14,21 +14,22 @@ import (
 
 // SessionUpgrade is an admitted move of a Session to another revision of its
 // Agent. TargetRevision is empty exactly when the Session already runs the
-// requested revision, in which case no operation was started.
+// Agent's latest successful revision, in which case no operation was started.
 type SessionUpgrade struct {
 	SessionOperation
 	TargetRevision string
 }
 
 // BeginSessionUpgrade admits or joins an upgrade under the session lock and pins
-// the target revision until the upgrade commits or aborts. An empty
-// targetRevision selects the Agent's latest successful revision.
+// the target revision until the upgrade commits or aborts. The target is the
+// Agent's latest successful revision when the upgrade is admitted; a repeated
+// call joins the admitted upgrade and keeps its target.
 //
 // ErrFailedPrecondition means the upgrade cannot start until the caller changes
-// something: the target is unusable or belongs to another Agent, or a turn is
-// running or waiting for input. ErrConflict means other lifecycle work owns the
-// Session, including an upgrade to a different target. Callers authorize access.
-func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID, targetRevision string) (*SessionUpgrade, error) {
+// something: the Agent has no usable revision, or a turn is running or waiting
+// for input. ErrConflict means other lifecycle work owns the Session. Callers
+// authorize access.
+func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID string) (*SessionUpgrade, error) {
 	var upgrade *SessionUpgrade
 	err := c.withTx(ctx, func(tx pgx.Tx) error {
 		row, err := lockSession(ctx, tx, sessionID)
@@ -43,9 +44,6 @@ func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID, targetRevis
 			if err != nil {
 				return err
 			}
-			if targetRevision != "" && targetRevision != pinned {
-				return fmt.Errorf("session is upgrading to another revision: %w", ErrConflict)
-			}
 			upgrade, err = toSessionUpgrade(row, pinned)
 			return err
 		}
@@ -56,30 +54,23 @@ func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID, targetRevis
 		if !LifecycleIdle(session) {
 			return fmt.Errorf("session lifecycle operation in progress: %w", ErrConflict)
 		}
-		target := targetRevision
-		if target == "" {
-			target, err = getLatestSuccessfulRevisionForUpdate(ctx, tx, session.GetAgent())
-			if errors.Is(err, ErrNotFound) {
-				return fmt.Errorf("agent has no ready revision to upgrade to: %w", ErrFailedPrecondition)
-			}
-			if err != nil {
-				return err
-			}
+		target, err := getLatestSuccessfulRevisionForUpdate(ctx, tx, session.GetAgent())
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("agent has no ready revision to upgrade to: %w", ErrFailedPrecondition)
+		}
+		if err != nil {
+			return err
 		}
 		if target == derefStr(row.PreparedRevision) {
 			upgrade, err = toSessionUpgrade(row, "")
 			return err
 		}
-		revision, err := getAvailableRuntimeRevisionForUpdate(ctx, tx, target)
+		_, err = getAvailableRuntimeRevisionForUpdate(ctx, tx, target)
 		if err = notFoundOr(err); errors.Is(err, ErrNotFound) || errors.Is(err, ErrObjectDeleting) || errors.Is(err, ErrConflict) {
 			return fmt.Errorf("revision %s is not an available Agent revision: %w", target, ErrFailedPrecondition)
 		}
 		if err != nil {
 			return err
-		}
-		agent := session.GetAgent()
-		if agent.GetRef().GetNamespace() != revision.Namespace || agent.GetRef().GetName() != revision.AgentName || agent.GetUid() != revision.AgentUID {
-			return fmt.Errorf("revision %s does not belong to the session's Agent: %w", target, ErrFailedPrecondition)
 		}
 		if err := admitSessionUpgrade(ctx, tx, row); err != nil {
 			return err

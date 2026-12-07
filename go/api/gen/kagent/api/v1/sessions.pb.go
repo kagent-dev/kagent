@@ -771,13 +771,10 @@ func (x *RevertSessionResponse) GetSession() *Session {
 }
 
 type UpgradeSessionRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Revision to adopt. Empty selects the Agent's latest successful revision
-	// when the upgrade is admitted.
-	TargetRevision string `protobuf:"bytes,2,opt,name=target_revision,json=targetRevision,proto3" json:"target_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpgradeSessionRequest) Reset() {
@@ -813,13 +810,6 @@ func (*UpgradeSessionRequest) Descriptor() ([]byte, []int) {
 func (x *UpgradeSessionRequest) GetSessionId() string {
 	if x != nil {
 		return x.SessionId
-	}
-	return ""
-}
-
-func (x *UpgradeSessionRequest) GetTargetRevision() string {
-	if x != nil {
-		return x.TargetRevision
 	}
 	return ""
 }
@@ -1387,11 +1377,10 @@ const file_kagent_api_v1_sessions_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"I\n" +
 	"\x15RevertSessionResponse\x120\n" +
-	"\asession\x18\x01 \x01(\v2\x16.kagent.api.v1.SessionR\asession\"\x83\x01\n" +
+	"\asession\x18\x01 \x01(\v2\x16.kagent.api.v1.SessionR\asession\"@\n" +
 	"\x15UpgradeSessionRequest\x12'\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12A\n" +
-	"\x0ftarget_revision\x18\x02 \x01(\tB\x18\xbaH\x15r\x132\x11^([0-9a-f]{64})?$R\x0etargetRevision\"J\n" +
+	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"J\n" +
 	"\x16UpgradeSessionResponse\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.kagent.api.v1.SessionR\asession\"U\n" +
 	"\x14DeleteSessionRequest\x12'\n" +

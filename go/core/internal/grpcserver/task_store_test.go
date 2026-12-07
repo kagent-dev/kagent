@@ -767,7 +767,7 @@ func (healthyRuntimeWorkflow) Create(_ context.Context, session *apiv1.Session) 
 	return session, nil
 }
 
-func (healthyRuntimeWorkflow) Upgrade(_ context.Context, session *apiv1.Session, _ string) (*apiv1.Session, error) {
+func (healthyRuntimeWorkflow) Upgrade(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
 	return session, nil
 }
 

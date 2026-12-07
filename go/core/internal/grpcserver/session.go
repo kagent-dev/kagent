@@ -52,7 +52,7 @@ func (s *sessionServer) UpdateSessionName(ctx context.Context, request *apiv1.Up
 }
 
 func (s *sessionServer) UpgradeSession(ctx context.Context, request *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error) {
-	session, err := s.service.Upgrade(ctx, request.GetSessionId(), request.GetTargetRevision())
+	session, err := s.service.Upgrade(ctx, request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}

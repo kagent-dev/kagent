@@ -97,18 +97,16 @@ func TestDeleteSessionForce(t *testing.T) {
 }
 
 func TestUpgradeSession(t *testing.T) {
-	for _, revision := range []string{"", "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"} {
-		t.Run("Given a Session, when it is upgraded to revision \""+revision+"\", assert that the request carries that target and the upgraded Session is printed", func(t *testing.T) {
-			client := &lifecycleSessionClient{upgradeSession: testSession()}
-			var output bytes.Buffer
+	t.Run("Given a Session, when it is upgraded, assert that the request names it and the upgraded Session is printed", func(t *testing.T) {
+		client := &lifecycleSessionClient{upgradeSession: testSession()}
+		var output bytes.Buffer
 
-			err := upgradeSession(t.Context(), client, &UpgradeCfg{SessionID: testSessionID, Revision: revision}, clioutput.FormatTable, &output)
+		err := upgradeSession(t.Context(), client, &UpgradeCfg{SessionID: testSessionID}, clioutput.FormatTable, &output)
 
-			require.NoError(t, err)
-			assert.Equal(t, &apiv1.UpgradeSessionRequest{SessionId: testSessionID, TargetRevision: revision}, client.upgradeRequest)
-			assert.Contains(t, output.String(), testSessionID)
-		})
-	}
+		require.NoError(t, err)
+		assert.Equal(t, &apiv1.UpgradeSessionRequest{SessionId: testSessionID}, client.upgradeRequest)
+		assert.Contains(t, output.String(), testSessionID)
+	})
 
 	for _, test := range []struct {
 		name string

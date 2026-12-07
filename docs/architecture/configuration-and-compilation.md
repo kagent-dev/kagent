@@ -16,7 +16,11 @@ Agent compilation rejects managed harness combinations without one.
 `Agent` pairs one template and one Harness. The required `template` field selects
 either `inline` for a complete embedded spec or `ref` for a local AgentTemplate.
 The required `harnessRef` selects a Harness in the Agent's namespace; Harness
-configuration cannot be embedded in an Agent. This boundary lets platform owners
+configuration cannot be embedded in an Agent. `harnessRef` and the type of a
+Harness (`kagent`, `codex`, `claude`, or `byo`) are immutable, so every revision
+of an Agent runs on the same kind of harness and an existing Session can be
+[upgraded](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision) to
+any of them. This boundary lets platform owners
 manage runtime policy independently from Agent authors. Inline template specs are
 complete values, not overrides. References, including those inside inline specs,
 resolve in the Agent's namespace. The reusable resources have no binding to each other. Child templates are selected

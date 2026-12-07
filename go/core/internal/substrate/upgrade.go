@@ -16,6 +16,12 @@ import (
 // other upgrade error leaves the outcome unknown; the caller retries it.
 var ErrActorUpgradeRolledBack = errors.New("actor upgrade was rolled back")
 
+// ActorUpgradeCleanupTimeout bounds the work ApplyActorUpgrade still does after
+// its context ended: suspending a started target, or restoring the source after
+// a known failure. Callers end the context this long before their execution
+// claim expires, so that work cannot overlap the next attempt.
+const ActorUpgradeCleanupTimeout = 15 * time.Second
+
 // ActorUpgrade moves one Actor from the Source binding's template to the
 // Target's in place. Both bindings name the same Actor. Settle is how long the
 // upgraded runtime must stay RUNNING before the upgrade commits.
@@ -64,7 +70,9 @@ func PrepareActorUpgrade(ctx context.Context, actors LifecycleClient, upgrade Ac
 // target cannot tell whether it has started there, and starts it again.
 //
 // Substrate refusing the repoint, or a target runtime that does not stay
-// running, rolls the Actor back and returns ErrActorUpgradeRolledBack.
+// running, rolls the Actor back and returns ErrActorUpgradeRolledBack. A context
+// that ends after the target started says nothing about the target: the Actor is
+// suspended where it is and the upgrade stays pending.
 func ApplyActorUpgrade(ctx context.Context, actors LifecycleClient, transition *ActorUpgradeTransition) (*ateapipb.Actor, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -83,11 +91,18 @@ func ApplyActorUpgrade(ctx context.Context, actors LifecycleClient, transition *
 		return nil, fmt.Errorf("actor %s/%s template changed during upgrade", target.Atespace, target.Name)
 	}
 	if startErr := transition.start(ctx, actors, actor); startErr != nil {
+		if ctx.Err() != nil {
+			return nil, transition.park(ctx, actors, startErr)
+		}
 		return nil, transition.rollBack(ctx, actors, startErr)
 	}
 	actor, err = actors.SuspendActor(ctx, target.Atespace, target.Name)
 	if err != nil {
-		return nil, fmt.Errorf("suspend upgraded Actor %s/%s: %w", target.Atespace, target.Name, err)
+		err = fmt.Errorf("suspend upgraded Actor %s/%s: %w", target.Atespace, target.Name, err)
+		if ctx.Err() != nil {
+			return nil, transition.park(ctx, actors, err)
+		}
+		return nil, err
 	}
 	if err := transition.check(actor, target, ateapipb.ActorState_ACTOR_STATE_SUSPENDED); err != nil {
 		return nil, err
@@ -144,7 +159,7 @@ func (t *ActorUpgradeTransition) repoint(ctx context.Context, actors LifecycleCl
 }
 
 // start runs the target runtime and requires it to stay RUNNING for the settle
-// window, which is what shows it accepted the restored volumes.
+// window, which shows that it boots on the Actor's existing volumes.
 func (t *ActorUpgradeTransition) start(ctx context.Context, actors LifecycleClient, actor *ateapipb.Actor) error {
 	target := t.upgrade.Target
 	if err := actors.EnsureActorEgressPolicy(ctx, target.Atespace, target.Name, target.Revision); err != nil {
@@ -176,11 +191,38 @@ func (t *ActorUpgradeTransition) start(ctx context.Context, actors LifecycleClie
 	return nil
 }
 
+// cleanupContext ignores the attempt's cancellation and ends
+// ActorUpgradeCleanupTimeout after the attempt's deadline, or after now when
+// that deadline has passed.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	end := time.Now()
+	if deadline, ok := ctx.Deadline(); ok && deadline.After(end) {
+		end = deadline
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), end.Add(ActorUpgradeCleanupTimeout))
+}
+
+// park suspends an Actor whose attempt ended while the target may be running,
+// so an upgrade nobody retries does not leave it running. The upgrade stays
+// pending either way; cause is always returned.
+func (t *ActorUpgradeTransition) park(ctx context.Context, actors LifecycleClient, cause error) error {
+	target := t.upgrade.Target
+	ctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	if _, err := actors.SuspendActor(ctx, target.Atespace, target.Name); err != nil {
+		return fmt.Errorf("%w; suspending the upgraded Actor failed: %w", cause, err)
+	}
+	return cause
+}
+
 // rollBack restores the source runtime after the target failed to start. It
 // acts only on an Actor observed CRASHED or SUSPENDED: a start whose response
-// was lost may still be running, and that upgrade must be retried instead.
+// was lost may still be running, and that upgrade must be retried instead. The
+// failure is already known, so a caller that disconnects does not interrupt it.
 func (t *ActorUpgradeTransition) rollBack(ctx context.Context, actors LifecycleClient, cause error) error {
 	source, target := t.upgrade.Source, t.upgrade.Target
+	ctx, cancel := cleanupContext(ctx)
+	defer cancel()
 	failed := func(err error) error {
 		return fmt.Errorf("%w; restoring the previous runtime failed: %w", cause, err)
 	}

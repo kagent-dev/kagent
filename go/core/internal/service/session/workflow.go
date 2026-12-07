@@ -35,7 +35,7 @@ type workflowStore interface {
 	ReleaseRuntimeOperation(context.Context, string, uuid.UUID, uuid.UUID) error
 	FinishSessionOperation(context.Context, string, uuid.UUID, uuid.UUID, string, string, string) (*apiv1.Session, error)
 	GetSessionOperation(context.Context, string, uuid.UUID) (*database.SessionOperation, error)
-	BeginSessionUpgrade(context.Context, string, string) (*database.SessionUpgrade, error)
+	BeginSessionUpgrade(context.Context, string) (*database.SessionUpgrade, error)
 	FinishSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID, database.SessionTaskSnapshot) (*apiv1.Session, error)
 	AbortSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID) (*apiv1.Session, error)
 }
@@ -91,14 +91,15 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 // logical READY state and records its external snapshot URI. Only a checkpoint
 // retains a copy after the Actor advances.
 func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*database.SessionTaskSnapshot, error) {
-	return w.suspendRuntime(ctx, session, true)
+	return w.suspendRuntime(ctx, session, "", true)
 }
 
 // suspendRuntime suspends the verified Actor. Without a task boundary to
 // restore, an Actor already suspended without a snapshot URI is accepted and
 // no snapshot is returned. Synchronous suspension is reentrant, so a worker that
-// takes over an expired claim can repeat this call.
-func (w *ActorWorkflow) suspendRuntime(ctx context.Context, session *apiv1.Session, requireSnapshot bool) (*database.SessionTaskSnapshot, error) {
+// takes over an expired claim can repeat this call. upgradeTarget names the
+// revision an interrupted upgrade may already have moved the Actor to.
+func (w *ActorWorkflow) suspendRuntime(ctx context.Context, session *apiv1.Session, upgradeTarget string, requireSnapshot bool) (*database.SessionTaskSnapshot, error) {
 	revision, err := w.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
 	if err != nil {
 		return nil, fmt.Errorf("load prepared revision: %w", err)
@@ -107,6 +108,11 @@ func (w *ActorWorkflow) suspendRuntime(ctx context.Context, session *apiv1.Sessi
 	current, err := w.actors.GetActor(ctx, atespace, name)
 	if err != nil {
 		return nil, err
+	}
+	if upgradeTarget != "" && !validActorIdentity(current, revision, name) {
+		if revision, err = w.store.GetRuntimeRevision(ctx, upgradeTarget); err != nil {
+			return nil, fmt.Errorf("load upgrade target revision: %w", err)
+		}
 	}
 	if err := w.verifyActor(ctx, session, revision, current); err != nil {
 		return nil, err

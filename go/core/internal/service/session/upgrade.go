@@ -14,23 +14,23 @@ import (
 )
 
 // upgradeSettleWindow is how long an upgraded runtime must stay running before
-// the upgrade commits. A runtime that cannot load the conversation written by
-// the previous revision exits during startup, well inside this window.
+// the upgrade commits. It shows that the target revision boots on the Actor's
+// existing volumes. Runtimes load the conversation when a turn runs, so it does
+// not show that the target can continue the conversation.
 const upgradeSettleWindow = 3 * time.Second
 
-// Upgrade moves the Session's Actor to targetRevision of its Agent in place,
-// keeping its volumes and therefore the conversation. An empty targetRevision
-// selects the Agent's latest successful revision. A Session already on the
-// target is returned unchanged.
+// Upgrade moves the Session's Actor to its Agent's latest successful revision
+// in place, keeping its volumes and therefore the conversation. A Session
+// already on that revision is returned unchanged.
 //
 // An upgrade the new runtime cannot accept is rolled back: the Session stays on
 // its previous revision and the error wraps database.ErrFailedPrecondition. Any
 // other failure leaves the upgrade pending, and repeating the call continues it.
-func (w *ActorWorkflow) Upgrade(ctx context.Context, session *apiv1.Session, targetRevision string) (_ *apiv1.Session, err error) {
+func (w *ActorWorkflow) Upgrade(ctx context.Context, session *apiv1.Session) (_ *apiv1.Session, err error) {
 	ctx, cancelAttempt := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
 	defer cancelAttempt()
 	sessionID := session.GetId()
-	admitted, err := w.store.BeginSessionUpgrade(ctx, sessionID, targetRevision)
+	admitted, err := w.store.BeginSessionUpgrade(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,12 @@ func (w *ActorWorkflow) Upgrade(ctx context.Context, session *apiv1.Session, tar
 	finish := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	}
-	actor, err := substrate.ApplyActorUpgrade(substrate.WithCallerDeadline(ctx), w.actors, transition)
+	// The claim lasts until this attempt's deadline. Runtime work ends early
+	// enough that its cleanup finishes before another attempt can claim.
+	deadline, _ := ctx.Deadline()
+	runtimeCtx, cancelRuntime := context.WithDeadline(substrate.WithCallerDeadline(ctx), deadline.Add(-substrate.ActorUpgradeCleanupTimeout))
+	defer cancelRuntime()
+	actor, err := substrate.ApplyActorUpgrade(runtimeCtx, w.actors, transition)
 	if errors.Is(err, substrate.ErrActorUpgradeRolledBack) {
 		finishCtx, cancel := finish()
 		defer cancel()

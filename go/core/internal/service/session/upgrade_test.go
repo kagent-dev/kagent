@@ -22,7 +22,7 @@ func TestSessionUpgrade(t *testing.T) {
 	t.Run("Given a Session behind its Agent, when it is upgraded without a target, assert that it runs the latest revision on the same Actor", func(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 
-		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 
 		require.NoError(t, err)
 		require.Equal(t, "revision-2", upgraded.PreparedRevision)
@@ -37,11 +37,11 @@ func TestSessionUpgrade(t *testing.T) {
 
 	t.Run("Given a Session on its Agent's latest revision, when it is upgraded again, assert that the Actor is not touched", func(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
-		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 		require.NoError(t, err)
 		fixture.actors.resumes = 0
 
-		again, err := fixture.workflow.Upgrade(t.Context(), upgraded, "")
+		again, err := fixture.workflow.Upgrade(t.Context(), upgraded)
 
 		require.NoError(t, err)
 		require.Equal(t, "revision-2", again.PreparedRevision)
@@ -52,7 +52,7 @@ func TestSessionUpgrade(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 		fixture.actors.updateErr = status.Error(codes.FailedPrecondition, "volumes changed")
 
-		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 
 		require.ErrorIs(t, err, database.ErrFailedPrecondition)
 		require.ErrorContains(t, err, "volumes changed")
@@ -64,7 +64,7 @@ func TestSessionUpgrade(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 		fixture.actors.crashAfterResume = true
 
-		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 
 		require.ErrorIs(t, err, database.ErrFailedPrecondition)
 		fixture.assertIdleOn("revision-1")
@@ -74,7 +74,7 @@ func TestSessionUpgrade(t *testing.T) {
 		require.Equal(t, "revision-1", fixture.actors.policyRevision)
 
 		fixture.actors.crashAfterResume = false
-		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 		require.NoError(t, err)
 		require.Equal(t, "revision-2", upgraded.PreparedRevision)
 	})
@@ -83,7 +83,7 @@ func TestSessionUpgrade(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 		fixture.actors.resumeErr = status.Error(codes.Unavailable, "connection reset")
 
-		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 
 		require.Error(t, err)
 		require.NotErrorIs(t, err, database.ErrFailedPrecondition)
@@ -93,7 +93,33 @@ func TestSessionUpgrade(t *testing.T) {
 		require.Equal(t, "revision-1", pending.PreparedRevision)
 
 		fixture.actors.resumeErr = nil
-		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
+		require.NoError(t, err)
+		require.Equal(t, "revision-2", upgraded.PreparedRevision)
+	})
+
+	t.Run("Given an upgrade left pending with its Actor running on the target, when the runtime reports idle, assert that the Actor is suspended and a repeated call completes the upgrade", func(t *testing.T) {
+		fixture := newUpgradeWorkflowFixture(t)
+		fixture.actors.resumeErr = status.Error(codes.Unavailable, "connection reset")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
+		require.Error(t, err)
+		require.Equal(t, ateapipb.ActorState_ACTOR_STATE_RUNNING, fixture.actor().GetStatus().GetState())
+		fixture.actors.resumeErr = nil
+
+		require.NoError(t, fixture.store.ReportSessionIdle(t.Context(), fixture.session.Id))
+		work, err := fixture.store.ClaimSessionQuiescence(t.Context())
+		require.NoError(t, err)
+		fixture.workflow.quiesceIdleSession(t.Context(), work)
+
+		require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, fixture.actor().GetStatus().GetState())
+		require.Equal(t, "assistant-kagent-revision-2", fixture.actor().GetActorTemplate().GetName())
+		pending, err := fixture.store.GetSessionByID(t.Context(), fixture.session.Id)
+		require.NoError(t, err)
+		require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE, pending.Operation)
+		require.Equal(t, "revision-1", pending.PreparedRevision)
+		_, err = fixture.store.ClaimSessionQuiescence(t.Context())
+		require.ErrorIs(t, err, database.ErrNotFound, "the suspension must be recorded, not left to repeat")
+		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 		require.NoError(t, err)
 		require.Equal(t, "revision-2", upgraded.PreparedRevision)
 	})
@@ -101,7 +127,7 @@ func TestSessionUpgrade(t *testing.T) {
 	t.Run("Given an upgrade left pending on the target template, when the Session is deleted, assert that its Actor is removed", func(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 		fixture.actors.resumeErr = status.Error(codes.Unavailable, "connection reset")
-		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 		require.Error(t, err)
 		require.Equal(t, "assistant-kagent-revision-2", fixture.actor().GetActorTemplate().GetName())
 
@@ -117,7 +143,7 @@ func TestSessionUpgrade(t *testing.T) {
 		fixture := newUpgradeWorkflowFixture(t)
 		fixture.actors.readErr = status.Error(codes.Unavailable, "substrate down")
 
-		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session, "")
+		_, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 
 		require.Error(t, err)
 		require.NotErrorIs(t, err, database.ErrFailedPrecondition)

@@ -3,6 +3,7 @@ package substrate
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
@@ -93,6 +94,41 @@ func TestActorUpgrade(t *testing.T) {
 		require.Equal(t, "target", actor.GetActorTemplate().GetName())
 	})
 
+	t.Run("Given an attempt that ends while the target runtime settles, when the upgrade is applied, assert that the Actor is suspended on the target and the upgrade stays pending", func(t *testing.T) {
+		fixture := newUpgradeFixture(t, "source", ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+		fixture.upgrade.Settle = time.Hour
+		ctx, cancel := context.WithCancel(t.Context())
+		fixture.actors.onCall = func(call string) {
+			if call == "resume" {
+				cancel()
+			}
+		}
+
+		_, err := fixture.applyWith(ctx)
+
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, ErrActorUpgradeRolledBack)
+		require.Equal(t, []string{"update:target", "policy:target-revision", "resume", "suspend"}, fixture.actors.calls)
+		fixture.assertSuspendedOn("target")
+	})
+
+	t.Run("Given a caller that disconnects while a crashed target is rolled back, when the upgrade is applied, assert that the rollback still completes", func(t *testing.T) {
+		fixture := newUpgradeFixture(t, "source", ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+		fixture.actors.crashAfterResume = true
+		ctx, cancel := context.WithCancel(t.Context())
+		fixture.actors.onCall = func(call string) {
+			if call == "revert" {
+				cancel()
+			}
+		}
+
+		_, err := fixture.applyWith(ctx)
+
+		require.ErrorIs(t, err, ErrActorUpgradeRolledBack)
+		require.Equal(t, []string{"update:target", "policy:target-revision", "resume", "revert", "update:source", "policy:source-revision"}, fixture.actors.calls)
+		fixture.assertSuspendedOn("source")
+	})
+
 	t.Run("Given an Actor replaced after preparation, when the upgrade is applied, assert that the replacement is not touched", func(t *testing.T) {
 		fixture := newUpgradeFixture(t, "source", ateapipb.ActorState_ACTOR_STATE_RUNNING)
 		transition, err := PrepareActorUpgrade(t.Context(), fixture.actors, fixture.upgrade)
@@ -161,9 +197,14 @@ func newUpgradeFixture(t *testing.T, template string, state ateapipb.ActorState)
 
 func (f *upgradeFixture) apply() (*ateapipb.Actor, error) {
 	f.t.Helper()
-	transition, err := PrepareActorUpgrade(f.t.Context(), f.actors, f.upgrade)
+	return f.applyWith(f.t.Context())
+}
+
+func (f *upgradeFixture) applyWith(ctx context.Context) (*ateapipb.Actor, error) {
+	f.t.Helper()
+	transition, err := PrepareActorUpgrade(ctx, f.actors, f.upgrade)
 	require.NoError(f.t, err)
-	return ApplyActorUpgrade(f.t.Context(), f.actors, transition)
+	return ApplyActorUpgrade(ctx, f.actors, transition)
 }
 
 func (f *upgradeFixture) assertSuspendedOn(template string) {
@@ -180,30 +221,48 @@ func upgradeSnapshot(generation int32) *ateapipb.Snapshot {
 
 // upgradeActors models the Substrate rules an upgrade depends on: a template
 // changes only while SUSPENDED, a suspension adds a snapshot, and a revert
-// restores the latest one. Unexpected calls use the embedded nil interface.
+// restores the latest one. A call on an ended context fails, as an RPC would.
+// Unexpected calls use the embedded nil interface.
 type upgradeActors struct {
 	LifecycleClient
 	actor            *ateapipb.Actor
 	calls            []string
+	onCall           func(call string)
 	updateErr        error
 	resumeErr        error
 	crashAfterResume bool
 }
 
-func (a *upgradeActors) GetActor(context.Context, string, string) (*ateapipb.Actor, error) {
+// record notes a mutating call unless its context already ended.
+func (a *upgradeActors) record(ctx context.Context, call string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.calls = append(a.calls, call)
+	if a.onCall != nil {
+		a.onCall(call)
+	}
+	return nil
+}
+
+func (a *upgradeActors) GetActor(ctx context.Context, _, _ string) (*ateapipb.Actor, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if a.actor == nil {
 		return nil, status.Error(codes.NotFound, "missing")
 	}
 	return proto.CloneOf(a.actor), nil
 }
 
-func (a *upgradeActors) EnsureActorEgressPolicy(_ context.Context, _, _, revision string) error {
-	a.calls = append(a.calls, "policy:"+revision)
-	return nil
+func (a *upgradeActors) EnsureActorEgressPolicy(ctx context.Context, _, _, revision string) error {
+	return a.record(ctx, "policy:"+revision)
 }
 
-func (a *upgradeActors) UpdateActorTemplate(_ context.Context, observed *ateapipb.Actor, _, name string) (*ateapipb.Actor, error) {
-	a.calls = append(a.calls, "update:"+name)
+func (a *upgradeActors) UpdateActorTemplate(ctx context.Context, observed *ateapipb.Actor, _, name string) (*ateapipb.Actor, error) {
+	if err := a.record(ctx, "update:"+name); err != nil {
+		return nil, err
+	}
 	if a.updateErr != nil {
 		return nil, a.updateErr
 	}
@@ -217,8 +276,10 @@ func (a *upgradeActors) UpdateActorTemplate(_ context.Context, observed *ateapip
 	return proto.CloneOf(a.actor), nil
 }
 
-func (a *upgradeActors) ResumeActor(context.Context, string, string) (*ateapipb.Actor, error) {
-	a.calls = append(a.calls, "resume")
+func (a *upgradeActors) ResumeActor(ctx context.Context, _, _ string) (*ateapipb.Actor, error) {
+	if err := a.record(ctx, "resume"); err != nil {
+		return nil, err
+	}
 	a.actor.Status.State = ateapipb.ActorState_ACTOR_STATE_RUNNING
 	if a.resumeErr != nil {
 		return nil, a.resumeErr
@@ -230,8 +291,10 @@ func (a *upgradeActors) ResumeActor(context.Context, string, string) (*ateapipb.
 	return resumed, nil
 }
 
-func (a *upgradeActors) SuspendActor(context.Context, string, string) (*ateapipb.Actor, error) {
-	a.calls = append(a.calls, "suspend")
+func (a *upgradeActors) SuspendActor(ctx context.Context, _, _ string) (*ateapipb.Actor, error) {
+	if err := a.record(ctx, "suspend"); err != nil {
+		return nil, err
+	}
 	a.actor.Status.State = ateapipb.ActorState_ACTOR_STATE_SUSPENDED
 	next := LatestActorSnapshot(a.actor).GetGeneration() + 1
 	if a.actor.GetActorTemplate().GetName() == "source" {
@@ -241,8 +304,10 @@ func (a *upgradeActors) SuspendActor(context.Context, string, string) (*ateapipb
 	return proto.CloneOf(a.actor), nil
 }
 
-func (a *upgradeActors) RevertActor(context.Context, string, string) (*ateapipb.Actor, error) {
-	a.calls = append(a.calls, "revert")
+func (a *upgradeActors) RevertActor(ctx context.Context, _, _ string) (*ateapipb.Actor, error) {
+	if err := a.record(ctx, "revert"); err != nil {
+		return nil, err
+	}
 	if a.actor.Status.State != ateapipb.ActorState_ACTOR_STATE_CRASHED {
 		return nil, status.Error(codes.FailedPrecondition, "actor is not crashed")
 	}

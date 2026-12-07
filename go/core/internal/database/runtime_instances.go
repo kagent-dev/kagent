@@ -136,7 +136,7 @@ func beginRuntimeOperation(ctx context.Context, tx pgx.Tx, row runtimeInstanceRo
 // A client can retry an abandoned attempt after this bound without a sweeper.
 const RuntimeOperationTimeout = 2 * time.Minute
 
-func (c *Client) claimRuntimeOperation(ctx context.Context, id, kind string, operationID, executorID uuid.UUID) (bool, error) {
+func claimRuntimeOperation(ctx context.Context, db dbExecutor, id, kind string, operationID, executorID uuid.UUID) (bool, error) {
 	if operationID == uuid.Nil || executorID == uuid.Nil {
 		return false, ErrFailedPrecondition
 	}
@@ -147,7 +147,7 @@ func (c *Client) claimRuntimeOperation(ctx context.Context, id, kind string, ope
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	tag, err := c.db.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		UPDATE runtime_instance SET executor_id = $4,
 		    executor_expires_at = clock_timestamp() + $5 * interval '1 millisecond'
 		WHERE id = $1 AND kind = $2 AND operation_id = $3
