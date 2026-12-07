@@ -162,15 +162,16 @@ experimentalAnthropicSandboxes:
   # encoding of 32 random bytes; keep it stable across upgrades.
   credentialEncryptionSecretRef: ""
   # A non-empty list deploys the adapter.
-  # Each environmentSecretRef names a Secret in the release namespace with:
-  #   environment-id: Anthropic self-hosted environment ID.
-  #   environment-key: Anthropic environment credential, not an API key.
+  # Each environmentSecretRef selects a distinct Secret in the release namespace.
+  # idKey defaults to environment-id (Anthropic self-hosted environment ID).
+  # credentialKey defaults to environment-key (environment credential, not an API key).
   # Each environment requires one SandboxTemplate. Its namespace defaults to
   # the release namespace.
   environments: []
   # Example
   # environments:
-  #   - environmentSecretRef: anthropic-environment
+  #   - environmentSecretRef:
+  #       name: anthropic-environment
   #     sandboxTemplateName: anthropic-bash
   #     sandboxTemplateNamespace: workloads
 

@@ -11,8 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,8 +22,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
-	"gopkg.in/yaml.v3"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0" "google.golang.org/grpc" "gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/kagent-dev/kagent/go/api/client"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
@@ -37,10 +35,37 @@ import (
 	"github.com/kagent-dev/kagent/go/pkg/telemetry"
 )
 
-var schemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+func newKagentClient(url, tokenFile string) (*client.APIClientSet, error) {
+	opts := []client.ClientOption{client.WithGRPCTimeout(0)}
+	if tokenFile != "" {
+		opts = append(opts, client.WithGRPCDialOptions(grpc.WithPerRPCCredentials(projectedToken(tokenFile))))
+	}
+	return client.NewAPI(url, opts...)
+}
+
+type projectedToken string
+
+func (file projectedToken) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	data, err := os.ReadFile(string(file))
+	if err != nil {
+		return nil, fmt.Errorf("read projected ServiceAccount token: %w", err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return nil, errors.New("projected ServiceAccount token is empty")
+	}
+	return map[string]string{"authorization": "Bearer " + token}, nil
+}
+
+// The Helm worker calls the private in-cluster controller listener over h2c.
+func (projectedToken) RequireTransportSecurity() bool { return false }
 
 type environmentConfig struct {
-	EnvironmentSecretRef     string `yaml:"environmentSecretRef"`
+	EnvironmentSecretRef struct {
+		Name          string `yaml:"name"`
+		IDKey         string `yaml:"idKey"`
+		CredentialKey string `yaml:"credentialKey"`
+	} `yaml:"environmentSecretRef"`
 	SandboxTemplateName      string `yaml:"sandboxTemplateName"`
 	SandboxTemplateNamespace string `yaml:"sandboxTemplateNamespace"`
 }
@@ -62,10 +87,6 @@ func main() {
 }
 
 func run(ctx context.Context, migrate bool, configFile, credentials string, idle time.Duration) error {
-	schema := env.AnthropicSandboxDatabaseSchema.Get()
-	if !schemaPattern.MatchString(schema) {
-		return fmt.Errorf("%s must specify a dedicated PostgreSQL schema", env.AnthropicSandboxDatabaseSchema.Name())
-	}
 	dsn := env.AnthropicSandboxDatabaseURL.Get()
 	if dsn == "" {
 		return fmt.Errorf("%s is required", env.AnthropicSandboxDatabaseURL.Name())
@@ -74,11 +95,16 @@ func run(ctx context.Context, migrate bool, configFile, credentials string, idle
 	if err != nil {
 		return err
 	}
-	source := anthropicselfhostedsandboxworker.MigrationSource(schema)
+	sources := []migrations.Source{migrations.AnthropicSource(env.AnthropicSandboxDatabaseSchema.Get())}
 	if migrate {
-		return migrations.RunUp(ctx, db, []migrations.Source{source})
+		return migrations.RunUp(ctx, db, sources)
 	}
-	db.ConnConfig.RuntimeParams["search_path"] = pgx.Identifier{schema}.Sanitize()
+	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := migrations.VerifyMigrated(startup, db, sources); err != nil {
+		return fmt.Errorf("verify Anthropic sandbox migrations: %w", err)
+	}
+	db.ConnConfig.RuntimeParams["search_path"] = pgx.Identifier{sources[0].Schema}.Sanitize()
 	pool, err := pgxpool.NewWithConfig(ctx, db)
 	if err != nil {
 		return err
@@ -92,7 +118,7 @@ func run(ctx context.Context, migrate bool, configFile, credentials string, idle
 	if err != nil {
 		return err
 	}
-	kagent, err := client.NewAPI(env.AnthropicSandboxKagentURL.Get(), client.WithGRPCTimeout(0))
+	kagent, err := newKagentClient(env.AnthropicSandboxKagentURL.Get(), env.AnthropicSandboxKagentTokenFile.Get())
 	if err != nil {
 		return err
 	}
@@ -101,11 +127,6 @@ func run(ctx context.Context, migrate bool, configFile, credentials string, idle
 			logging.FromContext(ctx).WarnContext(ctx, "close Kagent client", "error", err)
 		}
 	}()
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := pool.Ping(startup); err != nil {
-		return errors.New("could not connect to adapter PostgreSQL")
-	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 15 * time.Second
 	defer transport.CloseIdleConnections()
@@ -150,15 +171,21 @@ func loadEnvironments(configFile, credentials, defaultNamespace string) ([]anthr
 		return nil, err
 	}
 	result := make([]anthropicselfhostedsandboxworker.Environment, 0, len(raw.Environments))
+	seen := make(map[string]bool, len(raw.Environments))
 	for i, env := range raw.Environments {
-		if env.EnvironmentSecretRef == "" {
-			return nil, fmt.Errorf("environments[%d].environmentSecretRef is required", i)
+		name := env.EnvironmentSecretRef.Name
+		if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
+			return nil, fmt.Errorf("environments[%d].environmentSecretRef.name: %s", i, strings.Join(problems, "; "))
 		}
+		if seen[name] {
+			return nil, fmt.Errorf("duplicate environment Secret reference %q", name)
+		}
+		seen[name] = true
 		template := templateReference(env.SandboxTemplateName, env.SandboxTemplateNamespace, defaultNamespace)
 		if template == nil {
 			return nil, fmt.Errorf("sandbox template name and namespace are required in environments[%d]", i)
 		}
-		dir := filepath.Join(credentials, strconv.Itoa(i))
+		dir := filepath.Join(credentials, name)
 		id, err := os.ReadFile(filepath.Join(dir, "environment-id"))
 		if err != nil {
 			return nil, err

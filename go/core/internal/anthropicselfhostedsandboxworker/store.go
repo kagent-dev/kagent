@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"embed"
 	"encoding/json"
 	"errors"
 	"time"
@@ -13,23 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
 )
 
 const leaseDuration = 30 * time.Second
 
-//go:embed migrations/*.sql
-var migrationFiles embed.FS
-
 var errLeaseLost = errors.New("assignment lease lost")
-
-func MigrationSource(schema string) migrations.Source {
-	return migrations.Source{
-		Name: "anthropic sandbox adapter", Schema: schema, TrackingTable: "anthropic_schema_migrations",
-		FS: migrationFiles, Dir: "migrations",
-	}
-}
 
 type store struct{ db *pgxpool.Pool }
 
@@ -67,12 +54,13 @@ func (s store) enqueue(ctx context.Context, w assignment) error {
 }
 
 // A parked assignment retains its journal but is unclaimable until a fresh offer.
-func (s store) parkedCredential(ctx context.Context, w assignment) ([]byte, error) {
+func (s store) parkedCredential(ctx context.Context, w assignment) ([]byte, bool, error) {
 	var credential []byte
+	var acknowledged bool
 	err := s.db.QueryRow(ctx, `
-		SELECT credential FROM sandbox_work WHERE id = $1 AND environment = $2 AND session_id = $3
-			AND available_at = 'infinity' AND finished_at IS NULL`, w.id, w.environment, w.sessionID).Scan(&credential)
-	return credential, err
+		SELECT credential, acknowledged FROM sandbox_work WHERE id = $1 AND environment = $2 AND session_id = $3
+			AND available_at = 'infinity' AND finished_at IS NULL`, w.id, w.environment, w.sessionID).Scan(&credential, &acknowledged)
+	return credential, acknowledged, err
 }
 
 func (s store) refreshCredential(ctx context.Context, w assignment, previous []byte) error {
@@ -122,10 +110,11 @@ func (s store) release(ctx context.Context, w assignment, delay time.Duration) e
 		w.id, w.lease, delay.Milliseconds()))
 }
 
-func (s store) park(ctx context.Context, w assignment) error {
+func (s store) park(ctx context.Context, w assignment, stopped bool) error {
 	return requireUpdate(s.db.Exec(ctx, `
-		UPDATE sandbox_work SET lease_token = NULL, lease_until = NULL, available_at = 'infinity' WHERE `+owned,
-		w.id, w.lease))
+		UPDATE sandbox_work SET lease_token = NULL, lease_until = NULL, available_at = 'infinity',
+			acknowledged = acknowledged AND NOT $3 WHERE `+owned,
+		w.id, w.lease, stopped))
 }
 
 func (s store) ack(ctx context.Context, w assignment) error {

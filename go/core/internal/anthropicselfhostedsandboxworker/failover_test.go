@@ -46,7 +46,7 @@ func TestWorkerShutdownHandsOffRunningCommand(t *testing.T) {
 	dsn := dbtest.StartT(context.Background(), t)
 	db := dbtest.PoolConfig(dsn)
 	const schema = "anthropic_test"
-	source := MigrationSource(schema)
+	source := migrations.AnthropicSource(schema)
 	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{source}))
 	db.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(t.Context(), db)
@@ -179,7 +179,7 @@ func TestPollWakesClaimLoopAfterSavingOffer(t *testing.T) {
 	}
 	db := dbtest.PoolConfig(dbtest.StartT(t.Context(), t))
 	const schema = "claim_wake"
-	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{MigrationSource(schema)}))
+	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{migrations.AnthropicSource(schema)}))
 	db.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(t.Context(), db)
 	require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestWorkerClaimsAssignmentsWhileOthersAreActive(t *testing.T) {
 	}
 	db := dbtest.PoolConfig(dbtest.StartT(t.Context(), t))
 	const schema = "concurrent_claims"
-	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{MigrationSource(schema)}))
+	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{migrations.AnthropicSource(schema)}))
 	db.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(t.Context(), db)
 	require.NoError(t, err)
@@ -284,7 +284,7 @@ func TestRejectedHeartbeatWaitsForRedispatch(t *testing.T) {
 	}
 	db := dbtest.PoolConfig(dbtest.StartT(t.Context(), t))
 	const schema = "heartbeat_test"
-	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{MigrationSource(schema)}))
+	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{migrations.AnthropicSource(schema)}))
 	db.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(t.Context(), db)
 	require.NoError(t, err)
@@ -333,7 +333,7 @@ func TestRejectedHeartbeatWaitsForRedispatch(t *testing.T) {
 				receive(t, done)
 			})
 			require.Eventually(t, func() bool {
-				_, err := r.store.parkedCredential(ctx, offer)
+				_, _, err := r.store.parkedCredential(ctx, offer)
 				return err == nil
 			}, 5*time.Second, 50*time.Millisecond)
 			cancel()
@@ -363,13 +363,161 @@ func TestRejectedHeartbeatWaitsForRedispatch(t *testing.T) {
 	}
 }
 
+func TestTerminalHeartbeatParksAssignment(t *testing.T) {
+	pool := workerTestPool(t, "terminal_heartbeat")
+	scenarios := []struct {
+		name             string
+		status           int
+		tokenlessOffer   bool
+		shutdownInFlight bool
+	}{
+		{name: "stopped", status: http.StatusOK, tokenlessOffer: true},
+		{name: "HTTP 404", status: http.StatusNotFound},
+		{name: "HTTP 410", status: http.StatusGone},
+		{name: "HTTP 410 during shutdown", status: http.StatusGone, shutdownInFlight: true},
+	}
+	for i, scenario := range scenarios {
+		t.Run("Given a live stream, when heartbeat returns "+scenario.name+", assert that SSE closes and a matching offer can resume work", func(t *testing.T) {
+			upstream := &handoffProvider{streamClosed: make(chan struct{})}
+			streamStarted := make(chan struct{})
+			heartbeatInFlight := make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var heartbeats atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/heartbeat"):
+					w.Header().Set("Content-Type", "application/json")
+					if heartbeats.Add(1) == 1 {
+						_, _ = io.WriteString(w, `{"last_heartbeat":"continuation","ttl_seconds":3,"lease_extended":true,"state":"active"}`)
+						return
+					}
+					select {
+					case <-streamStarted:
+					case <-req.Context().Done():
+						return
+					}
+					if scenario.shutdownInFlight {
+						close(heartbeatInFlight)
+						<-ctx.Done()
+					}
+					if scenario.status == http.StatusOK {
+						_, _ = io.WriteString(w, `{"state":"stopped"}`)
+					} else {
+						w.WriteHeader(scenario.status)
+					}
+				case strings.HasSuffix(req.URL.Path, "/events/stream"):
+					close(streamStarted)
+					upstream.serve(w, req)
+				case strings.HasSuffix(req.URL.Path, "/events") && req.Method == http.MethodGet:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"data":[],"has_more":false}`)
+				default:
+					t.Errorf("unexpected Anthropic request: %s %s", req.Method, req.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(server.Close)
+			provider := anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithBaseURL(server.URL),
+				option.WithHTTPClient(server.Client()), option.WithMaxRetries(0))
+			env := Environment{ID: fmt.Sprintf("terminal_%d", i), Key: "environment-key", Template: &apiv1.ResourceReference{
+				Namespace: "default", Name: "bash",
+			}}
+			r, err := New(pool, provider, nil, []Environment{env}, make([]byte, 32), time.Minute, noop.Meter{})
+			require.NoError(t, err)
+			offer := assignment{id: fmt.Sprintf("work_%d", i), environment: env.ID, sessionID: "session_test"}
+			require.NoError(t, r.acceptOffer(t.Context(), offer, "session-token"))
+			w, err := r.store.claim(t.Context(), []string{env.ID})
+			require.NoError(t, err)
+			require.NoError(t, r.store.ack(t.Context(), w))
+			w.acknowledged = true
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r.handleClaim(ctx, w)
+			}()
+			if scenario.shutdownInFlight {
+				receive(t, heartbeatInFlight)
+				cancel()
+			}
+			receive(t, upstream.streamClosed)
+			receive(t, done)
+			if !scenario.shutdownInFlight {
+				require.NoError(t, ctx.Err(), "the handler must exit before the request timeout")
+			}
+			_, _, err = r.store.parkedCredential(t.Context(), offer)
+			require.NoError(t, err)
+			_, err = r.store.claim(t.Context(), []string{env.ID})
+			require.ErrorIs(t, err, pgx.ErrNoRows)
+
+			token := "session-token"
+			if scenario.tokenlessOffer {
+				token = ""
+			}
+			require.NoError(t, r.acceptOffer(t.Context(), offer, token))
+			resumed, err := r.store.claim(t.Context(), []string{env.ID})
+			require.NoError(t, err)
+			assert.False(t, resumed.acknowledged)
+			assert.Empty(t, resumed.heartbeat)
+			credential, err := r.cipher.Open(nil, nil, resumed.credential, []byte(offer.id))
+			require.NoError(t, err)
+			assert.Equal(t, "session-token", string(credential))
+		})
+	}
+}
+
+func TestUnreadableCredentialWaitsForMatchingOffer(t *testing.T) {
+	pool := workerTestPool(t, "unreadable_credential")
+	env := Environment{ID: "environment", Key: "environment-key", Template: &apiv1.ResourceReference{
+		Namespace: "default", Name: "bash",
+	}}
+	oldWorker, err := New(pool, anthropic.Client{}, nil, []Environment{env}, make([]byte, 32), time.Minute, noop.Meter{})
+	require.NoError(t, err)
+	ctx := t.Context()
+	offer := assignment{id: "work", environment: env.ID, sessionID: "session"}
+	require.NoError(t, oldWorker.acceptOffer(ctx, offer, "session-token"))
+	environments := []string{env.ID}
+	w, err := oldWorker.store.claim(ctx, environments)
+	require.NoError(t, err)
+	require.NoError(t, oldWorker.store.ack(ctx, w))
+	require.NoError(t, oldWorker.store.heartbeat(ctx, w, "continuation"))
+	require.NoError(t, oldWorker.store.addCommand(ctx, w, command{id: "saved-tool", name: "bash", input: []byte(`{}`)}))
+	require.NoError(t, oldWorker.store.release(ctx, w, 0))
+	key := make([]byte, 32)
+	key[0] = 1
+	newWorker, err := New(pool, anthropic.Client{}, nil, []Environment{env}, key, time.Minute, noop.Meter{})
+	require.NoError(t, err)
+	w, err = newWorker.store.claim(ctx, environments)
+	require.NoError(t, err)
+
+	newWorker.handleClaim(ctx, w)
+
+	_, _, err = newWorker.store.parkedCredential(ctx, offer)
+	require.NoError(t, err)
+	require.NoError(t, newWorker.acceptOffer(ctx, offer, ""))
+	_, err = newWorker.store.claim(ctx, environments)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	require.NoError(t, newWorker.acceptOffer(ctx, offer, "session-token"))
+	recovered, err := newWorker.store.claim(ctx, environments)
+	require.NoError(t, err)
+	credential, err := newWorker.cipher.Open(nil, nil, recovered.credential, []byte(offer.id))
+	require.NoError(t, err)
+	assert.Equal(t, "session-token", string(credential))
+	assert.False(t, recovered.acknowledged)
+	assert.Empty(t, recovered.heartbeat)
+	pending, err := newWorker.store.nextCommand(ctx, recovered)
+	require.NoError(t, err)
+	assert.Equal(t, "saved-tool", pending.id)
+}
+
 func TestHeartbeatExpiryFailsUnfinishedCommands(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
 	db := dbtest.PoolConfig(dbtest.StartT(t.Context(), t))
 	const schema = "heartbeat_expiry"
-	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{MigrationSource(schema)}))
+	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{migrations.AnthropicSource(schema)}))
 	db.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(t.Context(), db)
 	require.NoError(t, err)
@@ -434,6 +582,20 @@ func TestHeartbeatExpiryFailsUnfinishedCommands(t *testing.T) {
 	assert.ErrorIs(t, receive(t, done), errHeartbeatExpired)
 	_, err = r.store.nextCommand(t.Context(), w)
 	assert.ErrorIs(t, err, pgx.ErrNoRows, "delivered results cannot remain pending")
+}
+
+func workerTestPool(t *testing.T, schema string) *pgxpool.Pool {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	db := dbtest.PoolConfig(dbtest.StartT(context.Background(), t))
+	require.NoError(t, migrations.RunUp(t.Context(), db, []migrations.Source{migrations.AnthropicSource(schema)}))
+	db.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(t.Context(), db)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 func TestSessionJournalHonorsToolConfirmation(t *testing.T) {
