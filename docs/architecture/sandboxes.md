@@ -45,16 +45,19 @@ and heartbeat stay up. A new tool call resumes the sandbox or creates another
 if it has expired. If an interruption makes the result unavailable, the
 adapter returns a tool error instead of rerunning the command.
 
-If Anthropic's advertised heartbeat TTL elapses without renewal, the adapter
-closes the event stream and stops dispatching new commands. It has up to 20
-seconds to send saved results and report lease-expiry errors for unfinished
+If Anthropic's advertised heartbeat TTL elapses without renewal, or a heartbeat
+reports `stopped` or returns HTTP 404 or 410, the adapter closes the
+event stream and stops dispatching new commands. It has up to 20
+seconds to send saved results and report errors for unfinished
 calls, in queue order, before releasing its PostgreSQL claim. It records each
 error before attempting delivery. If delivery of an earlier result fails,
-later calls may be left untouched for the next worker. Before reporting a
-lease-expiry error for a running Bash process, the adapter makes a best-effort
+later calls may be left untouched for the next worker. Before reporting an
+error for a running Bash process, the adapter makes a best-effort
 attempt to kill it.
 If signaling fails, the adapter still sends the error; the process may keep
-running until its own command timeout.
+running until its own command timeout. After a terminal heartbeat response,
+the adapter parks the work item until Anthropic offers it again; the session
+itself may still be open.
 
 ### Enabling the Anthropic adapter
 
@@ -65,14 +68,17 @@ install`, list the file under `install.kagent.valuesFiles` in your CLI config:
 ```yaml
 experimentalAnthropicSandboxes:
   environments:
-    - environmentSecretRef: anthropic-environment
+    - environmentSecretRef:
+        name: anthropic-environment
       sandboxTemplateName: anthropic-bash
 ```
 
 Create each environment Secret in the Helm release namespace with
 `environment-id` (the Anthropic self-hosted environment ID) and
 `environment-key` (its environment credential, not an Anthropic API key).
-Each list entry must reference a distinct Anthropic environment ID.
+Override the Secret entry names with `environmentSecretRef.idKey` and
+`environmentSecretRef.credentialKey`. Each list entry must reference a
+distinct Secret and a distinct Anthropic environment ID.
 
 On startup, the controller creates a release-named encryption Secret if it
 doesn't already exist. The Secret is not deleted by Helm uninstall. To use
@@ -87,14 +93,28 @@ for all its agents. The template namespace defaults to the release namespace;
 set `sandboxTemplateNamespace` to use a template in another namespace.
 
 The adapter connects to the release's in-cluster gRPC endpoint and reuses the
-existing Kagent PostgreSQL Secret references and roles. `kagent install`
-prepares the `kagent_anthropic` schema in its bundled database. On an existing
-bundled install that predates the adapter, rerun the updated installer before
-enabling it. For external PostgreSQL, provision that schema with the same
-owner and read/write grants and default privileges as Kagent's main schema.
+existing Kagent PostgreSQL Secret references and roles. In `trusted-proxy`
+mode, set `config.server.auth.serviceAccount.authority` (for example,
+`kubernetes`). When ServiceAccount authentication is enabled, the worker uses
+a dedicated release-named ServiceAccount and a rotating `kagent-invocation`
+token verified by the controller via Kubernetes TokenReview. Allow the worker
+to reach the private controller listener; keep that traffic on a trusted
+network because the chart uses cleartext gRPC. With a custom authorizer, grant
+the worker Sandbox operations and read access to its configured
+SandboxTemplates. Without ServiceAccount authentication, the adapter works
+only in `insecure` mode; sandboxes created as `admin@kagent.dev` do not transfer
+to the new identity when you enable ServiceAccount authentication.
+
+The adapter runs its own migration track in the configured main Kagent
+schema. The chart runs these migrations only when the adapter is enabled.
+The track does not import assignments from the separate schema used by
+earlier development builds.
+If you configure PostgreSQL Pod Certificates outside the installer, register
+the worker's ServiceAccount with the signer for the database roles it uses.
 If `config.database.skipMigrations` is enabled, run `anthropic-sandbox-worker
---migrate` with the owner URL and role and `ANTHROPIC_SANDBOX_DATABASE_SCHEMA=kagent_anthropic`
-before the upgrade; the deployment will use only the read/write credentials.
+--migrate` with the owner URL and role before the upgrade. Set
+`ANTHROPIC_SANDBOX_DATABASE_SCHEMA` if the main schema is not `kagent`.
+The worker uses read/write credentials to check the migration track before polling.
 
 ## Configuration and preparation
 

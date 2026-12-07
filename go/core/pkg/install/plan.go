@@ -134,9 +134,12 @@ examples:
 			return Plan{}, err
 		}
 	}
-	serviceAccount, err := controllerServiceAccount(ctx, runner, cfg.Namespace, kagent)
+	serviceAccount, workerServiceAccount, err := chartServiceAccounts(ctx, runner, cfg.Namespace, kagent)
 	if err != nil {
 		return Plan{}, err
+	}
+	if !cfg.SkipDatabaseSetup && workerServiceAccount.Name != "" && workerServiceAccount.Namespace != cfg.Namespace {
+		return Plan{}, fmt.Errorf("the Anthropic sandbox worker must use the bundled PostgreSQL installation namespace %q", cfg.Namespace)
 	}
 	substrate := cloneChart(cfg.Substrate)
 	substrate.inlineValues = substrateInstallValues(cfg.Namespace, serviceAccount)
@@ -147,7 +150,7 @@ examples:
 	// Atelet belongs to its own release and must finish rolling out first.
 	substrate.Values = append(substrate.Values, "atelet.enabled=false")
 	podcert := cloneChart(cfg.PodCertificate)
-	podcert.Values = append(postgresClientValues(cfg.Namespace, serviceAccount, !cfg.SkipDatabaseSetup), podcert.Values...)
+	podcert.Values = append(postgresClientValues(cfg.Namespace, serviceAccount, workerServiceAccount.Name, !cfg.SkipDatabaseSetup), podcert.Values...)
 	if !cfg.SkipDatabaseSetup {
 		substrate.Values = append(substrate.Values, "postgres.clientCertificates.enabled=true")
 	}
@@ -217,12 +220,17 @@ func (c *Client) Apply(ctx context.Context, plan Plan, progress func(string)) er
 	return nil
 }
 
-func postgresClientValues(namespace, serviceAccount string, includeBundledPostgresClient bool) []string {
+func postgresClientValues(namespace, serviceAccount, workerServiceAccount string, includeBundledPostgresClient bool) []string {
 	var result []string
 	if includeBundledPostgresClient {
 		result = append(result,
 			fmt.Sprintf("postgresClients[0]=%s/%s=%s", namespace, serviceAccount, kagentsetup.OwnerUser),
 			fmt.Sprintf("postgresClients[1]=%s/%s=%s", namespace, serviceAccount, kagentsetup.ReadWriteUser))
+		if workerServiceAccount != "" && workerServiceAccount != serviceAccount {
+			result = append(result,
+				fmt.Sprintf("postgresClients[2]=%s/%s=%s", namespace, workerServiceAccount, kagentsetup.OwnerUser),
+				fmt.Sprintf("postgresClients[3]=%s/%s=%s", namespace, workerServiceAccount, kagentsetup.ReadWriteUser))
+		}
 	}
 	return result
 }
