@@ -1126,7 +1126,7 @@ wheels = [
 
 [[package]]
 name = "google-adk"
-version = "2.15.1"
+version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosqlite" },
@@ -1154,9 +1154,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/c5/df9b8deab8dfbe9b81d7916e21b0b595baaac38ea203a7a42263794787e2/google_adk-2.15.1.tar.gz", hash = "sha256:526574826e3b0e569f707f0c4f0ace64f5da00952b044f380a12b7f3210ff13d", size = 4572209, upload-time = "2026-11-25T01:45:21.621Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/5f/7e5eb17bbf6555196f09f28281c7b0f4f74e0092ea478f9c9ca58862b4ac/google_adk-2.16.0.tar.gz", hash = "sha256:7d00127ada2c303d18d61bf47687a8ea5b9beaf2b98aa96cbce7eb25680eee43", size = 4608991, upload-time = "2026-12-03T23:00:59.047Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a8/3b/a148a02cfa740664fe66fd06b2829b12dd2f1af18e99ce6793cae1bdcfc8/google_adk-2.15.1-py3-none-any.whl", hash = "sha256:566ed7ed606bda63302b05b070eda1a195add902abe57956265ca11450feaaf3", size = 5303768, upload-time = "2026-11-25T01:45:19.649Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/4c/fcbbc3ec327b29b0abaabcbcc7c56235401c51fabac45db023a72c49bb52/google_adk-2.16.0-py3-none-any.whl", hash = "sha256:787d342fdea799895c5a4db64c648c7b6266ce571dc8e2ce2a3e95a725dcdeff", size = 5348597, upload-time = "2026-12-03T23:00:56.801Z" },
 ]
 
 [package.optional-dependencies]
@@ -1897,7 +1897,7 @@ requires-dist = [
     { name = "azure-identity", specifier = ">=1.19.0" },
     { name = "boto3", specifier = ">=1.28.57" },
     { name = "filelock", specifier = ">=4.0.9" },
-    { name = "google-adk", extras = ["a2a", "db"], specifier = ">=2.15.1,<3" },
+    { name = "google-adk", extras = ["a2a", "db"], specifier = ">=2.16.0,<3" },
     { name = "google-auth", specifier = ">=2.63.1" },
     { name = "google-genai", specifier = ">=2.34.0,<3" },
     { name = "httpx", specifier = ">=0.29.0" },
