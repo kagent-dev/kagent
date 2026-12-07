@@ -171,12 +171,22 @@ func (f *createActorFake) CreateActor(_ context.Context, in *ateapipb.CreateActo
 	return f.actor, nil
 }
 
-func TestCreateActorUsesStableTemplateRef(t *testing.T) {
+func TestCreateActorUsesTemplateDefault(t *testing.T) {
 	fake := &createActorFake{}
 	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 	_, err := client.CreateActor(t.Context(), "team-a", "actor", "team-a", "template")
 	require.NoError(t, err)
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
+	require.Nil(t, fake.actor.GetSourceTag(), "Substrate selects the template's golden snapshot")
+}
+
+func TestCreateActorFromTagUsesCheckpoint(t *testing.T) {
+	fake := &createActorFake{}
+	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	_, err := client.CreateActorFromTag(t.Context(), "team-a", "fork", "team-a", "template", "team-a", "checkpoint")
+	require.NoError(t, err)
+	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
+	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "checkpoint"}, fake.actor.GetSourceTag())
 }
 
 func (f *listActorTemplatesFake) ListActorTemplates(_ context.Context, in *ateapipb.ListActorTemplatesRequest, _ ...grpc.CallOption) (*ateapipb.ListActorTemplatesResponse, error) {
@@ -476,4 +486,48 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, durable, got)
 	})
+}
+
+type resumeDeadlineFake struct {
+	ateapipb.ControlClient
+	remaining time.Duration
+}
+
+func (f *resumeDeadlineFake) ResumeActor(ctx context.Context, _ *ateapipb.ResumeActorRequest, _ ...grpc.CallOption) (*ateapipb.ResumeActorResponse, error) {
+	deadline, _ := ctx.Deadline()
+	f.remaining = time.Until(deadline)
+	return &ateapipb.ResumeActorResponse{}, nil
+}
+
+func TestResumeActorHonorsCallerDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		caller   time.Duration
+		optIn    bool
+		min, max time.Duration
+	}{
+		{name: "Given an opted-in caller deadline, when resuming, assert that it replaces the call timeout", caller: time.Minute, optIn: true, min: 50 * time.Second, max: time.Minute},
+		{name: "Given a caller deadline without opting in, when resuming, assert that the call timeout still applies", caller: time.Minute, min: 0, max: time.Second},
+		{name: "Given no caller deadline, when resuming, assert that the call timeout applies", optIn: true, min: 0, max: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &resumeDeadlineFake{}
+			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+			ctx := t.Context()
+			if tc.caller > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.caller)
+				defer cancel()
+			}
+			if tc.optIn {
+				ctx = WithCallerDeadline(ctx)
+			}
+
+			_, err := client.ResumeActor(ctx, "team-a", "session")
+
+			require.NoError(t, err)
+			require.Greater(t, fake.remaining, tc.min)
+			require.LessOrEqual(t, fake.remaining, tc.max)
+		})
+	}
 }

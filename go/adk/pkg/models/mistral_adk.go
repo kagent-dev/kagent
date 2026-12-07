@@ -14,6 +14,10 @@ func (m *MistralModel) Name() string {
 	return m.Config.Model
 }
 
+func (m *MistralModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 // GenerateContent implements model.LLM by delegating to the inner OpenAI
 // adapter. Mistral speaks the OpenAI chat/completions wire protocol, so
 // message conversion, tool schemas, streaming, and telemetry are identical.

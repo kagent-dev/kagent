@@ -18,6 +18,7 @@ import (
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 	runtimetaskstore "github.com/kagent-dev/kagent/go/adk/pkg/taskstore"
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -71,6 +72,11 @@ type AppConfig struct {
 	// leaves invocation spans without a runtime or agent identity.
 	Telemetry tracing.RuntimeTelemetry
 	Flush     func(context.Context) error
+
+	// IdleTimeout is how long a woken session runtime may receive no work
+	// before it reports itself idle. Zero uses the controller-provided
+	// KAGENT_IDLE_TIMEOUT, and idle reporting is disabled when that is unset.
+	IdleTimeout time.Duration
 }
 
 // KAgentApp wires an AgentExecutor with kagent's A2A server.
@@ -113,7 +119,8 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 		app.ownedController = controller
 	}
 	tasks := runtimetaskstore.New(controller, apia2a.RuntimeIdentityPath)
-	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush)
+	idle := runtimetaskstore.NewIdleMonitor(tasks, cfg.IdleTimeout, log)
+	runtimeExecutor := tasks.WrapExecutor(executor, cfg.Telemetry.Runtime, cfg.Flush, runtimetaskstore.WithIdleMonitor(idle))
 	executor = runtimeExecutor
 	// Append any caller-supplied handler options.
 	handlerOpts := append(handlerOptions(tasks, runtimeExecutor), cfg.HandlerOpts...)
@@ -127,6 +134,7 @@ func New(cfg AppConfig, executor a2asrv.AgentExecutor) (*KAgentApp, error) {
 		Telemetry:        cfg.Telemetry,
 		Flush:            cfg.Flush,
 		MaxContentLength: cfg.MaxContentLength,
+		OnReady:          idle.OnReady,
 	}
 
 	a2aServer, err := server.NewA2AServer(buildAgentCard(cfg), executor, log, serverConfig, handlerOpts...)
@@ -150,6 +158,7 @@ func handlerOptions(tasks *runtimetaskstore.Store, runtime a2asrv.CallIntercepto
 			a2a.HITLActivationInterceptor(),
 			a2a.UsageActivationInterceptor(),
 			a2a.UserIDCallInterceptor(),
+			a2a.HITLResponseInterceptor(tasks),
 			runtime,
 		),
 	}
@@ -183,6 +192,10 @@ func (a *KAgentApp) Logger() *slog.Logger {
 
 // applyDefaults fills in zero-value fields with sensible defaults.
 func applyDefaults(cfg AppConfig) AppConfig {
+	if cfg.IdleTimeout == 0 {
+		// TODO(remove-legacy): see go/core/pkg/env/runtime.go; removable in release v1.2.x.
+		cfg.IdleTimeout = env.RuntimeIdleTimeout.Get()
+	}
 	if cfg.Port == "" {
 		cfg.Port = defaultPort
 	}

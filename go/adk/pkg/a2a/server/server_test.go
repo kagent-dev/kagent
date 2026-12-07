@@ -295,6 +295,7 @@ func TestNoPreResponseFlushWithoutFlusher(t *testing.T) {
 }
 
 func TestA2ARequestSizeLimit(t *testing.T) {
+	const body = `{"jsonrpc":"2.0","id":1,"method":"unknown"}`
 	tests := []struct {
 		name          string
 		contentLength int64
@@ -303,26 +304,28 @@ func TestA2ARequestSizeLimit(t *testing.T) {
 	}{
 		{
 			name:          "declared content length",
-			contentLength: 6,
+			contentLength: int64(len(body)),
 			wantStatus:    http.StatusRequestEntityTooLarge,
 			wantBody:      "Payload too large",
 		},
 		{
+			// A2A reports a body cut short by the limit as a JSON-RPC parse error;
+			// the body is a well-formed request, so nothing else makes it unparsable.
 			name:          "unknown content length",
 			contentLength: -1,
 			wantStatus:    http.StatusOK,
-			wantBody:      "request body too large",
+			wantBody:      "PARSE_ERROR",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", MaxContentLength: new(int64(5))})
+			srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", MaxContentLength: new(int64(len(body) - 1))})
 			if err != nil {
 				t.Fatalf("NewA2AServer: %v", err)
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("123456"))
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 			req.ContentLength = tt.contentLength
 			rec := httptest.NewRecorder()
 
@@ -399,6 +402,59 @@ func (o *exportBoundaryObserver) After(_ context.Context, _ *a2asrv.CallContext,
 	}
 	o.observed <- exported
 	return nil
+}
+
+func TestAuthRequiredTurnEnds(t *testing.T) {
+	t.Run("Given an executor that returns after reporting auth-required, when a message is sent and then followed up, assert that the send returns the waiting task and the follow-up reaches the executor", func(t *testing.T) {
+		srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{finalState: a2atype.TaskStateAuthRequired}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+		testServer.Config.Protocols = srv.httpServer.Protocols
+		testServer.Start()
+		t.Cleanup(func() { srv.grpcServer.Stop(); testServer.Close() })
+		conn, err := grpc.NewClient(testServer.Listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		client := a2apb.NewA2AServiceClient(conn)
+		send := func(message *a2atype.Message) *a2atype.Task {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(a2aTestContext(t.Context()), 5*time.Second)
+			defer cancel()
+			request, err := pbconv.ToProtoSendMessageRequest(&a2atype.SendMessageRequest{Message: message})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := client.SendMessage(ctx, request)
+			if err != nil {
+				t.Fatalf("SendMessage: %v", err)
+			}
+			result, err := pbconv.FromProtoSendMessageResponse(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, ok := result.(*a2atype.Task)
+			if !ok {
+				t.Fatalf("SendMessage result = %T, want Task", result)
+			}
+			return task
+		}
+
+		waiting := send(a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi")))
+		followUp := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("done"))
+		followUp.TaskID, followUp.ContextID = waiting.ID, waiting.ContextID
+		resumed := send(followUp)
+
+		if waiting.Status.State != a2atype.TaskStateAuthRequired {
+			t.Fatalf("first send state = %s, want auth-required", waiting.Status.State)
+		}
+		if resumed.ID != waiting.ID || resumed.Status.State != a2atype.TaskStateAuthRequired {
+			t.Fatalf("follow-up = %s %s, want task %s auth-required again", resumed.ID, resumed.Status.State, waiting.ID)
+		}
+	})
 }
 
 func TestRequestSpanExportedBeforeQuiescentEvent(t *testing.T) {
@@ -617,4 +673,41 @@ func TestGRPCServerSpanExportedBeforeStreamEnds(t *testing.T) {
 	if missed != 0 {
 		t.Fatalf("%d of %d streams ended before their SERVER span was exported", missed, calls)
 	}
+}
+
+func TestReadinessProbeNotifiesHook(t *testing.T) {
+	probe := func(t *testing.T, config ServerConfig, path string) int {
+		t.Helper()
+		srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.readyServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code
+	}
+	for _, scenario := range []struct {
+		name      string
+		path      string
+		wantCode  int
+		wantReady int
+	}{
+		{name: "Given a readiness hook, when the actor probes readiness, assert that the hook runs and readiness succeeds", path: readinessPath, wantCode: http.StatusOK, wantReady: 1},
+		{name: "Given a readiness hook, when another path is requested, assert that the hook does not run", path: "/other", wantCode: http.StatusNotFound},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ready := 0
+			if code := probe(t, ServerConfig{Port: "0", OnReady: func() { ready++ }}, scenario.path); code != scenario.wantCode {
+				t.Fatalf("status = %d, want %d", code, scenario.wantCode)
+			}
+			if ready != scenario.wantReady {
+				t.Fatalf("hook ran %d times, want %d", ready, scenario.wantReady)
+			}
+		})
+	}
+	t.Run("Given no readiness hook, when the actor probes readiness, assert that readiness succeeds", func(t *testing.T) {
+		if code := probe(t, ServerConfig{Port: "0"}, readinessPath); code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", code, http.StatusOK)
+		}
+	})
 }
