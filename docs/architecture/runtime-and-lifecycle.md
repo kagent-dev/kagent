@@ -396,6 +396,29 @@ terminal error such as `NOT_FOUND` or `PERMISSION_DENIED`, or new work. Unclaime
 accepted turn supersedes them, while a revoked dispatch leaves them for
 workers. Custom images may call the same RPC.
 
+### Worker shutdown drain
+
+When a worker pod is deleted, Substrate forwards SIGTERM to each runtime, still
+honors suspensions, and kills runtimes after `workloadGracePeriod` (30m). An
+Actor running when its worker exits crashes, so a session runtime drains:
+
+1. gRPC health reports `NOT_SERVING`; all listeners stay up, so the in-flight
+   turn's stream survives.
+2. New sends are refused before persistence with `UNSUPPORTED_OPERATION` and
+   the message `KAGENT_RUNTIME_DRAINING` (Python cannot attach `ErrorInfo`
+   metadata). The gateway answers `KAGENT_SEND_NOT_ACCEPTED` without crash
+   recovery. `CancelTask` is still admitted.
+3. The turn runs to its boundary. After `config.runtimeDefaults.drainTimeout`
+   (default `1200s`, `1s` to `1500s`, passed as `KAGENT_DRAIN_TIMEOUT`) it is
+   canceled and ends `FAILED`, not `CANCELED`, with a message to resend.
+4. The runtime calls `ReportIdle`, even with the idle timer disabled, and serves
+   until suspended once it is accepted. Otherwise nothing will suspend it, so it
+   exits at once: on `NOT_FOUND`, `PERMISSION_DENIED`, a changed session
+   identity, or any other error that is not retried.
+
+Runtimes without a session identity, and any runtime on a second SIGTERM, stop
+at once.
+
 ### Interrupted resumes
 
 A send or `CancelTask` that fails after dialing the router can leave the Actor

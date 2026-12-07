@@ -57,9 +57,6 @@ class IdleActivity:
             self._monitor._settle(self._admission)
 
 
-_NO_ACTIVITY = IdleActivity()
-
-
 def jittered(backoff: float, sample: float) -> float:
     """Spread a backoff over its upper half for a sample in [0, 1)."""
     return backoff * (0.5 + 0.5 * sample)
@@ -75,6 +72,9 @@ class IdleMonitor:
     A wakeup is a readiness probe for a valid session identity. Every probe,
     admission, and settled boundary bumps the generation so timers and report
     loops from earlier states stop instead of reporting stale idleness.
+
+    Admitted work is counted even without a timeout, which disables only the
+    timer, so a draining runtime can wait for its work to end.
     """
 
     def __init__(
@@ -99,6 +99,8 @@ class IdleMonitor:
         self._admissions = 0
         self._running: set[int] = set()
         self._timer: asyncio.Task | None = None
+        self._inactive = asyncio.Event()
+        self._inactive.set()
 
     @property
     def enabled(self) -> bool:
@@ -117,9 +119,8 @@ class IdleMonitor:
 
     def begin(self) -> IdleActivity:
         """Pause idle reporting for admitted work; call the result once it ends."""
-        if not self.enabled:
-            return _NO_ACTIVITY
         self._active += 1
+        self._inactive.clear()
         self._admissions += 1
         self._running.add(self._admissions)
         self._settled = False
@@ -129,8 +130,15 @@ class IdleMonitor:
     def _end(self, admission: int) -> None:
         self._running.discard(admission)
         self._active -= 1
-        if self._active == 0 and not self._settled:
+        if self._active:
+            return
+        self._inactive.set()
+        if self.enabled and not self._settled:
             self._arm()
+
+    async def wait_inactive(self) -> None:
+        """Wait until no admitted work is in progress."""
+        await self._inactive.wait()
 
     def _settle(self, admission: int) -> None:
         """Leave a settled boundary to post-turn suspension."""
@@ -174,26 +182,48 @@ class IdleMonitor:
             if session_id is None:
                 return
         await self._sleep(self._timeout)
+        await self._report_until_done(session_id, lambda: self._idle(generation))
+
+    async def report_now(self) -> bool:
+        """Stop any countdown and report idle until accepted, even when disabled.
+
+        Returns whether the report was accepted, so the control plane will
+        suspend this runtime. It is not when the session is gone or the report
+        fails for good.
+        """
+        self._disarm()
+        session_id = await self._current_session_id()
+        if session_id is None:
+            return False
+        return await self._report_until_done(session_id, lambda: True)
+
+    async def _report_until_done(self, session_id: str, current: Callable[[], bool]) -> bool:
+        """Report idle while current() holds; return whether the report was accepted."""
         backoff = _INITIAL_BACKOFF_SECONDS
-        while self._idle(generation):
+        while current():
             # A restored snapshot can run an old timer before its probe. Never
             # report a session that this runtime no longer belongs to.
-            if await self._current_session_id() != session_id or not self._idle(generation):
-                return
+            if await self._current_session_id() != session_id:
+                return False
+            if not current():
+                return False
             try:
                 await self._report(session_id)
             except grpc.aio.AioRpcError as error:
                 code = error.code()
                 if code not in _RETRY_CODES:
-                    log = logger.info if code in _TERMINAL_CODES else logger.warning
+                    # A session that is gone is expected. Any other code stops
+                    # reporting without suspending this runtime.
+                    log = logger.info if code in _TERMINAL_CODES else logger.error
                     log("idle report stopped: %s %s", code.name, error.details())
-                    return
+                    return False
                 logger.debug("idle report deferred: %s %s", code.name, error.details())
             except Exception:
                 logger.exception("idle report failed")
-                return
+                return False
             else:
                 logger.info("reported idle session %s", session_id)
-                return
+                return True
             await self._sleep(jittered(backoff, self._jitter()))
             backoff = next_backoff(backoff)
+        return False

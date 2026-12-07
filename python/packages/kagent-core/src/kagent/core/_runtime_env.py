@@ -17,6 +17,7 @@ import re
 
 logger = logging.getLogger(__name__)
 
+# Mirror RuntimeIdleTimeout and RuntimeDrainTimeout in go/core/pkg/env/runtime.go.
 IDLE_TIMEOUT_ENV = "KAGENT_IDLE_TIMEOUT"
 
 _DURATION_UNITS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0}
@@ -40,3 +41,21 @@ def idle_timeout_seconds() -> float | None:
         logger.warning("ignoring invalid %s=%r; idle reporting is disabled", IDLE_TIMEOUT_ENV, value)
         return None
     return seconds if seconds > 0 else None
+
+
+DRAIN_TIMEOUT_ENV = "KAGENT_DRAIN_TIMEOUT"
+# Mirrors DefaultRuntimeDrainTimeout in go/core/pkg/env/runtime.go, which must
+# stay below Substrate's worker drain budget.
+DEFAULT_DRAIN_TIMEOUT_SECONDS = 1200.0
+
+
+def drain_timeout_seconds() -> float:
+    """Return the controller-provided drain timeout, or its default when unset."""
+    value = os.environ.get(DRAIN_TIMEOUT_ENV, "").strip()
+    if not value:
+        return DEFAULT_DRAIN_TIMEOUT_SECONDS
+    seconds = _parse_go_duration(value)
+    if seconds is None or seconds <= 0:
+        logger.warning("ignoring invalid %s=%r; using %ss", DRAIN_TIMEOUT_ENV, value, DEFAULT_DRAIN_TIMEOUT_SECONDS)
+        return DEFAULT_DRAIN_TIMEOUT_SECONDS
+    return seconds

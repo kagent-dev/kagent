@@ -193,6 +193,9 @@ jobs:
             runtimeDefaults:
               # Suspend idle actors quickly so E2E tests need not wait for the 300s default.
               idleTimeout: 5s
+              # Fail a turn interrupted by a worker shutdown quickly, so the drain
+              # E2E test need not wait for the 1200s default.
+              drainTimeout: 5s
               tokenPropagation:
                 enabled: true
               telemetry:
