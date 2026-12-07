@@ -285,9 +285,14 @@ var addableCapabilities = []string{
 	"NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
 }
 
-// actorSecurityContext refuses a capability Substrate would not add, so the
-// Agent's status can name it: Substrate's own rejection is not copied into
-// status. Dropped capabilities are left to Substrate to check.
+// maxDroppedCapabilities is the most names Substrate accepts in a capability list.
+const maxDroppedCapabilities = 64
+
+// actorSecurityContext refuses capabilities Substrate would reject, so the
+// Agent's status can name them: Substrate's own rejection is not copied into
+// status. An added name must be one Substrate allows. A dropped name is only
+// checked for its spelling; whether it is a Linux capability is left to
+// Substrate.
 func actorSecurityContext(add, drop []string) (*ateapipb.SecurityContext, error) {
 	// Existing templates have no security context. An empty one would make
 	// them differ from what is compiled now.
@@ -297,6 +302,14 @@ func actorSecurityContext(add, drop []string) (*ateapipb.SecurityContext, error)
 	for _, name := range add {
 		if !slices.Contains(addableCapabilities, name) {
 			return nil, fmt.Errorf("capability %q cannot be added; Substrate allows %s", name, strings.Join(addableCapabilities, ", "))
+		}
+	}
+	if len(drop) > maxDroppedCapabilities {
+		return nil, fmt.Errorf("%d capabilities are dropped; Substrate supports at most %d", len(drop), maxDroppedCapabilities)
+	}
+	for _, name := range drop {
+		if strings.HasPrefix(name, "CAP_") || name != strings.ToUpper(name) {
+			return nil, fmt.Errorf("capability %q cannot be dropped; name it in upper case without the CAP_ prefix, or use ALL", name)
 		}
 	}
 	return &ateapipb.SecurityContext{Capabilities: &ateapipb.Capabilities{

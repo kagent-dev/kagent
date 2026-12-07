@@ -357,7 +357,9 @@ The environment-value check counts Unicode code points after JSON encoding,
 including its escaping.
 ActorTemplate construction also checks each added capability against the names
 Substrate allows a container to add, and its error names the capability.
-Dropped capabilities are left to Substrate.
+A dropped capability is checked for its spelling only: upper case, without the
+`CAP_` prefix, and at most 64 of them. Whether it is a Linux capability is left
+to Substrate.
 Oversized values and refused capabilities produce `Compatible=False` with reason
 `ActorTemplateInvalid` before any Substrate call. A subsequent `InvalidArgument`
 from `CreateActorTemplate` is recorded as a terminal `ActorTemplateRejected`
