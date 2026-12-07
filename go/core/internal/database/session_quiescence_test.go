@@ -197,13 +197,13 @@ func TestIdleSuspensionRefreshesLatestBoundarySnapshot(t *testing.T) {
 	eventURI, err := queryOne(t.Context(), client.db, `SELECT snapshot_uri FROM session_task_event WHERE sequence = $1`, pgx.RowTo[string], work.Version)
 	require.NoError(t, err)
 	require.Equal(t, snapshot.URI, eventURI)
-	checkpoint, reserved, err := client.ReserveSessionCheckpoint(t.Context(), &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID)}, "alice", uuid.NewString())
+	checkpoint, reserved, err := reserveCheckpoint(t.Context(), client, &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID)}, "alice", uuid.NewString())
 	require.NoError(t, err)
 	require.NotNil(t, checkpoint)
 	require.Equal(t, snapshot.URI, reserved.URI, "checkpoints capture the idle snapshot")
 
 	t.Run("Given a freshly forked session, when the runtime reports idle and suspends, assert that the fork head task snapshot updates for checkpointing", func(t *testing.T) {
-		published, err := client.FinalizeSessionCheckpoint(t.Context(), checkpoint.Id, "tag-uid", "s3://snapshots/tag", "")
+		published, err := finalizeCheckpoint(t.Context(), client, checkpoint.Id, "tag-uid", "s3://snapshots/tag", "")
 		require.NoError(t, err)
 		fork, created, err := client.ForkSession(t.Context(), published.Id, "alice", uuid.NewString(), uuid.NewString())
 		require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestIdleSuspensionRefreshesLatestBoundarySnapshot(t *testing.T) {
 		forkSnapshot := &SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/fork-idle", Fidelity: testVolumesFidelity}
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), forkWork, forkSnapshot))
 
-		_, forkReserved, err := client.ReserveSessionCheckpoint(t.Context(), &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: fork.Id, HeadTaskId: forkWork.TaskID}, "alice", uuid.NewString())
+		_, forkReserved, err := reserveCheckpoint(t.Context(), client, &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: fork.Id, HeadTaskId: forkWork.TaskID}, "alice", uuid.NewString())
 		require.NoError(t, err)
 		require.Equal(t, forkSnapshot.URI, forkReserved.URI)
 	})

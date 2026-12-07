@@ -38,6 +38,13 @@ runtime and sandbox tools.
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
 
+`TestExclusiveCheckpointReplayAfterControllerRestart` drops a successful
+checkpoint response, replaces the controller, and replays the same request. It
+checks that the checkpoint identity and retained history survive the restart and
+that a fork restores the saved conversation. It runs in the exclusive shard
+because replacing the controller interrupts other clients. Like the other
+restart tests, it needs a stable service endpoint.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
