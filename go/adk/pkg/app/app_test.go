@@ -28,6 +28,7 @@ import (
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 	runtimetaskstore "github.com/kagent-dev/kagent/go/adk/pkg/taskstore"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
 // fakeExecutor implements a2asrv.AgentExecutor for testing.
@@ -97,6 +98,30 @@ func TestApplyDefaults_PortExplicit(t *testing.T) {
 	cfg := applyDefaults(AppConfig{Port: "3000"})
 	if cfg.Port != "3000" {
 		t.Errorf("expected port %q, got %q", "3000", cfg.Port)
+	}
+}
+
+func TestApplyDefaults_IdleTimeout(t *testing.T) {
+	for _, scenario := range []struct {
+		name, environment string
+		explicit, want    time.Duration
+	}{
+		{name: "Given no controller-provided idle timeout, when the app starts, assert that idle reporting is disabled"},
+		{name: "Given a controller-provided idle timeout, when the app starts, assert that the runtime uses it", environment: "7s", want: 7 * time.Second},
+		{name: "Given an explicit idle timeout, when the app starts, assert that it overrides the environment", environment: "7s", explicit: time.Minute, want: time.Minute},
+		{name: "Given an invalid controller-provided idle timeout, when the app starts, assert that idle reporting is disabled", environment: "soon"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.environment != "" {
+				t.Setenv(env.RuntimeIdleTimeout.Name(), scenario.environment)
+			}
+
+			cfg := applyDefaults(AppConfig{IdleTimeout: scenario.explicit})
+
+			if cfg.IdleTimeout != scenario.want {
+				t.Fatalf("IdleTimeout = %v, want %v", cfg.IdleTimeout, scenario.want)
+			}
+		})
 	}
 }
 

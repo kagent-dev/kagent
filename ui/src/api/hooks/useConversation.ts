@@ -58,8 +58,11 @@ import {
   answerText,
   toolApprovalAnswer,
   toolApprovalText,
+  urlElicitationAnswer,
+  urlElicitationText,
   type PendingRequest,
   type ToolApprovalDecision,
+  type URLElicitationAction,
 } from "../conversation/hitl";
 import type {
   ConversationRef,
@@ -135,6 +138,8 @@ export interface ConversationController {
   answerQuestion: (answers: readonly string[][]) => Promise<void>;
   /** Approves or rejects every tool invocation in the pending request. */
   answerToolApproval: (decisions: readonly ToolApprovalDecision[]) => Promise<void>;
+  /** Answers the pending URL elicitation: accept means the reader finished at the link. */
+  answerUrlElicitation: (action: URLElicitationAction) => Promise<void>;
   /** Re-sends the message whose turn failed. */
   retry: () => Promise<void>;
 }
@@ -150,6 +155,15 @@ export interface ConversationController {
 type Transcript =
   | { key: string; messages: ConversationMessage[] }
   | { key: string; error: Error };
+
+interface ConversationSend {
+  text: string;
+  files?: readonly File[];
+  hitl?: Record<string, unknown>;
+  displayParts?: ConversationPart[];
+}
+
+type ParkedRequest = { key: string; request: PendingRequest };
 
 const NO_MESSAGES: ConversationMessage[] = [];
 
@@ -169,13 +183,13 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
    * and from a refused send — three routes to the same fact, because a reader can
    * arrive at a parked conversation by any of them.
    */
-  const [pending, setPending] = useState<{ key: string; request: PendingRequest } | null>(
+  const [pending, setPending] = useState<ParkedRequest | null>(
     null,
   );
   const [isDismissing, setDismissing] = useState(false);
   // Read from a click handler, outside any render — the same reason `taskRef` is a
   // ref rather than the machine's own copy of the task id.
-  const pendingRef = useRef<{ key: string; request: PendingRequest } | null>(pending);
+  const pendingRef = useRef<ParkedRequest | null>(pending);
   useEffect(() => {
     pendingRef.current = pending;
   });
@@ -183,7 +197,12 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
   // Refs, not state: cancelling and cleanup read these outside a render, and a
   // stale closure over them would abort the wrong turn.
   const abortRef = useRef<AbortController | null>(null);
-  const lastSentRef = useRef<{ text: string; files?: readonly File[] }>({ text: "" });
+  const lastSentRef = useRef<{
+    key: string;
+    send: ConversationSend;
+    answering: ParkedRequest | null;
+    messageId: string;
+  } | null>(null);
   /*
    * The task the turn in flight is filed under, for cancelling it.
    *
@@ -238,16 +257,16 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
 
   const run = useCallback(
     async (
-      text: string,
-      hitl?: Record<string, unknown>,
-      displayParts?: ConversationPart[],
-      files?: readonly File[],
+      send: ConversationSend,
+      answering = pendingRef.current?.key === key ? pendingRef.current : null,
+      messageId = randomId(),
     ) => {
+      const { text, hitl, displayParts, files } = send;
       if (!conversation || !key || (!text.trim() && !files?.length)) return;
 
       const controller = new AbortController();
       abortRef.current = controller;
-      lastSentRef.current = { text, files };
+      lastSentRef.current = { key, send, answering, messageId };
 
       /*
        * Every event goes through the machine, and only through the machine.
@@ -260,10 +279,6 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       const dispatch = (event: TurnEvent) =>
         setTurn((current) => (current.key === key ? nextTurn(current, event) : current));
 
-      // Minted here so the transport can send it and the optimistic message can be
-      // filed under it — see this file's header for why that matters.
-      const messageId = randomId();
-
       /*
        * The question this message answers, if the conversation is holding one.
        *
@@ -272,7 +287,6 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
        * still owe one. If the send is refused the question is still there, and the
        * refusal path below reads it back rather than guessing.
        */
-      const answering = pendingRef.current?.key === key ? pendingRef.current : null;
       if (answering) setPending(null);
 
       // From idle rather than from whatever the last turn ended as: `start` is the
@@ -349,10 +363,6 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           text,
           files,
           messageId,
-          // A conversation holding a question is answered by naming its turn. Read
-          // from the ref rather than from the render's closure because `run` is
-          // rebuilt only when the address changes, so the value captured when the
-          // handler was made is older than the question.
           taskId: answering?.request.taskId,
           hitl,
           signal: controller.signal,
@@ -540,11 +550,15 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
   const myQuestion = pending?.key === key ? pending : null;
 
   const retry = useCallback(
-    () => run(lastSentRef.current.text, undefined, undefined, lastSentRef.current.files),
-    [run],
+    async () => {
+      const last = lastSentRef.current;
+      if (!last || last.key !== key) return;
+      await run(last.send, last.answering, last.answering ? last.messageId : undefined);
+    },
+    [key, run],
   );
   const send = useCallback(
-    (text: string, files?: readonly File[]) => run(text, undefined, undefined, files),
+    (text: string, files?: readonly File[]) => run({ text, files }),
     [run],
   );
 
@@ -574,10 +588,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     async (answers: readonly string[][]) => {
       const parked = pendingRef.current;
       if (!parked || parked.key !== key || parked.request.kind !== "ask_user") return;
-      await run(
-        answerText(answers),
-        askUserAnswer(parked.request.requestId, answers),
-        [
+      await run({
+        text: answerText(answers),
+        hitl: askUserAnswer(parked.request.requestId, answers),
+        displayParts: [
           {
             kind: "ask_user",
             interaction: {
@@ -587,7 +601,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             },
           },
         ],
-      );
+      });
     },
     [key, run],
   );
@@ -596,10 +610,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     async (decisions: readonly ToolApprovalDecision[]) => {
       const parked = pendingRef.current;
       if (!parked || parked.key !== key || parked.request.kind !== "tool_approval") return;
-      await run(
-        toolApprovalText(parked.request.tools, decisions),
-        toolApprovalAnswer(decisions),
-        [
+      await run({
+        text: toolApprovalText(parked.request.tools, decisions),
+        hitl: toolApprovalAnswer(decisions),
+        displayParts: [
           {
             kind: "tool_approval",
             approval: {
@@ -609,7 +623,19 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             },
           },
         ],
-      );
+      });
+    },
+    [key, run],
+  );
+
+  const answerUrlElicitation = useCallback(
+    async (action: URLElicitationAction) => {
+      const parked = pendingRef.current;
+      if (!parked || parked.key !== key || parked.request.kind !== "url_elicitation") return;
+      await run({
+        text: urlElicitationText(parked.request.server, action),
+        hitl: urlElicitationAnswer(parked.request.requestId, action),
+      });
     },
     [key, run],
   );
@@ -634,6 +660,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
     }),
     [
@@ -647,6 +674,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
     ],
   );

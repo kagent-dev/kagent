@@ -16,7 +16,9 @@ import (
 // This is a backend pagination contract test, independent of the agent harness.
 // Using real Sessions guarantees two Actors; CI's WorkerPool supplies four workers.
 // No retry wraps list calls: an incompatible encoded token must fail on page two.
-func TestSubstrateInventoryPagination(t *testing.T) {
+// Exclusive: it pages the whole inventory one Actor at a time, so Actors that
+// other tests create or delete mid-walk would disturb the pages.
+func TestExclusiveSubstrateInventoryPagination(t *testing.T) {
 	target := interactionTarget(t)
 	template := createInteractionTemplate(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, startInteractionMock(t))
 	conn := newControllerConn(t, target)

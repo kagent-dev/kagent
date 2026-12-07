@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -69,8 +70,25 @@ func TestParseRejectsUnsafeConfiguration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseIgnoresUnknownFields(t *testing.T) {
+	cfg := Production("gpt-5.2-codex", "work carefully")
+	cfg.Provider = Provider{Name: "openai"}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := append(bytes.TrimSuffix(raw, []byte("}")), []byte(`,"future_setting":"30s"}`)...)
+	parsed, err := Parse(newer)
+	if err != nil {
+		t.Fatalf("Parse() rejected a field from a newer controller: %v", err)
+	}
+	if parsed.Model != "gpt-5.2-codex" {
+		t.Fatalf("parsed model = %q", parsed.Model)
+	}
 	if _, err := Parse([]byte(`{"version":1,"unknown":true}`)); err == nil {
-		t.Fatal("Parse() accepted an unknown field")
+		t.Fatal("Parse() must still validate known fields")
 	}
 }
 

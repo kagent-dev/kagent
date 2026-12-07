@@ -12,8 +12,8 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 )
 
-func TestSessionAskUserDisabled(t *testing.T) {
-	// A controller-wide setting requires exclusive setup and cleanup rollouts.
+// Exclusive: a controller-wide setting requires setup and cleanup rollouts.
+func TestExclusiveSessionAskUserDisabled(t *testing.T) {
 	target := interactionTarget(t)
 	updateControllerConfig(t, target, func(cfg *configv1.ControllerConfig) {
 		if cfg.RuntimeDefaults.BuiltinTools == nil {

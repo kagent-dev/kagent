@@ -45,12 +45,22 @@ def test_runtime_defaults():
         {"log_level": "verbose"},
         {"builtin_tools": {"disable_file_search": "false"}},
         {"builtin_tools": {"disable_bash": "true"}},
-        {"unknown": True},
+        {"unknown": True, "max_content_length": -1},
     ],
 )
 def test_invalid_runtime_settings(value):
     with pytest.raises((ValidationError, ParseError)):
         parse_runtime_config(value)
+
+
+@pytest.mark.parametrize(
+    "value", [{"log_level": "debug", "future_setting": "30s"}, '{"log_level": "debug", "future_setting": "30s"}']
+)
+def test_runtime_settings_ignore_unknown_fields_from_newer_controllers(value, caplog):
+    config = parse_runtime_config(value)
+
+    assert config.log_level == "debug"
+    assert "ignoring unknown ADKRuntimeConfig fields" in caplog.text
 
 
 def test_load_generated_root_settings(tmp_path, monkeypatch):

@@ -406,6 +406,13 @@ message RuntimeDefaultsConfig {
   // Per-agent runtime limits, in Kubernetes quantity notation.
   optional string cpu = 8 [(buf.validate.field).string.min_len = 1];
   optional string memory = 9 [(buf.validate.field).string.min_len = 1];
+  // How long a session runtime may stay awake without receiving work before it
+  // asks the control plane to suspend it. Zero disables idle reporting.
+  google.protobuf.Duration idle_timeout = 10 [(buf.validate.field).cel = {
+    id: "runtime_defaults.idle_timeout"
+    message: "idle_timeout must be zero or at least 1s"
+    expression: "this == duration('0s') || this >= duration('1s')"
+  }];
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.

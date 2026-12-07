@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
 )
 
 func TestProtovalidateUnaryInterceptor(t *testing.T) {
@@ -70,6 +71,9 @@ func TestSessionRequestValidation(t *testing.T) {
 		{"share positive ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(time.Hour)}, true},
 		{"share zero ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(0)}, false},
 		{"share negative ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(-time.Second)}, false},
+		{"report idle valid session id", &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "11111111-1111-4111-8111-111111111111"}, true},
+		{"report idle empty session id", &runtimev1.TaskStoreServiceReportIdleRequest{}, false},
+		{"report idle invalid session id", &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "not-a-uuid"}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := validator.Validate(test.request)
@@ -99,6 +103,7 @@ func TestInvalidSessionAndCheckpointIDsNeverReachHandlers(t *testing.T) {
 		&apiv1.DeleteCheckpointRequest{CheckpointId: "invalid"},
 		&apiv1.ForkSessionRequest{CheckpointId: "invalid", RequestId: "request"},
 		&apiv1.UpdateCheckpointNameRequest{CheckpointId: "invalid"},
+		&runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "invalid"},
 	}
 	for _, request := range requests {
 		t.Run(string(proto.MessageName(request)), func(t *testing.T) {
