@@ -250,16 +250,20 @@ func interactionContext(ctx context.Context) context.Context {
 }
 
 func invocationResult(task *a2atype.Task, text string) (*mcp.CallToolResult, InvokeAgentOutput) {
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: text}},
-		IsError: task.Status.State == a2atype.TaskStateFailed ||
-			task.Status.State == a2atype.TaskStateRejected ||
-			task.Status.State == a2atype.TaskStateAuthRequired,
-	}, InvokeAgentOutput{
+	output := InvokeAgentOutput{
 		SessionID: task.ContextID,
 		TaskID:    string(task.ID), ContextID: task.ContextID,
 		State: task.Status.State.String(), Text: text,
 	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		// The SDK omits a handler's output from an error result, so attach it
+		// here: a caller needs the task and session of a failed invocation.
+		StructuredContent: output,
+		IsError: task.Status.State == a2atype.TaskStateFailed ||
+			task.Status.State == a2atype.TaskStateRejected ||
+			task.Status.State == a2atype.TaskStateAuthRequired,
+	}, output
 }
 
 // taskText is taskReply, or the task as JSON when the task has no reply yet:
