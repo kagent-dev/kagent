@@ -594,6 +594,86 @@ func (*TaskStoreServiceSettleTaskResponse) Descriptor() ([]byte, []int) {
 	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{10}
 }
 
+type TaskStoreServiceReportIdleRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskStoreServiceReportIdleRequest) Reset() {
+	*x = TaskStoreServiceReportIdleRequest{}
+	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskStoreServiceReportIdleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskStoreServiceReportIdleRequest) ProtoMessage() {}
+
+func (x *TaskStoreServiceReportIdleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskStoreServiceReportIdleRequest.ProtoReflect.Descriptor instead.
+func (*TaskStoreServiceReportIdleRequest) Descriptor() ([]byte, []int) {
+	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *TaskStoreServiceReportIdleRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type TaskStoreServiceReportIdleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskStoreServiceReportIdleResponse) Reset() {
+	*x = TaskStoreServiceReportIdleResponse{}
+	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskStoreServiceReportIdleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskStoreServiceReportIdleResponse) ProtoMessage() {}
+
+func (x *TaskStoreServiceReportIdleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskStoreServiceReportIdleResponse.ProtoReflect.Descriptor instead.
+func (*TaskStoreServiceReportIdleResponse) Descriptor() ([]byte, []int) {
+	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{12}
+}
+
 var File_kagent_runtime_v1_task_store_proto protoreflect.FileDescriptor
 
 const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
@@ -642,7 +722,11 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n" +
 	"\atask_id\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06taskId\x12!\n" +
 	"\aversion\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\aversion\"$\n" +
-	"\"TaskStoreServiceSettleTaskResponse2\xed\x04\n" +
+	"\"TaskStoreServiceSettleTaskResponse\"L\n" +
+	"!TaskStoreServiceReportIdleRequest\x12'\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"$\n" +
+	"\"TaskStoreServiceReportIdleResponse2\xe8\x05\n" +
 	"\x10TaskStoreService\x12y\n" +
 	"\n" +
 	"CreateTask\x124.kagent.runtime.v1.TaskStoreServiceCreateTaskRequest\x1a5.kagent.runtime.v1.TaskStoreServiceCreateTaskResponse\x12p\n" +
@@ -651,7 +735,9 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 	"UpdateTask\x124.kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest\x1a5.kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse\x12v\n" +
 	"\tListTasks\x123.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a4.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12y\n" +
 	"\n" +
-	"SettleTask\x124.kagent.runtime.v1.TaskStoreServiceSettleTaskRequest\x1a5.kagent.runtime.v1.TaskStoreServiceSettleTaskResponseBEZCgithub.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1;runtimev1b\x06proto3"
+	"SettleTask\x124.kagent.runtime.v1.TaskStoreServiceSettleTaskRequest\x1a5.kagent.runtime.v1.TaskStoreServiceSettleTaskResponse\x12y\n" +
+	"\n" +
+	"ReportIdle\x124.kagent.runtime.v1.TaskStoreServiceReportIdleRequest\x1a5.kagent.runtime.v1.TaskStoreServiceReportIdleResponseBEZCgithub.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1;runtimev1b\x06proto3"
 
 var (
 	file_kagent_runtime_v1_task_store_proto_rawDescOnce sync.Once
@@ -665,7 +751,7 @@ func file_kagent_runtime_v1_task_store_proto_rawDescGZIP() []byte {
 	return file_kagent_runtime_v1_task_store_proto_rawDescData
 }
 
-var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_kagent_runtime_v1_task_store_proto_goTypes = []any{
 	(*StoredTask)(nil),                         // 0: kagent.runtime.v1.StoredTask
 	(*TaskStoreServiceCreateTaskRequest)(nil),  // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
@@ -678,31 +764,35 @@ var file_kagent_runtime_v1_task_store_proto_goTypes = []any{
 	(*TaskStoreServiceListTasksResponse)(nil),  // 8: kagent.runtime.v1.TaskStoreServiceListTasksResponse
 	(*TaskStoreServiceSettleTaskRequest)(nil),  // 9: kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
 	(*TaskStoreServiceSettleTaskResponse)(nil), // 10: kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
-	(*v1.Task)(nil),              // 11: lf.a2a.v1.Task
-	(*v1.StreamResponse)(nil),    // 12: lf.a2a.v1.StreamResponse
-	(*v1.ListTasksRequest)(nil),  // 13: lf.a2a.v1.ListTasksRequest
-	(*v1.ListTasksResponse)(nil), // 14: lf.a2a.v1.ListTasksResponse
+	(*TaskStoreServiceReportIdleRequest)(nil),  // 11: kagent.runtime.v1.TaskStoreServiceReportIdleRequest
+	(*TaskStoreServiceReportIdleResponse)(nil), // 12: kagent.runtime.v1.TaskStoreServiceReportIdleResponse
+	(*v1.Task)(nil),              // 13: lf.a2a.v1.Task
+	(*v1.StreamResponse)(nil),    // 14: lf.a2a.v1.StreamResponse
+	(*v1.ListTasksRequest)(nil),  // 15: lf.a2a.v1.ListTasksRequest
+	(*v1.ListTasksResponse)(nil), // 16: lf.a2a.v1.ListTasksResponse
 }
 var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
-	11, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
-	11, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
+	13, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
+	13, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
 	0,  // 2: kagent.runtime.v1.TaskStoreServiceGetTaskResponse.stored:type_name -> kagent.runtime.v1.StoredTask
-	11, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
-	12, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
-	13, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
-	14, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
+	13, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
+	14, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
+	15, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
+	16, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
 	1,  // 7: kagent.runtime.v1.TaskStoreService.CreateTask:input_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
 	3,  // 8: kagent.runtime.v1.TaskStoreService.GetTask:input_type -> kagent.runtime.v1.TaskStoreServiceGetTaskRequest
 	5,  // 9: kagent.runtime.v1.TaskStoreService.UpdateTask:input_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
 	7,  // 10: kagent.runtime.v1.TaskStoreService.ListTasks:input_type -> kagent.runtime.v1.TaskStoreServiceListTasksRequest
 	9,  // 11: kagent.runtime.v1.TaskStoreService.SettleTask:input_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
-	2,  // 12: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
-	4,  // 13: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
-	6,  // 14: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
-	8,  // 15: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
-	10, // 16: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
-	12, // [12:17] is the sub-list for method output_type
-	7,  // [7:12] is the sub-list for method input_type
+	11, // 12: kagent.runtime.v1.TaskStoreService.ReportIdle:input_type -> kagent.runtime.v1.TaskStoreServiceReportIdleRequest
+	2,  // 13: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
+	4,  // 14: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
+	6,  // 15: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
+	8,  // 16: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
+	10, // 17: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
+	12, // 18: kagent.runtime.v1.TaskStoreService.ReportIdle:output_type -> kagent.runtime.v1.TaskStoreServiceReportIdleResponse
+	13, // [13:19] is the sub-list for method output_type
+	7,  // [7:13] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
@@ -721,7 +811,7 @@ func file_kagent_runtime_v1_task_store_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_runtime_v1_task_store_proto_rawDesc), len(file_kagent_runtime_v1_task_store_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

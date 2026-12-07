@@ -418,3 +418,41 @@ func TestRecordLostSessionRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeRecoveryYields(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		prepare func(t *testing.T, client *Client, session *apiv1.Session)
+		actor   func(session *apiv1.Session) string
+		want    bool
+	}{
+		{name: "an idle session with its recorded actor", want: false},
+		{name: "a live send dispatch", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		}},
+		{name: "a pending deletion", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			_, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
+			require.NoError(t, err)
+		}},
+		{name: "a deleted session", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			require.NoError(t, deleteSession(t.Context(), client, session.Id))
+		}},
+		{name: "a replaced actor", want: true, actor: func(*apiv1.Session) string { return "replacement" }},
+	} {
+		t.Run("Given "+scenario.name+", when resume recovery checks the session, assert that it yields only when another owner acts", func(t *testing.T) {
+			client, session := readySessionFixture(t)
+			if scenario.prepare != nil {
+				scenario.prepare(t, client, session)
+			}
+			actor := "actor-" + session.Id
+			if scenario.actor != nil {
+				actor = scenario.actor(session)
+			}
+
+			yields, err := client.ResumeRecoveryYields(t.Context(), session.Id, actor)
+
+			require.NoError(t, err)
+			require.Equal(t, scenario.want, yields)
+		})
+	}
+}

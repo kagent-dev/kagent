@@ -18,7 +18,7 @@ vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
   useNamespaces: () => ({ data: [{ name: "kagent" }], isLoading: false, error: undefined }),
   useAgentsAcrossNamespaces: () => ({
-    data: { agents: [{ ref: "kagent/helper", namespace: "kagent", name: "helper" }], refused: [] },
+    data: [{ ref: "kagent/helper", namespace: "kagent", name: "helper" }],
     isLoading: false,
     error: undefined,
   }),

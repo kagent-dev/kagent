@@ -22,6 +22,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
+	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/telemetrytest"
 )
 
@@ -260,6 +261,66 @@ func TestQuiescenceHandoffsCountAsBacklog(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestQuiescenceFailuresAreCounted(t *testing.T) {
+	t.Run("Given claimed suspensions whose runtime cannot be suspended, when workers process them, assert that each failure is counted without session attributes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, provider, reader, _ := captureWorkTelemetry(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			store := &telemetryQuiescenceStore{idleQuiescenceStore: &idleQuiescenceStore{}}
+			store.remaining.Store(2)
+			done := make(chan error, 1)
+
+			go func() { done <- NewActorWorkflow(store, nil, make(chan struct{}, 1), time.Second, provider).Start(ctx) }()
+			synctest.Wait()
+
+			require.EqualValues(t, 2, store.runtimeCalls.Load())
+			require.EqualValues(t, 2, quiescenceFailures(t, reader))
+			cancel()
+			require.NoError(t, <-done)
+		})
+	})
+
+	t.Run("Given an in-flight suspension, when the controller shuts down, assert that no failure is counted", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, provider, reader, _ := captureWorkTelemetry(t)
+			ctx, cancel := context.WithCancel(ctx)
+			store := &telemetryQuiescenceStore{idleQuiescenceStore: &idleQuiescenceStore{}, runtimeGate: make(chan struct{})}
+			store.remaining.Store(1)
+			done := make(chan error, 1)
+			go func() { done <- NewActorWorkflow(store, nil, make(chan struct{}, 1), time.Second, provider).Start(ctx) }()
+			synctest.Wait()
+			require.EqualValues(t, 1, store.runtimeCalls.Load())
+
+			cancel()
+			require.NoError(t, <-done)
+
+			require.Zero(t, quiescenceFailures(t, reader))
+		})
+	})
+}
+
+// quiescenceFailures returns the unlabeled failed-suspension count.
+func quiescenceFailures(t *testing.T, reader *sdkmetric.ManualReader) int64 {
+	t.Helper()
+	data := telemetrytest.Collect(t, reader)
+	for _, scope := range data.ScopeMetrics {
+		for _, sample := range scope.Metrics {
+			if sample.Name != conv.KagentSessionQuiescenceFailed {
+				continue
+			}
+			require.Equal(t, conv.KagentSessionQuiescenceFailedUnit, sample.Unit)
+			sum, ok := sample.Data.(metricdata.Sum[int64])
+			require.True(t, ok)
+			require.True(t, sum.IsMonotonic)
+			require.Len(t, sum.DataPoints, 1)
+			require.Zero(t, sum.DataPoints[0].Attributes.Len())
+			return sum.DataPoints[0].Value
+		}
+	}
+	return 0
 }
 
 func TestPushRecoveryLogsBeforeNextClaimCompletes(t *testing.T) {

@@ -35,3 +35,7 @@ func (s *taskStoreServer) ListTasks(ctx context.Context, req *runtimev1.TaskStor
 func (s *taskStoreServer) SettleTask(ctx context.Context, req *runtimev1.TaskStoreServiceSettleTaskRequest) (*runtimev1.TaskStoreServiceSettleTaskResponse, error) {
 	return s.service.SettleTask(ctx, req)
 }
+
+func (s *taskStoreServer) ReportIdle(ctx context.Context, req *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
+	return s.service.ReportIdle(ctx, req)
+}
