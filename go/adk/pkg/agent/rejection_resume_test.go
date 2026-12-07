@@ -35,6 +35,9 @@ type deleteCallModel struct {
 }
 
 func (m *deleteCallModel) Name() string { return "delete-call" }
+func (m *deleteCallModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
 
 func (m *deleteCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	m.mu.Lock()

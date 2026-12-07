@@ -118,6 +118,9 @@ KAGENT_MCP_SERVER_NAME: Final = "kagent.mcp.server.name"
 KAGENT_RUNTIME: Final = "kagent.runtime"
 """The framework or harness that runs an agent."""
 
+KAGENT_SESSION_RESUME_DROP_REASON: Final = "kagent.session.resume.drop_reason"
+"""Why a controller abandoned an interrupted actor resume."""
+
 KAGENT_WORKER_TRIGGER: Final = "kagent.worker.trigger"
 """What prompted a work claim, either initial discovery or continued backlog processing."""
 
@@ -198,6 +201,16 @@ KAGENT_RUNTIME_REVISION_GC_PENDING_DESCRIPTION: Final = (
 KAGENT_SESSION_QUIESCENCE_CLAIMED: Final = "kagent.session.quiescence.claimed"
 KAGENT_SESSION_QUIESCENCE_CLAIMED_UNIT: Final = "{session}"
 KAGENT_SESSION_QUIESCENCE_CLAIMED_DESCRIPTION: Final = "Number of session quiescence claims acquired."
+
+KAGENT_SESSION_QUIESCENCE_FAILED: Final = "kagent.session.quiescence.failed"
+KAGENT_SESSION_QUIESCENCE_FAILED_UNIT: Final = "{attempt}"
+KAGENT_SESSION_QUIESCENCE_FAILED_DESCRIPTION: Final = "Number of session suspension attempts that failed."
+
+KAGENT_SESSION_RESUME_ABANDONED: Final = "kagent.session.resume.abandoned"
+KAGENT_SESSION_RESUME_ABANDONED_UNIT: Final = "{resume}"
+KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (
+    "Number of interrupted actor resumes a controller replica abandoned."
+)
 
 
 class A2aMethodValues(StrEnum):
@@ -370,6 +383,15 @@ class KagentRuntimeValues(StrEnum):
     """The OpenAI Agents SDK runtime."""
     BYO = "byo"
     """A bring-your-own image built on kagent-core."""
+
+
+class KagentSessionResumeDropReasonValues(StrEnum):
+    """Values of KAGENT_SESSION_RESUME_DROP_REASON."""
+
+    QUEUE_FULL = "queue_full"
+    """The replica already held its maximum outstanding interrupted resumes."""
+    RETRY_BUDGET_EXHAUSTED = "retry_budget_exhausted"
+    """The retry budget expired before the actor finished resuming."""
 
 
 class KagentWorkerTriggerValues(StrEnum):

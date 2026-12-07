@@ -344,7 +344,12 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 	require.NoError(t, store.RegisterSessionPushNotification(t.Context(), id, input.Message.MessageId, "", &a2a.PushConfig{ID: "default", URL: receiver.URL}))
 	workerCtx, stopWorker := context.WithCancel(t.Context())
 	workerDone := make(chan error, 1)
-	pushSigner, err := sessionsvc.NewPushJWTSigner("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIHNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nz\n-----END PRIVATE KEY-----\n", "https://kagent.example")
+	keyPath := filepath.Join(t.TempDir(), "push-private-key.pem")
+	require.NoError(t, os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIHNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nz\n-----END PRIVATE KEY-----\n"), 0o600))
+	pushSigner, err := sessionsvc.NewPushJWTSigner(t.Context(), database.NewClient(db, "public"), sessionsvc.PushJWTSignerConfig{
+		PrivateKeyFile: keyPath, Issuer: "https://kagent.example", ActivationDelay: 5 * time.Minute,
+	})
+
 	require.NoError(t, err)
 	worker := sessionsvc.NewPushWorker(database.NewClient(db, "public"), push.NewHTTPPushSender(&push.HTTPSenderConfig{Timeout: time.Second, AllowPrivateNetworks: true, FailOnError: true}), pushSigner, pushWake, sessionsvc.PushWorkerConfig{RecoveryInterval: time.Minute, MaxConcurrency: 10, SendTimeout: time.Second}, noop.NewMeterProvider())
 	go func() { workerDone <- worker.Start(workerCtx) }()
@@ -687,6 +692,38 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 		})
 		require.NoError(t, err)
 	})
+	t.Run("Given a session runtime, when ReportIdle is called, assert that only the session's actor identity can enqueue quiescence", func(t *testing.T) {
+		if existing, err := store.ClaimSessionQuiescence(t.Context()); err == nil {
+			require.NoError(t, store.FinishSessionQuiescence(t.Context(), existing, &database.SessionTaskSnapshot{
+				Atespace: "team-a", URI: "s3://snapshots/prior", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES",
+			}))
+		}
+		_, err := store.ClaimSessionQuiescence(t.Context())
+		require.ErrorIs(t, err, database.ErrNotFound)
+
+		userCtx := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "alice"))
+		_, err = private.ReportIdle(userCtx, &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: id})
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+
+		_, err = private.ReportIdle(metadata.AppendToOutgoingContext(authenticated, "x-share-token", "share"),
+			&runtimev1.TaskStoreServiceReportIdleRequest{SessionId: id})
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+
+		_, err = private.ReportIdle(authenticated, &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: uuid.NewString()})
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+
+		_, err = private.ReportIdle(authenticated, &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "not-a-uuid"})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+
+		_, err = private.ReportIdle(authenticated, &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: id})
+		require.NoError(t, err)
+		work, err := store.ClaimSessionQuiescence(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, id, work.Session.Id)
+		require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
+			Atespace: "team-a", URI: "s3://snapshots/grpc-idle", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES",
+		}))
+	})
 	t.Run("runtime failures settle after cleanup", func(t *testing.T) {
 		testRuntimeFailuresSettle(t, store.Client, runtimeStore, id)
 	})
@@ -737,3 +774,5 @@ func (healthyRuntimeWorkflow) Revert(_ context.Context, session *apiv1.Session) 
 func (healthyRuntimeWorkflow) Delete(_ context.Context, session *apiv1.Session, _ bool) (*apiv1.Session, error) {
 	return session, nil
 }
+
+func (healthyRuntimeWorkflow) QueueResumeRecovery(context.Context, string) {}

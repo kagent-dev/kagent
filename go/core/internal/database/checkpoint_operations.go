@@ -34,6 +34,7 @@ func (c *Client) ClaimCheckpointOperation(ctx context.Context, id, owner string,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// TODO(remove-legacy): remove admission for checkpoints without execution claims; removable in release v1.2.x.
 	legacyEligible := false
 	if identifier, parseErr := uuid.Parse(id); parseErr == nil && identifier.Version() == 7 {
 		seconds, nanos := identifier.Time().UnixTime()
@@ -196,6 +197,7 @@ func checkpointOperation(row sessionCheckpointRow) (*CheckpointOperation, error)
 
 // Legacy rows have no claim. The UUID grace delays freshly reserved work during
 // rolling upgrades; overlapping tag attempts still serialize through Substrate.
+// TODO(remove-legacy): remove the cutoff for checkpoints without execution claims; removable in release v1.2.x.
 func legacyCheckpointCutoff(now time.Time) uuid.UUID {
 	var id uuid.UUID
 	binary.BigEndian.PutUint64(id[:8], uint64(now.Add(-RuntimeOperationTimeout).UnixMilli())<<16)

@@ -1,21 +1,27 @@
 import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Alert, Space, Table, Tooltip, Typography } from "antd";
+import { useLocation } from "react-router-dom";
+import { Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
-import { listTableChange, matchesQuery, paginationFor } from "@/components/table/listTable";
+import { byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { copyPath } from "@/components/table/copyFrom";
-import { clickableRow } from "@/components/table/rowClick";
-import { buildPath, paths } from "@/router/routes";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
+import { buildPath, mcpServerTo, paths } from "@/router/routes";
+import { backLinkState } from "@/router/backLink";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import {
   apiClient,
+  parseRef,
   useAgentTemplatesAcrossNamespaces,
+  bindingGroupKind,
   countTemplateTools,
   indexToolServers,
   useInvalidateAgentTemplates,
@@ -44,7 +50,7 @@ const PAGE_SIZE = 25;
  */
 export function AgentTemplatesTab() {
   const theme = useTheme();
-  const navigate = useNavigate();
+  const location = useLocation();
   const namespaces = useNamespaces();
   const namespaceDenied = isPermissionDenied(namespaces.error);
 
@@ -67,7 +73,7 @@ export function AgentTemplatesTab() {
     [mcpServers.data],
   );
 
-  const rows = useMemo(() => templates.data?.templates ?? [], [templates.data]);
+  const rows = useMemo(() => templates.data ?? [], [templates.data]);
 
   /*
    * Narrowed in the browser, because the service narrows nothing.
@@ -100,16 +106,19 @@ export function AgentTemplatesTab() {
       {
         title: "Template",
         key: "name",
+        // Sortable like the Agents tab's columns.
+        sorter: byText<AgentTemplate>((row) => row.name),
+        sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <Link
+          <RowLink
             to={buildPath(paths.agentTemplateDetail, {
               namespace: row.namespace,
               name: row.name,
             })}
             data-testid={`template-link-${row.name}`}
           >
-            <span css={{ fontFamily: theme.font.mono, fontSize: 13 }}>{row.name}</span>
-          </Link>
+            {row.name}
+          </RowLink>
         ),
       },
       {
@@ -125,30 +134,75 @@ export function AgentTemplatesTab() {
       {
         title: "Model",
         key: "model",
-        render: (_, row) => (
-          <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>
-            {row.modelConfigRef || "—"}
-          </Text>
-        ),
+        sorter: byText<AgentTemplate>((row) => row.modelConfigRef ?? ""),
+        sortOrder: sortOrderFor(view, "model"),
+        render: (_, row) => {
+          const model = parseRef(row.modelConfigRef);
+          return model.name ? (
+            <ResourceLink
+              mono
+              to={buildPath(paths.modelEdit, { namespace: model.namespace || row.namespace, name: model.name })}
+              state={backLinkState(location, "Templates")}
+              icon={resourceIcons.model}
+              data-testid={`template-model-${row.name}`}
+              css={{ fontSize: 12 }}
+            >
+              {row.modelConfigRef}
+            </ResourceLink>
+          ) : (
+            <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>—</Text>
+          );
+        },
       },
       {
         title: "Tools",
         key: "tools",
-        width: 90,
+        width: 180,
         render: (_, row) => {
           const bindings = row.resource.spec.tools ?? [];
           if (bindings.length === 0) return 0;
           const { total, unknownServers } = countTemplateTools(bindings, serversByRef, row.namespace);
           // Until the servers load, or when one has no discovered tools on record, a total would be a guess.
-          if (unknownServers.length > 0 && mcpServers.isLoading) {
-            return <Text css={{ color: theme.color.textMuted }}>…</Text>;
-          }
-          return unknownServers.length === 0 ? (
-            total
-          ) : (
-            <Tooltip title={`Plus all tools of ${unknownServers.join(", ")}, which could not be counted.`}>
-              <span>{total}+</span>
-            </Tooltip>
+          const count =
+            unknownServers.length > 0 && mcpServers.isLoading ? (
+              <Text css={{ color: theme.color.textMuted }}>…</Text>
+            ) : unknownServers.length === 0 ? (
+              total
+            ) : (
+              <Tooltip title={`Plus all tools of ${unknownServers.join(", ")}, which could not be counted.`}>
+                <span>{total}+</span>
+              </Tooltip>
+            );
+          const servers = [
+            ...new Map(
+              bindings.flatMap(({ mcp }) => {
+                if (!mcp?.server.name) return [];
+                const server = {
+                  namespace: mcp.server.namespace || row.namespace,
+                  name: mcp.server.name,
+                  groupKind: bindingGroupKind(mcp.server),
+                };
+                return [[`${server.groupKind}|${server.namespace}/${server.name}`, server] as const];
+              }),
+            ).values(),
+          ];
+          return (
+            <Space orientation="vertical" size={0}>
+              <span data-testid={`template-tool-count-${row.name}`}>{count}</span>
+              {servers.map((server) => (
+                <ResourceLink
+                  key={`${server.groupKind}|${server.namespace}/${server.name}`}
+                  mono
+                  to={mcpServerTo(server)}
+                  state={backLinkState(location, "Templates")}
+                  icon={resourceIcons.mcpServer}
+                  data-testid={`template-tool-server-${row.name}-${server.name}`}
+                  css={{ fontSize: 12 }}
+                >
+                  {server.name}
+                </ResourceLink>
+              ))}
+            </Space>
           );
         },
       },
@@ -174,7 +228,7 @@ export function AgentTemplatesTab() {
         ),
       },
     ],
-    [invalidateTemplates, mcpServers.isLoading, serversByRef, theme.color.textMuted, theme.font.mono],
+    [invalidateTemplates, location, mcpServers.isLoading, serversByRef, theme.color.textMuted, theme.font.mono, view],
   );
 
   // The tool counts come from the server list, so refreshing the tab reloads it too.
@@ -223,25 +277,10 @@ export function AgentTemplatesTab() {
               {/* Beside the controls that narrow this list, and it refreshes this list:
                   a control in a table's own filter row that quietly re-read two other
                   tabs would be doing more than it appears to. */}
-              <RefreshButton onRefresh={refreshThisTab} what="Templates" />
+              <RefreshButton onRefresh={refreshThisTab} what="Templates" iconOnly />
             </Space>
           }
         />
-
-        {/* Partial rather than all-or-nothing: a reader may be allowed six namespaces and
-            refused a seventh, and failing the whole list because of one would show them
-            nothing. Named rather than quietly shortening the list. */}
-        {templates.data?.refused.length ? (
-          <Alert
-            type="warning"
-            showIcon
-            data-testid="templates-refused"
-            title={`${templates.data.refused.length} namespace${templates.data.refused.length === 1 ? "" : "s"} could not be read`}
-            description={templates.data.refused
-              .map((entry) => `${entry.namespace}: ${entry.reason}`)
-              .join("; ")}
-          />
-        ) : null}
 
         <Table<AgentTemplate>
           data-testid="templates-table"
@@ -262,16 +301,7 @@ export function AgentTemplatesTab() {
                   ? "No agent templates match those filters."
                   : " ",
           }}
-          onRow={(row) =>
-            clickableRow(() =>
-              void navigate(
-                buildPath(paths.agentTemplateDetail, {
-                  namespace: row.namespace,
-                  name: row.name,
-                }),
-              ),
-            )
-          }
+          onRow={() => linkRow()}
         />
     </Space>
   );

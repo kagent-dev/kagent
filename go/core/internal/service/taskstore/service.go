@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -24,6 +25,7 @@ import (
 
 type Store interface {
 	SettleSessionTask(context.Context, string, string, int64) error
+	ReportSessionIdle(context.Context, string) error
 	GetSessionForRuntime(context.Context, string, string) (*apiv1.Session, error)
 	CreateRuntimeTask(context.Context, string, []byte, *a2a.Task, string) (int64, error)
 	GetVersionedSessionTask(context.Context, string, string) (*a2a.Task, int64, error)
@@ -141,15 +143,22 @@ func (s *Service) ListTasks(ctx context.Context, input *runtimev1.TaskStoreServi
 	if err != nil {
 		return nil, storageError(err)
 	}
-	result := &a2a.ListTasksResponse{Tasks: tasks, PageSize: limit, TotalSize: total}
-	if len(tasks) > limit {
-		result.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(tasks[limit-1].ID))
-		result.Tasks = tasks[:limit]
+	more := len(tasks) > limit
+	if more {
+		tasks = tasks[:limit]
 	}
 	if !request.IncludeArtifacts {
-		for _, task := range result.Tasks {
+		for _, task := range tasks {
 			task.Artifacts = nil
 		}
+	}
+	if fit := apia2a.TasksWithinSize(tasks, apia2a.MaxTaskPageBytes); fit < len(tasks) {
+		tasks = tasks[:fit]
+		more = true
+	}
+	result := &a2a.ListTasksResponse{Tasks: tasks, PageSize: limit, TotalSize: total}
+	if more {
+		result.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(tasks[len(tasks)-1].ID))
 	}
 	wire, err := pbconv.ToProtoListTasksResponse(result)
 	if err != nil {
@@ -167,15 +176,40 @@ func (s *Service) SettleTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	}
 	// Publication is committed before waking local workers. The durable claim
 	// remains discoverable if this process exits before delivering the hint.
+	s.wakeQuiescence()
+	s.wakePush()
+	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
+}
+
+// ReportIdle requests suspension of a runtime that woke without work, first
+// publishing results it saved but never settled. Busy sessions return Aborted or
+// FailedPrecondition so the runtime retries while idle.
+func (s *Service) ReportIdle(ctx context.Context, input *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
+	if _, err := s.session(ctx, input.SessionId); err != nil {
+		return nil, err
+	}
+	if err := s.store.ReportSessionIdle(ctx, input.SessionId); err != nil {
+		return nil, storageError(err)
+	}
+	// The request is durable; an existing unclaimed one also needs a worker.
+	// A published result may also owe a push notification.
+	s.wakeQuiescence()
+	s.wakePush()
+	return &runtimev1.TaskStoreServiceReportIdleResponse{}, nil
+}
+
+func (s *Service) wakeQuiescence() {
 	select {
 	case s.quiescenceWake <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Service) wakePush() {
 	select {
 	case s.pushWake <- struct{}{}:
 	default:
 	}
-	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
 }
 
 func storageError(err error) error {

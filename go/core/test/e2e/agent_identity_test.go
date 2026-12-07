@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentIdentityLookupWithGatewayJWT(t *testing.T) {
+	t.Parallel()
 	target := interactionTarget(t)
 	kube := interactionKubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}

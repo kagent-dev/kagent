@@ -35,11 +35,18 @@ Once a cluster API URL is set, missing `KAGENT_E2E_RUNTIME_IMAGE` fails the test
 before provisioning. The same digest-pinned Go ADK image supplies both the agent
 runtime and sandbox tools.
 
-`TestSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
+`TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
 
-`TestSessionIdleExpiration` runs its harness cases in parallel so they share the
-idle period and expiration sweep. Its parent stays sequential to isolate the
+`TestExclusiveCheckpointReplayAfterControllerRestart` drops a successful
+checkpoint response, replaces the controller, and replays the same request. It
+checks that the checkpoint identity and retained history survive the restart and
+that a fork restores the saved conversation. It runs in the exclusive shard
+because replacing the controller interrupts other clients. Like the other
+restart tests, it needs a stable service endpoint.
+
+`TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
+idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
 `sessions.idleTtl: 30s` and `sessions.expirationInterval: 5s` in controller config on the
 controller Deployment and restores its environment afterward, rolling the
@@ -54,14 +61,27 @@ separately and passes its digest to Helm before installing. Substrate rewrites
 the runner's `localhost:5001` registry address when workers pull the image.
 
 `TestSessionDeletionAfterInterruptedResume` delays restored Go ADK startup by
-20 seconds and sends a message through kagent. CI installs Substrate with
+15 seconds, 5 seconds past the router timeout, and sends a message through kagent. CI installs Substrate with
 [manifests/substrate-values.yaml](manifests/substrate-values.yaml), pinning the
 parking budget to 5 seconds and request timeout to 10 seconds. For local runs,
 include this file in `install.substrate.valuesFiles` when installing the test
 cluster. These overrides keep the test independent of the chart's defaults.
-The test requires the actor to remain `RESUMING` before ordinary Session deletion,
-then verifies Session and Actor absence through kagent APIs. Backend cleanup
-retries are allowed only after the actor reaches `DELETING` or is absent.
+The test requires the router timeout to leave the actor `RESUMING`, then
+deletes the Session at once. Resume recovery may hold the actor, so deletion
+may report `UNAVAILABLE` until recovery yields; it must succeed within 10
+seconds. Session and Actor absence are verified through kagent APIs.
+
+`TestCanceledSendReleasesRuntimeCapacity` cancels a streaming send while the
+Actor restores and a unary send just after it becomes ready. Without another
+send, the same Actor must return to `SUSPENDED`: the controller finishes the
+interrupted resume and the runtime reports its idle wakeup. Two more cases retry
+immediately after a cancellation, once just after readiness and once during the
+restore while resume recovery may hold the Actor, and each must produce exactly
+one completed turn. The
+BYO test agent's opt-in `--block-message-id` holds only the selected message
+before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
+local runs, install with the same value, or the suspension waits exceed the
+test timeouts.
 
 The suite exercises the public API against a clean Kind installation. It does
 not reconcile Kubernetes resources itself: installation creates the Harness
@@ -119,7 +139,8 @@ run in parallel, sharing the suite's `-parallel` budget. Each case owns its mock
 configuration, Sessions, and cleanup; installed Harnesses are read-only fixtures.
 Push notification cases also share that budget, including their streaming and
 unary variants. Tests that replace controllers or change deployment settings
-keep sequential parents so they cannot disrupt independent scenarios. CI uses
+are exclusive (see [Suite partition](#suite-partition)) so they cannot disrupt
+independent scenarios. CI uses
 one-second controller startup/readiness probes to avoid waiting for the default
 probe intervals after each restart, with a 60-second startup failure budget.
 The CI job uses an eight-vCPU runner with four concurrent scenarios by default
@@ -138,7 +159,8 @@ Independent sandbox scenarios, opaque BYO invocation, and completed-chat trace
 checks also run in parallel. Trace cases share the receiver but select spans by
 their own trace IDs; the receiver is cleared once before starting those cases.
 
-Controller restart cases stay sequential with respect to the rest of the suite.
+Controller restart cases are exclusive: they run one at a time on their own
+cluster.
 The scheduled-run restart test starts all selected harness executions before one
 shared controller restart, then releases their model responses and checks recovery
 in parallel. Each harness retains its own Session, task, and prompt-count assertions.
@@ -154,19 +176,52 @@ v0.4.0-alpha1 enables multiple actors per worker by default (`--max-actors=1000`
 so test concurrency is no longer limited to the worker count. A scenario may need
 multiple actors for subagents or template preparation; four scenarios is not a
 four-actor cap. Parallel harness subtests share the same `-parallel` budget as
-other scenarios; they do not multiply it. Go still isolates controller restart
-tests from parallel scenarios.
+other scenarios; they do not multiply it. Controller restart tests run in the
+exclusive shard, away from parallel scenarios.
+
+## Suite partition
+
+Every top-level test is in exactly one of two shards, decided by its name:
+
+| Shard | Tests | Selected with | CI check |
+| --- | --- | --- | --- |
+| concurrent | begin with `t.Parallel()` | `-skip '^TestExclusive'` | `test-e2e (<sandbox class>)` |
+| exclusive | named `TestExclusive…`, in `exclusive_*_test.go`, never call `t.Parallel()` | `-run '^TestExclusive'` | `test-e2e-exclusive (<sandbox class>)` |
+
+CI gives each shard its own Kind cluster, so the exclusive tests no longer hold
+up the concurrent ones. Exclusive tests live in `exclusive_*_test.go` files,
+which hold no concurrent tests; helpers they share with concurrent tests stay
+in the feature's own file. Name a test `TestExclusive…` only when it needs the
+cluster or the test process to itself, and say why in its comment: it restarts
+or reconfigures the controller, deletes worker pods, rotates shared Secrets,
+walks cluster-wide inventory, measures latency without retries, or changes
+process globals such as the environment. Everything else owns its fixtures and
+begins with `t.Parallel()`. Harness subtests of an exclusive test may still run
+in parallel with each other.
+
+`TestSuitePartition` parses the package and fails when a top-level test is
+neither or both, or is in the wrong kind of file. It needs no cluster:
+
+```bash
+go test ./core/test/e2e -run '^TestSuitePartition$' -count=1
+```
+
+Without a selection flag, `go test` and `make -C go e2e` run both shards on one
+cluster: exclusive tests first, one at a time, then the rest in parallel. Pass
+a selection through `E2E_FLAGS`, for example
+`make -C go e2e E2E_FLAGS='-skip=^TestExclusive'`.
 
 CI runs separate gVisor and Cloud Hypervisor jobs in parallel on Blacksmith.
 The Cloud Hypervisor job first checks that `/dev/kvm` can create a VM, then
 mounts it into Kind and installs Substrate's pinned microVM assets and
 `SandboxConfig`. A runner without nested KVM fails that job before image builds.
-Each runtime uploads its own `e2e-logs-gvisor` or `e2e-logs-microvm` artifact.
+Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
+`e2e-logs-gvisor-concurrent` or `e2e-logs-microvm-exclusive`.
 
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.0.0 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-alpha1 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
@@ -178,7 +233,7 @@ step duration and failures over repeated runs; doubling concurrency does not
 guarantee a speedup on the four-vCPU runner. Locally, use
 `make -C go e2e E2E_PARALLEL=8` (the local default remains two).
 
-CI uploads a log artifact per runtime with test output, the final controller's logs,
+CI uploads a log artifact per runtime and shard with test output, the final controller's logs,
 and worker/Substrate logs streamed during the suite. Use it to investigate an
 earlier timeout: subsequent actor activity can displace the failure from the
 200-line tails printed at the end of the job.
@@ -314,11 +369,22 @@ snapshot before approval, denial, cancellation, and native ask-user responses.
 The approval matrix asserts one MCP execution on approval and none on denial or
 cancellation; native question continuations preserve the task and context IDs.
 
-`TestSubstrateInventoryPagination` verifies Kagent continuation tokens against the
+`TestExclusiveSubstrateInventoryPagination` verifies Kagent continuation tokens against the
 real ate-api by requesting one row per page. It creates and cleans up two Sessions
 and checks both global and scoped Actor listings, then traverses worker pages.
 The test requires at least two registered Substrate workers (CI provisions four);
 missing worker capacity fails the test rather than skipping continuation coverage.
 There are no retries around list calls, so a Substrate token-format change fails
 on continuation. Run with `KAGENT_E2E_API_URL` and the normal kagent harness fixture
-configured, using `go test ./core/test/e2e -run '^TestSubstrateInventoryPagination$'`.
+configured, using `go test ./core/test/e2e -run '^TestExclusiveSubstrateInventoryPagination$'`.
+
+`TestSessionWorkspaceSource` prepares a pinned HTTPS repository through golden
+egress for Go ADK, Codex, and Claude. It verifies first-turn files and native
+instruction discovery, independent Session copies, checkpoint forks, and
+restoration after the source credential becomes invalid. One Go ADK case
+exercises bad-credential recovery through the shared golden retry controller; the other harnesses avoid
+repeating the same startup timeout. `TestSandboxWorkspaceSource` covers the
+separate SandboxTemplate preparation path, runtime Git grant isolation, and
+persistent edits across suspend/resume. Both run in the normal backend matrix.
+Current Substrate workers can consume the four-minute wakeup probe after an
+early Git failure, so compare failure detection separately from retry backoff.

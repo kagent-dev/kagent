@@ -16,6 +16,7 @@ import (
 // CI explicitly grants the kagent atespace access to the two shared namespaces.
 // kagent-untrusted is deliberately excluded from the credential-provider grant.
 func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
+	t.Parallel()
 	kube := interactionKubeClient(t)
 	for _, name := range []string{"kagent-shared-models", "kagent-untrusted"} {
 		namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
@@ -57,6 +58,7 @@ func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
 }
 
 func TestCrossNamespaceMCPCredentialDelivery(t *testing.T) {
+	t.Parallel()
 	kube := interactionKubeClient(t)
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kagent-shared-tools"}}
 	require.NoError(t, kube.Create(t.Context(), namespace))

@@ -47,6 +47,7 @@ func waitForControllerAPI(ctx context.Context, conn *grpc.ClientConn) error {
 }
 
 func TestControllerConnectionReadiness(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		failedDials int32

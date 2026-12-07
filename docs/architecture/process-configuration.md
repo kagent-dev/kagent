@@ -105,6 +105,7 @@ gateway:
   publicUrl: https://kagent.example.com
 push:
   signingPrivateKeyFile: secrets/push-private-key.pem
+  signingKeyActivationDelay: 300s
 sessions:
   idleTtl: 604800s
 runtimeDefaults:
@@ -126,11 +127,25 @@ after connecting. Set `database.skipMigrations: true` when migrations are applie
 out-of-band; the owner login is then not needed, and startup still verifies,
 through the read/write login, that all required migrations are applied.
 
-The controller owns callback delivery through the top-level `push` section
-(`config.push` in Helm). Push JWT signing is optional:
-`push.signingPrivateKeyFile` names an
-unencrypted PKCS#8 Ed25519 PEM key when enabled. Helm projects the operator-managed
-Secret selected by `controller.push.signing.secretName`.
+Before applying or verifying migrations, the controller waits up to two minutes
+for PostgreSQL to accept the corresponding login. It retries transient
+connection failures and returns authentication, schema, and migration errors
+immediately. The controller remains unready until database setup completes.
+The Helm chart's startup probe allows about ten minutes for the connection
+checks, migrations, and controller startup. The readiness probe controls when
+the pod receives Service traffic.
+
+Push settings live under `push` (`config.push` in Helm). Set
+`push.signingPrivateKeyFile` to an unencrypted PKCS#8 Ed25519 PEM key to enable
+JWT signing. Helm mounts the Secret named by `controller.push.signing.secretName`.
+For restart handoff, optionally set `push.previousSigningPrivateKeyFile`, or
+`controller.push.signing.previousSecretName` in Helm. Current is hot reloaded;
+previous is read only at startup. The existing `push.signingKeyActivationDelay`
+applies to startup staging when a distinct previous key is available and current
+is not the latest database activation. Without previous, startup uses current
+immediately. Signing-state migrations must complete before signer initialization.
+See [push notifications](a2a-push-notifications.md) for mounts, rotation timing,
+and retry behavior.
 
 Config files use `sigs.k8s.io/yaml.YAMLToJSONStrict` followed by Go's
 `protojson.Unmarshal`. Protovalidate checks the schema after command-line overrides
@@ -268,6 +283,15 @@ Managed runtimes receive configuration and the Agent Card through the
 [prepared revision's bootstrap bundle](configuration-and-compilation.md#configuration-delivery).
 The controller supplies `KAGENT_BOOTSTRAP_JSON`; configuration payloads are not
 passed through environment variables.
+
+Runtimes ignore unknown fields in the compiled configuration (Python logs a
+warning), so a newer controller can add settings that a pinned image predates. Runtime images
+built before that change reject unknown fields, so a setting those images must
+tolerate is passed as an environment variable instead. These transitional
+variables, currently `KAGENT_IDLE_TIMEOUT`, are listed in
+`go/core/pkg/env/runtime.go` and `kagent/core/_runtime_env.py`, and move to typed
+fields once supported images ignore unknown fields. The controller config itself
+stays strict, so typos in operator-written settings fail at startup.
 
 ## OpenTelemetry
 

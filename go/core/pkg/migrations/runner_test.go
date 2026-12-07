@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -320,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4)
+			expected = append(expected, 2, 3, 4, 5, 6)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -337,6 +339,17 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	if !testColumnExists(t, dsn, "session", "deletion_reason") {
 		t.Fatal("session deletion reason is missing")
 	}
+	// Given all built-in migrations, when upgrading, assert that sessions can record idle suspension.
+	for _, column := range []string{"quiescence_requested_at", "quiescence_executor_id", "quiescence_executor_expires_at"} {
+		if !testColumnExists(t, dsn, "session", column) {
+			t.Fatalf("session %s is missing", column)
+		}
+	}
+	// Given all built-in migrations, when upgrading, assert that handoff state can be persisted.
+	if !testTableExists(t, dsn, "push_signing_state") {
+		t.Fatal("push signing state is missing")
+	}
+	execSQL(t, dsn, `INSERT INTO push_signing_state (issuer, last_activated_key_id) VALUES ('issuer', 'key')`)
 	if !testTableExists(t, dsn, "agent_definition") || testTableExists(t, dsn, "agent_template_harness_pair") {
 		t.Fatal("initial migration must create explicit Agent definitions without legacy pairs")
 	}
@@ -370,6 +383,10 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	}
 	if !testExtensionExists(t, dsn, "vector") {
 		t.Fatal("the vector down migration removed the shared extension")
+	}
+	// When rolling migrations down, assert that the new table is removed.
+	if testTableExists(t, dsn, "push_signing_state") {
+		t.Fatal("push signing state survived down migration")
 	}
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("second RunUp: %v", err)
@@ -680,5 +697,72 @@ func TestEmptySources(t *testing.T) {
 	}
 	if err := VerifyMigrated(context.Background(), nil, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionQuiescenceDownReleasesMirroredClaims(t *testing.T) {
+	dsn, config := startTestDB(t)
+	sources := BuiltinSourcesInSchema(true, "public", "public")
+	if err := RunUp(context.Background(), config, sources); err != nil {
+		t.Fatalf("RunUp: %v", err)
+	}
+	// Given a claim a new controller mirrored onto a task event, and a claim an
+	// older controller made on another session's task event.
+	mirrored, legacy := uuid.NewString(), uuid.NewString()
+	for i, claim := range []struct {
+		executor        string
+		sessionExecutor bool
+	}{{mirrored, true}, {legacy, false}} {
+		id := fmt.Sprintf("00000000-0000-0000-0000-00000000001%d", i)
+		history := fmt.Sprintf("00000000-0000-0000-0000-00000000002%d", i)
+		execSQL(t, dsn, "INSERT INTO a2a_context (id, context_id) VALUES ($1, $2)", history, id)
+		execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
+			VALUES ($1::uuid, 'agent', 'user', $1::text, 'RUNTIME_STATE_READY', 'RUNTIME_OPERATION_NONE') RETURNING id)
+			INSERT INTO session (id, data, context_id, history_id) SELECT id, $2, $1::uuid, $3 FROM created`, id, []byte{}, history)
+		execSQL(t, dsn, `INSERT INTO session_task_event (history_id, task_id, data, quiescence_pending, quiescence_executor_id)
+			VALUES ($1, 'task', $2, TRUE, $3)`, history, []byte{}, claim.executor)
+		if claim.sessionExecutor {
+			execSQL(t, dsn, `UPDATE session SET quiescence_requested_at = now(), quiescence_executor_id = $2,
+				quiescence_executor_expires_at = now() + INTERVAL '2 minutes' WHERE id = $1`, id, claim.executor)
+		}
+	}
+
+	// When migration 5 is rolled back.
+	for _, source := range sources {
+		if source.Name != "core" {
+			continue
+		}
+		if err := WithProvider(context.Background(), config, source, func(provider *goose.Provider) error {
+			_, err := provider.DownTo(context.Background(), 4)
+			return err
+		}); err != nil {
+			t.Fatalf("DownTo 4: %v", err)
+		}
+	}
+
+	// Then older controllers can claim the mirrored request, and keep their own.
+	if testColumnExists(t, dsn, "session", "quiescence_executor_id") {
+		t.Fatal("session quiescence columns survived the down migration")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	claims := map[string]bool{}
+	rows, err := db.QueryContext(context.Background(), `SELECT quiescence_executor_id::text FROM session_task_event WHERE quiescence_pending AND quiescence_executor_id IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var executor string
+		if err := rows.Scan(&executor); err != nil {
+			t.Fatal(err)
+		}
+		claims[executor] = true
+	}
+	if claims[mirrored] || !claims[legacy] || len(claims) != 1 {
+		t.Fatalf("claims after down = %v, want only the older controller's %s", claims, legacy)
 	}
 }

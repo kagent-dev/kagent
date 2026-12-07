@@ -43,17 +43,35 @@ def test_shared_go_agent_contract():
     [
         {"agent": {"model": {}}},
         {"agent": {"model": {"openai": {}, "anthropic": {}}}},
-        {"unknown": True},
-        {"model": {"openai": {}}},
-        {"agent": {"runtime": {}}},
-        {"agent": {"sub_agents": [{"runtime": {}}]}},
-        {"agent": {"sub_agents": [{"sub_agents": [{"runtime": {}}]}]}},
         {"runtime": {"max_content_length": -1}},
+        {"future_setting": True, "runtime": {"max_content_length": -1}},
     ],
 )
 def test_invalid_contract(value):
     with pytest.raises((ValidationError, ParseError)):
         parse_config(value)
+
+
+def test_workspace_source_requires_supported_runtime():
+    with pytest.raises(ValueError, match="require the Go ADK, Codex, or Claude runtime"):
+        parse_config({"workspace": {"url": "https://github.com/org/repo.git", "ref": "main"}})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"unknown": True},
+        {"model": {"openai": {}}},
+        {"agent": {"runtime": {}}},
+        {"agent": {"sub_agents": [{"runtime": {}}]}},
+        {"agent": {"sub_agents": [{"sub_agents": [{"runtime": {}}]}]}},
+    ],
+)
+def test_contract_ignores_fields_it_does_not_define(value, caplog):
+    config = parse_config(value)
+
+    assert not config.HasField("runtime")
+    assert "ignoring unknown ADKConfig fields" in caplog.text
 
 
 _NUMERIC_CASES = json.loads(

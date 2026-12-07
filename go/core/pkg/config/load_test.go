@@ -31,6 +31,10 @@ func TestControllerConfig(t *testing.T) {
 		{"null list item", "kubernetes: {watchNamespaces: [null]}", true},
 		{"negative capture limit", "runtimeDefaults: {telemetry: {maxCaptureBytes: -1}}", true},
 		{"invalid telemetry endpoint", "runtimeDefaults: {telemetry: {traces: {endpoint: 'file:///private'}}}", true},
+		{"disabled runtime idle timeout", "runtimeDefaults: {idleTimeout: 0s}", false},
+		{"runtime idle timeout", "runtimeDefaults: {idleTimeout: 1s}", false},
+		{"negative runtime idle timeout", "runtimeDefaults: {idleTimeout: -1s}", true},
+		{"subsecond runtime idle timeout", "runtimeDefaults: {idleTimeout: 500ms}", true},
 		{"null", "logging: null", false},
 		{"type", "kubernetes: {leaderElection: 'false'}", true},
 		{"alias", "logging: &log {level: info}\nruntimeDefaults: {logging: *log}", false},
@@ -50,7 +54,15 @@ func TestControllerConfig(t *testing.T) {
 		{"interval", "sessions: {expirationInterval: 0s}", true},
 		{"old gateway push configuration", "gateway: {push: {allowHttp: true}}", true},
 		{"push configuration", "push: {issuer: https://issuer.example, allowHttp: true, allowPrivateNetworks: true}", false},
+		{"Given both push keys, when decoding configuration, assert that startup handoff is accepted", "push: {signingPrivateKeyFile: current.pem, previousSigningPrivateKeyFile: previous.pem}", false},
+		{"Given only a previous push key, when decoding configuration, assert that missing current is rejected", "push: {previousSigningPrivateKeyFile: previous.pem}", true},
 		{"invalid push issuer", "push: {issuer: invalid}", true},
+		{"push key activation delay", "push: {signingKeyActivationDelay: 60s}", false},
+		{"maximum push key activation delay", "push: {signingKeyActivationDelay: 86400s}", false},
+		{"overlong push key activation delay", "push: {signingKeyActivationDelay: 86400.000000001s}", true},
+		{"zero push key activation delay", "push: {signingKeyActivationDelay: 0s}", true},
+		{"negative push key activation delay", "push: {signingKeyActivationDelay: -1s}", true},
+		{"overflowing push key activation delay", "push: {signingKeyActivationDelay: 9223372007s}", true},
 		{"push recovery interval", "push: {recoveryInterval: 15s}", false},
 		{"zero push recovery interval", "push: {recoveryInterval: 0s}", true},
 		{"negative push recovery interval", "push: {recoveryInterval: -60s}", true},
@@ -140,9 +152,25 @@ func TestDefaultingPreservesPresence(t *testing.T) {
 	require.Equal(t, "kagent", cfg.Database.GetSchema())
 	require.Equal(t, "extensions", cfg.Database.GetVectorSchema())
 	require.Empty(t, cfg.Push.SigningPrivateKeyFile)
+	require.Empty(t, cfg.Push.PreviousSigningPrivateKeyFile)
+	require.Equal(t, 5*time.Minute, cfg.Push.SigningKeyActivationDelay.AsDuration())
 	require.Equal(t, time.Minute, cfg.Push.RecoveryInterval.AsDuration())
 	require.EqualValues(t, 10, cfg.Push.GetMaxConcurrency())
 	require.Equal(t, 5*time.Second, cfg.Push.SendTimeout.AsDuration())
+}
+
+func TestPushKeyPathsResolveFromConfigDirectory(t *testing.T) {
+	// Given relative CSI paths, when resolving config, assert that both use the
+	// configuration directory and an absolute previous path remains unchanged.
+	cfg := &configv1.ControllerConfig{Push: &configv1.PushConfig{
+		SigningPrivateKeyFile: "current.pem", PreviousSigningPrivateKeyFile: "previous.pem",
+	}}
+	config.DefaultController(cfg)
+	config.ResolveControllerPaths(cfg, "/etc/kagent/controller.yaml")
+	require.Equal(t, "/etc/kagent/current.pem", cfg.Push.SigningPrivateKeyFile)
+	require.Equal(t, "/etc/kagent/previous.pem", cfg.Push.PreviousSigningPrivateKeyFile)
+	config.ResolveControllerPaths(cfg, "/another/controller.yaml")
+	require.Equal(t, "/etc/kagent/previous.pem", cfg.Push.PreviousSigningPrivateKeyFile)
 }
 
 func TestExplicitEmptyStringFailsSchemaValidation(t *testing.T) {
@@ -187,11 +215,12 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 		name, input    string
 		leaderElection bool
 		idleTTL        time.Duration
+		runtimeIdle    time.Duration
 		limit          *int64
 	}{
-		{name: "omitted", input: "{}", leaderElection: true, idleTTL: 7 * 24 * time.Hour},
-		{name: "null", input: "kubernetes: {leaderElection: null}\nsessions: {idleTtl: null}\nruntimeDefaults: {maxContentLength: null}\ndatabase: {pool: {minConns: null}}", leaderElection: true, idleTTL: 7 * 24 * time.Hour},
-		{name: "explicit zero", input: "kubernetes: {leaderElection: false}\nsessions: {idleTtl: 0s}\nruntimeDefaults: {maxContentLength: 0}\ndatabase: {pool: {minConns: 0}}", limit: new(int64(0))},
+		{name: "omitted", input: "{}", leaderElection: true, idleTTL: 7 * 24 * time.Hour, runtimeIdle: 5 * time.Minute},
+		{name: "null", input: "kubernetes: {leaderElection: null}\nsessions: {idleTtl: null}\nruntimeDefaults: {maxContentLength: null, idleTimeout: null}\ndatabase: {pool: {minConns: null}}", leaderElection: true, idleTTL: 7 * 24 * time.Hour, runtimeIdle: 5 * time.Minute},
+		{name: "explicit zero", input: "kubernetes: {leaderElection: false}\nsessions: {idleTtl: 0s}\nruntimeDefaults: {maxContentLength: 0, idleTimeout: 0s}\ndatabase: {pool: {minConns: 0}}", limit: new(int64(0))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &configv1.ControllerConfig{}
@@ -202,6 +231,7 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 			require.Equal(t, tc.leaderElection, cfg.GetKubernetes().GetLeaderElection())
 			require.Equal(t, tc.idleTTL, cfg.GetSessions().GetIdleTtl().AsDuration())
 			require.Equal(t, tc.limit, cfg.GetRuntimeDefaults().MaxContentLength)
+			require.Equal(t, tc.runtimeIdle, cfg.GetRuntimeDefaults().GetIdleTimeout().AsDuration())
 			require.Zero(t, cfg.GetDatabase().GetPool().GetMinConns())
 			require.Zero(t, cfg.GetSessions().GetShareMaxTtl().AsDuration())
 		})

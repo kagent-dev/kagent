@@ -192,6 +192,13 @@ config:
     sendTimeout: 5s
     # Recovery scans for missed wake-ups and unbound registration cleanup.
     recoveryInterval: 60s
+    # Publish replacement keys before use (max 24h), plus a fixed 30s buffer.
+    # Must cover receivers' JWKS refresh intervals. Replicas poll the current key every 12–18s.
+    signingKeyActivationDelay: 300s
+    # Custom/CSI-mounted PEM path; controller.push.signing.secretName overrides it.
+    # signingPrivateKeyFile: /mnt/signing/private-key.pem
+    # Optional previous key for restart handoff; read only at startup.
+    # previousSigningPrivateKeyFile: /mnt/signing/previous-private-key.pem
   sessions:
     # Set automaticRecovery: true to recover crashed runtimes when a client sends
     # another message. It is off by default and not rendered, so the default config
@@ -220,6 +227,11 @@ config:
     # Limits for each agent runtime; Substrate requires both.
     cpu: "1"
     memory: 1Gi
+    # Set idleTimeout to suspend a session runtime that wakes without receiving
+    # work for this long. It defaults to 300s; 0s disables it, and nonzero values
+    # must be at least 1s. It is not rendered by default, so the default config
+    # stays readable by releases that predate the setting.
+    # idleTimeout: 300s
     builtinTools:
       disableFileSearch: false
       bashVenvPath: ""
@@ -249,6 +261,9 @@ controller:
       # Optional operator-managed Secret with an unencrypted PKCS#8 Ed25519 key
       # in private-key.pem. Empty disables push JWT signing.
       secretName: ""
+      # Optional separate Secret with the previous key in private-key.pem.
+      # If set, the file is required at startup until the current key is recorded as active.
+      previousSecretName: ""
   # -- ServiceAccount settings for the controller pod
   serviceAccount:
     # -- Create the controller ServiceAccount. Set to false to use one managed outside the chart.
@@ -323,6 +338,12 @@ controller:
       memory: 512Mi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8083
       targetPort: 8083
@@ -333,6 +354,12 @@ controller:
     enabled: false
     service:
       type: ClusterIP
+      # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+      # Leave empty to use the cluster default.
+      ipFamilyPolicy: ""
+      # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+      # Preserve the current primary family when adding a secondary family on upgrade.
+      ipFamilies: []
       port: 8443
     # -- Prometheus Operator `ServiceMonitor` for the metrics `Service`.
     # Requires `controller.metrics.enabled` and the
@@ -401,9 +428,10 @@ controller:
   #   readOnly: true
 
   # -- Custom startup probe for the controller container.
-  # Setting a value replaces the default probe entirely — include a handler
-  # (httpGet / exec / tcpSocket / grpc) when overriding.
-  # @default -- httpGet /health on port http, periodSeconds=15, initialDelaySeconds=15
+  # The default allows about ten minutes for PostgreSQL connection checks,
+  # migrations, and the rest of startup. Include a handler (httpGet / exec /
+  # tcpSocket / grpc) when replacing the default probe.
+  # @default -- httpGet /health on port http, periodSeconds=5, timeoutSeconds=1, failureThreshold=120
   startupProbe: {}
 
   # -- Custom readiness probe for the controller container.
@@ -473,6 +501,9 @@ harnesses:
 # ==============================================================================
 
 ui:
+  # -- Deploy the UI. When false, no UI resources are rendered, regardless of the other `ui.*` settings.
+  enabled: true
+
   # -- ServiceAccount settings for the UI pod
   serviceAccount:
     # -- Annotations to add to the UI ServiceAccount.
@@ -502,6 +533,12 @@ ui:
       memory: 1Gi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8080
       targetPort: 8080

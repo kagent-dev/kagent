@@ -27,7 +27,7 @@ func TestCheckpointRecoveryAcrossClaimMigration(t *testing.T) {
 	config := dbtest.PoolConfig(dsn)
 	sources := migrations.BuiltinSourcesInSchema(false, "public", "public")
 	require.NoError(t, migrations.WithProvider(t.Context(), config, sources[0], func(provider *goose.Provider) error {
-		_, err := provider.UpTo(t.Context(), 3)
+		_, err := provider.UpTo(t.Context(), 5)
 		return err
 	}))
 	pool, err := database.Connect(t.Context(), &database.PostgresConfig{Pool: config, Schema: "public"})

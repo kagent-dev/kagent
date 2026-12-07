@@ -16,7 +16,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -191,13 +190,6 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 			return err
 		}
 	}
-	var pushPrivateKey string
-	if cfg.GetPush().GetSigningPrivateKeyFile() != "" {
-		pushPrivateKey, err = config.ReadSecret(cfg.GetPush().GetSigningPrivateKeyFile())
-		if err != nil {
-			return fmt.Errorf("push.signingPrivateKeyFile: %w", err)
-		}
-	}
 	if err := SetupLogger(cfg.GetLogging().GetLevel()); err != nil {
 		return err
 	}
@@ -233,11 +225,19 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 
 	sources := migrationSources(cfg.GetDatabase(), opts.ExtraMigrations)
 	if cfg.GetDatabase().GetSkipMigrations() {
+		if err := database.WaitForPostgres(ctx, readWriteConfig); err != nil {
+			return fmt.Errorf("wait for PostgreSQL using database.readWrite: %w", err)
+		}
 		if err := migrations.VerifyMigrated(ctx, readWriteConfig, sources); err != nil {
 			return fmt.Errorf("verify database migrations: %w", err)
 		}
-	} else if err := migrations.RunUp(ctx, ownerConfig, sources); err != nil {
-		return fmt.Errorf("run database migrations: %w", err)
+	} else {
+		if err := database.WaitForPostgres(ctx, ownerConfig); err != nil {
+			return fmt.Errorf("wait for PostgreSQL using database.owner: %w", err)
+		}
+		if err := migrations.RunUp(ctx, ownerConfig, sources); err != nil {
+			return fmt.Errorf("run database migrations: %w", err)
+		}
 	}
 	db, err := database.Connect(ctx, postgresConfig(cfg.GetDatabase(), readWriteConfig))
 	if err != nil {
@@ -246,6 +246,15 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	defer db.Close()
 	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema(),
 		database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration()))
+	pushSigner, err := sessionsvc.NewPushJWTSigner(ctx, store, sessionsvc.PushJWTSignerConfig{
+		PrivateKeyFile:         cfg.GetPush().GetSigningPrivateKeyFile(),
+		PreviousPrivateKeyFile: cfg.GetPush().GetPreviousSigningPrivateKeyFile(),
+		Issuer:                 cfg.GetPush().GetIssuer(),
+		ActivationDelay:        cfg.GetPush().GetSigningKeyActivationDelay().AsDuration(),
+	})
+	if err != nil {
+		return fmt.Errorf("configure push JWT signing: %w", err)
+	}
 
 	kubeConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
@@ -391,10 +400,10 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	interactions := sessionsvc.NewInteractionService(store, agents, sessions, cfg.GetPush().GetAllowHttp(), cfg.GetSessions().GetAutomaticRecovery())
 	pushSender := sessionsvc.NewHTTPPushSender(cfg.GetPush().GetSendTimeout().AsDuration(),
 		cfg.GetPush().GetAllowHttp(), cfg.GetPush().GetAllowPrivateNetworks())
-	pushIssuer := cfg.GetPush().GetIssuer()
-	pushSigner, err := sessionsvc.NewPushJWTSigner(pushPrivateKey, strings.TrimRight(pushIssuer, "/"))
-	if err != nil {
-		return fmt.Errorf("configure push JWT signing: %w", err)
+	if pushSigner != nil {
+		if err := manager.Add(pushSigner); err != nil {
+			return fmt.Errorf("add push signing key reloader: %w", err)
+		}
 	}
 	if err := manager.Add(sessionsvc.NewPushWorker(store, pushSender, pushSigner, pushWake, sessionsvc.PushWorkerConfig{
 		RecoveryInterval: cfg.GetPush().GetRecoveryInterval().AsDuration(),

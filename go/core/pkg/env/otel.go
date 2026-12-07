@@ -27,6 +27,7 @@ var (
 	// ADK supports it, preserving explicit overrides during the transition.
 	// https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md#content-capture-configuration
 	OTELGenAICaptureMessageContent = RegisterStringVar("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "", "Override runtime content capture: SPAN_ONLY enables prompts and responses; NO_CONTENT disables capture.", ComponentAgentRuntime)
+	ADKTelemetrySchemaVersionOptIn = RegisterStringVar("ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN", "", "Override the ADK telemetry schema the runtime pins; defaults to otel_semconv_1_44 in Go and 2 in Python. otel_semconv_1_36 restores the legacy schema.", ComponentAgentRuntime)
 
 	OTELLogUserPrompts         = RegisterStringVar("OTEL_LOG_USER_PROMPTS", "", "Claude Code prompt capture flag, managed by the harness content-capture configuration.", ComponentAgentRuntime)
 	OTELLogToolDetails         = RegisterStringVar("OTEL_LOG_TOOL_DETAILS", "", "Claude Code tool-detail capture flag, managed by the harness content-capture configuration.", ComponentAgentRuntime)
@@ -68,7 +69,6 @@ func init() {
 	}
 	for name, description := range map[string]string{
 		"OTEL_SEMCONV_STABILITY_OPT_IN":         "Python semantic convention opt-in; defaults to gen_ai_latest_experimental,http.",
-		"OTEL_PYTHON_FASTAPI_EXCLUDED_URLS":     "Python inbound HTTP paths left untraced; defaults exclude health and agent-card endpoints.",
 		"OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "Python instrumentation entry point names to skip, such as httpx or openai.",
 	} {
 		RegisterStringVar(name, "", description, ComponentAgentRuntime)
