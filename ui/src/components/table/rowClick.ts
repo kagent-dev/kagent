@@ -66,10 +66,9 @@ export const ROW_LINK_ATTR = "data-row-link";
  * Makes a whole table row act as its `RowLink`, for `onRow`.
  *
  * A plain click clicks the link, so router state and history behave as if it was clicked.
- * A modified or middle click opens it in a new tab. `expand`, when given, is what a click
- * in the row's expand cell does instead.
+ * A modified or middle click opens it in a new tab.
  */
-export function linkRow({ expand }: { expand?: () => void } = {}): {
+export function linkRow(): {
   className: string;
   onClick: (event: MouseEvent<HTMLElement>) => void;
   onAuxClick: (event: MouseEvent<HTMLElement>) => void;
@@ -84,17 +83,13 @@ export function linkRow({ expand }: { expand?: () => void } = {}): {
     const target = event.target as HTMLElement;
     return event.currentTarget.contains(target) && !target.closest(INTERACTIVE);
   };
-  const inExpandCell = (event: MouseEvent<HTMLElement>) =>
-    Boolean((event.target as HTMLElement).closest(".ant-table-row-expand-icon-cell"));
   return {
     className: "clickable-table-row link-table-row",
     onClick: (event) => {
-      if (!guard(event)) return;
-      if (inExpandCell(event)) expand?.();
-      else open(event, event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+      if (guard(event)) open(event, event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
     },
     onAuxClick: (event) => {
-      if (event.button === 1 && guard(event) && !inExpandCell(event)) open(event, true);
+      if (event.button === 1 && guard(event)) open(event, true);
     },
   };
 }

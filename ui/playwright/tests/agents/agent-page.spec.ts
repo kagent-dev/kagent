@@ -55,6 +55,7 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     // three buttons repeating rail entries were a band across the top saying nothing.
     await expect(page.getByTestId("agent-rail-identity")).toContainText("shared-brain");
     await expect(page.getByTestId("agent-identity")).toContainText("k8s-agent");
+    await expect(page.getByTestId("agent-identity").getByRole("link", { name: "New agent from this" })).toHaveAttribute("href", /^\/agents\/new\?from=/);
   });
 
   await test.step("3. it lists this pair's conversation and not its twin's", async () => {
@@ -613,7 +614,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
     // The schedule's own page, so the link is navigation rather than a URL that
     // happens to parse.
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
@@ -626,7 +627,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
     // The cadence text, which is as far from the link as the row gets.
     await row.getByText("Every day at 09:00").click();
     await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
   });
 
   await test.step("3. an agent nothing schedules offers to create one", async () => {
@@ -639,7 +640,7 @@ test("agents: an agent lists the schedules that run it, and offers one when it h
 
     const create = page.getByTestId("agent-schedules-create");
     await expect(create).toHaveAttribute("href", "/schedules/new");
-    await expect(create).toContainText("Create a schedule");
+    await expect(create).toContainText("New schedule");
   });
 
   await test.step("4. a failed read says so, and does not claim there are none", async () => {

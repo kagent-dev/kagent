@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationTurnPhase, type Checkpoint } from "@/api";
+import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
@@ -55,6 +55,7 @@ export function ConversationTranscript({
   conversation,
   readOnly = false,
   isLoading = false,
+  startingMessage,
   conversationId,
   onAnswered,
   onOpenCheckpoint,
@@ -72,6 +73,8 @@ export function ConversationTranscript({
   readOnly?: boolean;
   /** Keeps the history skeleton visible while the conversation record is resolving. */
   isLoading?: boolean;
+  /** A new conversation's first message, shown as sent while it is on its way: there is no history to load. */
+  startingMessage?: ConversationMessage;
   /**
    * Opens a saved boundary's record, where its name and the rename live. Absent when
    * read-only, as the two below are, which leaves the line as a mark and nothing more.
@@ -114,11 +117,16 @@ export function ConversationTranscript({
   conversationId?: string;
 }) {
   const theme = useTheme();
+  const isStarting = Boolean(startingMessage);
+  const messages = useMemo(
+    () => (conversation.messages.length || !startingMessage ? conversation.messages : [startingMessage]),
+    [conversation.messages, startingMessage],
+  );
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
   const groups = useMemo(
-    () => groupByCheckpoint(conversation.messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
-    [conversation.messages, checkpointByMessage],
+    () => groupByCheckpoint(messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
+    [messages, checkpointByMessage],
   );
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
@@ -291,7 +299,7 @@ export function ConversationTranscript({
   }, [conversation.messages, conversation.turnPhase]);
 
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
-  if (isLoading || conversation.isLoadingHistory) {
+  if ((isLoading || conversation.isLoadingHistory) && !isStarting) {
     return (
       <div data-testid="conversation-loading" css={{ flex: 1, minHeight: 0 }}>
         <Skeleton active paragraph={{ rows: 4 }} />
@@ -313,7 +321,8 @@ export function ConversationTranscript({
     );
   }
 
-  const statusLabel = PHASE_LABEL[conversation.turnPhase];
+  // A starting conversation reads as sent, like any other send, before its turn exists.
+  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined);
 
   return (
     <div
@@ -366,7 +375,7 @@ export function ConversationTranscript({
         minHeight: "100%",
       }}
     >
-      {conversation.messages.length === 0 ? (
+      {messages.length === 0 ? (
         <Empty
           data-testid="conversation-empty"
           description="No messages yet. Ask the agent something."
@@ -521,7 +530,7 @@ export function ConversationTranscript({
         became exactly what a reader sees as a gap between the last answer and the box
         they reply in. A sentinel still has to exist for the scroll effect to aim at.
       */}
-      <div ref={bottomRef} css={{ height: 1 }} />
+      <div ref={bottomRef} />
 
     </div>
 

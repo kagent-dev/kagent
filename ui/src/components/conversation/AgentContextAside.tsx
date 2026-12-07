@@ -18,6 +18,12 @@ export const agentSurfaceRow = {
   "--agent-gutter-collapsed-pull": "2px",
 } as const;
 
+/** For a conversation row: its columns run to the window's foot, through the app's 24px bottom padding. */
+export const agentSurfaceToFoot = {
+  "--agent-surface-foot": "0px",
+  marginBlockEnd: -24,
+} as const;
+
 /** Where the agent panel's open state is remembered, per reader, for every page that shows it. */
 const CONTEXT_OPEN = "kagent.conversation.agentPanel.open";
 
@@ -108,7 +114,11 @@ export function AgentContextAside({
       >
         <div
           data-testid="conversation-context-aside"
-          css={{ width: CONTEXT_WIDTH, maxHeight: "calc(100vh - 160px)", overflowY: "auto" }}
+          css={{
+            width: CONTEXT_WIDTH,
+            maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}))`,
+            overflowY: "auto",
+          }}
         >
           {children}
         </div>

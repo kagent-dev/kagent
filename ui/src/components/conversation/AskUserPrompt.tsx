@@ -36,6 +36,14 @@ function URLElicitationLink({ elicitation }: { elicitation: NonNullable<HitlTool
   );
 }
 
+// A column that never grows past its container: long words and choice labels wrap.
+const fitsColumn = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  overflowWrap: "anywhere",
+  "& .ant-radio-wrapper, & .ant-checkbox-wrapper": { whiteSpace: "normal" },
+} as const;
+
 export function AskUserPrompt({
   request,
   isBusy,
@@ -206,7 +214,7 @@ export function AskUserPrompt({
         data-kind="tool_approval"
         title={title}
         description={
-          <div css={{ display: "grid", gap: theme.space(3), marginBlockStart: theme.space(2) }}>
+          <div css={[fitsColumn, { gap: theme.space(3), marginBlockStart: theme.space(2) }]}>
             {request.hint ? <div>{request.hint}</div> : null}
             {request.tools.map((tool) => {
               const decision = toolDecisions.get(tool.id);
@@ -215,6 +223,7 @@ export function AskUserPrompt({
                   key={tool.id}
                   css={{
                     display: "grid",
+                    gridTemplateColumns: "minmax(0, 1fr)",
                     gap: theme.space(1),
                     padding: theme.space(3),
                     border: `1px solid ${theme.color.border}`,
@@ -386,9 +395,9 @@ export function AskUserPrompt({
           : "The agent asked you something and is waiting"
       }
       description={
-        <div css={{ display: "grid", gap: theme.space(4), marginBlockStart: theme.space(2) }}>
+        <div css={[fitsColumn, { gap: theme.space(4), marginBlockStart: theme.space(2) }]}>
           {questions.map((question, index) => (
-            <div key={`${question.question}-${index}`} css={{ display: "grid", gap: theme.space(2) }}>
+            <div key={`${question.question}-${index}`} css={[fitsColumn, { gap: theme.space(2) }]}>
               <div data-testid="conversation-question" css={{ fontWeight: 500 }}>
                 {question.question}
               </div>
@@ -454,7 +463,7 @@ export function AskUserPrompt({
             </div>
           ))}
 
-          <Space size={8}>
+          <Space size={8} wrap>
             <Button
               type="primary"
               size="small"
