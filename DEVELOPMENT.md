@@ -73,7 +73,7 @@ CLI binaries, checksums, and commit-specific chart archives.
 - **Kind** (v0.33.0+)
 - **kubectl** (v1.36.0+)
 - **Make**
-- **Node.js** (v24.13.0+) with **Corepack/Yarn**
+- **Node.js** (v24.13.0+) with **Yarn** (any version; the repo pins Yarn 4)
 - **uv** (v0.10.4+)
 
 ## How to run everything in Kubernetes

@@ -41,8 +41,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	}
 	template, harness := input.Root.Template, input.Harness
 	configJSON, err := runtimeconfig.Marshal(&configv1.ADKConfig{
-		Runtime: translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
-		Agent:   compiled.Config,
+		Runtime:   translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
+		Agent:     compiled.Config,
+		Workspace: input.Workspace,
 	})
 	if err != nil {
 		var invalid *protovalidate.ValidationError
@@ -56,8 +57,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, fmt.Errorf("convert agent card: %w", err)
 	}
 
+	if err := translator.ValidateHarnessEnvironment(harness); err != nil {
+		return nil, err
+	}
 	harnessEnvironment := adkconfig.HarnessEnvironment(harness)
 	environment := append(compiled.Environment, harnessEnvironment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	environment = adkconfig.DedupeEnv(environment)
 	provenance, err := c.config.BuildProvenance(ctx, harness, compiled)
 	if err != nil {
@@ -79,7 +84,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		SkillImages:    compiled.SkillImages,
 		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: compiled.Egress,
-	}}, nil
+	}, ArtifactEgress: compiled.ArtifactEgress}, nil
 }
 
 // agentCard is the managed card plus the capabilities only the kagent ADK

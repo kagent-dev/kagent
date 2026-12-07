@@ -72,6 +72,7 @@ Every component has a single responsibility. If code reaches into another compon
 | `go/core/internal/service` | Control-plane services and workflows |
 | [go/core/internal/database](go/core/internal/database/AGENTS.md) | PostgreSQL queries and persistence |
 | `go/core/internal/{a2agateway,controller,egress,mcp,substrate,translator}` | Control-plane execution and A2A gateway |
+| [go/core/test/e2e](go/core/test/e2e/AGENTS.md) | End-to-end tests and their CI shards |
 | `go/adk` | Go agent development kit |
 | `python/packages` | Python agent packages and ADK |
 | [proto](proto/AGENTS.md) | gRPC API definitions |
@@ -95,6 +96,11 @@ Tracked documentation must stand on its own without links to local plans.
 5. Run the smallest relevant checks first, then the broader lint and test targets appropriate to the change.
 
 Preserve unrelated work in a dirty tree. Do not hand-edit generated outputs, add dependencies without need, or introduce compatibility behavior speculatively.
+
+Mark code kept only for upgrades from, or rollbacks to, an older release with
+`TODO(remove-legacy): <what to remove>; removable in release vX.Y.x.`, naming the
+first release that no longer needs it (usually the release after the one that
+ships the change). Search for `TODO(remove-legacy)` to remove legacy code no longer required for a release.
 
 ## 7. Testing and Validation
 

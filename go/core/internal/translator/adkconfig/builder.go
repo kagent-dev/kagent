@@ -46,13 +46,14 @@ func NewBuilder(ctx krt.HandlerContext, collections translator.Collections) *Bui
 }
 
 type Result struct {
-	Config      *configv1.ADKAgentConfig
-	Models      []*translator.ResolvedModelConfig
-	Templates   []*translator.TemplateConfiguration
-	Environment []corev1.EnvVar
-	Egress      []string
-	SkillImages []translator.SkillImage
-	MCPTools    []translator.ResolvedMCPTool
+	Config         *configv1.ADKAgentConfig
+	Models         []*translator.ResolvedModelConfig
+	Templates      []*translator.TemplateConfiguration
+	Environment    []corev1.EnvVar
+	Egress         []string
+	ArtifactEgress []string
+	SkillImages    []translator.SkillImage
+	MCPTools       []translator.ResolvedMCPTool
 }
 
 // HarnessEnvironment converts portable Harness environment entries to Pod environment variables.
@@ -134,9 +135,10 @@ func (c *Builder) compileAgent(ctx context.Context, input *translator.AgentInput
 	}
 	result := &Result{
 		MCPTools: slices.Clone(input.MCPTools), Config: cfg, Templates: []*translator.TemplateConfiguration{input.Template},
-		Environment: modelRuntime.Environment,
-		Egress:      append(agentConfigDestinations(cfg, modelConfig, modelRuntime.Model), plugins.Egress...),
-		SkillImages: plugins.Images,
+		Environment:    modelRuntime.Environment,
+		Egress:         append(agentConfigDestinations(cfg, modelConfig, modelRuntime.Model), plugins.Egress...),
+		ArtifactEgress: plugins.Egress,
+		SkillImages:    plugins.Images,
 	}
 	if modelConfig != nil {
 		result.Models = []*translator.ResolvedModelConfig{input.ResolvedModelConfig}
@@ -153,6 +155,7 @@ func (c *Builder) compileAgent(ctx context.Context, input *translator.AgentInput
 		result.Templates = append(result.Templates, child.Templates...)
 		result.Environment = append(result.Environment, child.Environment...)
 		result.Egress = append(result.Egress, child.Egress...)
+		result.ArtifactEgress = append(result.ArtifactEgress, child.ArtifactEgress...)
 		result.SkillImages = append(result.SkillImages, child.SkillImages...)
 	}
 	return result, nil

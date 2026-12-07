@@ -82,9 +82,9 @@ creation, so the binding is recorded afterwards and the golden actor retries
 until it exists.
 
 **The golden actor holds no credential.** The egress gateway adds its identity
-to control-plane requests. Golden egress also allows the revision's declared
-destinations so startup can fetch public skill and plugin sources, but it adds
-no user credentials.
+to control-plane requests. Preparation can also reach configured workspace
+repositories and declared skill and plugin source origins. Declaring a skill
+or plugin adds no credentials of its own. Session egress is separate.
 
 **Sessions start from a golden snapshot.** The configuration is in the
 snapshot, so new Sessions, forks, and restarts never call BootstrapService.

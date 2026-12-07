@@ -39,6 +39,9 @@ func (id RevisionID) IsZero() bool { return id == RevisionID{} }
 type CompileResult struct {
 	Revision
 	Warnings []string
+	// ArtifactEgress contains only the origins compiled from skills and plugins.
+	// The top-level compiler uses them to build preparation-only access.
+	ArtifactEgress []string
 }
 
 // Revision is the resolved runtime configuration for one immutable revision.
@@ -77,6 +80,10 @@ type Revision struct {
 	TokenPassthroughTargets []egresspolicy.GatewayTarget
 	// EgressDestinations is the HTTP(S) origin allowlist required by this revision.
 	EgressDestinations []string
+	// GoldenAccess grants access to workspace repositories and skill and plugin
+	// sources only during preparation. It is
+	// immutable and never contributes to an instance's live egress policy.
+	GoldenAccess *egress.Access
 }
 
 // Equals compares the Agent Card's contents without inspecting protobuf caches.
@@ -120,6 +127,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		TokenPassthroughTargets []egresspolicy.GatewayTarget `json:"tokenPassthroughTargets,omitempty"`
 		EgressDestinations      []string                     `json:"egressDestinations"`
 		SandboxClass            atev1.SandboxClass           `json:"sandboxClass"`
+		GoldenAccess            *egress.Access               `json:"goldenAccess,omitempty"`
 
 		// Placement now matches the pool's namespace as well as its name.
 		// Hash it explicitly so existing immutable templates do not conflict after upgrades.
@@ -133,6 +141,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
 		SandboxClass: sandboxClass, WorkerPoolNamespace: r.Namespace,
+		GoldenAccess: r.GoldenAccess,
 	})
 	if err != nil {
 		return RevisionID{}, fmt.Errorf("marshal runtime revision inputs: %w", err)

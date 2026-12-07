@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/types"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/internal/egress"
 )
 
 // Compiler resolves public API objects into a complete, immutable runtime
@@ -67,6 +69,7 @@ type HarnessInput struct {
 	Harness      *HarnessConfiguration
 	Root         *AgentInput
 	OutputSchema *ResolvedOutputSchema
+	Workspace    *configv1.GitWorkspaceConfig
 }
 
 // AgentInput contains resolved Kubernetes inputs for one agent.
@@ -158,6 +161,15 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 		return nil, err
 	}
 	input.AgentName = agent.Name
+	selectedWorkspace := agent.Spec.Workspace
+	if selectedWorkspace != nil && len(selectedWorkspace.Repositories) > 0 && harnessType(harness) == HarnessTypeBYO {
+		return nil, NewValidationError("BYO Harnesses do not support workspace sources")
+	}
+	workspace, goldenAccess, err := CompileWorkspace(c.ctx, c.collections.Secrets, agent.Namespace, selectedWorkspace)
+	if err != nil {
+		return nil, err
+	}
+	input.Workspace = workspace
 	image, err := harnessImage(harness, c.images)
 	if err != nil {
 		return nil, err
@@ -172,6 +184,22 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 		return nil, &WorkerPoolNotFoundError{WorkerPool: workerKey}
 	}
 	result.AgentName = agent.Name
+	if len(result.ArtifactEgress) != 0 {
+		for _, origin := range result.ArtifactEgress {
+			if strings.Contains(origin, "*") {
+				return nil, NewValidationError("golden artifact sources require exact hostnames")
+			}
+		}
+		// Artifact origins add network access only. Keep runtime destinations
+		// and credentials out of preparation.
+		goldenAccess, err = egress.MergeAccess(goldenAccess, egress.Access{Destinations: result.ArtifactEgress})
+		if err != nil {
+			return nil, NewValidationError("invalid golden preparation access: %w", err)
+		}
+	}
+	if workspace != nil || len(result.ArtifactEgress) != 0 {
+		result.GoldenAccess = &goldenAccess
+	}
 	result.Image = image
 	result.CPU = c.settings.GetCpu()
 	result.Memory = c.settings.GetMemory()

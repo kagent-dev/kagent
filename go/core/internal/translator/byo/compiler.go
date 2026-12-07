@@ -58,8 +58,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(harness); err != nil {
+		return nil, err
+	}
 	environment := append([]corev1.EnvVar(nil), compiled.Environment...)
 	environment = append(environment, adkconfig.HarnessEnvironment(harness)...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	environment = adkconfig.DedupeEnv(environment)
 	if telemetryConfig.Enabled() {
 		environment = telemetryConfig.TelemetryEnvironment(tracing.RuntimeTelemetry{
@@ -86,7 +90,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		SkillImages:    compiled.SkillImages,
 		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: slices.Compact(compiled.Egress),
-	}}, nil
+	}, ArtifactEgress: compiled.ArtifactEgress}, nil
 }
 
 func agentTemplateCard(agentName string, template *translator.TemplateConfiguration) *a2atype.AgentCard {

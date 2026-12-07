@@ -145,6 +145,9 @@ func TestCompileAgentPinsAgentPluginSources(t *testing.T) {
 				{Name: "summary", Source: v1alpha3.ArtifactSource{
 					OCI: "acme/summary@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
 				}},
+				{Name: "search", Source: v1alpha3.ArtifactSource{
+					Git: &v1alpha3.GitArtifact{URL: "https://skills.example.org/search", Commit: strings.Repeat("e", 40)},
+				}},
 			},
 			Plugins: []v1alpha3.PluginBundle{
 				{
@@ -180,7 +183,7 @@ func TestCompileAgentPinsAgentPluginSources(t *testing.T) {
 		t.Fatalf("compiled memory config = %#v", config.Agent.Memory)
 	}
 	plugins := config.Agent.AgentPlugins
-	if plugins == nil || len(plugins.Skills) != 2 || len(plugins.Plugins) != 2 || plugins.Plugins[0].Source.GetGit().Commit != "cccccccccccccccccccccccccccccccccccccccc" {
+	if plugins == nil || len(plugins.Skills) != 3 || len(plugins.Plugins) != 2 || plugins.Plugins[0].Source.GetGit().Commit != "cccccccccccccccccccccccccccccccccccccccc" {
 		t.Fatalf("compiled Agent Plugins config = %#v", plugins)
 	}
 	for _, host := range []string{"https://github.com:443", "https://objects.example.com:443"} {
@@ -191,6 +194,31 @@ func TestCompileAgentPinsAgentPluginSources(t *testing.T) {
 	require.NotContains(t, spec.EgressDestinations, "https://ghcr.io:443")
 	require.NotContains(t, spec.EgressDestinations, "https://registry-1.docker.io:443")
 	require.Len(t, spec.SkillImages, 2)
+
+	t.Run("Given remote skills and plugins, when compiling the actor template, assert that only their origins join bootstrap egress", func(t *testing.T) {
+		require.Contains(t, spec.EgressDestinations, "https://api.openai.com:443")
+		require.NotNil(t, spec.GoldenAccess)
+		require.ElementsMatch(t, []string{"https://github.com:443", "https://objects.example.com:443", "https://skills.example.org:443"}, spec.GoldenAccess.Destinations)
+		require.Empty(t, spec.GoldenAccess.Credentials)
+		id, err := spec.Digest()
+		require.NoError(t, err)
+		bundle, err := spec.BootstrapBundle(id)
+		require.NoError(t, err)
+		actor, err := substrate.ActorTemplateForRevision(&spec.Revision, id, bundle)
+		require.NoError(t, err)
+		require.Len(t, actor.GetGoldenEgressPolicy().GetRules(), 4)
+		var artifactHosts []string
+		for _, rule := range actor.GetGoldenEgressPolicy().GetRules() {
+			https := rule.GetHttps()
+			require.NotContains(t, https.GetHostnames(), "api.openai.com")
+			for _, host := range https.GetHostnames() {
+				artifactHosts = append(artifactHosts, host)
+				require.Empty(t, https.GetEffects().GetReplaceHeaders(), "artifact origin %s has no credential headers", host)
+			}
+		}
+		require.ElementsMatch(t, []string{"github.com", "objects.example.com", "skills.example.org"}, artifactHosts)
+		require.EqualValues(t, 240, actor.GetContainers()[0].GetWakeupProbe().GetTimeoutSeconds())
+	})
 }
 
 func remoteMCPServer(name, url string) *v1alpha3.RemoteMCPServer {
