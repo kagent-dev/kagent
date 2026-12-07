@@ -40,6 +40,7 @@ type readinessServer struct {
 	runtimev1.UnimplementedTaskStoreServiceServer
 	task   *a2apb.Task
 	settle func(context.Context)
+	idle   func(context.Context, *runtimev1.TaskStoreServiceReportIdleRequest)
 
 	mu sync.Mutex
 	// unavailable counts the calls still to reject the way the egress proxy
@@ -87,6 +88,13 @@ func (s *readinessServer) SettleTask(ctx context.Context, _ *runtimev1.TaskStore
 		s.settle(ctx)
 	}
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
+}
+
+func (s *readinessServer) ReportIdle(ctx context.Context, request *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
+	if s.idle != nil {
+		s.idle(ctx, request)
+	}
+	return &runtimev1.TaskStoreServiceReportIdleResponse{}, nil
 }
 
 func newReadinessStore(t *testing.T, api *readinessServer, available *atomic.Bool, interceptor grpc.UnaryClientInterceptor) *Store {

@@ -23,6 +23,7 @@ import (
 )
 
 func TestModelActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		kube := interactionKubeClient(t)
@@ -63,6 +64,7 @@ func TestModelActorJWTInjection(t *testing.T) {
 }
 
 func TestMCPActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		mcpURL, server := startMCPMock(t)
@@ -88,6 +90,7 @@ func TestMCPActorJWTInjection(t *testing.T) {
 }
 
 func TestEgressPolicyActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	f := newSandboxFixture(t)
 	kube := interactionKubeClient(t)
 	recorder := startModelRecorder(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "received") }), nil)

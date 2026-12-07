@@ -24,6 +24,7 @@ This page lists what the [registry](../../telemetry/registry) defines.
 | `kagent.invocation.segment` | enum | `initial`, `resumed` | Whether an execution starts a task or continues it. A task that pauses for an approval or a question runs as several segments. Count turns by this attribute, not by invoke_agent spans. |
 | `kagent.mcp.server.name` | string |  | The name of the MCP server that serves a tool call. The value is the server name in the runtime's MCP configuration. A `.` in a RemoteMCPServer name shows as `_`. The `gen_ai.tool.name` attribute holds the tool name without the server, so the same tool groups together in all runtimes. |
 | `kagent.runtime` | enum | `adk-go`, `adk-python`, `claude`, `codex`, `langgraph`, `crewai`, `openai-agents`, `byo` | The framework or harness that runs an agent. Every runtime declares it on its resource. The name of a Harness object is not its runtime. |
+| `kagent.session.resume.drop_reason` | enum | `queue_full`, `retry_budget_exhausted` | Why a controller abandoned an interrupted actor resume. |
 | `kagent.worker.trigger` | enum | `signal`, `recovery`, `startup`, `retry`, `backlog` | What prompted a work claim, either initial discovery or continued backlog processing. |
 
 ## Metrics
@@ -206,6 +207,21 @@ Instrument: counter. Unit: `{session}`. Number of session quiescence claims acqu
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `kagent.worker.trigger` | required |  |
+
+### `kagent.session.quiescence.failed`
+
+Instrument: counter. Unit: `{attempt}`. Number of session suspension attempts that failed. Each claimed suspension whose Substrate suspend fails adds one; the claim is retaken after its lease expires and fails again while the cause persists, so a steadily rising count points to a session that cannot suspend and refuses sends meanwhile. Controller shutdown and failures to record a successful suspension are excluded. Session and error identities are excluded; the error log names the session.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+
+### `kagent.session.resume.abandoned`
+
+Instrument: counter. Unit: `{resume}`. Number of interrupted actor resumes a controller replica abandoned. An abandoned actor can stay RESUMING and hold runtime capacity until a later send resumes it. Count each queue refusal or exhausted retry budget once. Controller shutdown, deleted sessions, and actors that left RESUMING are excluded.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `kagent.session.resume.drop_reason` | required |  |
 
 ## Attribute groups
 
