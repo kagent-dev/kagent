@@ -39,6 +39,7 @@ const conversation = {
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
   useConversation: () => conversation,
+  useAgentTakesFiles: () => true,
 }));
 
 const ID = "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44";
@@ -97,7 +98,7 @@ function renderPage() {
       }),
     });
   }));
-  const rendered = render(
+  const page = () => (
     <ThemeProvider theme={themeFor("dark")}>
       <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}>
         <MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}>
@@ -106,9 +107,10 @@ function renderPage() {
           </Routes>
         </MemoryRouter>
       </SWRConfig>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
-  return rendered;
+  const rendered = render(page());
+  return { ...rendered, refresh: () => rendered.rerender(page()) };
 }
 
 const composer = () => screen.getByTestId("conversation-input");
@@ -127,6 +129,7 @@ beforeEach(() => {
   afterRevert = READY;
   (conversation as { turnError?: Error }).turnError = undefined;
   (conversation as { phase: string }).phase = "idle";
+  (conversation as { pendingQuestion?: unknown }).pendingQuestion = undefined;
   vi.mocked(conversation.send).mockReset();
   vi.mocked(conversation.sendQueued).mockReset();
   vi.mocked(conversation.sendQueued).mockResolvedValue(true);
@@ -160,27 +163,25 @@ describe("a crash recovery in progress", () => {
 describe("queued messages", () => {
   it("waits for each response to finish and sends queued text in order", async () => {
     lifecycle = READY;
+    const firstFile = new File(["data"], "first.txt", { type: "text/plain" });
     let finishFirst!: (accepted: boolean) => void;
     let finishSecond!: (accepted: boolean) => void;
     vi.mocked(conversation.sendQueued)
-      .mockImplementationOnce(() => {
+      .mockImplementationOnce((_text, _files, onAccepted) => {
         (conversation as { phase: string }).phase = "streaming";
+        onAccepted?.();
         return new Promise<boolean>((resolve) => { finishFirst = resolve; });
       })
-      .mockImplementationOnce(() => {
+      .mockImplementationOnce((_text, _files, onAccepted) => {
         (conversation as { phase: string }).phase = "streaming";
+        onAccepted?.();
         return new Promise<boolean>((resolve) => { finishSecond = resolve; });
       });
     const page = renderPage();
     (conversation as { phase: string }).phase = "streaming";
-    page.rerender(
-      <ThemeProvider theme={themeFor("dark")}>
-        <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}>
-          <MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter>
-        </SWRConfig>
-      </ThemeProvider>,
-    );
+    page.refresh();
     await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [firstFile] } });
     fireEvent.change(composer(), { target: { value: "one" } });
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
     fireEvent.change(composer(), { target: { value: "two" } });
@@ -189,57 +190,85 @@ describe("queued messages", () => {
     expect(screen.getByText("two")).toBeInTheDocument();
 
     (conversation as { phase: string }).phase = "idle";
-    page.rerender(
-      <ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>,
-    );
+    page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
-    expect(conversation.sendQueued).toHaveBeenLastCalledWith("one", []);
-    expect(screen.getByText("Queued message 1")).toBeInTheDocument();
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("one", [firstFile], expect.any(Function));
+    expect(screen.getAllByTestId("queued-message")).toHaveLength(1);
+    expect(screen.getByText("two")).toBeInTheDocument();
     await act(async () => { finishFirst(true); });
     await act(async () => { await Promise.resolve(); });
     (conversation as { phase: string }).phase = "idle";
-    page.rerender(
-      <ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>,
-    );
+    page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(2));
-    expect(conversation.sendQueued).toHaveBeenLastCalledWith("two", []);
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("two", [], expect.any(Function));
+    expect(screen.queryByTestId("queued-messages")).toBeNull();
     await act(async () => { finishSecond(true); });
   });
 
-  it("preserves queued text and pauses draining after Stop", async () => {
+  it("restores queued text and files ahead of the current draft when Stop is clicked", async () => {
     lifecycle = READY;
+    const queuedFile = new File(["queued"], "queued.txt", { type: "text/plain" });
+    const draftFile = new File(["draft"], "draft.txt", { type: "text/plain" });
     let finishCancellation!: () => void;
     vi.mocked(conversation.cancel).mockImplementation(() => new Promise<void>((resolve) => { finishCancellation = resolve; }));
     const page = renderPage();
     (conversation as { phase: string }).phase = "streaming";
-    page.rerender(<ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>);
+    page.refresh();
     await waitFor(() => expect(composer()).toBeEnabled());
-    fireEvent.change(composer(), { target: { value: "keep me" } });
+    fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [queuedFile] } });
+    fireEvent.change(composer(), { target: { value: "queued message" } });
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [draftFile] } });
+    fireEvent.change(composer(), { target: { value: "draft below" } });
     fireEvent.click(screen.getByTestId("conversation-cancel"));
     (conversation as { phase: string }).phase = "idle";
-    page.rerender(<ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>);
+    page.refresh();
     expect(conversation.sendQueued).not.toHaveBeenCalled();
-    expect(screen.getByText("keep me")).toBeInTheDocument();
+    expect(composer()).toHaveValue("queued message\ndraft below");
+    expect(screen.getAllByTestId("attachment-name").map((node) => node.textContent)).toEqual(["queued.txt", "draft.txt"]);
+    expect(screen.queryByTestId("queued-messages")).toBeNull();
     await act(async () => { finishCancellation(); });
     expect(conversation.sendQueued).not.toHaveBeenCalled();
-    expect(screen.getByText("keep me")).toBeInTheDocument();
+    expect(composer()).toHaveValue("queued message\ndraft below");
   });
 
-  it("keeps the head queued when the conversation refuses it", async () => {
+  it("keeps a queued message visible when the conversation refuses it", async () => {
     lifecycle = READY;
     const page = renderPage();
     (conversation as { phase: string }).phase = "streaming";
-    page.rerender(<ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>);
+    page.refresh();
     await waitFor(() => expect(composer()).toBeEnabled());
     fireEvent.change(composer(), { target: { value: "retry me" } });
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
     vi.mocked(conversation.sendQueued).mockResolvedValue(false);
     (conversation as { phase: string }).phase = "idle";
-    page.rerender(<ThemeProvider theme={themeFor("dark")}><SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}><MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}><Routes><Route path="/agents/:id/conversation" element={<AgentConversationPage />} /></Routes></MemoryRouter></SWRConfig></ThemeProvider>);
-    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("retry me", []));
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("retry me", [], expect.any(Function)));
     await waitFor(() => expect(screen.getByText("retry me")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Continue queued messages" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Queued messages" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Continue/ })).toBeNull();
+  });
+
+  it("does not drain queued messages while an agent question is awaiting an answer", async () => {
+    lifecycle = READY;
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "ordinary message" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    (conversation as { pendingQuestion?: unknown }).pendingQuestion = {
+      kind: "ask_user",
+      taskId: "task-1",
+      requestId: "request-1",
+      questions: [{ question: "Continue?", choices: [], multiple: false }],
+    };
+    page.refresh();
+    expect(conversation.sendQueued).not.toHaveBeenCalled();
+    (conversation as { pendingQuestion?: unknown }).pendingQuestion = undefined;
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("ordinary message", [], expect.any(Function)));
   });
 });
 

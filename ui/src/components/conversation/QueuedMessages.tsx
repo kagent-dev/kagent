@@ -1,61 +1,70 @@
-import { useState } from "react";
-import { Button, Input } from "antd";
+import { Button } from "antd";
 import { useTheme } from "@emotion/react";
+import { Paperclip, Trash2 } from "lucide-react";
 
 export interface QueuedMessage {
   id: string;
   text: string;
-  revision?: number;
+  files: File[];
 }
 
 export function QueuedMessages({
   messages,
-  onEdit,
   onDelete,
-  onContinue,
 }: {
   messages: readonly QueuedMessage[];
-  onEdit: (id: string, text: string) => void;
   onDelete: (id: string) => void;
-  onContinue?: () => void;
 }) {
   const theme = useTheme();
-  const [editingId, setEditingId] = useState<string>();
-  const [draft, setDraft] = useState("");
   if (!messages.length) return null;
 
   return (
-    <section aria-label="Queued messages" data-testid="queued-messages" css={{ display: "grid", gap: theme.space(2) }}>
-      {messages.map((message, index) => editingId === message.id ? (
-        <div key={message.id} css={{ display: "grid", gap: theme.space(1) }}>
-          <Input.TextArea
-            aria-label={`Edit queued message ${index + 1}`}
-            autoSize={{ minRows: 1, maxRows: 4 }}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <div css={{ display: "flex", gap: theme.space(1) }}>
-            <Button size="small" disabled={!draft.trim()} onClick={() => {
-              onEdit(message.id, draft);
-              setEditingId(undefined);
-            }}>Save</Button>
-            <Button size="small" onClick={() => setEditingId(undefined)}>Cancel</Button>
+    <section
+      aria-label="Queued messages"
+      data-testid="queued-messages"
+      css={{ display: "grid", gap: theme.space(2) }}
+    >
+      <div role="heading" aria-level={2} css={{ fontWeight: 600 }}>
+        Queued messages
+      </div>
+      {messages.map((message) => {
+        const attachmentNames = message.files.map((file) => file.name).join(", ");
+        const label = message.text || attachmentNames;
+        return (
+          <div
+            key={message.id}
+            data-testid="queued-message"
+            css={{
+              display: "flex",
+              alignItems: "start",
+              gap: theme.space(2),
+              padding: theme.space(2),
+              borderRadius: theme.radius.md,
+              background: theme.color.bgElevated,
+            }}
+          >
+            <div css={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {message.text ? <div>{message.text}</div> : null}
+              {message.files.map((file, index) => (
+                <div
+                  key={`${file.name}-${index}`}
+                  css={{ display: "flex", alignItems: "center", gap: theme.space(1), color: theme.color.textMuted, fontSize: 13 }}
+                >
+                  <Paperclip size={13} aria-hidden="true" />
+                  {file.name}
+                </div>
+              ))}
+            </div>
+            <Button
+              size="small"
+              type="text"
+              aria-label={`Delete queued message${label ? `: ${label}` : ""}`}
+              icon={<Trash2 size={14} />}
+              onClick={() => onDelete(message.id)}
+            />
           </div>
-        </div>
-      ) : (
-        <div key={message.id} css={{ display: "flex", alignItems: "start", gap: theme.space(2), padding: theme.space(2), borderRadius: theme.radius.md, background: theme.color.bgElevated }}>
-          <div css={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            <div css={{ color: theme.color.textMuted, fontSize: 12, marginBottom: theme.space(1) }}>Queued message {index + 1}</div>
-            {message.text}
-          </div>
-          <Button size="small" aria-label={`Edit queued message ${index + 1}`} onClick={() => {
-            setDraft(message.text);
-            setEditingId(message.id);
-          }}>Edit</Button>
-          <Button size="small" aria-label={`Delete queued message ${index + 1}`} onClick={() => onDelete(message.id)}>Delete</Button>
-        </div>
-      ))}
-      {onContinue ? <Button size="small" onClick={onContinue}>Continue queued messages</Button> : null}
+        );
+      })}
     </section>
   );
 }

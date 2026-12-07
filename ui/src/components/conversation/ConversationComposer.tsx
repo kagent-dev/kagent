@@ -18,8 +18,11 @@ function fileKey(file: File): string {
   return key;
 }
 
-/** What a page can ask of the box from outside it: put the caret back in it. */
-export type ConversationComposerHandle = { focus: () => void };
+/** What the page can ask of the box from outside it. */
+export type ConversationComposerHandle = {
+  focus: () => void;
+  restore: (text: string, files: readonly File[]) => void;
+};
 
 // Below this content width (28rem) the buttons get their own row under the text.
 const NARROW_WIDTH = 448;
@@ -75,8 +78,8 @@ export function ConversationComposer({
   ref,
 }: {
   send: (text: string, files: File[]) => Promise<void>;
-  enqueue?: (text: string) => boolean;
-  onRestoreQueuedMessages?: () => string | undefined;
+  enqueue?: (text: string, files: File[]) => boolean;
+  onRestoreQueuedMessages?: () => { text: string; files: File[] } | undefined;
   isStreaming?: boolean;
   /** Absent before a conversation exists — there is no stream to stop. */
   onCancel?: ConversationController["cancel"];
@@ -162,7 +165,11 @@ export function ConversationComposer({
   function toggleDictation() {
     if (dictation.listening) return dictation.stop();
     const typed = draft;
-    dictation.start((spoken, gap) => setDraft(withSpoken(typed, spoken, gap)));
+    dictation.start((spoken, gap) => {
+      const next = withSpoken(typed, spoken, gap);
+      draftRef.current = next;
+      setDraft(next);
+    });
     inputRef.current?.focus();
   }
 
@@ -171,17 +178,35 @@ export function ConversationComposer({
     setStaged((current) => stageFiles(current.files, incoming));
   }
 
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    restore: (text, restoredFiles) => {
+      const nextDraft = [text, draftRef.current].filter(Boolean).join("\n");
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+      const attachments = restoredFiles.filter((file) => !(file instanceof LinkFile));
+      if (attachments.length) {
+        setStaged((current) => ({ files: [...attachments, ...current.files] }));
+      }
+      requestAnimationFrame(() => {
+        const input = inputRef.current?.resizableTextArea?.textArea;
+        input?.focus();
+        input?.setSelectionRange(nextDraft.length, nextDraft.length);
+      });
+    },
+  }), []);
 
   async function submit() {
     const text = draft.trim();
     if ((!text && !files.length) || disabled) return;
+    const sendFiles = canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
     if (isStreaming) {
-      if (files.length || !text || !enqueue?.(text)) return;
+      if (!enqueue?.(text, sendFiles)) return;
       dictation.abort();
       setDraft("");
       draftRef.current = "";
       setStacked(false);
+      setStaged({ files: [] });
       return;
     }
     if (holdSend) return;
@@ -194,7 +219,7 @@ export function ConversationComposer({
       setStacked(false);
       setStaged({ files: [] });
     }
-    await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
+    await send(text, sendFiles);
   }
 
   const attach = canAttach ? (
@@ -320,12 +345,16 @@ export function ConversationComposer({
             const restored = onRestoreQueuedMessages();
             if (restored === undefined) return;
             event.preventDefault();
-            draftRef.current = restored;
-            setDraft(restored);
+            draftRef.current = restored.text;
+            setDraft(restored.text);
+            const attachments = restored.files.filter((file) => !(file instanceof LinkFile));
+            if (attachments.length) {
+              setStaged((current) => ({ files: [...attachments, ...current.files] }));
+            }
             requestAnimationFrame(() => {
               const input = inputRef.current?.resizableTextArea?.textArea;
               input?.focus();
-              input?.setSelectionRange(restored.length, restored.length);
+              input?.setSelectionRange(restored.text.length, restored.text.length);
             });
           }}
           onPaste={(event) => {
@@ -434,7 +463,7 @@ export function ConversationComposer({
                     data-testid="conversation-send"
                     aria-label="Queue"
                     icon={<Send size={14} />}
-                    disabled={disabled || draft.trim() === "" || files.length > 0}
+                    disabled={disabled || (draft.trim() === "" && files.length === 0)}
                     css={{ "&:disabled": { opacity: 1 } }}
                     onClick={() => void submit()}
                   >
@@ -469,11 +498,6 @@ export function ConversationComposer({
           css={{ color: theme.color.dangerText, fontSize: 13 }}
         >
           {dictation.error}
-        </div>
-      ) : null}
-      {isStreaming && files.length > 0 ? (
-        <div role="status" data-testid="conversation-queue-attachment-note" css={{ color: theme.color.textMuted, fontSize: 13 }}>
-          Attachments can’t be queued. They’ll stay here until the current response finishes.
         </div>
       ) : null}
     </div>

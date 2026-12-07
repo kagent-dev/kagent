@@ -35,7 +35,7 @@ import { useCheckpoints } from "@/api/hooks/useCheckpoints";
 import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
-import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, textLinks, type FirstMessage } from "@/api/conversation/attachments";
+import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";
 import { isMockMode } from "@/api/config";
@@ -115,6 +115,7 @@ interface SavedMarks {
 
 /** Stable, so a page with nothing saved does not re-derive its marks every render. */
 const NO_MARKS: SavedMarks = { marks: new Map() };
+const EMPTY_QUEUE: QueuedMessage[] = [];
 
 /** The first message as the reader's own bubble, drawn the way a send draws it. */
 function startingMessageFor({ text, files }: FirstMessage): ConversationMessage {
@@ -374,15 +375,20 @@ export function AgentConversationPage() {
 
   /** The message box, so the caret can be handed back to it after a question. */
   const composerRef = useRef<ConversationComposerHandle>(null);
-  const [queued, setQueued] = useState<{ conversationId?: string; messages: QueuedMessage[] }>({ messages: [] });
-  const queueRef = useRef<{ conversationId?: string; messages: QueuedMessage[] }>({ messages: [] });
+  const [queuedByConversation, setQueuedByConversation] = useState<Map<string, QueuedMessage[]>>(() => new Map());
+  const queueRef = useRef(new Map<string, QueuedMessage[]>());
   const activeConversationIdRef = useRef(id);
   const mountedRef = useRef(false);
   const drainingConversationsRef = useRef(new Set<string>());
-  const drainPausedRef = useRef(false);
-  const [pausedConversationId, setPausedConversationId] = useState<string>();
-  const isQueuePaused = pausedConversationId === id;
-  const queueForConversation = useMemo(() => queued.conversationId === id ? queued.messages : [], [queued, id]);
+  const activeQueuedSendsRef = useRef(new Map<string, {
+    conversationId: string;
+    message: QueuedMessage;
+    accepted: boolean;
+    restoredOnStop: boolean;
+  }>());
+  const failedQueuedMessageRef = useRef(new Map<string, string>());
+  const [drainRevision, setDrainRevision] = useState(0);
+  const queueForConversation = id ? queuedByConversation.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
 
   useLayoutEffect(() => {
     activeConversationIdRef.current = id;
@@ -393,71 +399,93 @@ export function AgentConversationPage() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const updateQueue = useCallback((update: (current: QueuedMessage[]) => QueuedMessage[]) => {
-    if (activeConversationIdRef.current !== id) return;
-    const current = queueRef.current.conversationId === id ? queueRef.current.messages : [];
+  const updateQueueFor = useCallback((conversationId: string, update: (current: QueuedMessage[]) => QueuedMessage[]) => {
+    const current = queueRef.current.get(conversationId) ?? [];
     const next = update(current);
-    queueRef.current = { conversationId: id, messages: next };
-    setQueued(queueRef.current);
-  }, [id]);
+    const queues = new Map(queueRef.current);
+    if (next.length) queues.set(conversationId, next);
+    else queues.delete(conversationId);
+    queueRef.current = queues;
+    if (mountedRef.current) setQueuedByConversation(queues);
+  }, []);
 
-  useEffect(() => {
-    queueRef.current = { conversationId: id, messages: queueForConversation };
-    drainPausedRef.current = pausedConversationId === id;
-    // The queue contents change independently; this effect only switches conversations.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, pausedConversationId]);
+  const updateQueue = useCallback((update: (current: QueuedMessage[]) => QueuedMessage[]) => {
+    if (!id || activeConversationIdRef.current !== id) return;
+    updateQueueFor(id, update);
+  }, [id, updateQueueFor]);
 
-  const enqueueMessage = useCallback((text: string) => {
-    if (!id || activeConversationIdRef.current !== id || !text.trim()) return false;
-    updateQueue((current) => [...current, { id: randomId(), text }]);
+  const enqueueMessage = useCallback((text: string, files: File[]) => {
+    if (!id || activeConversationIdRef.current !== id || (!text.trim() && !files.length)) return false;
+    updateQueue((current) => [...current, { id: randomId(), text, files: [...files] }]);
     return true;
   }, [id, updateQueue]);
 
   const restoreQueuedMessages = useCallback(() => {
     if (!queueForConversation.length) return undefined;
     const text = queueForConversation.map(({ text }) => text).join("\n");
+    const files = queueForConversation.flatMap(({ files }) => files);
     updateQueue(() => []);
-    return text;
+    return { text, files };
   }, [queueForConversation, updateQueue]);
 
   const cancelTurn = useCallback(async () => {
-    drainPausedRef.current = true;
-    if (id) setPausedConversationId(id);
+    if (id) {
+      const current = [...(queueRef.current.get(id) ?? [])];
+      const active = activeQueuedSendsRef.current.get(id);
+      if (
+        active?.conversationId === id &&
+        !active.accepted &&
+        !current.some((message) => message.id === active.message.id)
+      ) {
+        current.unshift(active.message);
+        active.restoredOnStop = true;
+      }
+      composerRef.current?.restore(
+        current.map(({ text }) => text).join("\n"),
+        [...current.flatMap(({ files }) => files)],
+      );
+      updateQueue(() => []);
+    }
     await cancelConversation();
-  }, [cancelConversation, id]);
-
-  const continueQueue = useCallback(() => {
-    drainPausedRef.current = false;
-    setPausedConversationId(undefined);
-    setQueued((current) => ({ ...current }));
-  }, []);
+  }, [cancelConversation, id, updateQueue]);
 
   useEffect(() => {
-    if (!id || conversationPhase !== "idle" || !queueForConversation.length || drainingConversationsRef.current.has(id) || drainPausedRef.current) return;
+    if (
+      !id || !conversationRef || conversation.isLoadingHistory || !canSend || conversationPhase !== "idle" ||
+      isAwaitingReply || !queueForConversation.length ||
+      drainingConversationsRef.current.has(id) ||
+      failedQueuedMessageRef.current.get(id) === queueForConversation[0].id
+    ) return;
     const head = queueForConversation[0];
+    if (queueRef.current.get(id)?.[0]?.id !== head.id) return;
     drainingConversationsRef.current.add(id);
+    updateQueueFor(id, (current) => current[0]?.id === head.id ? current.slice(1) : current);
+    const active = { conversationId: id, message: head, accepted: false, restoredOnStop: false };
+    activeQueuedSendsRef.current.set(id, active);
     void (async () => {
       try {
-        const linkedFiles = canAttach ? textLinks(head.text).map((url) => new LinkFile(url)) : [];
-        const accepted = await sendQueued(head.text, linkedFiles);
-        if (!mountedRef.current || activeConversationIdRef.current !== id) return;
+        const accepted = await sendQueued(head.text, head.files, () => { active.accepted = true; });
+        if (!mountedRef.current) return;
         if (!accepted) {
-          drainPausedRef.current = true;
-          if (id) setPausedConversationId(id);
+          if (!active.accepted && !active.restoredOnStop) {
+            failedQueuedMessageRef.current.set(id, head.id);
+            updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
+          }
           return;
         }
-        updateQueue((current) => current[0]?.id === head.id && current[0]?.revision === head.revision ? current.slice(1) : current);
       } catch {
-        if (!mountedRef.current || activeConversationIdRef.current !== id) return;
-        drainPausedRef.current = true;
-        if (id) setPausedConversationId(id);
+        if (!mountedRef.current) return;
+        if (!active.accepted && !active.restoredOnStop) {
+          failedQueuedMessageRef.current.set(id, head.id);
+          updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
+        }
       } finally {
+        if (activeQueuedSendsRef.current.get(id) === active) activeQueuedSendsRef.current.delete(id);
         drainingConversationsRef.current.delete(id);
-        if (mountedRef.current && activeConversationIdRef.current === id) setQueued((current) => ({ ...current }));
+        if (mountedRef.current && activeConversationIdRef.current === id) setDrainRevision((current) => current + 1);
       }
     })();
-  }, [id, conversationPhase, canAttach, sendQueued, queueForConversation, updateQueue]);
+  }, [id, conversationRef, conversation.isLoadingHistory, canSend, conversationPhase, isAwaitingReply, sendQueued, queueForConversation, updateQueueFor, drainRevision]);
 
   /*
    * Opening a conversation puts the caret in its box.
@@ -828,9 +856,7 @@ export function AgentConversationPage() {
           >
             <QueuedMessages
               messages={queueForConversation}
-              onEdit={(messageId, text) => updateQueue((items) => items.map((item) => item.id === messageId ? { ...item, text, revision: (item.revision ?? 0) + 1 } : item))}
               onDelete={(messageId) => updateQueue((items) => items.filter((item) => item.id !== messageId))}
-              onContinue={isQueuePaused ? continueQueue : undefined}
             />
             <ConversationComposer
               ref={composerRef}

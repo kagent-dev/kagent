@@ -118,8 +118,8 @@ export interface ConversationController {
    */
   pendingQuestion?: PendingRequest;
   send: (text: string, files?: readonly File[]) => Promise<void>;
-  /** Sends a queued text and reports whether the server accepted its turn. */
-  sendQueued: (text: string, files?: readonly File[]) => Promise<boolean>;
+  /** Sends a queued message and reports server acceptance as soon as its task is named. */
+  sendQueued: (text: string, files?: readonly File[], onAccepted?: () => void) => Promise<boolean>;
   cancel: () => Promise<void>;
   /**
    * Gives up a pending question without answering it.
@@ -262,6 +262,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       send: ConversationSend,
       answering = pendingRef.current?.key === key ? pendingRef.current : null,
       messageId = randomId(),
+      onAccepted?: () => void,
     ): Promise<boolean> => {
       const { text, hitl, displayParts, files } = send;
       if (!conversation || !key || (!text.trim() && !files?.length)) return false;
@@ -377,6 +378,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           // names it, then cancel it on the server and release the stream.
           if (cancelWhenNamed) {
             if (event.type === "status" && event.taskId) {
+              if (!named) {
+                named = true;
+                onAccepted?.();
+              }
               try {
                 await getConversationClient().cancel(conversation, event.taskId);
               } catch {
@@ -410,7 +415,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             case "status":
               if (event.taskId) {
                 taskRef.current = event.taskId;
-                named = true;
+                if (!named) {
+                  named = true;
+                  onAccepted?.();
+                }
               }
               // A turn that parks leaves a question behind it. Recorded here rather
               // than derived from the turn's phase, because the turn ends and the
@@ -475,7 +483,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
         // a failure or a cancellation that arrived first.
         if (!cancelWhenNamed) dispatch({ type: "settle" });
       }
-      return named && !refused && !timedOut && !controller.signal.aborted && !cancelWhenNamed;
+      return named;
     },
     // Keyed on the address, not the ref object — the ref is rebuilt every render,
     // and depending on it would rebuild `run` (and so the composer's handler) each
@@ -565,7 +573,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     [run],
   );
   // Queued messages are never answers: a parked question is not resumed by them.
-  const sendQueued = useCallback((text: string, files?: readonly File[]) => run({ text, files }, null), [run]);
+  const sendQueued = useCallback(
+    (text: string, files?: readonly File[], onAccepted?: () => void) => run({ text, files }, null, undefined, onAccepted),
+    [run],
+  );
 
   const refreshTranscript = useCallback(async () => {
     if (!conversation || !key) return;

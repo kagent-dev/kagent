@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { ThemeProvider } from "@emotion/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkFile } from "@/api/conversation/attachments";
 import { themeFor } from "@/theme/theme";
-import { ConversationComposer } from "./ConversationComposer";
+import { ConversationComposer, type ConversationComposerHandle } from "./ConversationComposer";
 import { QueuedMessages } from "./QueuedMessages";
 import { joinResults, withSpoken, wordGap } from "./useDictation";
 
@@ -42,16 +43,51 @@ describe("ConversationComposer and links in the text", () => {
 describe("messages queued during a response", () => {
   it("enqueues text and clears the composer while streaming", async () => {
     const enqueue = vi.fn(() => true);
-    render(<ThemeProvider theme={themeFor("dark")}><ConversationComposer send={vi.fn(async () => {})} enqueue={enqueue} isStreaming /></ThemeProvider>);
+    render(<ThemeProvider theme={themeFor("dark")}><ConversationComposer send={vi.fn(async () => {})} enqueue={enqueue} isStreaming onCancel={vi.fn(async () => {})} /></ThemeProvider>);
     const input = screen.getByTestId("conversation-input");
     fireEvent.change(input, { target: { value: "first message" } });
     fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
-    expect(enqueue).toHaveBeenCalledWith("first message");
+    expect(enqueue).toHaveBeenCalledWith("first message", []);
     expect(input).toHaveValue("");
   });
 
-  it("restores all queued text in order on ArrowUp only when the draft is empty", () => {
-    const restore = vi.fn(() => "first\nsecond");
+  it("queues attachments and text links with a streaming message", () => {
+    const file = new File(["contents"], "notes.txt", { type: "text/plain" });
+    let enqueuedText = "";
+    let enqueuedFiles: File[] = [];
+    const enqueue = vi.fn((text: string, files: File[]) => {
+      enqueuedText = text;
+      enqueuedFiles = files;
+      return true;
+    });
+    render(<ThemeProvider theme={themeFor("dark")}><ConversationComposer send={vi.fn(async () => {})} enqueue={enqueue} isStreaming onCancel={vi.fn(async () => {})} canAttach /></ThemeProvider>);
+    const input = screen.getByTestId("conversation-input");
+    fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [file] } });
+    fireEvent.change(input, { target: { value: "read https://files.example/a.pdf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(enqueuedText).toBe("read https://files.example/a.pdf");
+    expect(enqueuedFiles).toEqual([file, expect.any(LinkFile)]);
+    expect(input).toHaveValue("");
+    expect(screen.queryByTestId("conversation-staged-files")).toBeNull();
+  });
+
+  it("restores queued files before already staged files and places queued text before the draft", () => {
+    const ref = createRef<ConversationComposerHandle>();
+    const queuedFile = new File(["queued"], "queued.txt", { type: "text/plain" });
+    const draftFile = new File(["draft"], "draft.txt", { type: "text/plain" });
+    render(<ThemeProvider theme={themeFor("dark")}><ConversationComposer ref={ref} send={vi.fn(async () => {})} canAttach /></ThemeProvider>);
+    fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [draftFile] } });
+    fireEvent.change(screen.getByTestId("conversation-input"), { target: { value: "draft" } });
+
+    act(() => ref.current?.restore("queued", [queuedFile]));
+
+    expect(screen.getByTestId("conversation-input")).toHaveValue("queued\ndraft");
+    expect(screen.getAllByTestId("attachment-name").map((node) => node.textContent)).toEqual(["queued.txt", "draft.txt"]);
+  });
+
+  it("restores queued text in order on ArrowUp only when the draft is empty", () => {
+    const restore = vi.fn(() => ({ text: "first\nsecond", files: [] }));
     const enqueue = vi.fn(() => true);
     render(<ThemeProvider theme={themeFor("dark")}><ConversationComposer send={vi.fn(async () => {})} enqueue={enqueue} isStreaming onCancel={vi.fn(async () => {})} onRestoreQueuedMessages={restore} /></ThemeProvider>);
     const input = screen.getByTestId("conversation-input");
@@ -65,21 +101,23 @@ describe("messages queued during a response", () => {
     fireEvent.keyDown(input, { key: "ArrowUp" });
     fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
     expect(enqueue).toHaveBeenCalledOnce();
-    expect(enqueue).toHaveBeenCalledWith("first\nsecond");
+    expect(enqueue).toHaveBeenCalledWith("first\nsecond", []);
   });
 
-  it("edits one queued item in place and deletes only the selected item", () => {
-    const messages = [{ id: "1", text: "first" }, { id: "2", text: "second" }];
-    const onEdit = vi.fn();
+  it("shows an unnumbered queue and deletes only the selected message", () => {
+    const messages = [
+      { id: "1", text: "first", files: [] },
+      { id: "2", text: "second", files: [new File(["data"], "notes.txt", { type: "text/plain" })] },
+    ];
     const onDelete = vi.fn();
-    render(<ThemeProvider theme={themeFor("dark")}><QueuedMessages messages={messages} onEdit={onEdit} onDelete={onDelete} /></ThemeProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "Edit queued message 2" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Edit queued message 2" }), { target: { value: "updated" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(onEdit).toHaveBeenCalledWith("2", "updated");
-    fireEvent.click(screen.getByRole("button", { name: "Delete queued message 1" }));
-    expect(onDelete).toHaveBeenCalledWith("1");
-    expect(screen.getByText("Queued message 2")).toBeInTheDocument();
+    render(<ThemeProvider theme={themeFor("dark")}><QueuedMessages messages={messages} onDelete={onDelete} /></ThemeProvider>);
+    expect(screen.getByRole("heading", { name: "Queued messages" })).toBeInTheDocument();
+    expect(screen.getAllByTestId("queued-message")).toHaveLength(2);
+    expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    expect(screen.queryByText(/Queued message \d/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Delete queued message: second" }));
+    expect(onDelete).toHaveBeenCalledWith("2");
+    expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
   });
 });
 
