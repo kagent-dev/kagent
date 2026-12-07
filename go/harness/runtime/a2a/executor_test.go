@@ -303,6 +303,45 @@ func TestExecuteReleasesActiveTaskBeforeTerminalEvent(t *testing.T) {
 	}
 }
 
+// The production task store wrapper publishes the submitted task before native execution.
+type submittedExecutor struct{ *Executor }
+
+func (e submittedExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
+	return func(yield func(a2atype.Event, error) bool) {
+		if yield(a2atype.NewSubmittedTask(input, input.Message), nil) {
+			e.Executor.Execute(ctx, input)(yield)
+		}
+	}
+}
+
+func TestCancelWorkingTaskThroughHandler(t *testing.T) {
+	t.Run("Given a working native turn, when the SDK cancels it, assert that the caller receives the canceled task", func(t *testing.T) {
+		started := make(chan struct{})
+		executor, err := New(fakeRunner{run: func(ctx context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
+			close(started)
+			<-ctx.Done()
+			return runtime.Outcome{}, ctx.Err()
+		}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+		require.NoError(t, err)
+		handler := a2asrv.NewHandler(submittedExecutor{executor})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		result, err := handler.SendMessage(ctx, &a2atype.SendMessageRequest{
+			Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("wait")),
+			Config:  &a2atype.SendMessageConfig{ReturnImmediately: true},
+		})
+		require.NoError(t, err)
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		task, err := handler.CancelTask(ctx, &a2atype.CancelTaskRequest{ID: result.(*a2atype.Task).ID})
+		require.NoError(t, err)
+		require.Equal(t, a2atype.TaskStateCanceled, task.Status.State)
+	})
+}
+
 func TestBusyAndCancellation(t *testing.T) {
 	started := make(chan struct{})
 	executor, err := New(fakeRunner{run: func(ctx context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
@@ -324,7 +363,7 @@ func TestBusyAndCancellation(t *testing.T) {
 		t.Fatalf("busy errors = %v", errs)
 	}
 	cancelEvents, cancelErrs := collect(executor.Cancel(t.Context(), requestContext("task-1", "ignored")))
-	if len(cancelErrs) != 0 || len(cancelEvents) != 1 {
+	if len(cancelErrs) != 0 || len(cancelEvents) != 0 {
 		t.Fatalf("Cancel() events/errors = %v/%v", cancelEvents, cancelErrs)
 	}
 	<-firstDone
@@ -379,11 +418,11 @@ func TestCancellationWinsPendingTurnRace(t *testing.T) {
 	close(releasePendingCancel)
 	cancellation := <-cancellationDone
 	result := <-executionDone
-	if len(cancellation.errs) != 0 || len(cancellation.events) != 1 {
+	if len(cancellation.errs) != 0 || len(cancellation.events) != 0 {
 		t.Fatalf("Cancel() events/errors = %#v/%v", cancellation.events, cancellation.errs)
 	}
-	if len(result.errs) != 0 || len(result.events) != 1 {
-		t.Fatalf("Execute() events/errors = %#v/%v, want only WORKING", result.events, result.errs)
+	if len(result.errs) != 0 || len(result.events) != 2 || result.events[1].(*a2atype.TaskStatusUpdateEvent).Status.State != a2atype.TaskStateCanceled {
+		t.Fatalf("Execute() events/errors = %#v/%v, want WORKING then CANCELED", result.events, result.errs)
 	}
 	executor.mu.Lock()
 	state := executor.state

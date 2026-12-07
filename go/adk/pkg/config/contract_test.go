@@ -31,11 +31,6 @@ func TestAgentConfigRejectsInvalidInput(t *testing.T) {
 	for _, raw := range []string{
 		`{"agent":{"model":{}}}`,
 		`{"agent":{"model":{"openai":{},"anthropic":{}}}}`,
-		`{"unknown":true}`,
-		`{"model":{"openai":{}}}`,
-		`{"agent":{"runtime":{}}}`,
-		`{"agent":{"sub_agents":[{"runtime":{}}]}}`,
-		`{"agent":{"sub_agents":[{"sub_agents":[{"runtime":{}}]}]}}`,
 		`{"agent":{"agent_plugins":{"skills":[{"name":"skill","source":{"oci":"registry.example.com/skill"}}]}}}`,
 		`{"runtime":{"max_content_length":-1}}`,
 	} {
@@ -45,6 +40,40 @@ func TestAgentConfigRejectsInvalidInput(t *testing.T) {
 			require.Equal(t, "original", cfg.Agent.Instruction)
 		})
 	}
+}
+
+func TestAgentConfigIgnoresUnknownFields(t *testing.T) {
+	t.Run("Given config from a newer controller, when a runtime parses it, assert that unknown fields are ignored and known fields kept", func(t *testing.T) {
+		cfg := &configv1.ADKConfig{}
+
+		err := runtimeconfig.Unmarshal([]byte(`{"runtime":{"log_level":"debug","future_setting":"30s"},"future_section":{}}`), cfg)
+
+		require.NoError(t, err)
+		require.Equal(t, "debug", cfg.GetRuntime().GetLogLevel())
+	})
+
+	for _, raw := range []string{
+		`{"model":{"openai":{}}}`,
+		`{"agent":{"runtime":{}}}`,
+		`{"agent":{"sub_agents":[{"runtime":{}}]}}`,
+		`{"agent":{"sub_agents":[{"sub_agents":[{"runtime":{}}]}]}}`,
+	} {
+		t.Run("Given a field the contract does not define at that level ("+raw+"), when a runtime parses it, assert that it is ignored", func(t *testing.T) {
+			cfg := &configv1.ADKConfig{}
+
+			require.NoError(t, runtimeconfig.Unmarshal([]byte(raw), cfg))
+			require.Nil(t, cfg.GetRuntime())
+		})
+	}
+
+	t.Run("Given an unknown field and an invalid known field, when a runtime parses it, assert that validation still rejects it", func(t *testing.T) {
+		cfg := &configv1.ADKConfig{Agent: &configv1.ADKAgentConfig{Instruction: "original"}}
+
+		err := runtimeconfig.Unmarshal([]byte(`{"future_setting":true,"runtime":{"max_content_length":-1}}`), cfg)
+
+		require.Error(t, err)
+		require.Equal(t, "original", cfg.Agent.Instruction)
+	})
 }
 
 // The same fixture is loaded by Python. It covers oneofs, exact int64s, binary

@@ -28,13 +28,13 @@ import (
 // A child with an independent conversation needs its own store or distinct keys;
 // remote A2A child context/task IDs are separate and are not rewritten here.
 //
-// Returned ADK sessions expose these private keys. Routing, lineage, and external
-// correlation must use the public A2A context ID carried by the executor instead.
-// Authorization and user memory must use the actual caller, never the local user
-// key. Normalizing storage keys does not grant access to a public Session.
+// Create and Get return sessions whose ID is the requested public context ID, so
+// ADK records that ID wherever it reports the session, such as
+// gen_ai.conversation.id on its spans. Storage keeps the private key, and
+// UserID still returns it. Routing and lineage must use the public A2A context
+// ID. Authorization and user memory must use the actual caller, never the local
+// user key. Normalizing storage keys does not grant access to a public Session.
 type LocalSessionService struct {
-	// AppendEvent already receives a native Session from Create/Get, so it can
-	// use the upstream implementation without another identity rewrite.
 	adksession.Service
 }
 
@@ -42,16 +42,50 @@ type LocalSessionService struct {
 // not a globally unique Session ID or an authenticated user identity.
 const localConversationID = "conversation"
 
+var errNoPublicSessionID = errors.New("local session store needs the public context ID as the session ID")
+
+// publicSession reports the public context ID while the store keeps the
+// private key.
+type publicSession struct {
+	adksession.Session
+	id string
+}
+
+func (s *publicSession) ID() string { return s.id }
+
 func (s *LocalSessionService) Create(ctx context.Context, request *adksession.CreateRequest) (*adksession.CreateResponse, error) {
+	if request.SessionID == "" {
+		return nil, errNoPublicSessionID
+	}
 	local := *request
 	local.UserID, local.SessionID = localConversationID, localConversationID
-	return s.Service.Create(ctx, &local)
+	response, err := s.Service.Create(ctx, &local)
+	if err != nil || response == nil || response.Session == nil {
+		return response, err
+	}
+	response.Session = &publicSession{Session: response.Session, id: request.SessionID}
+	return response, nil
 }
 
 func (s *LocalSessionService) Get(ctx context.Context, request *adksession.GetRequest) (*adksession.GetResponse, error) {
+	if request.SessionID == "" {
+		return nil, errNoPublicSessionID
+	}
 	local := *request
 	local.UserID, local.SessionID = localConversationID, localConversationID
-	return s.Service.Get(ctx, &local)
+	response, err := s.Service.Get(ctx, &local)
+	if err != nil || response == nil || response.Session == nil {
+		return response, err
+	}
+	response.Session = &publicSession{Session: response.Session, id: request.SessionID}
+	return response, nil
+}
+
+func (s *LocalSessionService) AppendEvent(ctx context.Context, session adksession.Session, event *adksession.Event) error {
+	if public, ok := session.(*publicSession); ok {
+		session = public.Session
+	}
+	return s.Service.AppendEvent(ctx, session, event)
 }
 
 func (s *LocalSessionService) List(ctx context.Context, request *adksession.ListRequest) (*adksession.ListResponse, error) {

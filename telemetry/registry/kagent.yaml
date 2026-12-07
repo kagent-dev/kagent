@@ -1,5 +1,19 @@
 file_format: definition/2
 attributes:
+  - key: kagent.session.resume.drop_reason
+    brief: Why a controller abandoned an interrupted actor resume.
+    stability: development
+    type:
+      members:
+        - id: queue_full
+          value: queue_full
+          brief: The replica already held its maximum outstanding interrupted resumes.
+          stability: development
+        - id: retry_budget_exhausted
+          value: retry_budget_exhausted
+          brief: The retry budget expired before the actor finished resuming.
+          stability: development
+
   - key: kagent.worker.trigger
     brief: What prompted a work claim, either initial discovery or continued backlog processing.
     stability: development

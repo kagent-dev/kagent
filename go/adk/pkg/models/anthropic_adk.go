@@ -38,6 +38,10 @@ func (m *AnthropicModel) Name() string {
 	return m.Config.Model
 }
 
+func (m *AnthropicModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 // GenerateContent implements model.LLM. Uses only ADK/genai types.
 func (m *AnthropicModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {

@@ -5,7 +5,7 @@ SWR, components are Ant Design styled with Emotion, and the UI is extensible
 through named extension points — see
 [docs/app-extensions.md](./docs/app-extensions.md).
 
-Node is pinned in [`.nvmrc`](.nvmrc); Yarn ships via corepack.
+Node is pinned in [`.nvmrc`](.nvmrc). Yarn 4 is committed in `.yarn/releases`, and any `yarn` on your PATH runs it.
 
 ## Running locally
 

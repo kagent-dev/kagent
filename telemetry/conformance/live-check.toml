@@ -109,8 +109,8 @@ exclude = ["unexpected_attribute"]
 
 # Expected findings. Each names the upstream issue that removes it.
 
-# The Go ADK writes its legacy keys whatever the capture setting
-# (google/adk-go#1634, google/adk-go#1635).
+# The Go ADK writes gcp.vertex.agent.event_id and invocation_id, and its
+# legacy payload keys only under the legacy schema (google/adk-go#1635).
 [[live-check.finding_level_overrides]]
 sample_names = ["gcp.vertex.agent.*"]
 level = "information"

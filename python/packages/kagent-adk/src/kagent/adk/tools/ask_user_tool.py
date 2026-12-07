@@ -57,8 +57,8 @@ class AskUserTool(BaseTool):
         super().__init__(
             name="ask_user",
             description=(
-                "Ask the user one or more questions and wait for their answers "
-                "before continuing. Use this when you need clarifying information, "
+                "Ask the user at least one question and wait for their answers before continuing. "
+                "Every question must include non-empty text. Use this when you need clarifying information, "
                 "preferences, or explicit confirmation from the user."
             ),
         )
@@ -86,19 +86,37 @@ class AskUserTool(BaseTool):
         args: dict[str, Any],
         tool_context: ToolContext,
     ) -> Any:
-        questions: list[dict] = args.get("questions", [])
+        questions = args.get("questions", [])
+
+        # ADK wraps text in "result", which the model adapters preserve; raising aborts the turn.
+        if not isinstance(questions, list):
+            return "ask_user: questions must be a list of question objects"
+        if not questions:
+            return "ask_user: at least one question is required"
+        for index, question in enumerate(questions, start=1):
+            if not isinstance(question, dict):
+                return f"ask_user: question {index} must be an object"
+            question_text = question.get("question")
+            if not isinstance(question_text, str) or not question_text.strip():
+                return f"ask_user: question {index} must contain non-whitespace text"
 
         if tool_context.tool_confirmation is None:
             # First invocation — pause execution and ask the user.
-            summary = "; ".join(q.get("question", "") for q in questions if q.get("question"))
-            tool_context.request_confirmation(hint=summary or "Questions for the user.")
+            summary = "; ".join(q["question"] for q in questions)
+            tool_context.request_confirmation(hint=summary)
             logger.debug("ask_user: requesting confirmation with %d question(s)", len(questions))
             return {"status": "pending", "questions": questions}
 
         if tool_context.tool_confirmation.confirmed:
             # Second invocation — the executor injected answers via payload.
             payload = tool_context.tool_confirmation.payload or {}
-            answers: list[dict] = payload.get("answers", []) if isinstance(payload, dict) else []
+            answers = payload.get("answers", []) if isinstance(payload, dict) else []
+            if not isinstance(answers, list):
+                return "ask_user: answers must be a list of answer objects"
+            for index, answer in enumerate(answers, start=1):
+                if not isinstance(answer, dict):
+                    return f"ask_user: answer {index} must be an object"
+
             result = []
             for i, q in enumerate(questions):
                 ans = answers[i]["answer"] if i < len(answers) and "answer" in answers[i] else []
