@@ -1,8 +1,7 @@
 import { useTheme } from "@emotion/react";
-import { Form, Select, Tabs, Typography } from "antd";
+import { Tabs } from "antd";
+import { List, Plus, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-
-const { Text } = Typography;
 
 export type Source = "existing" | "new";
 
@@ -24,6 +23,13 @@ export function SourceTabs({
   created: ReactNode;
 }) {
   const theme = useTheme();
+  const label = (Icon: LucideIcon, text: string) => (
+    <span css={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+      <Icon size={14} aria-hidden />
+      {text}
+    </span>
+  );
+  const pane = (children: ReactNode) => <div css={{ display: "grid", gap: theme.space(4), minWidth: 0 }}>{children}</div>;
   return (
     <Tabs
       data-testid={testId}
@@ -31,56 +37,10 @@ export function SourceTabs({
       onChange={(key) => onChange(key as Source)}
       animated={false}
       items={[
-        { key: "existing", label: "Existing", disabled: !hasExisting, children: existing },
-        {
-          key: "new",
-          label: "New",
-          children: <div css={{ display: "grid", gap: theme.space(4), minWidth: 0 }}>{created}</div>,
-        },
+        { key: "existing", label: label(List, "Existing"), disabled: !hasExisting, children: pane(existing) },
+        { key: "new", label: label(Plus, "New"), children: pane(created) },
       ]}
       css={{ ".ant-tabs-nav": { marginBottom: theme.space(4) }, ".ant-tabs-ink-bar": { transition: "none" } }}
     />
-  );
-}
-
-/** Picks one existing resource by name, with an optional note beside each option. */
-export function PickSelect({
-  id,
-  label,
-  placeholder,
-  value,
-  options,
-  onPick,
-}: {
-  id: string;
-  label: string;
-  placeholder?: string;
-  value: string | undefined;
-  options: { value: string; note?: string }[];
-  onPick: (name: string) => void;
-}) {
-  const theme = useTheme();
-  const noteOf = new Map(options.map((option) => [option.value, option.note]));
-  return (
-    <Form layout="vertical" css={{ maxWidth: 480, ".ant-form-item": { marginBottom: 0 } }}>
-      <Form.Item label={label} htmlFor={id}>
-        <Select
-          id={id}
-          data-testid={id}
-          placeholder={placeholder}
-          value={value}
-          transitionName=""
-          options={options.map((option) => ({ value: option.value, label: option.value }))}
-          optionRender={(option) => (
-            <span css={{ display: "flex", gap: theme.space(2), justifyContent: "space-between" }}>
-              <span css={{ fontFamily: theme.font.mono }}>{option.label}</span>
-              <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{noteOf.get(String(option.value))}</Text>
-            </span>
-          )}
-          onChange={onPick}
-          css={{ fontFamily: theme.font.mono }}
-        />
-      </Form.Item>
-    </Form>
   );
 }

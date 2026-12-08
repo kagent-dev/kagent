@@ -161,15 +161,17 @@ test("dashboard: the Agents tile matches the Agents page", async ({ page }) => {
   await loadPage(page, routes.dashboard);
   await expectSettled(page);
   await expect(page.getByTestId("stat-agents-value")).toHaveText(total!);
-  // On a wide screen the tiles keep one capped size rather than stretch.
+  // On a wide screen the tiles stretch to fill the row, one size each.
   await page.setViewportSize({ width: 2400, height: 1200 });
-  const widths = await page
-    .getByTestId("dashboard-summary-grid")
+  const grid = page.getByTestId("dashboard-summary-grid");
+  const gridBox = (await grid.boundingBox())!;
+  const tiles = await grid
     .locator(":scope > [data-testid^='stat-']")
-    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
-  expect(widths.length).toBeGreaterThan(0);
-  expect(new Set(widths).size).toBe(1);
-  expect(widths[0]).toBeLessThanOrEqual(360);
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map(({ left, right, width }) => ({ left, right, width })));
+  expect(tiles.length).toBeGreaterThan(0);
+  expect(new Set(tiles.map((tile) => Math.round(tile.width))).size).toBe(1);
+  expect(tiles[0].width).toBeGreaterThan(360);
+  expect(Math.abs(Math.max(...tiles.map((tile) => tile.right)) - (gridBox.x + gridBox.width))).toBeLessThanOrEqual(2);
   // The tile is also the way to the Agents page.
   await page.getByTestId("stat-agents").click();
   await expect(page).toHaveURL(/\/agents$/);

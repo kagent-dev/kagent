@@ -203,8 +203,7 @@ export function DashboardPage() {
               data-testid="dashboard-summary-grid"
               css={{
                 display: "grid",
-                // One card size on any screen, as on the getting-started view.
-                gridTemplateColumns: "repeat(auto-fill, minmax(240px, 360px))",
+                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
                 gap: theme.space(4),
               }}
             >

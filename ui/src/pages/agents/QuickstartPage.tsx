@@ -39,11 +39,11 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
-  CircleCheck,
-  Container,
+  Check,
   Cpu,
   ExternalLink,
   LayoutTemplate,
+  ListChecks,
   MessageSquareText,
   Wrench,
   X,
@@ -63,11 +63,13 @@ import {
   CreateIcon,
   FormBar,
   GroupedItemList,
+  ItemList,
   Results,
   type Item,
+  type ItemSelect,
   type StepKey,
 } from "./quickstart/QuickstartItems";
-import { PickSelect, SourceTabs, type Source } from "./quickstart/SourceTabs";
+import { SourceTabs, type Source } from "./quickstart/SourceTabs";
 import { Panel, StepPanel } from "./quickstart/StepPanel";
 import {
   agentName,
@@ -214,9 +216,28 @@ export function QuickstartPage() {
   const modelsDenied = isPermissionDenied(models.error);
   const modelsFailed = models.error && !modelsDenied ? models.error : undefined;
   const modelNames = (models.data ?? []).map((row) => parseRef(row.ref)).filter((ref) => ref.namespace === NS).map((ref) => ref.name);
-  // A model named in the URL counts only once the list confirms it, unless the list can't be read.
+  const modelItems: Item[] = customModels.map((name) => ({
+    id: `model:${name}`,
+    step: "model",
+    title: name,
+    description: (models.data ?? []).find((row) => parseRef(row.ref).name === name)?.spec.model ?? CREATED_HERE,
+    status: itemStatus(outcomes[`model:${name}`], modelNames.includes(name)),
+    create: async () => {},
+  }));
+  const existingModelItems: Item[] = modelNames.map((name) => ({
+    id: `model-existing:${name}`,
+    step: "model",
+    title: name,
+    description: (models.data ?? []).find((row) => parseRef(row.ref).name === name)?.spec.model ?? "",
+    status: { kind: "exists" },
+    create: async () => {},
+  }));
+  // A model named in the URL counts once the list or this step's create confirms it, or if the list can't be read.
   const urlModel = params.get("model") ?? undefined;
-  const pickedModel = urlModel && (modelsDenied || modelNames.includes(urlModel)) ? urlModel : undefined;
+  const pickedModel = urlModel
+    && (modelsDenied || modelNames.includes(urlModel) || modelItems.some((entry) => entry.title === urlModel && isPresent(entry.status)))
+    ? urlModel
+    : undefined;
   const model = pickedModel
     ?? (modelsDenied || modelNames.includes(DEFAULT_MODEL_CONFIG) ? DEFAULT_MODEL_CONFIG : modelNames[0]);
   const modelChosen = model !== undefined && !modelsFailed;
@@ -234,14 +255,6 @@ export function QuickstartPage() {
     formCreated(`model:${name}`, invalidateModels);
     setPickedModel(name);
   }
-  const modelItems: Item[] = customModels.map((name) => ({
-    id: `model:${name}`,
-    step: "model",
-    title: name,
-    description: (models.data ?? []).find((row) => parseRef(row.ref).name === name)?.spec.model ?? CREATED_HERE,
-    status: itemStatus(outcomes[`model:${name}`], modelNames.includes(name)),
-    create: async () => {},
-  }));
 
   const harnessItem: Item = {
     id: `harness:${QUICKSTART_HARNESS}`,
@@ -252,14 +265,8 @@ export function QuickstartPage() {
     create: () => apiClient.agentBuildingBlocks.createHarness({ namespace: NS, name: QUICKSTART_HARNESS, resource: quickstartHarness() }),
   };
 
-  // A harness named in the URL counts only once the list confirms it. Without one, kagent-default
-  // when it is there, else the likeliest of the others.
   const harnessRows = harnesses.data ?? [];
   const otherHarnesses = harnessRows.map((row) => row.name).filter((name) => name !== QUICKSTART_HARNESS);
-  const urlHarness = params.get("harness") ?? undefined;
-  const listedHarness = urlHarness && harnessRows.some((row) => row.name === urlHarness) ? urlHarness : undefined;
-  const harness = listedHarness
-    ?? (isPresent(harnessItem.status) ? QUICKSTART_HARNESS : preferredHarness(otherHarnesses) ?? otherHarnesses[0] ?? QUICKSTART_HARNESS);
   const harnessItems: Item[] = customHarnesses.map((name) => {
     const row = harnessRows.find((entry) => entry.name === name);
     return {
@@ -271,6 +278,25 @@ export function QuickstartPage() {
       create: async () => {},
     };
   });
+  // New lists what this visit made, plus the chart's harness until it exists; one there on arrival is under Existing.
+  const newHarnessItems = [...harnessItems, ...(harnessItem.status.kind === "exists" ? [] : [harnessItem])];
+  const existingHarnessItems: Item[] = harnessRows.map((row) => ({
+    id: `harness-existing:${row.name}`,
+    step: "harness",
+    title: row.name,
+    description: `Uses the ${row.runtime} runtime.`,
+    status: { kind: "exists" },
+    create: async () => {},
+  }));
+  // A harness named in the URL counts once the list or this step's create confirms it. Without one,
+  // kagent-default when it is there, else the likeliest of the others.
+  const urlHarness = params.get("harness") ?? undefined;
+  const listedHarness = urlHarness
+    && (harnessRows.some((row) => row.name === urlHarness) || newHarnessItems.some((entry) => entry.title === urlHarness && isPresent(entry.status)))
+    ? urlHarness
+    : undefined;
+  const harness = listedHarness
+    ?? (isPresent(harnessItem.status) ? QUICKSTART_HARNESS : preferredHarness(otherHarnesses) ?? otherHarnesses[0] ?? QUICKSTART_HARNESS);
 
   const specialistItems: Item[] = SPECIALISTS.map((specialist) => {
     const name = templateName(specialist);
@@ -428,15 +454,23 @@ export function QuickstartPage() {
     (current?.key === "harness" && !isPending(harnessItem.status)) ||
     (current?.key === "templates" && (!catalog || specialistItems.every((item) => !isPending(item.status)))) ||
     (current?.key === "agents" && agentItems.every((item) => !isPending(item.status)));
-  const skillsBlock = current?.key === "templates" && !catalog && !templateItems.some((item) => isPresent(item.status));
+  const noSkillTemplates = !catalog && !templateItems.some((item) => isPresent(item.status));
+  const skillsBlock = current?.key === "templates" && noSkillTemplates;
   const working = busy.length > 0;
   // While a create runs, the button keeps the batch it started with, so its label does not count down.
   const toCreate = working ? inFlight : (current?.items.filter((item) => isPending(item.status)) ?? []);
   // A step whose kind has none yet waits for one; the later steps adapt to whatever exists.
-  const kindExists =
-    (current?.key === "harness" && (harnessRows.length > 0 || isPresent(harnessItem.status))) ||
-    (current?.key === "templates" && ((templates.data?.length ?? 0) > 0 || templateItems.some((item) => isPresent(item.status))));
+  const harnessKindExists = harnessRows.length > 0 || isPresent(harnessItem.status);
+  const templateKindExists = (templates.data?.length ?? 0) > 0 || templateItems.some((item) => isPresent(item.status));
+  const kindExists = (current?.key === "harness" && harnessKindExists) || (current?.key === "templates" && templateKindExists);
   const createBlocksNext = working || ((current?.key === "harness" || current?.key === "templates") && toCreate.length > 0 && !kindExists);
+
+  // The stepper opens any step up to the furthest one reached, as long as each step before it is still met.
+  const [furthest, setFurthest] = useState(step);
+  if (step > furthest) setFurthest(step);
+  const stepMet = [harnessKindExists, modelChosen, templateKindExists && !noSkillTemplates, true];
+  const reachable = (index: number) =>
+    index <= step || (loaded && index <= furthest && stepMet.slice(0, index).every(Boolean));
 
   // The summary lists every agent the wizard offers that is there now, so a reload still shows each one's readiness.
   const showDone = current?.key === "summary";
@@ -518,9 +552,21 @@ export function QuickstartPage() {
 
   const position = `Step ${step + 1} of ${steps.length}`;
   const rowBusy = [...busy, ...refreshing];
-  const harnessCreate = (
-    <GroupedItemList
-      items={[...harnessItems, harnessItem]}
+  // One pick per step, shown on whichever tab lists it.
+  const pickHarness = (label: string): ItemSelect => ({
+    label,
+    selected: harness,
+    onSelect: (item) => updateParams("harness", item.title, true),
+  });
+  const pickModel = (label: string): ItemSelect => ({
+    label,
+    selected: model,
+    onSelect: (item) => setPickedModel(item.title),
+  });
+  const harnessCreate = newHarnessItems.length === 0 ? null : (
+    <ItemList
+      items={newHarnessItems}
+      select={pickHarness("New harness")}
       busy={rowBusy}
       action={hideCreate ? undefined : (
         <Button
@@ -635,14 +681,24 @@ export function QuickstartPage() {
             status={showDone ? "finish" : undefined}
             size="small"
             responsive={false}
-            // Earlier steps open on click; later ones stay disabled, so Harness and Model can't be skipped.
             onChange={(next) => {
-              if (next >= step || working) return;
-              setDoneMinHeight(undefined);
-              leaveStep(() => setStep(next));
+              if (next === step || working || !reachable(next)) return;
+              leaveStep(() => {
+                if (STEP_KEYS[next] === "summary") return finish();
+                setDoneMinHeight(undefined);
+                setStep(next);
+              });
             }}
             css={stepsStyles(theme)}
-            items={STEP_TITLES.map((title, index) => ({ title, disabled: index > step || working }))}
+            items={STEP_TITLES.map((title, index) => {
+              const state = index === step ? "current" : reachable(index) ? "done" : "wait";
+              return {
+                title,
+                status: state === "current" ? (showDone ? "finish" : "process") : state === "done" ? "finish" : "wait",
+                disabled: working || state === "wait",
+                icon: <StepIcon icon={STEP_ICONS[index]} state={state} />,
+              };
+            })}
           />
 
           {failed ? (
@@ -663,7 +719,7 @@ export function QuickstartPage() {
               headingRef={headingRef}
               position={position}
               testId="quickstart-step-harness"
-              icon={Container}
+              icon={resourceIcons.harness}
               title={otherHarnesses.length > 0 || harnessItem.status.kind === "exists" ? "Choose a harness" : "Create a harness"}
               help="A harness decides how and where an agent runs."
               busy={working}
@@ -674,17 +730,25 @@ export function QuickstartPage() {
                 onChange={(source) => setSources((previous) => ({ ...previous, harness: source }))}
                 hasExisting={harnessRows.length > 0}
                 existing={
-                  <PickSelect
-                    id="quickstart-harness-select"
-                    label="Choose a harness for the agents"
-                    value={harness}
-                    options={harnessRows.map((row) => ({ value: row.name, note: row.runtime }))}
-                    onPick={(name) => updateParams("harness", name, true)}
-                  />
+                  <>
+                    <Text css={{ color: theme.color.textMuted }}>Choose a harness for the agents</Text>
+                    <ItemList
+                      items={existingHarnessItems}
+                      select={pickHarness("Choose a harness for the agents")}
+                      busy={[]}
+                      statusless
+                      testIdPrefix="quickstart-existing"
+                    />
+                  </>
                 }
                 created={
                   <>
-                    <FormBar label="New harness" testId="quickstart-new-harness-open" onOpen={openForm} />
+                    <FormBar
+                      label="New harness"
+                      help="Create a new harness for the agents"
+                      testId="quickstart-new-harness-open"
+                      onOpen={openForm}
+                    />
                     {harnessCreate}
                     {working ? null : <Results outcomes={stepOutcomes("harness")} />}
                   </>
@@ -696,7 +760,7 @@ export function QuickstartPage() {
               headingRef={headingRef}
               position={position}
               testId="quickstart-step-model"
-              icon={Cpu}
+              icon={resourceIcons.model}
               title="Choose a model"
               help="The templates in the next step use this model."
             >
@@ -716,20 +780,27 @@ export function QuickstartPage() {
                   onChange={(source) => setSources((previous) => ({ ...previous, model: source }))}
                   hasExisting={modelNames.length > 0}
                   existing={
-                    <PickSelect
-                      id="quickstart-model-select"
-                      label="Choose a model for the agents"
-                      placeholder="Select a model"
-                      value={model}
-                      options={modelNames.map((name) => ({ value: name }))}
-                      onPick={setPickedModel}
-                    />
+                    <>
+                      <Text css={{ color: theme.color.textMuted }}>Choose a model for the agents</Text>
+                      <ItemList
+                        items={existingModelItems}
+                        select={pickModel("Choose a model for the agents")}
+                        busy={[]}
+                        statusless
+                        testIdPrefix="quickstart-existing"
+                      />
+                    </>
                   }
                   created={
                     <>
-                      <FormBar label="New model" testId="quickstart-new-model-open" onOpen={openForm} />
+                      <FormBar
+                        label="New model"
+                        help="Create a new model for the agents"
+                        testId="quickstart-new-model-open"
+                        onOpen={openForm}
+                      />
                       {modelItems.length > 0 ? (
-                        <GroupedItemList items={modelItems} busy={rowBusy} />
+                        <ItemList items={modelItems} select={pickModel("New model")} busy={rowBusy} />
                       ) : modelNames.length === 0 ? (
                         <Alert type="info" showIcon data-testid="quickstart-no-models" title="There are no models yet. Create one to continue." />
                       ) : null}
@@ -743,7 +814,7 @@ export function QuickstartPage() {
               headingRef={headingRef}
               position={position}
               testId="quickstart-step-templates"
-              icon={LayoutTemplate}
+              icon={resourceIcons.template}
               title="Create agent templates"
               help="A template sets what an agent can do: its model, prompt, tools and skills."
               busy={working}
@@ -784,7 +855,7 @@ export function QuickstartPage() {
                     <GroupedItemList
                       items={shownTemplateItems}
                       busy={rowBusy}
-                      createLabel="New template"
+                      createLabel="Create"
                       onCreate={createOne}
                       onDetails={(item) => setDetailsId(item.id)}
                     />
@@ -796,7 +867,7 @@ export function QuickstartPage() {
               headingRef={headingRef}
               position={position}
               testId="quickstart-step-summary"
-              icon={CircleCheck}
+              icon={ListChecks}
               title="Summary of created resources"
               help="Click a name to open it. You can chat with an agent once it's ready."
               minHeight={doneMinHeight}
@@ -822,7 +893,7 @@ export function QuickstartPage() {
               headingRef={headingRef}
               position={position}
               testId="quickstart-step-agents"
-              icon={Bot}
+              icon={resourceIcons.agent}
               title="Create agents"
               help="Create the platform agent to hand work to your new templates, or create one agent per template."
               busy={working}
@@ -839,7 +910,7 @@ export function QuickstartPage() {
                     first={PLATFORM_AGENT}
                     items={agentItems}
                     busy={rowBusy}
-                    createLabel="New agent"
+                    createLabel="Create"
                     onCreate={createOne}
                     onDetails={(item) => setDetailsId(item.id)}
                   />
@@ -980,21 +1051,73 @@ export function QuickstartPage() {
 type WizardStep = StepKey | "summary";
 const STEP_KEYS: WizardStep[] = ["harness", "model", "templates", "agents", "summary"];
 const STEP_TITLES = ["Harness", "Model", "Templates", "Agents", "Summary"];
+const STEP_ICONS: LucideIcon[] = [resourceIcons.harness, resourceIcons.model, resourceIcons.template, resourceIcons.agent, ListChecks];
+type StepState = "current" | "done" | "wait";
 
-/** An earlier step's number and title: hover at half the pressed tint, no motion. */
+/** A reachable step's icon and title: hover at half the pressed tint, no motion. */
 function stepsStyles(theme: Theme) {
   const { color } = theme;
-  const press = `color-mix(in srgb, ${color.accentBg} 64%, ${color.accentBorder})`;
-  const earlier = ".ant-steps-item[role='button']:not(.ant-steps-item-active)";
+  const press = color.accentBorder;
+  const open = ".ant-steps-item[role='button']:not(.ant-steps-item-active)";
   return {
     ".ant-steps-item-title": { whiteSpace: "nowrap" },
+    ".ant-steps-item-custom .ant-steps-item-icon": { background: "none", border: "none" },
     "& *": { transition: "none !important" },
-    [earlier]: { userSelect: "none" as const },
-    [`${earlier}:hover .ant-steps-item-icon`]: { background: halfway(color.accentBg, press) },
-    [`${earlier}:hover .ant-steps-item-title`]: { color: halfway(color.text, color.primaryText) },
-    [`${earlier}:active .ant-steps-item-icon`]: { background: press },
-    [`${earlier}:active .ant-steps-item-title`]: { color: color.primaryText },
+    [open]: { userSelect: "none" as const },
+    [`${open}:hover [data-step-icon]`]: { background: halfway(color.accentBg, press), borderColor: halfway(color.accentBorder, color.primaryText) },
+    [`${open}:hover .ant-steps-item-title`]: { color: halfway(color.text, color.primaryText) },
+    [`${open}:active [data-step-icon]`]: { background: press, borderColor: color.primaryText },
+    [`${open}:active .ant-steps-item-title`]: { color: color.primaryText },
   };
+}
+
+/** A step's resource icon in a ring: filled for the current step, tinted with a check once reached, muted beyond. */
+function StepIcon({ icon: Icon, state }: { icon: LucideIcon; state: StepState }) {
+  const { color } = useTheme();
+  const tone = {
+    current: { bg: color.primary, border: color.primary, ink: color.textOnPrimary },
+    done: { bg: color.accentBg, border: color.accentBorder, ink: color.accentText },
+    wait: { bg: "transparent", border: color.border, ink: color.textMuted },
+  }[state];
+  return (
+    <span
+      data-step-icon={state}
+      css={{
+        position: "relative",
+        display: "grid",
+        placeItems: "center",
+        width: 24,
+        height: 24,
+        boxSizing: "border-box",
+        borderRadius: "50%",
+        border: `1px solid ${tone.border}`,
+        background: tone.bg,
+        color: tone.ink,
+      }}
+    >
+      <Icon size={13} aria-hidden />
+      {state === "done" ? (
+        <span
+          aria-hidden
+          css={{
+            position: "absolute",
+            right: -4,
+            bottom: -4,
+            display: "grid",
+            placeItems: "center",
+            width: 12,
+            height: 12,
+            borderRadius: "50%",
+            background: color.primary,
+            color: color.textOnPrimary,
+            boxShadow: `0 0 0 2px ${color.bg}`,
+          }}
+        >
+          <Check size={8} strokeWidth={3.5} />
+        </span>
+      ) : null}
+    </span>
+  );
 }
 const CREATE_TOAST = "quickstart-create";
 const COMPLETE_TOAST = "quickstart-complete";

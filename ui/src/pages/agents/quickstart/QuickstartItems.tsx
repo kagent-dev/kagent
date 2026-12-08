@@ -3,10 +3,10 @@ import type { AgentTemplateSpec } from "@/api/domain/agentTemplates";
 import type { AgentTemplateDraft } from "@/components/agent-template-form/agentTemplateDraft";
 import { halfway } from "@/theme/theme";
 import { useTheme } from "@emotion/react";
-import { Alert, Button, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Radio, Tag, Tooltip, Typography } from "antd";
 import { Ban, CircleCheck, CircleX, Eye, LoaderCircle, Plus, RotateCw, type LucideIcon } from "lucide-react";
-import { useId, type ReactNode } from "react";
-import { isPending, unavailableReason, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
+import { isPending, isPresent, unavailableReason, type CreateOutcome, type ItemStatus } from "../quickstartExamples";
 
 const { Text } = Typography;
 
@@ -33,6 +33,7 @@ export const SKILL_TOOLTIP = "Built into kagent. The kagent-tools image ships th
 
 /** One width for a row's create button and the status that replaces it, so the row never reflows. */
 const SLOT_WIDTH = 140;
+const SELECTED_WIDTH = 80;
 
 /** A retry icon when every item has already been tried. */
 export function CreateIcon({ items }: { items: Item[] }) {
@@ -40,15 +41,25 @@ export function CreateIcon({ items }: { items: Item[] }) {
   return retry ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />;
 }
 
-/** The list's toolbar: a button that opens the step's create form. */
-export function FormBar({ label, testId, onOpen }: { label: string; testId: string; onOpen: () => void }) {
+/** The list's toolbar: a button that opens the step's create form, with an optional line above it. */
+export function FormBar({ label, testId, onOpen, help }: { label: string; testId: string; onOpen: () => void; help?: string }) {
+  const theme = useTheme();
   return (
-    <div data-testid="quickstart-toolbar" css={{ display: "flex", justifyContent: "flex-end" }}>
+    <div data-testid="quickstart-toolbar" css={{ display: "grid", justifyItems: "start", gap: theme.space(2) }}>
+      {help ? <Text data-testid="quickstart-toolbar-help" css={{ color: theme.color.textMuted }}>{help}</Text> : null}
       <Button type="primary" icon={<Plus size={14} aria-hidden />} data-testid={testId} onClick={onOpen}>
         {label}
       </Button>
     </div>
   );
+}
+
+/** One pick among a step's rows, shared by its Existing and New tabs. */
+export interface ItemSelect {
+  /** The radio group's accessible name. */
+  label: string;
+  selected: string | undefined;
+  onSelect: (item: Item) => void;
 }
 
 type ListProps = Parameters<typeof ItemList>[0];
@@ -92,6 +103,9 @@ export function ItemList({
   onCreate,
   onDetails,
   action,
+  select,
+  statusless,
+  testIdPrefix = "quickstart-item",
 }: {
   items: Item[];
   busy: string[];
@@ -102,18 +116,26 @@ export function ItemList({
   onDetails?: (item: Item) => void;
   /** A control in place of the row's own create button, such as the step's main Create. */
   action?: ReactNode;
+  /** Rows that exist get a radio, and the selected one says so. */
+  select?: ItemSelect;
+  /** Leaves out the status pill, for rows that all exist. */
+  statusless?: boolean;
+  testIdPrefix?: string;
 }) {
   return (
-    <div css={{ display: "grid", gap: 8 }}>
+    <div role={select ? "radiogroup" : undefined} aria-label={select?.label} css={{ display: "grid", gap: 8 }}>
       {items.map((item) => (
         <ItemRow
           key={item.id}
           item={item}
+          testId={`${testIdPrefix}-${item.title}`}
           creating={busy.includes(item.id)}
           createLabel={createLabel}
           onCreate={onCreate ? () => onCreate(item) : undefined}
           onDetails={onDetails && item.details ? () => onDetails(item) : undefined}
           action={action}
+          select={select}
+          statusless={statusless}
         />
       ))}
     </div>
@@ -122,22 +144,27 @@ export function ItemList({
 
 function ItemRow({
   item,
+  testId,
   creating,
   createLabel,
   onCreate,
   onDetails,
   action,
+  select,
+  statusless,
 }: {
   item: Item;
+  testId: string;
   creating: boolean;
   createLabel?: string;
   onCreate?: () => void;
   onDetails?: () => void;
   action?: ReactNode;
+  select?: ItemSelect;
+  statusless?: boolean;
 }) {
   const theme = useTheme();
   const { color } = theme;
-  const testId = `quickstart-item-${item.title}`;
   const id = useId();
   const failure = item.status.kind === "done" && item.status.outcome.state === "failed" ? item.status.outcome.message : undefined;
   const reason = unavailableReason(item.status);
@@ -156,28 +183,71 @@ function ItemRow({
     >
       {creating ? "Creating…" : item.status.kind === "done" ? "Retry" : createLabel}
     </Button>
-  ) : (
+  ) : statusless ? null : (
     <StatusBadge status={item.status} creating={creating} testId={`${testId}-status`} />
   );
+  // A row that exists is itself the radio; the others keep the indicator's room, hidden. The indicator is only
+  // drawn, since a native radio falls out of step when the pick lands in the URL inside a router transition.
+  const selectable = select !== undefined && isPresent(item.status);
+  const selected = selectable && select.selected === item.title;
+  const rest = selected ? color.accentBg : pending ? color.bgElevated : color.bg;
+  const press = `color-mix(in srgb, ${color.accentBg} 55%, ${color.accentBorder})`;
   return (
     <div
       data-testid={testId}
       data-state={item.status.kind === "done" ? item.status.outcome.state : item.status.kind}
+      {...(selectable
+        ? {
+            role: "radio",
+            "aria-checked": selected,
+            "aria-labelledby": `${id}-title`,
+            "aria-describedby": `${id}-description`,
+            tabIndex: 0,
+            onClick: () => select.onSelect(item),
+            onKeyDown: (event: KeyboardEvent) => {
+              if (event.key !== " " && event.key !== "Enter") return;
+              event.preventDefault();
+              select.onSelect(item);
+            },
+          }
+        : {})}
       css={{
         display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) auto",
+        gridTemplateColumns: select ? "auto minmax(0, 1fr) auto" : "minmax(0, 1fr) auto",
         columnGap: theme.space(3),
         rowGap: theme.space(2),
         alignItems: "center",
         padding: `${theme.space(3)} ${theme.space(4)}`,
         borderRadius: theme.radius.sm,
-        border: `1px solid ${color.border}`,
-        background: pending ? color.bgElevated : color.bg,
-        "@media (max-width: 640px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+        border: `1px solid ${selected ? color.primaryText : color.border}`,
+        background: rest,
+        ...(selectable
+          ? {
+              cursor: "pointer",
+              userSelect: "none" as const,
+              "&:hover": { background: halfway(rest, press) },
+              "&:active": { background: press },
+              "&:focus-visible": { outline: `2px solid ${color.primaryText}`, outlineOffset: 2 },
+            }
+          : {}),
+        "@media (max-width: 640px)": { gridTemplateColumns: select ? "auto minmax(0, 1fr)" : "minmax(0, 1fr)" },
       }}
     >
+      {select ? (
+        <span
+          aria-hidden
+          css={{
+            display: "flex",
+            pointerEvents: "none",
+            visibility: selectable ? undefined : "hidden",
+            "& *, & *::after": { transition: "none !important" },
+          }}
+        >
+          <Radio checked={selected} tabIndex={-1} css={{ marginInlineEnd: 0 }} />
+        </span>
+      ) : null}
       <div css={{ minWidth: 0, display: "grid", gap: 2 }}>
-        <Text strong css={{ fontFamily: theme.font.mono, fontSize: 13, color: color.text }}>
+        <Text id={`${id}-title`} strong css={{ fontFamily: theme.font.mono, fontSize: 13, color: color.text }}>
           {item.title}
         </Text>
         <Text id={`${id}-description`} css={{ color: color.textMuted }}>{item.description}</Text>
@@ -217,8 +287,36 @@ function ItemRow({
           </Text>
         ) : null}
       </div>
-      <div css={{ display: "flex", alignItems: "center", gap: theme.space(3), "@media (max-width: 640px)": { flexWrap: "wrap" } }}>
+      <div
+        css={{
+          display: "flex",
+          alignItems: "center",
+          gap: theme.space(3),
+          "@media (max-width: 640px)": { flexWrap: "wrap", gridColumn: select ? "2" : undefined },
+        }}
+      >
         {slot}
+        {select ? (
+          <span
+            data-testid={`${testId}-selected`}
+            aria-hidden={!selected}
+            css={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: SELECTED_WIDTH,
+              height: 24,
+              borderRadius: theme.radius.sm - 2,
+              border: `1px solid ${color.primaryText}`,
+              color: color.primaryText,
+              fontSize: 12,
+              fontWeight: 600,
+              visibility: selected ? undefined : "hidden",
+            }}
+          >
+            Selected
+          </span>
+        ) : null}
         {onDetails ? (
           <Button
             icon={<Eye size={14} aria-hidden />}
