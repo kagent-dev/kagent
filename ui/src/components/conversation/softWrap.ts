@@ -4,7 +4,7 @@ const FENCE = /^\s*(```|~~~)/;
 // A line that nothing joins onto: a heading, table row, code fence, or hard line break.
 const BLOCK_WHOLE = /^\s*(#|\||```|~~~)|( {2}|\\)$/;
 // A line that keeps its own line both ways: indented code, a setext underline or a rule.
-const OWN_LINE = /^( {4}|\t)|^\s*(=+|-+|\*{3,}|_{3,})\s*$/;
+const OWN_LINE = /^( {4}|\t)|^\s*(=+|-+|(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})\s*$/;
 
 /**
  * `text` with single newlines inside a paragraph joined by a space, as markdown reads them.

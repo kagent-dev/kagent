@@ -122,6 +122,8 @@ const NUMERIC_PARAM_KEYS = new Set([
   "seed",
   "n",
   "timeout",
+  "readTimeout",
+  "connectTimeout",
   "candidateCount",
 ]);
 

@@ -401,6 +401,7 @@ export function ModelForm({
         ) : /timeout$/i.test(key) ? (
           <DurationInput
             data-testid={`model-param-${key}`}
+            min={1}
             value={secondsFromText(value)}
             onChange={(seconds) => setParam(key, secondsText(seconds === null ? null : Math.round(seconds)))}
           />
