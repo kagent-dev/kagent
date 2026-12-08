@@ -16,7 +16,7 @@ import { currentConversationScenario } from "@/mocks/scenario";
 import { allAgentInstances, instanceShareForToken } from "@/mocks/state";
 import { ApiError } from "../ApiError";
 import { agentInstanceShareToken } from "../shareToken";
-import { HITL_EXTENSION_URI, type PendingRequest } from "./hitl";
+import { HITL_EXTENSION_URI, type PendingRequest, type ToolApprovalDecision } from "./hitl";
 import { conversationKey } from "./types";
 import type {
   ConversationClient,
@@ -37,6 +37,7 @@ const TIMING = {
   error: { step: 300, word: 45 },
   asks: { step: 300, word: 45 },
   "asks-text": { step: 300, word: 45 },
+  approves: { step: 300, word: 45 },
 } as const;
 
 /**
@@ -54,6 +55,11 @@ const SIZES = ["Small", "Medium", "Large"];
 const NOTE_QUESTION = "What should I put on the order note?";
 /** The correlation id, which a real answer echoes verbatim. */
 const REQUEST_ID = "adk-mock-ask-1";
+/** What the `approves` turn asks permission to run. */
+const APPROVAL_TOOLS = [
+  { id: "restart", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
+  { id: "scale", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+];
 
 /** Where the scripted turn gives up when the scenario asks it to fail. */
 const FAILURE_MESSAGE =
@@ -214,11 +220,13 @@ export class MockConversationClient implements ConversationClient {
       */
       const answered = this.transcriptFor(conversationId);
       const structured = readAnswer(input.hitl);
+      const decisions = parked.kind === "tool_approval" ? readDecisions(input.hitl) : undefined;
       const reply: ConversationMessage = {
         id: input.messageId ?? `${parked.taskId}-answer`,
         role: "user",
-        parts:
-          structured && parked.kind === "ask_user" && structured.id === parked.requestId
+        parts: decisions && parked.kind === "tool_approval"
+          ? [{ kind: "tool_approval", approval: { tools: parked.tools, decisions, askedBy: parked.askedBy } }]
+          : structured && parked.kind === "ask_user" && structured.id === parked.requestId
             ? [
                 {
                   kind: "ask_user",
@@ -246,9 +254,11 @@ export class MockConversationClient implements ConversationClient {
       const acknowledgement = message(
         `${parked.taskId}-ack`,
         "agent",
-        structured && parked.kind === "ask_user" && structured.id === parked.requestId
-          ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
-          : `I did not catch a choice in that.`,
+        decisions
+          ? `Noted: ${decisions.filter((decision) => decision.approved).length} of ${decisions.length} tools approved.`
+          : structured && parked.kind === "ask_user" && structured.id === parked.requestId
+            ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
+            : `I did not catch a choice in that.`,
         parked.taskId,
       );
       answered.push(acknowledgement);
@@ -305,6 +315,29 @@ export class MockConversationClient implements ConversationClient {
       // rendering: the user has already seen it start.
       if (await stopped(signal, timing.step)) return;
       yield { type: "error", error: new Error(FAILURE_MESSAGE) };
+      return;
+    }
+
+    if (scenario === "approves") {
+      // The agent calls two tools that need permission, and the turn parks on the request.
+      const tools = APPROVAL_TOOLS.map((tool) => ({ ...tool, id: `adk-${taskId}-${tool.id}`, callId: `call-${taskId}-${tool.id}` }));
+      const calls: ConversationMessage = {
+        id: `${taskId}-calls`,
+        role: "agent",
+        taskId,
+        createdAt: new Date().toISOString(),
+        parts: tools.map((tool) => ({
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: tool.callId, name: tool.name, args: tool.args },
+        })),
+      };
+      transcript.push(calls);
+      this.persist(conversationId);
+      yield { type: "message", message: snapshot(calls) };
+      const request: PendingRequest = { kind: "tool_approval", taskId, tools };
+      saveParked(conversationId, request);
+      yield { type: "status", state: "input_required", taskId, awaiting: request };
       return;
     }
 
@@ -512,6 +545,17 @@ function readAnswer(
       })
     : [];
   return { id: body.id, answers };
+}
+
+/** A tool approval answer, as the runtime reads it. */
+function readDecisions(hitl: Record<string, unknown> | undefined): ToolApprovalDecision[] | undefined {
+  const payload = hitl?.[HITL_EXTENSION_URI] as Record<string, unknown> | undefined;
+  if (payload?.type !== "tool_approval_response" || !Array.isArray(payload.approvals)) return undefined;
+  return payload.approvals.map((entry: Record<string, unknown>) => ({
+    id: String(entry.id),
+    approved: entry.approved === true,
+    ...(typeof entry.rejection_reason === "string" ? { rejectionReason: entry.rejection_reason } : {}),
+  }));
 }
 
 function clearParked(conversationId: string): void {

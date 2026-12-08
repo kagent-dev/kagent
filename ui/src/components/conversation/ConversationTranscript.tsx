@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
+import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
@@ -456,17 +457,6 @@ export function ConversationTranscript({
         })
       )}
 
-      {statusLabel ? (
-        <Tag
-          data-testid="conversation-status"
-          data-state={conversation.turnState}
-          data-phase={conversation.turnPhase}
-          css={{ justifySelf: "start" }}
-        >
-          {statusLabel}
-        </Tag>
-      ) : null}
-
       {conversation.pendingQuestion && readOnly ? (
         <Alert
           type="info"
@@ -485,15 +475,29 @@ export function ConversationTranscript({
          * its turn parked in `input_required`, a state the controller keeps
          * non-terminal on purpose. Colouring it red would be a visible lie.
          */
-        <AskUserPrompt
-          request={conversation.pendingQuestion}
-          isBusy={conversation.phase === "streaming"}
-          onAnswer={(answers) => void conversation.answerQuestion(answers)}
-          onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
-          onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
-          onDismiss={() => void conversation.dismissQuestion()}
-          onAnswered={onAnswered}
-        />
+        <PendingFrame request={conversation.pendingQuestion}>
+          <AskUserPrompt
+            request={conversation.pendingQuestion}
+            isBusy={conversation.phase === "streaming"}
+            onAnswer={(answers) => void conversation.answerQuestion(answers)}
+            onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
+            onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
+            onDismiss={() => void conversation.dismissQuestion()}
+            onAnswered={onAnswered}
+          />
+        </PendingFrame>
+      ) : null}
+
+      {/* Below the prompt, so the record that replaces the prompt lands in its place. */}
+      {statusLabel ? (
+        <Tag
+          data-testid="conversation-status"
+          data-state={conversation.turnState}
+          data-phase={conversation.turnPhase}
+          css={{ justifySelf: "start" }}
+        >
+          {statusLabel}
+        </Tag>
       ) : null}
 
       {conversation.turnError && !conversation.pendingQuestion ? (

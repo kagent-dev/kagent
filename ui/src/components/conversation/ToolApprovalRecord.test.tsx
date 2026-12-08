@@ -1,5 +1,5 @@
 import { ThemeProvider } from "@emotion/react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { themeFor } from "@/theme/theme";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -20,11 +20,14 @@ describe("ToolApprovalRecord", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("Tool access approved")).toBeTruthy();
+    expect(screen.getByText("The agent asked to run a tool")).toBeTruthy();
     expect(screen.getByText("delete_pod")).toBeTruthy();
-    expect(screen.getByText("Approved")).toBeTruthy();
+    expect(screen.getByTestId("conversation-approval-row")).toHaveAttribute("data-decision", "approved");
+    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You approved it");
+    // Arguments stay behind the row's toggle until opened.
     expect(screen.queryByText(/"name": "old"/)).toBeNull();
-    expect(screen.queryByText("Approved: delete_pod")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /show arguments/i }));
+    expect(screen.getByTestId("conversation-approval-args")).toHaveTextContent('"name": "old"');
   });
 
   it("keeps a rejection reason with the completed decision", () => {
@@ -48,7 +51,7 @@ describe("ToolApprovalRecord", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("Tool access rejected")).toBeTruthy();
-    expect(screen.getByText("Production is still serving traffic")).toBeTruthy();
+    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You rejected it");
+    expect(screen.getByTestId("conversation-approval-reason")).toHaveTextContent("Production is still serving traffic");
   });
 });

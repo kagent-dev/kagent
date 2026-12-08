@@ -93,8 +93,10 @@ function isScenario(value: string | null): value is MockScenario {
  * a scenario of its own because the shape decides the controls: `asks` offers choices,
  * `asks-text` offers one prose field — the only shape where the field can take the
  * caret on arrival and Enter can mean "send".
+ *
+ * `approves` parks on a tool approval for two tools, so the prompt and its record can be driven.
  */
-export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text"] as const;
+export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "approves"] as const;
 
 export type ConversationScenario = (typeof CONVERSATION_SCENARIOS)[number];
 

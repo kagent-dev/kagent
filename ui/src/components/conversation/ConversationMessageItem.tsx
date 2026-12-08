@@ -13,6 +13,7 @@ import { ToolApprovalRecord } from "./ToolApprovalRecord";
 import { AskUserRecord } from "./AskUserRecord";
 import { AttachmentChip } from "./AttachmentChip";
 import { isAwaitingContent, messageText } from "./messageText";
+import { MESSAGE_MAX_WIDTH, messageHeaderCss } from "./messageLayout";
 
 const { Text } = Typography;
 
@@ -45,10 +46,8 @@ export function ConversationMessageItem({
 }) {
   const theme = useTheme();
   const isUser = message.role === "user";
-  // A completed question is a transcript summary and keeps the full notification
-  // lane. Tool approval decisions are direct user responses, so they deliberately
-  // retain the ordinary right-aligned, content-sized user lane.
-  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user");
+  // An answered question or approval takes the full lane, where its prompt stood.
+  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user" || part.kind === "tool_approval");
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
   // Tool parts no extension replaces are drawn as groups, keyed by the index of each run's first part.
@@ -82,15 +81,7 @@ export function ConversationMessageItem({
         gridTemplateColumns: "minmax(0, 1fr)",
       }}
     >
-      <div
-        css={{
-          display: "flex",
-          alignItems: "center",
-          gap: theme.space(2),
-          color: theme.color.textMuted,
-          fontSize: 12,
-        }}
-      >
+      <div css={messageHeaderCss(theme)}>
         <Text css={{ color: "inherit", fontSize: "inherit" }}>
           {isUser ? "You" : "Agent"}
         </Text>
@@ -126,7 +117,7 @@ export function ConversationMessageItem({
       <div
         data-testid="conversation-message-content"
         css={{
-          maxWidth: "min(80ch, 100%)",
+          maxWidth: MESSAGE_MAX_WIDTH,
           // A reply holding a table or code block grows to 1120px; past that, wide tables scroll in their frame.
           "&:has([data-md-table-frame], [data-md-code])": { maxWidth: "min(1120px, 100%)" },
           display: "grid",

@@ -63,7 +63,7 @@ describe("ConversationMessageItem interaction layout", () => {
     expect(getComputedStyle(screen.getByTestId("conversation-message")).justifyItems).toBe("start");
   });
 
-  it("keeps a tool rejection in the right-aligned user-response lane", () => {
+  it("draws a tool decision in the full lane, where its prompt stood", () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>
         <ConversationMessageItem
@@ -85,8 +85,8 @@ describe("ConversationMessageItem interaction layout", () => {
       </ThemeProvider>,
     );
 
-    expect(getComputedStyle(screen.getByTestId("conversation-message-content")).width).toBe("auto");
-    expect(getComputedStyle(screen.getByTestId("conversation-message")).justifyItems).toBe("end");
+    expect(getComputedStyle(screen.getByTestId("conversation-message-content")).width).toBe("100%");
+    expect(getComputedStyle(screen.getByTestId("conversation-message")).justifyItems).toBe("start");
   });
 });
 
