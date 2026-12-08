@@ -230,7 +230,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         <FormField htmlFor="schedule-timeout-input" label="Execution timeout" required {...validation.field("timeoutSeconds")}
           help="Time limit for queueing and agent startup.">
           <DurationInput id="schedule-timeout-input" data-testid="schedule-timeout" placeholder={DEFAULT_TIMEOUT_SECONDS}
-            min={0.000001} max={TIMEOUT_MAX_SECONDS}
+            max={TIMEOUT_MAX_SECONDS}
             status={status("timeoutSeconds")} value={draft.timeoutSeconds}
             onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
         </FormField>

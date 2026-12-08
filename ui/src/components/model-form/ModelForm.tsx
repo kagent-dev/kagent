@@ -402,7 +402,7 @@ export function ModelForm({
           <DurationInput
             data-testid={`model-param-${key}`}
             value={secondsFromText(value)}
-            onChange={(seconds) => setParam(key, secondsText(seconds))}
+            onChange={(seconds) => setParam(key, secondsText(seconds === null ? null : Math.round(seconds)))}
           />
         ) : (
           <Input
