@@ -3,32 +3,18 @@ templates:
   - rbac/workerpool-reader-role.yaml
 tests:
   - it: should render nothing for a cluster-scoped install
-    set:
-      config.substrate.workerPoolNamespaces: [kagent-workers]
     asserts:
       - hasDocuments:
           count: 0
 
-  - it: should render nothing without pool namespaces
+  - it: should grant cluster-wide read-only workerpools access with namespaced RBAC
     set:
       rbac.namespaces: [NAMESPACE, team-a]
-    asserts:
-      - hasDocuments:
-          count: 0
-
-  - it: should grant read-only workerpools access in a pool namespace outside the RBAC scope
-    set:
-      rbac.namespaces: [NAMESPACE, team-a]
-      config.substrate.workerPoolNamespaces: [kagent-workers]
     asserts:
       - hasDocuments:
           count: 2
       - isKind:
-          of: Role
-        documentIndex: 0
-      - equal:
-          path: metadata.namespace
-          value: kagent-workers
+          of: ClusterRole
         documentIndex: 0
       - equal:
           path: rules
@@ -38,11 +24,7 @@ tests:
               verbs: [get, list, watch]
         documentIndex: 0
       - isKind:
-          of: RoleBinding
-        documentIndex: 1
-      - equal:
-          path: metadata.namespace
-          value: kagent-workers
+          of: ClusterRoleBinding
         documentIndex: 1
       - equal:
           path: roleRef.name
@@ -56,13 +38,12 @@ tests:
             namespace: NAMESPACE
         documentIndex: 1
 
-  - it: should not collide with a same-named release in another namespace sharing the pool namespace
+  - it: should not collide with a same-named release in another namespace
     release:
       name: kagent
       namespace: team-b
     set:
       rbac.namespaces: [team-b]
-      config.substrate.workerPoolNamespaces: [shared-workers]
     asserts:
       - equal:
           path: metadata.name
@@ -71,14 +52,3 @@ tests:
           path: roleRef.name
           value: kagent-team-b-workerpool-reader
         documentIndex: 1
-
-  - it: should skip pool namespaces the RBAC scope already covers
-    set:
-      rbac.namespaces: [NAMESPACE, team-a, shared-workers]
-      config.substrate.workerPoolNamespaces: [shared-workers, kagent-workers]
-    asserts:
-      - hasDocuments:
-          count: 2
-      - equal:
-          path: metadata.namespace
-          value: kagent-workers

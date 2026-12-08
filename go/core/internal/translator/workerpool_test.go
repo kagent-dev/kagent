@@ -17,44 +17,27 @@ import (
 
 func TestResolveWorkerPoolAcrossNamespaces(t *testing.T) {
 	shared := &atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "ate-workers", Name: "shared"}}
-	ref := v1alpha3.WorkerPoolReference{Name: "shared", Namespace: "ate-workers"}
-	for _, tt := range []struct {
-		name       string
-		namespaces []string
-		ok         bool
-	}{
-		{name: "not configured"},
-		{name: "other namespaces", namespaces: []string{"pools-b"}},
-		{name: "listed", namespaces: []string{"pools-b", "ate-workers"}, ok: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			collections := mockCollections(t, shared)
-			collections.WorkerPoolNamespaces = tt.namespaces
-			pool, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections, "team-a", ref)
-			if !tt.ok {
-				require.EqualError(t, err, `reference from namespace "team-a" to WorkerPool "ate-workers/shared" denied: namespace "ate-workers" is not in substrate.workerPoolNamespaces`)
-				require.Nil(t, pool)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, types.NamespacedName{Namespace: "ate-workers", Name: "shared"}, types.NamespacedName{Namespace: pool.Namespace, Name: pool.Name})
-		})
-	}
 
-	t.Run("same namespace needs no configuration", func(t *testing.T) {
-		collections := mockCollections(t, &atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "local"}})
-		pool, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections, "team-a", v1alpha3.WorkerPoolReference{Name: "local"})
+	t.Run("Given a pool in another namespace, when a reference names that namespace, assert that the pool resolves there", func(t *testing.T) {
+		collections := mockCollections(t, shared)
+		pool, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections.WorkerPools, "team-a", v1alpha3.WorkerPoolReference{Name: "shared", Namespace: "ate-workers"})
+		require.NoError(t, err)
+		require.Equal(t, types.NamespacedName{Namespace: "ate-workers", Name: "shared"}, types.NamespacedName{Namespace: pool.Namespace, Name: pool.Name})
+	})
+
+	t.Run("Given same-named pools in two namespaces, when a reference omits the namespace, assert that the pool in the source namespace resolves", func(t *testing.T) {
+		collections := mockCollections(t, shared, &atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "shared"}})
+		pool, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections.WorkerPools, "team-a", v1alpha3.WorkerPoolReference{Name: "shared"})
 		require.NoError(t, err)
 		require.Equal(t, "team-a", pool.Namespace)
 	})
 
-	t.Run("missing in an allowed namespace", func(t *testing.T) {
-		collections := mockCollections(t)
-		collections.WorkerPoolNamespaces = []string{"ate-workers"}
-		_, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections, "team-a", ref)
+	t.Run("Given no matching pool, when a reference names another namespace, assert that resolution fails with the full pool key", func(t *testing.T) {
+		collections := mockCollections(t, shared)
+		_, err := translator.ResolveWorkerPool(krt.TestingDummyContext{}, collections.WorkerPools, "team-a", v1alpha3.WorkerPoolReference{Name: "other", Namespace: "ate-workers"})
 		var missing *translator.WorkerPoolNotFoundError
 		require.ErrorAs(t, err, &missing)
-		require.Equal(t, types.NamespacedName{Namespace: "ate-workers", Name: "shared"}, missing.WorkerPool)
+		require.Equal(t, types.NamespacedName{Namespace: "ate-workers", Name: "other"}, missing.WorkerPool)
 	})
 }
 
@@ -75,7 +58,7 @@ func TestRevisionPoolNamespaceIdentity(t *testing.T) {
 	require.NotEqual(t, localID, sharedID, "moving to another pool namespace must prepare a new revision")
 }
 
-func TestCompileAgentPlacesOnPoolInAllowedNamespace(t *testing.T) {
+func TestCompileAgentPlacesOnPoolInAnotherNamespace(t *testing.T) {
 	harness := &v1alpha3.Harness{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "kagent"},
 		Spec: v1alpha3.HarnessSpec{
@@ -95,7 +78,6 @@ func TestCompileAgentPlacesOnPoolInAllowedNamespace(t *testing.T) {
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "model-auth"}, Data: map[string][]byte{"api-key": []byte("secret")}},
 		&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "ate-workers", Name: "shared"}, Spec: atev1.WorkerPoolSpec{SandboxClasses: []atev1.WorkerPoolSandboxClass{{Name: atev1.SandboxClassMicroVM}}}},
 	)
-	collections.WorkerPoolNamespaces = []string{"ate-workers"}
 	ctx := krt.TestingDummyContext{}
 	compiler := translator.NewCompiler(ctx, collections, map[translator.HarnessType]translator.HarnessCompiler{
 		translator.HarnessTypeKagent: kagenttranslator.NewCompiler(ctx, collections, testRuntimeDefaults()),

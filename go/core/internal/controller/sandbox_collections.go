@@ -2,7 +2,6 @@ package controller
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 
@@ -85,14 +84,10 @@ func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, o
 		if _, err := egress.CanonicalAccess(state.EgressGrant.Destinations, state.EgressGrant.Credentials, nil); err != nil {
 			state.EgressConflict = err.Error()
 		}
-		pool, err := translator.ResolveWorkerPool(ctx, translator.Collections{WorkerPools: inputs.WorkerPools, WorkerPoolNamespaces: inputs.WorkerPoolNamespaces}, template.Namespace, template.Spec.Substrate.WorkerPoolRef)
-		var missingPool *translator.WorkerPoolNotFoundError
-		switch {
-		case errors.As(err, &missingPool):
+		pool, err := translator.ResolveWorkerPool(ctx, inputs.WorkerPools, template.Namespace, template.Spec.Substrate.WorkerPoolRef)
+		if err != nil {
 			state.Failure = &ReconciliationFailure{Reason: "WorkerPoolNotFound", Message: "The referenced sandbox WorkerPool does not exist"}
-		case err != nil:
-			state.Failure = &ReconciliationFailure{Reason: "WorkerPoolNotAllowed", Message: err.Error()}
-		default:
+		} else {
 			workspace, goldenAccess, err := translator.CompileWorkspace(ctx, inputs.Secrets, template.Namespace, template.Spec.Workspace)
 			if err == nil {
 				state.DesiredActorTemplate, state.RevisionID, state.SourceSnapshot, err = substrate.SandboxActorTemplate(template, pool.Spec.DefaultSandboxClass(), policy, workspace, goldenAccess)

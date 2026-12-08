@@ -179,7 +179,7 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 	if err != nil {
 		return nil, err
 	}
-	workerPool, err := ResolveWorkerPool(c.ctx, c.collections, harness.Namespace, harness.Spec.Substrate.WorkerPoolRef)
+	workerPool, err := ResolveWorkerPool(c.ctx, c.collections.WorkerPools, harness.Namespace, harness.Spec.Substrate.WorkerPoolRef)
 	if err != nil {
 		return nil, err
 	}
