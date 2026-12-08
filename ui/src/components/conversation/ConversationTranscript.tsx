@@ -131,9 +131,8 @@ export function ConversationTranscript({
   const { groups, toolPairing } = useMemo(() => {
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
     const merged = mergeToolMessages(messages, byMessage);
-    // Only the newest task can still be running; any other call without a result has settled.
-    const last = merged.at(-1);
-    const pairing = pairTaskTools(merged, isLive && last ? (last.taskId ?? last.id) : undefined);
+    // Pairs only the tool parts the core draws; an extension draws the rest itself.
+    const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
     // A message holding only results already drawn under their calls has nothing left to show.
     const drawn = merged.filter(
       (message) =>

@@ -47,8 +47,13 @@ export type ToolPairing = ReadonlyMap<ConversationDataPart, ToolUse>;
 /**
  * Pairs each result with its call by `id`, or by name when the runtime sent no id.
  * `parts` is one whole turn, so a rejecting approval decision can mark its call "not run".
+ * Tool parts `draws` rejects are skipped, so an extension-drawn call claims no result.
  */
-export function pairToolParts(parts: readonly ConversationPart[], isLive: boolean): Map<ConversationDataPart, ToolUse> {
+export function pairToolParts(
+  parts: readonly ConversationPart[],
+  isLive: boolean,
+  draws: (part: ConversationDataPart) => boolean = () => true,
+): Map<ConversationDataPart, ToolUse> {
   const uses: ToolUse[] = [];
   const rejected = new Set<string>();
   for (const part of parts) {
@@ -61,7 +66,7 @@ export function pairToolParts(parts: readonly ConversationPart[], isLive: boolea
       }
       continue;
     }
-    if (!isToolPart(part)) continue;
+    if (!isToolPart(part) || !draws(part)) continue;
     if (part.dataKind === "tool_call") {
       uses.push({ call: part });
       continue;
@@ -88,18 +93,28 @@ export function pairToolParts(parts: readonly ConversationPart[], isLive: boolea
   return pairing;
 }
 
-/** Pairs tool parts across each whole task, since an approval splits a call and its result into separate messages. */
-export function pairTaskTools(messages: readonly ConversationMessage[], liveTaskId?: string): ToolPairing {
+/**
+ * Pairs tool parts across each whole task, since an approval splits a call and its result into separate messages.
+ * A local approval answer has no task yet, so it joins the task before it. Only the last task can be live.
+ */
+export function pairTaskTools(
+  messages: readonly ConversationMessage[],
+  isLive: boolean,
+  draws?: (part: ConversationDataPart) => boolean,
+): ToolPairing {
   const byTask = new Map<string, ConversationPart[]>();
+  let key: string | undefined;
   for (const message of messages) {
-    const key = message.taskId ?? message.id;
+    if (!(key && !message.taskId && message.parts.some((part) => part.kind === "tool_approval"))) {
+      key = message.taskId ?? message.id;
+    }
     const parts = byTask.get(key) ?? [];
     parts.push(...message.parts);
     byTask.set(key, parts);
   }
   const pairing = new Map<ConversationDataPart, ToolUse>();
   for (const [task, parts] of byTask) {
-    for (const [part, use] of pairToolParts(parts, task === liveTaskId)) pairing.set(part, use);
+    for (const [part, use] of pairToolParts(parts, isLive && task === key, draws)) pairing.set(part, use);
   }
   return pairing;
 }

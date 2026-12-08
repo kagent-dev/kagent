@@ -30,7 +30,6 @@ export function DataPartCard({ part }: { part: ConversationDataPart }) {
 
 /**
  * Back-to-back tool parts as one line per tool, or "Used N tools" for several.
- * Failures and images stay visible while collapsed; the JSON is behind "Show details".
  * `pairing` comes from the whole task; without it the parts are paired among themselves.
  */
 export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[]; pairing?: ToolPairing }) {

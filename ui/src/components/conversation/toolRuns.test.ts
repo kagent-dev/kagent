@@ -89,14 +89,33 @@ describe("pairTaskTools", () => {
   const messages = [agent("calls", [restart, scale]), approval, agent("result", [result])];
 
   it("gives a call the result that arrives after an approval, and draws that result nowhere else", () => {
-    const pairing = pairTaskTools(messages);
+    const pairing = pairTaskTools(messages, false);
     expect(pairing.get(restart)).toEqual({ call: restart, result });
     expect(pairing.has(result)).toBe(false);
   });
 
   it("marks a call without a result running only while its task is live", () => {
-    expect(pairTaskTools(messages, "t1").get(scale)?.missing).toBe("running");
-    expect(pairTaskTools(messages).get(scale)?.missing).toBe("not run");
-    expect(pairTaskTools([agent("calls", [restart])]).get(restart)?.missing).toBe("no result");
+    expect(pairTaskTools(messages, true).get(scale)?.missing).toBe("running");
+    expect(pairTaskTools(messages, false).get(scale)?.missing).toBe("not run");
+    expect(pairTaskTools([agent("calls", [restart])], false).get(restart)?.missing).toBe("no result");
+    expect(pairTaskTools([agent("calls", [restart]), agent("next", [], "t2")], true).get(restart)?.missing).toBe("no result");
+  });
+
+  it("joins a local approval answer with no task yet to the task before it", () => {
+    const local = [agent("calls", [restart, scale]), { ...approval, taskId: undefined }];
+    expect(pairTaskTools(local, true).get(restart)?.missing).toBe("running");
+    expect(pairTaskTools(local, false).get(scale)?.missing).toBe("not run");
+  });
+
+  it("leaves a result unclaimed when an extension draws its call", () => {
+    const pairing = pairTaskTools(messages, false, (part) => part.dataKind !== "tool_call");
+    expect(pairing.get(result)).toEqual({ result });
+    expect(pairing.has(restart)).toBe(false);
+  });
+
+  it("does not pair a result an extension draws", () => {
+    const pairing = pairTaskTools(messages, false, (part) => part.dataKind !== "tool_result");
+    expect(pairing.get(restart)).toEqual({ call: restart, missing: "no result" });
+    expect(pairing.has(result)).toBe(false);
   });
 });

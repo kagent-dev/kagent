@@ -306,10 +306,12 @@ export function ConversationComposer({
           }}
           onKeyDown={(event) => {
             // Only a lone character is typing; shortcuts, composition, Enter and arrows pass through.
-            // Ctrl+Alt is AltGr on Windows, so it types. An IME's first key is "Process": stop so composition can start.
+            // Ctrl+Alt is AltGr on Windows, so it types.
             const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
             if (!dictation.listening || nativeEvent.isComposing) return;
+            // An IME's first key is "Process": unlock now so its first character lands, then stop.
             if (key === "Process") {
+              if (event.currentTarget instanceof HTMLTextAreaElement) event.currentTarget.readOnly = false;
               dictation.abort();
               return;
             }
