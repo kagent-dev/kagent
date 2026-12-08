@@ -543,15 +543,21 @@ func dataURL(mimeType string, data []byte) string {
 }
 
 // chatUsageToGenai follows the genai convention, where candidates exclude
-// thoughts: Chat Completions counts reasoning inside completion_tokens.
+// thoughts. OpenAI counts reasoning inside completion_tokens. Some endpoints,
+// such as xAI, count it apart, and then total_tokens adds all three counts.
 func chatUsageToGenai(u openai.CompletionUsage) *genai.GenerateContentResponseUsageMetadata {
 	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
 		return nil
 	}
 	reasoning := u.CompletionTokensDetails.ReasoningTokens
+	candidates := u.CompletionTokens
+	if reasoning <= 0 || u.TotalTokens != u.PromptTokens+u.CompletionTokens+reasoning {
+		reasoning = min(reasoning, u.CompletionTokens)
+		candidates -= reasoning
+	}
 	return &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:        int32(u.PromptTokens),
-		CandidatesTokenCount:    int32(u.CompletionTokens - reasoning),
+		CandidatesTokenCount:    int32(candidates),
 		CachedContentTokenCount: int32(u.PromptTokensDetails.CachedTokens),
 		ThoughtsTokenCount:      int32(reasoning),
 		TotalTokenCount:         int32(u.TotalTokens),

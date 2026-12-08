@@ -608,3 +608,56 @@ func TestOpenAIModelGenerateContentReportsCachedAndReasoningTokens(t *testing.T)
 		})
 	}
 }
+
+func TestChatUsageToGenai(t *testing.T) {
+	usage := func(prompt, completion, total, cached, reasoning int64) openai.CompletionUsage {
+		return openai.CompletionUsage{
+			PromptTokens:            prompt,
+			CompletionTokens:        completion,
+			TotalTokens:             total,
+			PromptTokensDetails:     openai.CompletionUsagePromptTokensDetails{CachedTokens: cached},
+			CompletionTokensDetails: openai.CompletionUsageCompletionTokensDetails{ReasoningTokens: reasoning},
+		}
+	}
+	tests := []struct {
+		name  string
+		usage openai.CompletionUsage
+		want  *genai.GenerateContentResponseUsageMetadata
+	}{
+		{name: "no usage", usage: openai.CompletionUsage{}, want: nil},
+		{
+			name:  "reasoning inside completion tokens",
+			usage: usage(100, 50, 150, 40, 30),
+			want: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 100, CandidatesTokenCount: 20, ThoughtsTokenCount: 30,
+				CachedContentTokenCount: 40, TotalTokenCount: 150,
+			},
+		},
+		{
+			name:  "reasoning counted apart from completion tokens",
+			usage: usage(100, 50, 450, 0, 300),
+			want: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 100, CandidatesTokenCount: 50, ThoughtsTokenCount: 300, TotalTokenCount: 450,
+			},
+		},
+		{
+			name:  "reasoning above completion tokens without a matching total",
+			usage: usage(100, 50, 150, 0, 300),
+			want: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 100, CandidatesTokenCount: 0, ThoughtsTokenCount: 50, TotalTokenCount: 150,
+			},
+		},
+		{
+			name:  "no total reported",
+			usage: usage(100, 50, 0, 0, 30),
+			want: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 100, CandidatesTokenCount: 20, ThoughtsTokenCount: 30,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, chatUsageToGenai(tt.usage))
+		})
+	}
+}
