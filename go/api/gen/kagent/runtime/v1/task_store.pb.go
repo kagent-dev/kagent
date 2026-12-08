@@ -139,10 +139,14 @@ func (x *TaskStoreServiceCreateTaskRequest) GetDispatchId() string {
 }
 
 type TaskStoreServiceCreateTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       int64                  `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version int64                  `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Whether the control plane accepts an artifact update saved without its task.
+	// A runtime omits the task from such an update only while the most recent
+	// response it received says so; control planes that predate this never do.
+	IncrementalArtifactSaves bool `protobuf:"varint,2,opt,name=incremental_artifact_saves,json=incrementalArtifactSaves,proto3" json:"incremental_artifact_saves,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskStoreServiceCreateTaskResponse) Reset() {
@@ -180,6 +184,13 @@ func (x *TaskStoreServiceCreateTaskResponse) GetVersion() int64 {
 		return x.Version
 	}
 	return 0
+}
+
+func (x *TaskStoreServiceCreateTaskResponse) GetIncrementalArtifactSaves() bool {
+	if x != nil {
+		return x.IncrementalArtifactSaves
+	}
+	return false
 }
 
 type TaskStoreServiceGetTaskRequest struct {
@@ -235,10 +246,14 @@ func (x *TaskStoreServiceGetTaskRequest) GetTaskId() string {
 }
 
 type TaskStoreServiceGetTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Stored        *StoredTask            `protobuf:"bytes,1,opt,name=stored,proto3" json:"stored,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Stored *StoredTask            `protobuf:"bytes,1,opt,name=stored,proto3" json:"stored,omitempty"`
+	// Whether the control plane accepts an artifact update saved without its task.
+	// A runtime omits the task from such an update only while the most recent
+	// response it received says so; control planes that predate this never do.
+	IncrementalArtifactSaves bool `protobuf:"varint,2,opt,name=incremental_artifact_saves,json=incrementalArtifactSaves,proto3" json:"incremental_artifact_saves,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskStoreServiceGetTaskResponse) Reset() {
@@ -278,11 +293,22 @@ func (x *TaskStoreServiceGetTaskResponse) GetStored() *StoredTask {
 	return nil
 }
 
+func (x *TaskStoreServiceGetTaskResponse) GetIncrementalArtifactSaves() bool {
+	if x != nil {
+		return x.IncrementalArtifactSaves
+	}
+	return false
+}
+
 type TaskStoreServiceUpdateTaskRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	SessionId       string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Task            *v1.Task               `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
-	ExpectedVersion int64                  `protobuf:"varint,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// The complete task after this update. A runtime may omit it when the event
+	// is an artifact update and the control plane's last response reported
+	// incremental_artifact_saves: the service applies that event to the task it
+	// has stored, so the task is not sent again for every streamed chunk.
+	Task            *v1.Task `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	ExpectedVersion int64    `protobuf:"varint,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	// Go's SDK supplies the triggering event. Snapshot-only SDKs omit it; the
 	// task then describes the complete update. History is archived separately.
 	Event         *v1.StreamResponse `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
@@ -360,9 +386,13 @@ type TaskStoreServiceUpdateTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Retrying the same expected version and payload returns the original
 	// committed version, including after subsequent updates have committed.
-	Version       int64 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version int64 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Whether the control plane accepts an artifact update saved without its task.
+	// A runtime omits the task from such an update only while the most recent
+	// response it received says so; control planes that predate this never do.
+	IncrementalArtifactSaves bool `protobuf:"varint,2,opt,name=incremental_artifact_saves,json=incrementalArtifactSaves,proto3" json:"incremental_artifact_saves,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskStoreServiceUpdateTaskResponse) Reset() {
@@ -400,6 +430,13 @@ func (x *TaskStoreServiceUpdateTaskResponse) GetVersion() int64 {
 		return x.Version
 	}
 	return 0
+}
+
+func (x *TaskStoreServiceUpdateTaskResponse) GetIncrementalArtifactSaves() bool {
+	if x != nil {
+		return x.IncrementalArtifactSaves
+	}
+	return false
 }
 
 type TaskStoreServiceListTasksRequest struct {
@@ -690,27 +727,32 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 	"\vdispatch_id\x18\x03 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
 	"dispatchId\x88\x01\x01:v\xbaHs\x1aq\n" +
 	"\x1atask_store.create_identity\x12!task and context IDs are required\x1a0this.task.id != '' && this.task.context_id != ''B\x0e\n" +
-	"\f_dispatch_id\">\n" +
+	"\f_dispatch_id\"|\n" +
 	"\"TaskStoreServiceCreateTaskResponse\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion\"k\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\x12<\n" +
+	"\x1aincremental_artifact_saves\x18\x02 \x01(\bR\x18incrementalArtifactSaves\"k\n" +
 	"\x1eTaskStoreServiceGetTaskRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n" +
-	"\atask_id\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06taskId\"X\n" +
+	"\atask_id\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06taskId\"\x96\x01\n" +
 	"\x1fTaskStoreServiceGetTaskResponse\x125\n" +
-	"\x06stored\x18\x01 \x01(\v2\x1d.kagent.runtime.v1.StoredTaskR\x06stored\"\x94\x03\n" +
+	"\x06stored\x18\x01 \x01(\v2\x1d.kagent.runtime.v1.StoredTaskR\x06stored\x12<\n" +
+	"\x1aincremental_artifact_saves\x18\x02 \x01(\bR\x18incrementalArtifactSaves\"\xd5\x06\n" +
 	"!TaskStoreServiceUpdateTaskRequest\x12'\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12+\n" +
-	"\x04task\x18\x02 \x01(\v2\x0f.lf.a2a.v1.TaskB\x06\xbaH\x03\xc8\x01\x01R\x04task\x122\n" +
+	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12#\n" +
+	"\x04task\x18\x02 \x01(\v2\x0f.lf.a2a.v1.TaskR\x04task\x122\n" +
 	"\x10expected_version\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x0fexpectedVersion\x12/\n" +
 	"\x05event\x18\x04 \x01(\v2\x19.lf.a2a.v1.StreamResponseR\x05event\x12.\n" +
 	"\vdispatch_id\x18\x05 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
-	"dispatchId\x88\x01\x01:t\xbaHq\x1ao\n" +
-	"\x18task_store.task_identity\x12!task and context IDs are required\x1a0this.task.id != '' && this.task.context_id != ''B\x0e\n" +
-	"\f_dispatch_id\">\n" +
+	"dispatchId\x88\x01\x01:\xbc\x04\xbaH\xb8\x04\x1a\x84\x01\n" +
+	"\x18task_store.task_identity\x12!task and context IDs are required\x1aE!has(this.task) || (this.task.id != '' && this.task.context_id != '')\x1a\x90\x01\n" +
+	"\"task_store.task_or_artifact_update\x127task is required unless the event is an artifact update\x1a1has(this.task) || has(this.event.artifact_update)\x1a\x9b\x02\n" +
+	"#task_store.artifact_update_identity\x12;an artifact update requires task, context, and artifact IDs\x1a\xb6\x01!has(this.event.artifact_update) || (this.event.artifact_update.task_id != '' && this.event.artifact_update.context_id != '' && this.event.artifact_update.artifact.artifact_id != '')B\x0e\n" +
+	"\f_dispatch_id\"|\n" +
 	"\"TaskStoreServiceUpdateTaskResponse\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion\"\x8a\x01\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\x12<\n" +
+	"\x1aincremental_artifact_saves\x18\x02 \x01(\bR\x18incrementalArtifactSaves\"\x8a\x01\n" +
 	" TaskStoreServiceListTasksRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12=\n" +

@@ -91,7 +91,7 @@ func settleSessionTask(ctx context.Context, tx pgx.Tx, session sessionRow, taskI
 	if err != nil {
 		return false, err
 	}
-	wire, err := applyStoredBoundary(stored.Data, row.Data)
+	wire, err := applyStoredBoundary(stored.Data, stored.Pending, row.Data)
 	if err != nil {
 		return false, err
 	}
@@ -115,11 +115,12 @@ func settleSessionTask(ctx context.Context, tx pgx.Tx, session sessionRow, taskI
 	return true, publishPushBoundary(ctx, tx, session.HistoryID, taskID, version, task)
 }
 
-func applyStoredBoundary(data, eventData []byte) (*a2apb.Task, error) {
-	task, event := &a2apb.Task{}, &a2apb.StreamResponse{}
-	if err := proto.Unmarshal(data, task); err != nil {
+func applyStoredBoundary(data []byte, pending [][]byte, eventData []byte) (*a2apb.Task, error) {
+	task, err := currentTask(data, pending)
+	if err != nil {
 		return nil, err
 	}
+	event := &a2apb.StreamResponse{}
 	if err := proto.Unmarshal(eventData, event); err != nil {
 		return nil, err
 	}
