@@ -34,23 +34,24 @@ const CONVERSATION_MIN_HEIGHT = 137;
 
 const HARNESS_DOCS_URL = "https://kagent.dev/docs/kagent/latest/agents/agent-harness";
 
-/** A link inside a tooltip, in the tooltip's own ink. `&&` outranks antd's link styles. */
-const tooltipLink = (theme: Theme) =>
+/** A small docs link at the end of a card's label row. `&&` outranks antd's link styles. */
+const docsLink = (theme: Theme) =>
   ({
     "&&": {
       display: "inline-flex",
       alignItems: "center",
       gap: 4,
-      marginTop: theme.space(1),
-      color: "inherit",
-      fontWeight: 600,
+      marginInlineStart: "auto",
+      fontSize: 11,
+      color: theme.color.textMuted,
       textDecoration: "underline",
       textDecorationColor: "transparent",
       textUnderlineOffset: 3,
       transition: "none",
     },
-    "&&:hover": { textDecorationColor: "currentColor" },
-    "&&:active": { textDecorationColor: "currentColor", opacity: 0.8 },
+    "&&:hover": { color: theme.color.text, textDecorationColor: `${theme.color.text}80` },
+    "&&:active": { color: theme.color.text, textDecorationColor: "currentColor" },
+    "&&:focus-visible": { outline: `2px solid ${theme.color.textMuted}`, outlineOffset: 2, borderRadius: 2 },
   }) as const;
 
 /** The list under a server or of sub-agents: unstyled, one row per entry. */
@@ -530,7 +531,7 @@ function Field({
 }: {
   label: string;
   hint?: string;
-  /** A docs page, linked at the foot of the hint's tooltip. */
+  /** A docs page, linked at the label row's far end. */
   hintLink?: { label: string; href: string };
   /** A control for the whole card, at the label row's far end. */
   action?: React.ReactNode;
@@ -556,27 +557,7 @@ function Field({
         </Text>
         {hint ? (
           <Tooltip
-            title={
-              hintLink ? (
-                <>
-                  {hint}
-                  <br />
-                  <a
-                    href={hintLink.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`${hintLink.label} (opens in a new tab)`}
-                    data-testid={`conversation-agent-context-docs-${label.toLowerCase().replace(/\s+/g, "-")}`}
-                    css={tooltipLink(theme)}
-                  >
-                    {hintLink.label}
-                    <ExternalLink size={12} aria-hidden />
-                  </a>
-                </>
-              ) : (
-                hint
-              )
-            }
+            title={hint}
             trigger={["hover", "focus"]}
           >
             <Info
@@ -588,6 +569,19 @@ function Field({
               css={hintIcon(theme)}
             />
           </Tooltip>
+        ) : null}
+        {hintLink ? (
+          <a
+            href={hintLink.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${hintLink.label} (opens in a new tab)`}
+            data-testid={`conversation-agent-context-docs-${label.toLowerCase().replace(/\s+/g, "-")}`}
+            css={docsLink(theme)}
+          >
+            {hintLink.label}
+            <ExternalLink size={11} aria-hidden />
+          </a>
         ) : null}
         {action ? <span css={{ marginInlineStart: "auto" }}>{action}</span> : null}
       </span>

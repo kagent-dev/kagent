@@ -145,7 +145,7 @@ export function DashboardPage() {
           />
         ) : null}
 
-        {/* Fixed column counts (4, 2, 1) so the tiles never leave one alone on a row. */}
+        {/* Fixed column counts (4, 2, 1) for the four built-in tiles. */}
         <div css={{ containerType: "inline-size" }}>
           <div
             data-testid="dashboard-summary-grid"

@@ -195,7 +195,7 @@ export function DestinationEditor({
                   placeholder={900}
                   disabled={disabled}
                   status={error("lifetime") ? "error" : undefined}
-                  onChange={(seconds) => update({ expirationSeconds: secondsText(seconds) })}
+                  onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
                 />
               </FormField>
               </FieldRow>

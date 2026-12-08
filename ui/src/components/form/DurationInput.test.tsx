@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { DurationInput } from "./DurationInput";
-import { durationFromSeconds, secondsFromDuration, unitFor } from "./duration";
+import { durationFromSeconds, durationLabel, secondsFromDuration, unitFor } from "./duration";
 
 describe("DurationInput helpers", () => {
   it("reads Go durations as seconds and writes them back", () => {
@@ -13,6 +13,15 @@ describe("DurationInput helpers", () => {
     expect(secondsFromDuration("soon")).toBeNull();
     expect(durationFromSeconds(300)).toBe("300s");
     expect(durationFromSeconds(null)).toBe("");
+    expect(durationFromSeconds(1e-7)).toBe("0.0000001s");
+    expect(secondsFromDuration(".5s")).toBe(0.5);
+    expect(secondsFromDuration("0")).toBe(0);
+  });
+
+  it("names a duration in the unit the field would show", () => {
+    expect(durationLabel(900)).toBe("15 minutes");
+    expect(durationLabel(3600)).toBe("1 hour");
+    expect(durationLabel(90)).toBe("90 seconds");
   });
 
   it("shows a value in the largest unit that keeps it whole", () => {

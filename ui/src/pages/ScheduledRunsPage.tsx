@@ -11,7 +11,10 @@ import { randomId } from "@/api/randomId";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { useInvalidateScheduledRuns } from "@/api/hooks/useInvalidateScheduledRuns";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { BackLink } from "@/components/form/BackLink";
+import { ReturnBackLink } from "@/components/form/BackLink";
+import { durationLabel } from "@/components/form/duration";
+import { DEFAULT_TIMEOUT_SECONDS } from "@/components/scheduled-runs/scheduleDraft";
+import { useGoBack } from "@/router/backLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { SearchInput } from "@/components/table/SearchInput";
 import { FilterBar } from "@/components/table/FilterBar";
@@ -68,13 +71,16 @@ export function ScheduledRunsPage() {
   const invalidate = useInvalidateScheduledRuns();
   const view = useListView(FILTER_IDS);
   const page = usePageStack("schedules", "pages");
-  // The RPC takes a page and no filter, so search and sort cover the loaded page only.
+  // The RPC takes a page and no filter, so search covers the loaded page only.
   const runs = useApiResource(["scheduledRuns.list", page.current],
     () => invoke("scheduledRuns.list", { page: { limit: 100, pageToken: page.current } }), { refreshInterval: 10000 });
 
   const scheduledRuns = useMemo(() => runs.data?.scheduledRuns ?? [], [runs.data]);
   const hasNext = Boolean(runs.data?.page?.nextPageToken);
   const paged = hasNext || page.canGoBack;
+  // Columns sort only when one page holds every schedule; sorting part of a list misleads.
+  const sortBy = (key: string, sorter: (a: ScheduledRun, b: ScheduledRun) => number) =>
+    paged ? {} : { sorter, sortOrder: sortOrderFor(view, key) };
 
   const namespaceOptions = useMemo(
     () => [...new Set(scheduledRuns.map((row) => row.agent?.namespace ?? ""))].filter(Boolean).sort().map((value) => ({ value })),
@@ -120,19 +126,19 @@ export function ScheduledRunsPage() {
           : view.isNarrowed && scheduledRuns.length > 0
             ? <span data-testid="schedules-no-match">No schedules match those filters.</span>
             : <span data-testid="schedules-empty">No schedules were found.</span> }} columns={[
-          { title: "Name", key: "name", sorter: byText<ScheduledRun>((row) => row.config?.name || row.id), sortOrder: sortOrderFor(view, "name"),
+          { title: "Name", key: "name", ...sortBy("name", byText<ScheduledRun>((row) => row.config?.name || row.id)),
             render: (_, row) => <RowLink data-testid={`schedule-link-${row.config?.name || row.id}`}
               to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</RowLink> },
-          { title: "Agent", key: "agent", sorter: byText<ScheduledRun>((row) => row.agent?.name ?? ""), sortOrder: sortOrderFor(view, "agent"),
+          { title: "Agent", key: "agent", ...sortBy("agent", byText<ScheduledRun>((row) => row.agent?.name ?? "")),
             render: (_, row) => row.agent?.name || "—" },
-          { title: "Namespace", key: "namespace", sorter: byText<ScheduledRun>((row) => row.agent?.namespace ?? ""), sortOrder: sortOrderFor(view, "namespace"),
+          { title: "Namespace", key: "namespace", ...sortBy("namespace", byText<ScheduledRun>((row) => row.agent?.namespace ?? "")),
             render: (_, row) => row.agent?.namespace || "—" },
           { title: "Schedule", key: "schedule", render: (_, row) => row.config ? <ScheduleText cron={row.config.schedule} /> : "—" },
-          { title: "Time zone", key: "zone", sorter: byText<ScheduledRun>((row) => row.config?.timeZone || "UTC"), sortOrder: sortOrderFor(view, "zone"),
+          { title: "Time zone", key: "zone", ...sortBy("zone", byText<ScheduledRun>((row) => row.config?.timeZone || "UTC")),
             render: (_, row) => row.config?.timeZone || "UTC" },
-          { title: "Status", key: "status", sorter: byText<ScheduledRun>(statusLabel), sortOrder: sortOrderFor(view, "status"),
+          { title: "Status", key: "status", ...sortBy("status", byText<ScheduledRun>(statusLabel)),
             render: (_, row) => scheduleStatusTag(row) },
-          { title: "Next execution", key: "next", sorter: (a, b) => nextMillis(a) - nextMillis(b), sortOrder: sortOrderFor(view, "next"),
+          { title: "Next execution", key: "next", ...sortBy("next", (a, b) => nextMillis(a) - nextMillis(b)),
             render: (_, row) => <RelativeTime value={row.nextExecutionTime} /> },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
@@ -164,6 +170,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
   const theme = useTheme();
   const invalidate = useInvalidateScheduledRuns();
   const navigate = useNavigate();
+  const back = useGoBack({ to: paths.scheduledRuns, label: "Schedules" });
   // Which action is in flight, so only that button spins.
   const [busy, setBusy] = useState<"pause" | "trigger">();
   const [actionError, setActionError] = useState<string>();
@@ -247,7 +254,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
     <div css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start",
       justifyContent: "space-between", gap: theme.space(4), marginBottom: theme.space(6) }}>
       <div css={{ flex: "1 1 320px", minWidth: 0 }}>
-        <BackLink to={paths.scheduledRuns} resource="Schedules" data-testid="schedule-back" />
+        <ReturnBackLink back={back} testId="schedule-back" />
         <Typography.Title level={2} css={{ margin: 0, display: "flex", alignItems: "center", gap: theme.space(3) }} data-testid="page-title">
           <CalendarClock size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
           {config?.name ? `Schedule: ${config.name}` : "Schedule"}
@@ -277,7 +284,8 @@ function ScheduledRunDetails({ id }: { id: string }) {
             {schedule.agent.namespace}/{schedule.agent.name}</Link> : "—" },
         { key: "next", label: "Next execution", children: <RelativeTime value={schedule.nextExecutionTime} /> },
         { key: "created", label: "Created", children: time(schedule.createdAt) },
-        { key: "timeout", label: "Execution timeout", children: config.executionTimeout ? `${Number(config.executionTimeout.seconds) + config.executionTimeout.nanos / 1e9} seconds` : "15 minutes" },
+        { key: "timeout", label: "Execution timeout", children: durationLabel(config.executionTimeout
+          ? Number(config.executionTimeout.seconds) + config.executionTimeout.nanos / 1e9 : DEFAULT_TIMEOUT_SECONDS) },
         { key: "prompt", label: "Prompt", span: 2, children: <Typography.Paragraph css={{ whiteSpace: "pre-wrap", margin: 0 }}>{config.prompt}</Typography.Paragraph> },
       ]} />}
       <Typography.Title level={3}>Execution history</Typography.Title>

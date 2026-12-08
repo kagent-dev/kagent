@@ -127,9 +127,7 @@ function actorJwtProblems({ audiences, expirationSeconds }: ActorJWT): string[] 
       expirationSeconds < EGRESS_LIMITS.minExpirationSeconds ||
       expirationSeconds > EGRESS_LIMITS.maxExpirationSeconds)
   ) {
-    problems.push(
-      `Token lifetime must be ${EGRESS_LIMITS.minExpirationSeconds} to ${EGRESS_LIMITS.maxExpirationSeconds} seconds.`,
-    );
+    problems.push("Token lifetime must be 5 to 60 minutes.");
   }
   return problems;
 }

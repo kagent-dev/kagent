@@ -58,11 +58,12 @@ export function FormActions({
   }, [hasError]);
 
   // After a blocked press has shown every error, move to the first invalid field of this form,
-  // found by walking up from the footer so a form in a dialog skips the page behind it.
+  // found by walking up from the footer, never past the dialog that holds it.
   useEffect(() => {
     if (revealed === 0) return;
+    const boundary = footer.current?.closest(".ant-modal-content");
     let scope = footer.current?.parentElement;
-    while (scope && !scope.querySelector(".ant-form-item-has-error")) scope = scope.parentElement;
+    while (scope && scope !== boundary && !scope.querySelector(".ant-form-item-has-error")) scope = scope.parentElement;
     const item = scope?.querySelector<HTMLElement>(".ant-form-item-has-error");
     item?.scrollIntoView?.({ block: "center" });
     item?.querySelector<HTMLElement>("input:not([type=hidden]), textarea, button")?.focus({ preventScroll: true });

@@ -14,18 +14,27 @@ export function unitFor(seconds: number | null): number {
   return DURATION_UNITS.find((unit) => Number.isInteger(seconds / unit.value))?.value ?? 1;
 }
 
-/** Seconds from a Go duration such as "5s", "1m30s" or "1.5h"; null when empty or unparsable. */
+/** Seconds in words, in the unit a duration field would show: "15 minutes", "1 hour", "90 seconds". */
+export function durationLabel(seconds: number): string {
+  const unit = DURATION_UNITS.find((each) => each.value === unitFor(seconds)) ?? DURATION_UNITS[2];
+  const amount = roundSeconds(seconds / unit.value);
+  return `${amount} ${amount === 1 ? unit.label.slice(0, -1) : unit.label}`;
+}
+
+/** Seconds from a Go duration such as "5s", "1m30s", ".5s" or "0"; null when empty or unparsable. */
 export function secondsFromDuration(text: string): number | null {
   const value = text.trim();
   if (!value) return null;
+  if (value === "0") return 0;
   const scale: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 1e-3, us: 1e-6, "µs": 1e-6, ns: 1e-9 };
-  const parts = [...value.matchAll(/(\d+(?:\.\d+)?)(h|ms|m|s|us|µs|ns)/g)];
+  const parts = [...value.matchAll(/(\d+\.?\d*|\.\d+)(h|ms|m|s|us|µs|ns)/g)];
   if (parts.length === 0 || parts.map((part) => part[0]).join("") !== value) return null;
   return parts.reduce((total, [, amount, unit]) => total + Number(amount) * scale[unit], 0);
 }
 
-/** Seconds as a Go duration, or "" for none. */
-export const durationFromSeconds = (seconds: number | null) => (seconds === null ? "" : `${seconds}s`);
+/** Seconds as a Go duration, or "" for none. Never in exponent notation, which Go rejects. */
+export const durationFromSeconds = (seconds: number | null) =>
+  seconds === null ? "" : `${seconds.toFixed(9).replace(/\.?0+$/, "")}s`;
 
 /** Seconds as the string a numeric field holds, or "" for none. */
 export const secondsText = (seconds: number | null) => (seconds === null ? "" : String(seconds));
@@ -35,4 +44,3 @@ export function secondsFromText(text: string): number | null {
   const value = text.trim();
   return value && Number.isFinite(Number(value)) ? Number(value) : null;
 }
-

@@ -316,7 +316,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     );
     // The record below the header, not the pills beside the name: `schedule-meta`
     // carries the cadence and the clock, and the timeout is one of its fields.
-    await expect(page.getByTestId("schedule-detail")).toContainText("120 seconds");
+    await expect(page.getByTestId("schedule-detail")).toContainText("2 minutes");
   });
 
   await test.step("12. the list is the proof, with one more row", async () => {

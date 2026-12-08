@@ -698,7 +698,7 @@ export function ModelForm({
             >
               <DurationInput
                 value={draft.actorExpirationSeconds}
-                onChange={(value) => set("actorExpirationSeconds", value ?? 900)}
+                onChange={(value) => set("actorExpirationSeconds", value === null ? 900 : Math.round(value))}
               />
             </FormField>
           </OptionPanel>

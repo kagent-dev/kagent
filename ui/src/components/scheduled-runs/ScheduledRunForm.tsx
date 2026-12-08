@@ -5,6 +5,7 @@ import { invoke } from "@/api/operations";
 import { randomId } from "@/api/randomId";
 import { SubmitError } from "@/components/common/SubmitError";
 import { DurationInput } from "@/components/form/DurationInput";
+import { durationFromSeconds } from "@/components/form/duration";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormActions } from "@/components/form/FormActions";
 import { FormField } from "@/components/form/FormField";
@@ -18,7 +19,7 @@ import { DurationSchema } from "@bufbuild/protobuf/wkt";
 import { useTheme } from "@emotion/react";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { DEFAULT_TIMEOUT_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
+import { DEFAULT_TIMEOUT_SECONDS, TIMEOUT_MAX_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
 import { minuteIntervals, scheduleCron, scheduleDescription, weekdays, type ScheduleTiming } from "./scheduleTiming";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone")].map((value) => ({ value }));
@@ -99,7 +100,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         prompt: draft.prompt,
         paused: !draft.enabled,
         executionTimeout: config?.executionTimeout && draft.timeoutSeconds === initial.timeoutSeconds
-          ? config.executionTimeout : fromJson(DurationSchema, `${draft.timeoutSeconds}s`),
+          ? config.executionTimeout : fromJson(DurationSchema, durationFromSeconds(draft.timeoutSeconds)),
       };
       let result: ScheduledRun | undefined;
       if (schedule) {
@@ -229,6 +230,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         <FormField htmlFor="schedule-timeout-input" label="Execution timeout" required {...validation.field("timeoutSeconds")}
           help="Time limit for queueing and agent startup.">
           <DurationInput id="schedule-timeout-input" data-testid="schedule-timeout" placeholder={DEFAULT_TIMEOUT_SECONDS}
+            min={0.000001} max={TIMEOUT_MAX_SECONDS}
             status={status("timeoutSeconds")} value={draft.timeoutSeconds}
             onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
         </FormField>

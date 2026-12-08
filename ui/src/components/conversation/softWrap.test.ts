@@ -13,6 +13,15 @@ describe("softWrap", () => {
     expect(softWrap(text)).toBe(text);
   });
 
+  it("keeps indented code, setext underlines and rules on their own lines", () => {
+    const text = "Run this:\n    make build\n\tmake test\nTitle\n=====\nabove\n---\nbelow\n***\nend";
+    expect(softWrap(text)).toBe(text);
+  });
+
+  it("keeps hard line breaks and their trailing spaces", () => {
+    expect(softWrap("first  \nsecond\\\nthird\nfourth")).toBe("first  \nsecond\\\nthird fourth");
+  });
+
   it("normalises CRLF", () => {
     expect(softWrap("a\r\nb")).toBe("a b");
   });

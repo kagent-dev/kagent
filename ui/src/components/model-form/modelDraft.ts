@@ -430,7 +430,7 @@ export function modelDraftIssues(
     if (draft.actorAudiences.length < 1 || draft.actorAudiences.length > 16 || draft.actorAudiences.some(a => !a || a.length > 512 || a === "kagent-runtime") || new Set(draft.actorAudiences).size !== draft.actorAudiences.length) {
       add("actorAudiences", "Specify 1–16 unique audiences; kagent-runtime is reserved.");
     }
-    if (!Number.isInteger(draft.actorExpirationSeconds) || draft.actorExpirationSeconds < 300 || draft.actorExpirationSeconds > 3600) add("actorExpirationSeconds", "Token lifetime must be 300–3600 seconds.");
+    if (!Number.isInteger(draft.actorExpirationSeconds) || draft.actorExpirationSeconds < 300 || draft.actorExpirationSeconds > 3600) add("actorExpirationSeconds", "Token lifetime must be 5 to 60 minutes.");
   }
   return issues;
 }

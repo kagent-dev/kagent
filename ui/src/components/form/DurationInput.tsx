@@ -12,12 +12,15 @@ interface DurationInputProps {
   "aria-invalid"?: boolean;
   /** Shown when empty, in seconds; also picks the unit an empty field starts in. */
   placeholder?: number;
+  /** Bounds in seconds; the field shows them in the chosen unit. */
+  min?: number;
+  max?: number;
   disabled?: boolean;
   status?: "error";
 }
 
 /** An amount and a unit for a length of time. The value is always in seconds. */
-export function DurationInput({ value, onChange, status, placeholder, "data-testid": testId, ...rest }: DurationInputProps) {
+export function DurationInput({ value, onChange, status, placeholder, min = 0, max, "data-testid": testId, ...rest }: DurationInputProps) {
   const [unit, setUnit] = useState(() => unitFor(value ?? placeholder ?? null));
   const amount = value === null ? null : roundSeconds(value / unit);
 
@@ -26,7 +29,8 @@ export function DurationInput({ value, onChange, status, placeholder, "data-test
       <InputNumber<number>
         {...rest}
         data-testid={testId}
-        min={0}
+        min={min / unit}
+        max={max === undefined ? undefined : max / unit}
         placeholder={placeholder === undefined ? undefined : String(placeholder / unit)}
         status={status}
         value={amount}
