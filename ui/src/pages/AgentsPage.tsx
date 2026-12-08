@@ -36,13 +36,10 @@ import { RowLink } from "@/components/table/RowLink";
 import {
   byNumber,
   byText,
-  clampLines,
   listTableChange,
   minTableWidth,
   oneLineCell,
   shrinkingLink,
-  useWideTable,
-  WIDE_ONLY,
   matchesQuery,
   paginationFor,
   sortOrderFor,
@@ -55,7 +52,6 @@ const PAGE_SIZE = 25;
 
 export function AgentsTab() {
   const theme = useTheme();
-  const wide = useWideTable();
   const view = useListView(FILTER_IDS);
   const selectedNamespaces = view.selected("ns");
   const namespaces = useNamespaces();
@@ -152,32 +148,28 @@ export function AgentsTab() {
             >
               {row.name}
             </RowLink>
-            {descriptions.get(row.ref) ? (
-              <Text
-                title={descriptions.get(row.ref)}
-                css={{ color: theme.color.textMuted, fontSize: 12, ...clampLines(2) }}
-              >
-                {descriptions.get(row.ref)}
-              </Text>
-            ) : null}
+            <DescriptionText text={descriptions.get(row.ref)} />
           </div>
         ),
       },
       {
         title: "Namespace",
         key: "namespace",
-        width: 140,
-        responsive: WIDE_ONLY,
+        width: "14%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => row.namespace),
         sortOrder: sortOrderFor(view, "namespace"),
         render: (_, row) => (
-          <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>{row.namespace}</Text>
+          <Text title={row.namespace} css={{ ...oneLineCell, fontFamily: theme.font.mono, fontSize: 12 }}>
+            {row.namespace}
+          </Text>
         ),
       },
       {
         title: "Template",
         key: "template",
-        width: 220,
+        width: "15%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => templateRefName(row) ?? ""),
         sortOrder: sortOrderFor(view, "template"),
         render: (_, row) => (
@@ -193,8 +185,8 @@ export function AgentsTab() {
       {
         title: "Harness",
         key: "harness",
-        width: 180,
-        responsive: WIDE_ONLY,
+        width: "13%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => harnessRefName(row) ?? ""),
         sortOrder: sortOrderFor(view, "harness"),
         render: (_, row) => (
@@ -210,7 +202,7 @@ export function AgentsTab() {
       {
         title: "Status",
         key: "status",
-        width: 110,
+        width: 100,
         sorter: byText<Agent>((row) => agentRevisionState(row)),
         sortOrder: sortOrderFor(view, "status"),
         render: (_, row) => <AgentStatusTag agent={row} testId={`agent-revision-${row.ref}`} />,
@@ -361,7 +353,7 @@ export function AgentsTab() {
         onChange={listTableChange<Agent>(view)}
         pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
         tableLayout="fixed"
-        scroll={{ x: minTableWidth(columns, wide, 180) }}
+        scroll={{ x: minTableWidth(columns, 200) }}
         locale={{
           emptyText: loadFailure
             ? " "
@@ -374,6 +366,25 @@ export function AgentsTab() {
         onRow={(row) => (agentNewConversationUrl(row) ? linkRow() : {})}
       />
     </Space>
+  );
+}
+
+/** A description cut to two lines, with the full text in a tooltip only when cut. */
+export function DescriptionText({ text, muted = true }: { text?: string; muted?: boolean }) {
+  const theme = useTheme();
+  if (!text) return null;
+  return (
+    <Typography.Paragraph
+      ellipsis={{ rows: 2, tooltip: { title: text, placement: "topLeft" } }}
+      css={{
+        "&&": {
+          margin: 0,
+          ...(muted ? { color: theme.color.textMuted, fontSize: 12, lineHeight: "18px" } : {}),
+        },
+      }}
+    >
+      {text}
+    </Typography.Paragraph>
   );
 }
 

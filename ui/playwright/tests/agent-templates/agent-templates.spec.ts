@@ -40,6 +40,16 @@ test("agent templates: a template is created, read, edited and deleted", async (
       "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev&q=k8s-agent-7f3a91c&exact=1&tab=referenced-by",
     );
 
+    // Several servers show the first; the rest open from "+N more", each linked.
+    const triage = rowNamed(page, "support-triage-2b91d0e");
+    await expect(triage.getByTestId("template-tool-count-support-triage-2b91d0e")).toHaveText("2+");
+    await triage.getByTestId("template-tool-servers-more-support-triage-2b91d0e").hover();
+    await expect(page.getByTestId("template-tool-popover-server-support-triage-2b91d0e-warehouse-mcp")).toHaveAttribute(
+      "href",
+      "/mcp-servers/analytics/warehouse-mcp?kind=RemoteMCPServer.api.kagent.dev&tab=referenced-by",
+    );
+    await page.mouse.move(0, 0);
+
     // `note-taker` carries no labels at all. It is a complete, valid template that can
     // never become an agent, and only this column says so.
 

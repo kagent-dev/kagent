@@ -1,5 +1,4 @@
-import { Grid } from "antd";
-import type { Breakpoint, TablePaginationConfig, TableProps } from "antd";
+import type { TablePaginationConfig, TableProps } from "antd";
 import type { SortOrder } from "antd/es/table/interface";
 import type { ListView } from "./useListView";
 
@@ -115,30 +114,19 @@ export const oneLineCell = {
   textOverflow: "ellipsis",
 } as const;
 
-/** Text cut after `lines` lines, for descriptions under a name. */
 /** A `ResourceLink` with an icon that ends in an ellipsis instead of wrapping. */
 export const shrinkingLink = { maxWidth: "100%", "& > span:last-of-type": oneLineCell } as const;
-export const clampLines =(lines: number) =>
-  ({ display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }) as const;
 
 /**
- * The `scroll.x` for a fixed-layout table: the shown fixed columns plus room for the
- * one flexible column. Narrower containers scroll inside the table, not the page.
+ * The `scroll.x` for a fixed-layout table with pixel, percentage and one flexible column.
+ * Below it, the table scrolls inside itself rather than squeezing every column.
  */
-export function minTableWidth(
-  columns: readonly { width?: string | number; responsive?: unknown }[],
-  wide: boolean,
-  flexibleMin: number,
-) {
-  return columns
-    .filter((column) => wide || !column.responsive)
-    .reduce((sum, column) => sum + Number(column.width ?? 0), flexibleMin);
-}
-
-/** Low-priority columns drop below this breakpoint so the name column keeps room. */
-export const WIDE_ONLY: Breakpoint[] = ["lg"];
-
-/** Whether `WIDE_ONLY` columns are showing. */
-export function useWideTable() {
-  return Grid.useBreakpoint().lg ?? true;
+export function minTableWidth(columns: readonly { width?: string | number }[], flexibleMin: number) {
+  let fixed = flexibleMin;
+  let share = 0;
+  for (const { width } of columns) {
+    if (typeof width === "number") fixed += width;
+    else if (typeof width === "string" && width.endsWith("%")) share += Number.parseFloat(width) / 100;
+  }
+  return Math.ceil(fixed / (1 - share));
 }
