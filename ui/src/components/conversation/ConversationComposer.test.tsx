@@ -396,10 +396,8 @@ describe("ConversationComposer while loading", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const buttons = ["attach", "checkpoint", "dictate", "send"];
-  // antd's classes set a button's size and shape; emotion's add only colours.
-  const shape = (el: Element) => [...el.classList].filter((name) => name.startsWith("ant-btn")).sort();
 
-  it("shows each button as an inert skeleton of the same antd shape, then swaps in the real one", () => {
+  it("shows every button disabled in place, then enables them", () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const ui = (loading: boolean) => (
       <ThemeProvider theme={themeFor("dark")}>
@@ -409,21 +407,12 @@ describe("ConversationComposer while loading", () => {
     const { rerender } = render(ui(true));
 
     expect(screen.getByTestId("conversation-composer").getAttribute("aria-busy")).toBe("true");
-    expect(screen.getByText("Loading")).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    const shapes = buttons.map((name) => {
-      const skeleton = screen.getByTestId(`conversation-${name}-skeleton`);
-      expect(skeleton.getAttribute("aria-hidden")).toBe("true");
-      expect(skeleton.hasAttribute("inert")).toBe(true);
-      expect(screen.queryByTestId(`conversation-${name}`)).toBeNull();
-      return shape(skeleton.querySelector("button")!);
-    });
+    for (const name of buttons) expect(screen.getByTestId(`conversation-${name}`).hasAttribute("disabled")).toBe(true);
 
     rerender(ui(false));
     expect(screen.getByTestId("conversation-composer").hasAttribute("aria-busy")).toBe(false);
-    for (const [index, name] of buttons.entries()) {
-      expect(screen.queryByTestId(`conversation-${name}-skeleton`)).toBeNull();
-      expect(shape(screen.getByTestId(`conversation-${name}`))).toEqual(shapes[index]);
+    for (const name of ["attach", "dictate"]) {
+      expect(screen.getByTestId(`conversation-${name}`).hasAttribute("disabled")).toBe(false);
     }
   });
 });

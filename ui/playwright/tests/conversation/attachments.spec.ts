@@ -32,7 +32,8 @@ test("conversation: files are staged, removed, sent, and kept across a reload", 
 
   await test.step("1. three files are staged and one is removed", async () => {
     await loadPage(page, agentConversation(instances.ready));
-    await expect(page.getByTestId("conversation-input")).toBeEnabled({ timeout: 30_000 });
+    // Attach shows disabled until the agent loads; files picked before then are dropped.
+    await expect(page.getByRole("button", { name: "Attach files" })).toBeEnabled({ timeout: 30_000 });
     await picker.setInputFiles([
       file("a.txt", "text/plain"),
       file("b.csv", "text/csv"),
@@ -93,6 +94,7 @@ test("conversation: files are staged, removed, sent, and kept across a reload", 
 
 test("conversation: a new conversation can start with files only", async ({ page }) => {
   await loadPage(page, agentNewConversation(agents.k8s));
+  await expect(page.getByRole("button", { name: "Attach files" })).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId("conversation-file-input").setInputFiles([file("plan.yaml", "")]);
   await page.getByTestId("conversation-send").click();
 
@@ -109,7 +111,7 @@ test("conversation: a new conversation can start with files only", async ({ page
 test("conversation: files dropped anywhere on the page are staged", async ({ page }) => {
   const overlay = page.getByTestId("conversation-drop-overlay");
   await loadPage(page, agentConversation(instances.ready));
-  await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Attach files" })).toBeEnabled({ timeout: 30_000 });
 
   await test.step("1. a text drag is left alone", async () => {
     expect(await drag(page, "dragenter", [], "a link")).toBe(false);
