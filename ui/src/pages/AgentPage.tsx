@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Skeleton, Space, Table, Tooltip, Typography } from "antd";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Alert, Button, Card, Skeleton, Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Copy, Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
@@ -11,7 +11,8 @@ import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
-import { resourceIcons } from "@/components/common/resourceIcons";
+import { backLinkState } from "@/router/backLink";
+import { ResourceLink } from "@/components/common/ResourceLink";
 import {
   ExtensionSlot,
   useExtensionAgentLinks,
@@ -55,7 +56,7 @@ import {
 } from "@/components/table/listTable";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 
-const { Text, Title } = Typography;
+const { Paragraph, Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["state"];
 const PAGE_SIZE = 25;
@@ -291,7 +292,7 @@ export function AgentPage() {
         render: (_, row) =>
           row.updatedAt ? (
             <Tooltip title={row.updatedAt}>
-              <Text css={{ fontSize: 12, whiteSpace: "nowrap" }}>{relativeAge(row.updatedAt)}</Text>
+              <Text css={{ fontSize: 12 }}>{relativeAge(row.updatedAt)}</Text>
             </Tooltip>
           ) : (
             <ValueOrNotReported value={undefined} />
@@ -335,8 +336,17 @@ export function AgentPage() {
   ).length;
 
   return (
-    // No PageFrame header: the agent's heading sits in the middle column, between the rail
-    // and the context panel. Why a conversation cannot start is an alert, not a tooltip.
+    // No heading and no actions row.
+    //
+    // The rail beside this page names the agent and carries both the way back to the
+    // agents list and New conversation, so a title repeating the name, a subtitle repeating the
+    // harness, and three buttons duplicating rail entries cost a band across the top and
+    // said nothing new.
+    //
+    // The one thing that row carried alone was *why* a new conversation cannot be
+    // started, which was a tooltip on its disabled button. That is an alert on the page
+    // now: a reason attached to a control the reader may never hover is a reason they
+    // never read.
     <PageFrame>
       {/*
         The same rail as the conversation surfaces.
@@ -479,8 +489,7 @@ export function AgentPage() {
         ) : null}
 
         {agent || definition.isLoading ? (
-          <AgentHeader
-            name={name}
+          <AgentIdentityCard
             agent={agent}
             // Here rather than under the agent panel, which folds away on narrower windows.
             actions={agent ? (
@@ -654,60 +663,150 @@ export function AgentPage() {
 }
 
 /**
- * The agent's heading: name, status and revision, with its actions.
- * Template and harness are in the context panel beside it, so they are not repeated here.
+ * One labelled value in the identity card.
+ *
+ * A block rather than a table row, so each can wrap on its own — which is the whole
+ * point of the grid above.
  */
-function AgentHeader({ name, agent, actions }: { name?: string; agent?: Agent; actions?: ReactNode }) {
+function IdentityField({ label, children }: { label: string; children: ReactNode }) {
   const theme = useTheme();
-  const AgentIcon = resourceIcons.agent;
-  const revision = agent?.resource.status?.latestSuccessfulRevision;
 
   return (
-    <div
-      data-testid={agent ? "agent-identity" : "agent-identity-loading"}
-      css={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "flex-start",
-        justifyContent: "space-between",
-        gap: theme.space(4),
-      }}
-    >
-      <div css={{ flex: "1 1 320px", minWidth: 0 }}>
-        <Title
-          level={2}
-          css={{ "&&": { margin: 0 }, display: "flex", alignItems: "center", gap: theme.space(3), minWidth: 0 }}
-          data-testid="agent-title"
-        >
-          <AgentIcon size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
-          <span css={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {name ? `Agent: ${name}` : "Agent"}
-          </span>
-          {agent ? (
-            <AgentStatusTag agent={agent} testId="agent-revision-state" />
-          ) : (
-            <Skeleton.Button active size="small" css={{ "&&": { width: 56, minWidth: 0 } }} />
-          )}
-        </Title>
-        {/* Fixed height so the line does not jump when the revision loads. */}
-        <div css={{ display: "flex", alignItems: "center", gap: theme.space(2), height: 22, marginTop: theme.space(2), color: theme.color.textMuted }}>
-          Revision
-          {revision ? (
-            <Text
-              copyable={{ text: revision, tooltips: ["Copy full revision", "Copied"] }}
-              css={{ fontFamily: theme.font.mono }}
-              data-testid="agent-revision"
-            >
-              <Tooltip title={revision}><span>{revision.slice(0, 12)}</span></Tooltip>
-            </Text>
-          ) : agent ? (
-            <Text css={{ color: theme.color.textMuted }}>none yet</Text>
-          ) : (
-            <Skeleton.Input active size="small" style={{ height: 14, minWidth: 0, width: 120 }} />
-          )}
-        </div>
+    // `minWidth: 0` because a grid item will not shrink below its content otherwise,
+    // and a long value would then push its column wider than its share instead of
+    // truncating inside it.
+    <div css={{ minWidth: 0 }}>
+      <div
+        css={{
+          color: theme.color.textMuted,
+          fontSize: 12,
+          marginBlockEnd: theme.space(1),
+        }}
+      >
+        {label}
       </div>
-      {actions}
+      {children}
     </div>
+  );
+}
+
+/** A value still loading, as tall as the line it stands in for: 22px for text, 23px for a tag. */
+function IdentityPlaceholder({ height }: { height: number }) {
+  return (
+    <div css={{ height, display: "flex", alignItems: "center" }}>
+      <Skeleton.Input active size="small" style={{ height: 14, minWidth: 0, width: 120 }} />
+    </div>
+  );
+}
+
+/**
+ * What this agent is made of: each half is a shared resource or inline in the Agent.
+ * Without an agent it holds the same layout with placeholders, so the table below stays put.
+ */
+function AgentIdentityCard({ agent, actions }: { agent?: Agent; actions?: ReactNode }) {
+  const theme = useTheme();
+
+  return (
+    <Card data-testid={agent ? "agent-identity" : "agent-identity-loading"} size="small">
+      <div
+        css={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          gap: theme.space(4),
+        }}
+      >
+        {agent ? (
+          <AgentIdentityFields agent={agent} />
+        ) : (
+          ["Agent template", "Harness", "Revision", "Status"].map((label) => (
+            <IdentityField key={label} label={label}>
+              <IdentityPlaceholder height={label === "Status" ? 23 : 22} />
+            </IdentityField>
+          ))
+        )}
+      </div>
+      <div
+        css={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: theme.space(3),
+          marginTop: theme.space(3),
+        }}
+      >
+        <Paragraph
+          css={{ "&&": { margin: 0 }, color: theme.color.textMuted, fontSize: 12, flex: "1 1 280px" }}
+          data-testid="agent-identity-note"
+        >
+          The template says what this agent does and the Harness says how it runs.
+          Templates may be inline or shared; Harnesses are always referenced.
+        </Paragraph>
+        {actions}
+      </div>
+    </Card>
+  );
+}
+
+function AgentIdentityFields({ agent }: { agent: Agent }) {
+  const theme = useTheme();
+  const back = backLinkState(useLocation(), "Agent");
+  const { spec, status } = agent.resource;
+  const mono = { fontFamily: theme.font.mono, fontSize: 12 };
+
+  return (
+    <>
+      <IdentityField label="Agent template">
+        {spec.template.ref ? (
+          <ResourceLink
+            mono
+            to={buildPath(paths.agentTemplateDetail, {
+              namespace: agent.namespace,
+              name: spec.template.ref.name,
+            })}
+            state={back}
+            data-testid="agent-template-link"
+            css={{ fontSize: 12 }}
+          >
+            {spec.template.ref.name}
+          </ResourceLink>
+        ) : (
+          <Text data-testid="agent-template-inline">Inline</Text>
+        )}
+      </IdentityField>
+
+      <IdentityField label="Harness">
+        <ResourceLink
+          mono
+          to={buildPath(paths.harness, { namespace: agent.namespace, name: spec.harnessRef.name })}
+          state={back}
+          data-testid="agent-harness-link"
+          css={{ fontSize: 12 }}
+        >
+          {spec.harnessRef.name}
+        </ResourceLink>
+      </IdentityField>
+
+      <IdentityField label="Revision">
+        {status?.latestSuccessfulRevision ? (
+          // Truncated with a copy button: a revision is a long hash people copy, not read.
+          <Text
+            ellipsis={{ tooltip: status.latestSuccessfulRevision }}
+            copyable={{ text: status.latestSuccessfulRevision }}
+            // One line before antd measures the ellipsis, or the first frame wraps the hash.
+            css={{ ...mono, whiteSpace: "nowrap" }}
+            data-testid="agent-revision"
+          >
+            {status.latestSuccessfulRevision}
+          </Text>
+        ) : (
+          <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>None yet</Text>
+        )}
+      </IdentityField>
+
+      <IdentityField label="Status">
+        <AgentStatusTag agent={agent} testId="agent-revision-state" />
+      </IdentityField>
+    </>
   );
 }
