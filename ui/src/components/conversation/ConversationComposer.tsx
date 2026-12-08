@@ -309,8 +309,8 @@ export function ConversationComposer({
             // Ctrl+Alt is AltGr on Windows, so it types.
             const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
             if (!dictation.listening || nativeEvent.isComposing) return;
-            // An IME's first key is "Process": unlock now so its first character lands, then stop.
-            if (key === "Process") {
+            // An IME's first key ("Process") and an edit key act on the box: unlock it so they land, then stop.
+            if (key === "Process" || key === "Backspace" || key === "Delete") {
               if (event.currentTarget instanceof HTMLTextAreaElement) event.currentTarget.readOnly = false;
               dictation.abort();
               return;

@@ -189,6 +189,17 @@ describe("ConversationComposer dictation", () => {
     expect(input.value).toBe("hello");
   });
 
+  it.each(["Backspace", "Delete"])("stops on %s and leaves the key to edit the box", (key) => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    expect(fireEvent.keyDown(input, { key })).toBe(true);
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.readOnly).toBe(false);
+  });
+
   it("stops on paste and adds the pasted text after the dictated text", () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const { input } = renderComposer();
