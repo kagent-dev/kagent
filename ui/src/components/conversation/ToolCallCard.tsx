@@ -88,13 +88,13 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
           {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
         </ToggleLine>
       ) : null}
-      {/* A group's rows sit a step below its header: page-coloured, under a 3:1 divider. */}
+      {/* A group's rows are raised tiles on the card, under a 3:1 divider. */}
       <div
         css={{
           display: tools.some(isShown) ? "grid" : "none",
-          padding: isGroup ? theme.space(1) : 0,
+          gap: theme.space(1),
+          padding: isGroup ? theme.space(2) : 0,
           borderTop: isGroup ? `1px solid ${theme.color.borderStrong}` : undefined,
-          background: isGroup ? theme.color.bg : undefined,
           minWidth: 0,
         }}
       >
@@ -104,7 +104,6 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
             tool={tool}
             hidden={!isShown(tool)}
             nested={isGroup}
-            divided={tools.slice(0, index).some(isShown)}
           />
         ))}
       </div>
@@ -116,12 +115,10 @@ function ToolRow({
   tool,
   hidden,
   nested,
-  divided,
 }: {
   tool: ToolSummary;
   hidden: boolean;
   nested: boolean;
-  divided: boolean;
 }) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
@@ -137,7 +134,6 @@ function ToolRow({
         minWidth: 0,
         paddingBottom: tool.note || isOpen || tool.images.length > 0 ? theme.space(3) : 0,
         gap: theme.space(2),
-        borderTop: divided ? `1px solid ${theme.color.border}` : undefined,
       }}
     >
       <ToggleLine
@@ -219,13 +215,16 @@ function ToggleLine({
   isOpen: boolean;
   onToggle?: () => void;
   label: string;
-  /** A row inside a group: rounded, with a 3:1 ring on hover and press so it stands off the nested surface. */
+  /** A row inside a group: a raised tile on the card, the code surface's colour under a 3:1 ring. */
   nested?: boolean;
   /** Right-aligned, before the chevron. */
   aside?: ReactNode;
   children: ReactNode;
 }) {
   const theme = useTheme();
+  const { mode } = useThemeMode();
+  const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
+  const tile = { background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${palette.codeBorder}` };
   const line = {
     position: "relative",
     display: "flex",
@@ -237,6 +236,7 @@ function ToggleLine({
     border: "none",
     borderRadius: nested ? theme.radius.sm : 0,
     background: "transparent",
+    ...(nested ? tile : null),
     color: theme.color.textMuted,
     fontSize: 13,
     lineHeight: "20px",
@@ -252,7 +252,6 @@ function ToggleLine({
         <span css={{ width: 14, flexShrink: 0 }} />
       </div>
     );
-  const ring = nested ? `inset 0 0 0 1px ${theme.color.borderStrong}` : undefined;
   return (
     <button
       type="button"
@@ -263,8 +262,8 @@ function ToggleLine({
         ...line,
         cursor: "pointer",
         transition: "none",
-        "&:hover": { background: theme.color.rowHoverBg, boxShadow: ring },
-        "&:active": { background: theme.color.rowPressBg, boxShadow: ring },
+        "&:hover": { background: nested ? palette.codeHoverBg : theme.color.rowHoverBg },
+        "&:active": { background: nested ? palette.codePressBg : theme.color.rowPressBg },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
       }}
     >
@@ -308,7 +307,8 @@ function Panel({ children }: { children: ReactNode }) {
 function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
   const theme = useTheme();
   const { mode } = useThemeMode();
-  const syntax = useMemo(() => markdownPalette(theme, mode).syntax, [theme, mode]);
+  const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
+  const { syntax } = palette;
   const tokens = useMemo(() => jsonTokens(body), [body]);
   async function copy() {
     if (await copyText(body)) toast.success(`${label} copied`);
@@ -339,9 +339,9 @@ function Payload({ label, testId, body }: { label: string; testId: string; body:
         css={{
           margin: 0,
           padding: `${theme.space(2)} ${theme.space(3)}`,
-          border: `1px solid ${theme.color.border}`,
+          border: `1px solid ${palette.codeBorder}`,
           borderRadius: theme.radius.sm,
-          background: theme.color.surfaceRecessed,
+          background: palette.codeBg,
           fontFamily: theme.font.mono,
           fontSize: 12,
           lineHeight: 1.5,

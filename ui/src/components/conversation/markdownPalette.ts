@@ -26,8 +26,12 @@ export interface MarkdownPalette {
   quoteText: string;
   tableHeadBg: string;
   tableRule: string;
+  /** A raised surface for code and nested tool rows: a clear step off both the page and a card. */
   codeBg: string;
   codeBorder: string;
+  /** A pressable row on `codeBg`; hover is halfway. Kept close so muted and status text stay 4.5:1. */
+  codeHoverBg: string;
+  codePressBg: string;
   inlineCodeBg: string;
   syntax: SyntaxColors;
 }
@@ -42,10 +46,14 @@ export interface SyntaxColors {
   punctuation: string;
 }
 
-/** Lavender: brand-tinted quotes and tables; dark mode lifts code off the black page. */
+/** Lavender: brand-tinted quotes and tables; code sits a step toward the text colour, under a 3:1 border. */
 export function markdownPalette(theme: Theme, mode: ThemeMode): MarkdownPalette {
   const { color } = theme;
   const surface = color.bgElevated;
+  // About 1.36:1 (dark) and 1.18:1 (light) against the page.
+  const codeBg = mix(surface, color.text, mode === "dark" ? 0.08 : 0.12);
+  const codePressBg = mix(codeBg, color.text, mode === "dark" ? 0.05 : 0.08);
+  const code = { codeBg, codeBorder: color.borderStrong, codeHoverBg: mix(codeBg, codePressBg, 0.5), codePressBg };
   if (mode === "dark") {
     return {
       heading: color.text,
@@ -58,8 +66,7 @@ export function markdownPalette(theme: Theme, mode: ThemeMode): MarkdownPalette 
       quoteText: mix(color.text, surface, 0.16),
       tableHeadBg: mix(surface, color.primaryText, 0.07),
       tableRule: mix(surface, color.text, 0.12),
-      codeBg: mix(surface, color.text, 0.045),
-      codeBorder: mix(surface, color.text, 0.12),
+      ...code,
       inlineCodeBg: mix(surface, color.text, 0.09),
       syntax: {
         keyword: "#c4b5fd",
@@ -83,15 +90,14 @@ export function markdownPalette(theme: Theme, mode: ThemeMode): MarkdownPalette 
     quoteText: mix(color.text, surface, 0.12),
     tableHeadBg: mix(surface, color.primary, 0.04),
     tableRule: color.border,
-    codeBg: mix(surface, color.primary, 0.03),
-    codeBorder: color.border,
+    ...code,
     inlineCodeBg: mix(surface, color.primary, 0.06),
     syntax: {
       keyword: "#6d28d9",
       key: "#1d4ed8",
       string: "#15703a",
       number: "#a14a06",
-      comment: "#6b6577",
+      comment: "#5f596b",
       variable: "#9d1b8f",
       punctuation: "#57536a",
     },
