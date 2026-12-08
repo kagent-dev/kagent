@@ -110,6 +110,25 @@ describe("ConversationComposer dictation", () => {
     expect(mic().getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("stops listening on the first keystroke and types it after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.change(input, { target: { value: "Hi " } });
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("there");
+    expect(input.value).toBe("Hi there");
+
+    fireEvent.keyDown(input, { key: "!" });
+
+    expect(input.value).toBe("Hi there!");
+    expect(FakeRecognition.last.stop).toHaveBeenCalled();
+
+    FakeRecognition.last.hear("there you");
+    FakeRecognition.last.end();
+    expect(input.value).toBe("Hi there you!");
+    expect(input.readOnly).toBe(false);
+  });
+
   it("keeps the box read-only while listening, and editable once dictation ends", () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const { input } = renderComposer();

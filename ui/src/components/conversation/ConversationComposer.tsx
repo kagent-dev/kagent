@@ -151,13 +151,18 @@ export function ConversationComposer({
   };
   const pickerRef = useRef<HTMLInputElement>(null);
   const dictation = useDictation(!disabled);
+  // Keys typed on the way out of dictation, kept after the words still to finalize.
+  const typedWhileListening = useRef("");
 
   // Spoken words go after what was typed. The box is read-only while listening, so
   // each result can rewrite the whole tail; it is editable again once dictation ends.
   function toggleDictation() {
     if (dictation.listening) return dictation.stop();
     const typed = draft;
-    dictation.start((spoken, gap) => setDraft(withSpoken(typed, spoken, gap)));
+    typedWhileListening.current = "";
+    dictation.start((spoken, gap) =>
+      setDraft(withSpoken(typed, spoken, gap) + typedWhileListening.current),
+    );
     inputRef.current?.focus();
   }
 
@@ -302,6 +307,17 @@ export function ConversationComposer({
             if (!canAttach || !pasted.length || types.includes("text/plain")) return;
             event.preventDefault();
             addFiles([...pasted]);
+          }}
+          onKeyDown={(event) => {
+            // Typing stops dictation instead of being swallowed by the read-only box.
+            // The key lands after what has been dictated, so no keystroke is lost.
+            if (!dictation.listening) return;
+            if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
+            if (event.key.length !== 1) return;
+            event.preventDefault();
+            typedWhileListening.current += event.key;
+            setDraft((current) => current + event.key);
+            dictation.stop();
           }}
           onPressEnter={(event) => {
             // Enter sends, Shift+Enter breaks the line — the convention every
