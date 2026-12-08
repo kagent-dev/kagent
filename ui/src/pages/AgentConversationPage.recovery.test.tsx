@@ -129,11 +129,13 @@ beforeEach(() => {
   afterRevert = READY;
   (conversation as { turnError?: Error }).turnError = undefined;
   (conversation as { phase: string }).phase = "idle";
+  (conversation as { turnPhase: string }).turnPhase = "idle";
   (conversation as { pendingQuestion?: unknown }).pendingQuestion = undefined;
   vi.mocked(conversation.send).mockReset();
   vi.mocked(conversation.sendQueued).mockReset();
   vi.mocked(conversation.sendQueued).mockResolvedValue(true);
   vi.mocked(conversation.cancel).mockReset();
+  vi.mocked(conversation.retry).mockReset();
 });
 
 afterEach(() => {
@@ -268,7 +270,7 @@ describe("queued messages", () => {
     expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a queued message visible when the conversation refuses it", async () => {
+  it("hands a refused queued message to Retry and holds later messages until Retry finishes", async () => {
     lifecycle = READY;
     const page = renderPage();
     (conversation as { phase: string }).phase = "streaming";
@@ -276,13 +278,31 @@ describe("queued messages", () => {
     await waitFor(() => expect(composer()).toBeEnabled());
     fireEvent.change(composer(), { target: { value: "retry me" } });
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    fireEvent.change(composer(), { target: { value: "send after retry" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
     vi.mocked(conversation.sendQueued).mockResolvedValue(false);
+    vi.mocked(conversation.retry).mockResolvedValue(undefined);
     (conversation as { phase: string }).phase = "idle";
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(async () => {
+      (conversation as { turnPhase: string }).turnPhase = "failed";
+      (conversation as { turnError?: Error }).turnError = new Error("runtime refused the message");
+      return false;
+    });
     page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("retry me", [], expect.any(Function)));
-    await waitFor(() => expect(screen.getByText("retry me")).toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "Queued messages" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Continue/ })).toBeNull();
+    await waitFor(() => expect(screen.getByText("send after retry")).toBeInTheDocument());
+    expect(screen.getAllByTestId("queued-message")).toHaveLength(1);
+    expect(screen.queryByText("retry me")).toBeNull();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(await screen.findByTestId("conversation-turn-error")).getByRole("button", { name: "Retry" }));
+    expect(conversation.retry).toHaveBeenCalledOnce();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+
+    (conversation as { turnPhase: string }).turnPhase = "idle";
+    (conversation as { turnError?: Error }).turnError = undefined;
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(2));
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("send after retry", [], expect.any(Function));
   });
 
   it("does not drain queued messages while an agent question is awaiting an answer", async () => {

@@ -1,6 +1,6 @@
 import { Button } from "antd";
 import { useTheme } from "@emotion/react";
-import { Paperclip, Trash2 } from "lucide-react";
+import { Paperclip, X } from "lucide-react";
 import { LinkFile } from "@/api/conversation/attachments";
 
 export interface QueuedMessage {
@@ -61,7 +61,7 @@ export function QueuedMessages({
               size="small"
               type="text"
               aria-label={`Delete queued message${label ? `: ${label}` : ""}`}
-              icon={<Trash2 size={14} />}
+              icon={<X size={14} />}
               onClick={() => onDelete(message.id)}
             />
           </div>

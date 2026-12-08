@@ -386,7 +386,6 @@ export function AgentConversationPage() {
     accepted: boolean;
     stopped: boolean;
   }>());
-  const failedQueuedMessageRef = useRef(new Map<string, string>());
   const [drainRevision, setDrainRevision] = useState(0);
   const queueForConversation = id ? queuedByConversation.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
 
@@ -421,12 +420,13 @@ export function AgentConversationPage() {
   }, [id, updateQueue]);
 
   const restoreQueuedMessages = useCallback(() => {
-    if (!queueForConversation.length) return undefined;
-    const text = queueForConversation.map(({ text }) => text).join("\n");
-    const files = queueForConversation.flatMap(({ files }) => files);
+    const messages = id ? queueRef.current.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
+    if (!messages.length) return undefined;
+    const text = messages.map(({ text }) => text).join("\n");
+    const files = messages.flatMap(({ files }) => files);
     updateQueue(() => []);
     return { text, files };
-  }, [queueForConversation, updateQueue]);
+  }, [id, updateQueue]);
 
   const cancelTurn = useCallback(async () => {
     if (id) {
@@ -445,9 +445,8 @@ export function AgentConversationPage() {
   useEffect(() => {
     if (
       !id || !conversationRef || conversation.isLoadingHistory || !canSend || conversationPhase !== "idle" ||
-      isAwaitingReply || !queueForConversation.length ||
-      drainingConversationsRef.current.has(id) ||
-      failedQueuedMessageRef.current.get(id) === queueForConversation[0].id
+      isAwaitingReply || conversation.turnPhase === "failed" || !queueForConversation.length ||
+      drainingConversationsRef.current.has(id)
     ) return;
     const head = queueForConversation[0];
     if (queueRef.current.get(id)?.[0]?.id !== head.id) return;
@@ -459,10 +458,7 @@ export function AgentConversationPage() {
       if (!mountedRef.current || active.accepted) return;
       if (active.stopped && activeConversationIdRef.current === id && composerRef.current) {
         composerRef.current.restore(head.text, head.files);
-        return;
       }
-      failedQueuedMessageRef.current.set(id, head.id);
-      updateQueueFor(id, (current) => current.some(({ id: messageId }) => messageId === head.id) ? current : [head, ...current]);
     };
     void (async () => {
       try {
@@ -476,7 +472,7 @@ export function AgentConversationPage() {
         if (mountedRef.current && activeConversationIdRef.current === id) setDrainRevision((current) => current + 1);
       }
     })();
-  }, [id, conversationRef, conversation.isLoadingHistory, canSend, conversationPhase, isAwaitingReply, sendQueued, queueForConversation, updateQueueFor, drainRevision]);
+  }, [id, conversationRef, conversation.isLoadingHistory, canSend, conversationPhase, isAwaitingReply, conversation.turnPhase, sendQueued, queueForConversation, updateQueueFor, drainRevision]);
 
   /*
    * Opening a conversation puts the caret in its box.
