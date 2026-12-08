@@ -305,9 +305,16 @@ export function ConversationComposer({
             if (box.value && height > oneLine + 4) setStacked(true);
           }}
           onKeyDown={(event) => {
-            // Only a lone character is typing; shortcuts, IME composition, Enter and arrows pass through.
+            // Only a lone character is typing; shortcuts, composition, Enter and arrows pass through.
+            // Ctrl+Alt is AltGr on Windows, so it types. An IME's first key is "Process": stop so composition can start.
             const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
-            if (!dictation.listening || key.length !== 1 || ctrlKey || metaKey || altKey || nativeEvent.isComposing) return;
+            if (!dictation.listening || nativeEvent.isComposing) return;
+            if (key === "Process") {
+              dictation.abort();
+              return;
+            }
+            const isShortcut = metaKey || (ctrlKey && !altKey);
+            if (key.length !== 1 || isShortcut) return;
             event.preventDefault();
             takeOverFromDictation(key);
           }}

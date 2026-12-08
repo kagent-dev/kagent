@@ -159,7 +159,33 @@ describe("ConversationComposer dictation", () => {
     fireEvent.keyDown(input, { key: "a", ctrlKey: true });
     fireEvent.keyDown(input, { key: "a", isComposing: true });
     fireEvent.keyDown(input, { key: "ArrowLeft" });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(FakeRecognition.last.abort).not.toHaveBeenCalled();
+    expect(input.value).toBe("hello");
+  });
+
+  it.each([
+    ["Option", { altKey: true }],
+    ["AltGr", { ctrlKey: true, altKey: true }],
+  ])("types an %s character like any other key", (_, modifiers) => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "@", ...modifiers });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.value).toBe("hello@");
+  });
+
+  it("stops without typing on an IME's first key so composition can start", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    expect(fireEvent.keyDown(input, { key: "Process" })).toBe(true);
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
     expect(input.value).toBe("hello");
   });
 

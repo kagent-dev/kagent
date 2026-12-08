@@ -657,6 +657,53 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
       "Two services rolled at 23:40; both reached ready. Nothing rolled back.",
       "seed-task-2",
     ),
+    // An approval splits a call from its result, and a rejected call never gets one.
+    message("seed-3-user", "user", "Restart the checkout pods and scale the cart down to zero", "seed-task-3"),
+    {
+      id: "seed-3-calls",
+      role: "agent",
+      taskId: "seed-task-3",
+      createdAt: new Date().toISOString(),
+      parts: [
+        {
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: "call-seed-3a", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
+        },
+        {
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: "call-seed-3b", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+        },
+      ],
+    },
+    {
+      id: "seed-3-approval",
+      role: "user",
+      taskId: "seed-task-3",
+      createdAt: new Date().toISOString(),
+      parts: [
+        {
+          kind: "tool_approval",
+          approval: {
+            tools: [
+              { id: "call-seed-3a", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
+              { id: "call-seed-3b", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+            ],
+            decisions: [
+              { id: "call-seed-3a", approved: true },
+              { id: "call-seed-3b", approved: false, rejectionReason: "Cart must stay up" },
+            ],
+          },
+        },
+      ],
+    },
+    dataMessage("seed-3-result", "seed-task-3", "tool_result", {
+      id: "call-seed-3a",
+      name: "k8s_rollout_restart",
+      response: { output: "deployment.apps/checkout restarted" },
+    }),
+    message("seed-3-reply", "agent", "I restarted checkout. I left the cart running, as you asked.", "seed-task-3"),
   ],
 };
 

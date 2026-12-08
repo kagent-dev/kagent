@@ -8,7 +8,8 @@ import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
-import { mergeToolMessages } from "./toolRuns";
+import { isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
+import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
@@ -123,12 +124,24 @@ export function ConversationTranscript({
     () => (conversation.messages.length || !startingMessage ? conversation.messages : [startingMessage]),
     [conversation.messages, startingMessage],
   );
+  const partRenderers = useExtensionConversationPartRenderers();
+  const isLive = conversation.phase === "streaming" || Boolean(conversation.pendingQuestion);
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
-  const groups = useMemo(() => {
+  const { groups, toolPairing } = useMemo(() => {
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
-    return groupByCheckpoint(mergeToolMessages(messages, byMessage), byMessage);
-  }, [messages, checkpointByMessage]);
+    const merged = mergeToolMessages(messages, byMessage);
+    // Only the newest task can still be running; any other call without a result has settled.
+    const last = merged.at(-1);
+    const pairing = pairTaskTools(merged, isLive && last ? (last.taskId ?? last.id) : undefined);
+    // A message holding only results already drawn under their calls has nothing left to show.
+    const drawn = merged.filter(
+      (message) =>
+        message.parts.length === 0 ||
+        !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
+    );
+    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing };
+  }, [messages, checkpointByMessage, isLive, partRenderers]);
   // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
@@ -404,6 +417,7 @@ export function ConversationTranscript({
                 message={message}
                 conversationId={conversationId}
                 isCheckpointed={Boolean(group.checkpointId)}
+                toolPairing={toolPairing}
                 onManagePush={
                   taskId && lastMessageByTask.get(taskId) === message.id && onManageTaskPush
                     ? () => onManageTaskPush(taskId)

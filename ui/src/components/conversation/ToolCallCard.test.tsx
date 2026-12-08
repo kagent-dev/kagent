@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ConversationDataPart } from "@/api";
 import { themeFor } from "@/theme/theme";
-import { ToolCallCard, ToolCallGroup } from "./ToolCallCard";
+import { DataPartCard, ToolCallCard, ToolCallGroup } from "./ToolCallCard";
 
 const PIXEL = "iVBORw0KGgo=";
 
@@ -79,7 +79,7 @@ describe("ToolCallGroup", () => {
     expect(screen.getByText("1 failed")).toBeTruthy();
     expect(screen.getByTestId("conversation-tool-error")).toHaveTextContent(/^pod not found$/);
     expect(screen.getByTestId("conversation-tool-image")).toHaveAttribute("src", `data:image/png;base64,${PIXEL}`);
-    expect(screen.getAllByTestId("conversation-tool-call").map((row) => row.dataset.toolName)).toEqual([
+    expect(visibleRows().map((row) => row.dataset.toolName)).toEqual([
       "get_logs",
       "screenshot",
     ]);
@@ -89,5 +89,37 @@ describe("ToolCallGroup", () => {
     expect(pods).toHaveAttribute("data-status", "done");
     fireEvent.click(within(pods).getByRole("button", { name: /Show details/ }));
     expect(within(pods).getByTestId("conversation-tool-result")).toHaveTextContent("3 pods");
+
+    // Collapsing and reopening keeps the same tool's details open.
+    fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
+    fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
+    expect(within(screen.getAllByTestId("conversation-tool-call")[0]!).getByTestId("conversation-tool-result")).toBeTruthy();
+  });
+
+  it.each([
+    ["Claude and Codex", { result: [{ type: "text", text: "file not found\nat line 3" }], isError: true }, "file not found"],
+    ["MCP", { content: [{ type: "text", text: "permission denied" }], isError: true }, "permission denied"],
+    ["an untexted", { output: { code: 7 }, isError: true }, "The tool returned an error."],
+  ])("shows the text of a %s structured failure inline", (_, response, note) => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ToolCallGroup parts={[{ kind: "data", dataKind: "tool_result", data: { id: "x", name: "read", response } }]} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("conversation-tool-error")).toHaveTextContent(new RegExp(`^${note}$`));
   });
 });
+
+describe("DataPartCard", () => {
+  it("shows a plain JSON data part as its payload, with no tool status", () => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <DataPartCard part={{ kind: "data", dataKind: "unknown", data: { answer: 42 } }} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("conversation-data-payload")).toHaveTextContent('"answer": 42');
+    expect(screen.queryByTestId("conversation-tool-call")).toBeNull();
+  });
+});
+
+const visibleRows = () => screen.getAllByTestId("conversation-tool-call").filter((row) => !row.hidden);

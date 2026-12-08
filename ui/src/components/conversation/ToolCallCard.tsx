@@ -1,12 +1,12 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
-import { Ban, Check, ChevronRight, LoaderCircle, Wrench, X } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
 import type { ConversationDataPart } from "@/api";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
-import { pairToolParts, type ToolUse } from "./toolRuns";
+import { pairToolParts, type ToolPairing, type ToolUse } from "./toolRuns";
 
-type ToolStatus = "running" | "done" | "failed" | "not run";
+type ToolStatus = "running" | "done" | "failed" | "not run" | "no result";
 
 type ToolSummary = {
   name: string;
@@ -23,45 +23,63 @@ export function ToolCallCard({ part }: { part: ConversationDataPart }) {
   return <ToolCallGroup parts={[part]} />;
 }
 
+/** A data part that is not a tool, such as a plain A2A JSON payload: its JSON, with no status. */
+export function DataPartCard({ part }: { part: ConversationDataPart }) {
+  return <Payload testId="conversation-data-payload" body={stableJson(part.data)} />;
+}
+
 /**
  * Back-to-back tool parts as one line per tool, or "Used N tools" for several.
  * Failures and images stay visible while collapsed; the JSON is behind "Show details".
+ * `pairing` comes from the whole task; without it the parts are paired among themselves.
  */
-export function ToolCallGroup({ parts }: { parts: ConversationDataPart[] }) {
+export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[]; pairing?: ToolPairing }) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
-  // Memoised: an image `src` is megabytes of base64, and this re-renders while the conversation streams.
-  const tools = useMemo(() => pairToolParts(parts).map(summarize), [parts]);
+  const uses = pairing ?? pairToolParts(parts, true);
+  // A result missing from the pairing is drawn with its call, which may sit in an earlier message.
+  const tools = parts.flatMap((part) => {
+    const use = uses.get(part);
+    return use ? [summarize(use)] : [];
+  });
+  if (tools.length === 0) return null;
 
-  if (tools.length === 1) return <ToolRow tool={tools[0]!} />;
-
+  const isGroup = tools.length > 1;
   const failed = tools.filter((tool) => tool.status === "failed").length;
   const isRunning = tools.some((tool) => tool.status === "running");
-  const shown = isOpen ? tools : tools.filter((tool) => tool.status === "failed" || tool.images.length > 0);
+  // Collapsed rows stay mounted, so an open "Show details" survives the group growing or toggling.
+  const isShown = (tool: ToolSummary) => !isGroup || isOpen || tool.status === "failed" || tool.images.length > 0;
   return (
     <div data-testid="conversation-tool-group" css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
-      <ToggleLine
-        testId="conversation-tool-group-toggle"
-        isOpen={isOpen}
-        onToggle={() => setOpen(!isOpen)}
-        label={isOpen ? "Hide tools" : "Show tools"}
-      >
-        <StatusIcon status={isRunning ? "running" : "done"} neutral />
-        <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
-        {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
-      </ToggleLine>
-      {shown.length > 0 ? (
-        <div css={{ display: "grid", gap: theme.space(1), paddingInlineStart: theme.space(4), minWidth: 0 }}>
-          {shown.map((tool, index) => (
-            <ToolRow key={index} tool={tool} />
-          ))}
-        </div>
+      {isGroup ? (
+        <ToggleLine
+          testId="conversation-tool-group-toggle"
+          isOpen={isOpen}
+          onToggle={() => setOpen(!isOpen)}
+          label={isOpen ? "Hide tools" : "Show tools"}
+        >
+          <StatusIcon status={isRunning ? "running" : "done"} neutral />
+          <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
+          {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
+        </ToggleLine>
       ) : null}
+      <div
+        css={{
+          display: tools.some(isShown) ? "grid" : "none",
+          gap: theme.space(1),
+          paddingInlineStart: isGroup ? theme.space(4) : 0,
+          minWidth: 0,
+        }}
+      >
+        {tools.map((tool, index) => (
+          <ToolRow key={index} tool={tool} hidden={!isShown(tool)} />
+        ))}
+      </div>
     </div>
   );
 }
 
-function ToolRow({ tool }: { tool: ToolSummary }) {
+function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
   const hasDetails = tool.args !== undefined || tool.result !== undefined;
@@ -70,7 +88,8 @@ function ToolRow({ tool }: { tool: ToolSummary }) {
       data-testid="conversation-tool-call"
       data-tool-name={tool.name}
       data-status={tool.status}
-      css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}
+      hidden={hidden}
+      css={{ display: hidden ? "none" : "grid", gap: theme.space(1), minWidth: 0 }}
     >
       <ToggleLine
         testId="conversation-tool-toggle"
@@ -195,6 +214,7 @@ function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?:
   if (neutral) return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
   if (status === "failed") return <X {...props} />;
   if (status === "not run") return <Ban {...props} />;
+  if (status === "no result") return <CircleDashed {...props} />;
   return <Check {...props} />;
 }
 
@@ -204,11 +224,11 @@ function iconColor(theme: Theme, status: ToolStatus): string {
   return theme.color.textMuted;
 }
 
-function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
+function Payload({ label, testId, body }: { label?: string; testId: string; body: string }) {
   const theme = useTheme();
   return (
     <div css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
-      <span css={{ color: theme.color.textMuted, fontSize: 12 }}>{label}</span>
+      {label ? <span css={{ color: theme.color.textMuted, fontSize: 12 }}>{label}</span> : null}
       <pre
         data-testid={testId}
         css={{
@@ -232,22 +252,41 @@ function Payload({ label, testId, body }: { label: string; testId: string; body:
   );
 }
 
+const NOT_RUN_NOTE = "Permission was denied, so this tool was not run.";
+
+// Keyed by part object, so a re-render with a new parts array does not rebuild megabytes of image data URIs.
+const argsCache = new WeakMap<ConversationDataPart, string>();
+const resultCache = new WeakMap<ConversationDataPart, ResultSummary>();
+
+type ResultSummary = Omit<ToolSummary, "name" | "args">;
+
 /** Reduces a call and its answer to what the line and its details show. */
-function summarize({ call, result }: ToolUse): ToolSummary {
+function summarize({ call, result, missing }: ToolUse): ToolSummary {
   const name = [call?.data.name, result?.data.name].find((value) => typeof value === "string") ?? "tool";
-  const args = call ? stableJson(call.data.args ?? {}) : undefined;
-  if (!result) return { name, status: "running", args, images: [] };
-  if (result.dataKind === "tool_not_run") {
-    return { name, status: "not run", args, note: "Permission was denied, so this tool was not run.", images: [] };
+  let args: string | undefined;
+  if (call) {
+    args = argsCache.get(call) ?? stableJson(call.data.args ?? {});
+    argsCache.set(call, args);
   }
+  if (!result) {
+    const status = missing ?? "running";
+    return { name, status, args, note: status === "not run" ? NOT_RUN_NOTE : undefined, images: [] };
+  }
+  let summary = resultCache.get(result);
+  if (!summary) resultCache.set(result, (summary = summarizeResult(result)));
+  return { name, args, ...summary };
+}
+
+function summarizeResult(result: ConversationDataPart): ResultSummary {
+  if (result.dataKind === "tool_not_run") return { status: "not run", note: NOT_RUN_NOTE, images: [] };
 
   const response = result.data.response;
   if (result.dataKind !== "tool_result" || !response || typeof response !== "object") {
-    return { name, status: "done", args, result: stableJson(result.data), images: [] };
+    return { status: "done", result: stableJson(result.data), images: [] };
   }
   // `output` is what the controller sends and `result` the other spelling; anything else prints whole.
   const { images, rest } = splitToolImages(response as Record<string, unknown>);
-  const { output, result: other, isError, error } = rest as Record<string, unknown>;
+  const { output, result: other, isError, error, content } = rest as Record<string, unknown>;
   const payload = output ?? other;
   const body = typeof payload === "string" ? payload : stableJson(payload ?? rest);
   const failed = isError === true || error !== undefined;
@@ -255,15 +294,24 @@ function summarize({ call, result }: ToolUse): ToolSummary {
   // An image-only result has no text worth a details section.
   const resultText = sources.length > 0 && (body === "" || body === "{}") ? undefined : body;
   return {
-    name,
     status: failed ? "failed" : "done",
-    args,
     result: resultText,
-    note: failed ? firstLine(typeof error === "string" ? error : body) : undefined,
+    note: failed ? errorLine(error, payload, content) : undefined,
     images: sources,
   };
 }
 
-function firstLine(text: string): string {
-  return text.trim().split("\n", 1)[0] ?? "";
+/** The first line of an error's text, from a string or the first `{type: "text"}` block of a structured failure. */
+function errorLine(...candidates: unknown[]): string {
+  for (const value of candidates) {
+    const text =
+      typeof value === "string"
+        ? value
+        : Array.isArray(value)
+          ? (value.find((block) => block?.type === "text" && typeof block.text === "string")?.text as string | undefined)
+          : undefined;
+    const line = text?.trim().split("\n", 1)[0];
+    if (line) return line;
+  }
+  return "The tool returned an error.";
 }

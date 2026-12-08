@@ -5,8 +5,8 @@ import { useTheme } from "@emotion/react";
 import { ExtensionSlot, useExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationPartRendererProps, ExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
-import { ToolCallCard, ToolCallGroup } from "./ToolCallCard";
-import { isToolPart } from "./toolRuns";
+import { DataPartCard, ToolCallCard, ToolCallGroup } from "./ToolCallCard";
+import { isToolPart, type ToolPairing } from "./toolRuns";
 import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -31,6 +31,7 @@ export function ConversationMessageItem({
   conversationId,
   isCheckpointed = false,
   onManagePush,
+  toolPairing,
 }: {
   message: ConversationMessage;
   /** The conversation this message belongs to, for the per-message extension point. */
@@ -39,6 +40,8 @@ export function ConversationMessageItem({
   isCheckpointed?: boolean;
   /** Opens the callback settings for this message's task. */
   onManagePush?: () => void;
+  /** Tool calls paired with their results across the whole task. */
+  toolPairing?: ToolPairing;
 }) {
   const theme = useTheme();
   const isUser = message.role === "user";
@@ -136,7 +139,7 @@ export function ConversationMessageItem({
           // Empty text is a reply still streaming in, so nothing renders it yet.
           if (part.kind === "text" && !part.text) return null;
           const key = part.kind === "data" ? part.dataKind : part.kind;
-          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} />;
+          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} pairing={toolPairing} />;
           if (isCoreToolPart(part)) return null;
           // The key picks a renderer typed for this part; TS cannot correlate the two.
           const Renderer = (partRenderers[key] ?? CORE_PART_RENDERERS[key]) as ComponentType<
@@ -214,7 +217,7 @@ const CORE_PART_RENDERERS: Required<ExtensionConversationPartRenderers> = {
   tool_call: ToolCallCard,
   tool_result: ToolCallCard,
   tool_not_run: ToolCallCard,
-  unknown: ToolCallCard,
+  unknown: DataPartCard,
   structured_output: StructuredOutputCard,
   tool_approval: ToolApprovalRecord,
   ask_user: AskUserRecord,
