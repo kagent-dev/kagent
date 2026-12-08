@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -317,7 +318,8 @@ func (e submittedExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorCo
 func TestCancelWorkingTaskThroughHandler(t *testing.T) {
 	t.Run("Given a working native turn, when the SDK cancels it, assert that the caller receives the canceled task", func(t *testing.T) {
 		started := make(chan struct{})
-		executor, err := New(fakeRunner{run: func(ctx context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
+		executor, err := New(fakeRunner{run: func(ctx context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+			sink.ModelCall(runtime.ModelCall{RootUsage: &apiv1.ModelCallUsage{TotalTokenCount: 35000}})
 			close(started)
 			<-ctx.Done()
 			return runtime.Outcome{}, ctx.Err()
@@ -339,6 +341,7 @@ func TestCancelWorkingTaskThroughHandler(t *testing.T) {
 		task, err := handler.CancelTask(ctx, &a2atype.CancelTaskRequest{ID: result.(*a2atype.Task).ID})
 		require.NoError(t, err)
 		require.Equal(t, a2atype.TaskStateCanceled, task.Status.State)
+		require.EqualValues(t, 35000, apia2a.ModelCallUsageFromTask(task).GetTotalTokenCount())
 	})
 }
 

@@ -133,18 +133,25 @@ func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string) *cra
 	healthy, err := fixture.sessions.RevertSession(fixture.ctx, crash.revert)
 	require.NoError(t, err, "a healthy runtime has nothing to recover")
 	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, healthy.Session.State)
-	assignment := crash.running.GetStatus().GetWorkerAssignment()
-	require.Equal(t, crash.namespace, assignment.GetWorkerNamespace())
+	crash.worker = exclusiveActorWorker(t, fixture.ctx, fixture.system, crash.namespace, crash.running)
+	return crash
+}
+
+// exclusiveActorWorker returns the worker pod after verifying that only this Actor uses it.
+func exclusiveActorWorker(t *testing.T, testCtx context.Context, system apiv1.SystemServiceClient, namespace string, actor *ateapipb.Actor) *corev1.Pod {
+	t.Helper()
+	assignment := actor.GetStatus().GetWorkerAssignment()
+	require.Equal(t, namespace, assignment.GetWorkerNamespace())
 	require.NotEmpty(t, assignment.GetWorkerPod())
 	for token := ""; ; {
-		page, err := fixture.system.ListSubstrateActors(fixture.ctx, &apiv1.ListSubstrateActorsRequest{
+		page, err := system.ListSubstrateActors(testCtx, &apiv1.ListSubstrateActorsRequest{
 			Page: &apiv1.PageRequest{Limit: 100, PageToken: token},
 		})
 		require.NoError(t, err)
 		require.Empty(t, page.GetAteApiError())
-		for _, actor := range page.GetActors() {
-			other := actor.GetStatus().GetWorkerAssignment()
-			if actor.GetMetadata().GetUid() != crash.running.GetMetadata().GetUid() {
+		for _, neighbor := range page.GetActors() {
+			other := neighbor.GetStatus().GetWorkerAssignment()
+			if neighbor.GetMetadata().GetUid() != actor.GetMetadata().GetUid() {
 				require.False(t, other.GetWorkerNamespace() == assignment.GetWorkerNamespace() && other.GetWorkerPod() == assignment.GetWorkerPod(),
 					"refuse to delete a worker shared with another Actor")
 			}
@@ -154,12 +161,25 @@ func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string) *cra
 			break
 		}
 	}
-	crash.worker = &corev1.Pod{}
-	require.NoError(t, interactionKubeClient(t).Get(fixture.ctx, ctrlclient.ObjectKey{
+	pod := &corev1.Pod{}
+	require.NoError(t, interactionKubeClient(t).Get(testCtx, ctrlclient.ObjectKey{
 		Namespace: assignment.GetWorkerNamespace(), Name: assignment.GetWorkerPod(),
-	}, crash.worker))
-	require.NotEmpty(t, crash.worker.UID)
-	return crash
+	}, pod))
+	require.NotEmpty(t, pod.UID)
+	return pod
+}
+
+func crashActorWorker(t *testing.T, testCtx context.Context, system apiv1.SystemServiceClient, namespace, name string, actor *ateapipb.Actor) {
+	t.Helper()
+	pod := exclusiveActorWorker(t, testCtx, system, namespace, actor)
+	require.NoError(t, interactionKubeClient(t).Delete(testCtx, pod, &ctrlclient.DeleteOptions{
+		GracePeriodSeconds: new(int64(0)), Preconditions: &metav1.Preconditions{UID: &pod.UID},
+	}))
+	err := wait.PollUntilContextTimeout(testCtx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+		actor, err := findSubstrateActor(ctx, system, namespace, name)
+		return actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_CRASHED, err
+	})
+	require.NoError(t, err)
 }
 
 // deleteWorker deletes the Actor's worker pod. A nil grace period uses the pod's

@@ -1,6 +1,41 @@
 {
   "openai_response": [
     {
+      "name": "scheduled_approval_followup",
+      "match": {
+        "match_type": "contains",
+        "input": "Confirm the scheduled conversation resumed."
+      },
+      "response": {
+        "id": "resp_codex_mock_second",
+        "object": "response",
+        "created_at": 1677652288,
+        "model": "gpt-5.2-codex",
+        "output": [
+          {
+            "id": "msg_codex_mock_second",
+            "type": "message",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "The scheduled conversation resumed.",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": false,
+        "tools": [],
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 4,
+          "total_tokens": 14
+        }
+      }
+    },
+    {
       "name": "codex_resource_denied",
       "match": {
         "match_type": "contains",

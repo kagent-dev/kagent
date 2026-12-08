@@ -11,6 +11,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
 
 // Exclusive: restarting the controller disrupts other clients.
@@ -77,4 +78,34 @@ func TestExclusiveScheduledRunControllerRestart(t *testing.T) {
 	}), "wait for replacement controller")
 	newControllerConn(t, interactionTarget(t))
 	restarted = true
+}
+
+// Exclusive: deleting an actor worker can interfere with other cluster tests.
+func TestExclusiveScheduledRunContinuesAfterWorkerLoss(t *testing.T) {
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		target := interactionTarget(t)
+		const blockedPrompt = "Wait for the incident status"
+		const followup = "What is 3+3?"
+		url, entered, recalled := scheduledInterruptionModel(t, blockedPrompt, followup)
+		f := newScheduledFixture(t, harness, target, url, true, 2*time.Minute)
+		first := f.runInConversation(t, "What is 2+2?", 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
+		f.assertCompletedTask(t, first)
+		active := f.runInConversation(t, blockedPrompt, 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING)
+		select {
+		case <-entered:
+		case <-time.After(time.Minute):
+			t.Fatal("scheduled task never reached the blocking model")
+		}
+		namespace, name := f.schedule.Agent.Namespace, substrate.ActorName(first.SessionId)
+		actor, err := findSubstrateActor(f.ctx, f.system, namespace, name)
+		require.NoError(t, err)
+		require.NotNil(t, actor)
+		crashActorWorker(t, f.ctx, f.system, namespace, name, actor)
+		_, err = f.sessions.RevertSession(f.ctx, &apiv1.RevertSessionRequest{SessionId: first.SessionId})
+		require.NoError(t, err)
+		f.waitExecution(t, active.Id, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED)
+		last := f.runInConversation(t, followup, 2*time.Minute, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
+		require.Equal(t, first.SessionId, last.SessionId)
+		require.True(t, recalled.Load(), "the resumed model must see the answer in the last durable snapshot")
+	})
 }
