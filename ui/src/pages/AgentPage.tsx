@@ -1,9 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Skeleton, Space, Table, Tabs, Tooltip, Typography } from "antd";
+import { Alert, Button, Checkbox, Select, Skeleton, Space, Switch, Table, Tabs, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Copy, MessageSquarePlus, Pencil } from "lucide-react";
+import toast from "react-hot-toast";
+import { Copy, LayoutDashboard, MessageSquarePlus, MessagesSquare, Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
+import { checkboxStyles } from "@/components/agent/controlStyles";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { AgentSchedules } from "@/components/agent/AgentSchedules";
@@ -12,7 +15,7 @@ import { AgentStructure, AgentStructureSkeleton } from "@/components/agent/Agent
 import { agentSurfaceRow } from "@/components/conversation/AgentContextAside";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
-import { useUrlState } from "@/router/useUrlState";
+import { useUrlState, useUrlStateWriter } from "@/router/useUrlState";
 import {
   ExtensionSlot,
   useExtensionAgentLinks,
@@ -36,12 +39,13 @@ import { StateTag, ValueOrNotReported } from "@/components/agent-instances/Insta
 import {
   conversationTitle,
   isConversationTitlePending,
-  relativeAge,
   shortInstanceId,
+  shortRelativeAge,
 } from "@/components/agent-instances/instanceLabels";
-import { RenameConversationButton } from "@/components/agent-instances/RenameConversationButton";
+import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
 import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView, type SortState } from "@/components/table/useListView";
@@ -73,6 +77,7 @@ const TAB_KEYS = ["overview", "conversations", "schedules"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 const FILTER_IDS: readonly string[] = ["state"];
 const PAGE_SIZE = 25;
+const PAGE_SIZES = [10, 25, 50, 100];
 // Most recently active first until the reader picks another order.
 const DEFAULT_SORT: SortState = { column: "updatedAt", direction: "desc" };
 
@@ -129,10 +134,18 @@ export function AgentPage() {
   }, [rows]);
 
   const selectedStates = view.selected("state");
+  const writeUrl = useUrlStateWriter();
+  // Only the reader's own conversations by default; `?show=all` lists everyone's.
+  const [shown] = useUrlState("show", "mine");
+  const ownOnly = shown !== "all";
+  const setOwnOnly = (next: boolean) => writeUrl({ show: next ? null : "all", page: null });
+  const [sizeParam] = useUrlState("size", String(PAGE_SIZE));
+  const setPageSize = (next: string) => writeUrl({ size: next === String(PAGE_SIZE) ? null : next, page: null });
 
   const filtered = useMemo(
     () =>
       rows.filter((row) => {
+        if (ownOnly && openableIds && !openableIds.has(row.id)) return false;
         if (selectedStates.length > 0 && !selectedStates.includes(row.state)) {
           return false;
         }
@@ -144,8 +157,11 @@ export function AgentPage() {
           row.creator,
         ]);
       }),
-    [rows, selectedStates, view.query, titleOf],
+    [rows, ownOnly, openableIds, selectedStates, view.query, titleOf],
   );
+  const showAll = sizeParam === "all";
+  const parsedSize = Number(sizeParam);
+  const pageSize = showAll ? Math.max(filtered.length, 1) : PAGE_SIZES.includes(parsedSize) ? parsedSize : PAGE_SIZE;
 
   /**
    * Where a conversation row leads.
@@ -197,11 +213,22 @@ export function AgentPage() {
    */
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [isBulkDeleting, setBulkDeleting] = useState(false);
+  const [renaming, setRenaming] = useState<AgentInstance>();
+  // Every own row the filters leave, across all pages; a ticked row the filters hide is not selected.
+  const selectableIds = useMemo(
+    () => filtered.filter((row) => openableIds?.has(row.id) ?? true).map((row) => row.id),
+    [filtered, openableIds],
+  );
+  const selection = useMemo(
+    () => selectedIds.filter((id) => selectableIds.includes(id)),
+    [selectedIds, selectableIds],
+  );
+  const allSelected = selectableIds.length > 0 && selection.length === selectableIds.length;
 
   async function deleteSelected(force = false): Promise<void> {
     setBulkDeleting(true);
     try {
-      const targets = rows.filter((row) => selectedIds.includes(row.id));
+      const targets = rows.filter((row) => selection.includes(row.id));
       await Promise.all(
         targets.map((row) => apiClient.agentInstances.remove(row.id, { force })),
       );
@@ -273,13 +300,18 @@ export function AgentPage() {
       {
         title: "ID",
         key: "id",
-        width: 110,
+        width: 130,
         render: (_, row) => (
-          <Tooltip title={row.id}>
-            <Text css={{ fontFamily: theme.font.mono, fontSize: 12, whiteSpace: "nowrap" }}>
-              {shortInstanceId(row.id)}
-            </Text>
-          </Tooltip>
+          // The same copy button as the header's revision, with the tooltip on the text only.
+          <Text
+            copyable={{ text: row.id, tooltips: ["Copy conversation ID", "Copied"], onCopy: () => toast.success("Conversation ID copied") }}
+            css={{ fontFamily: theme.font.mono, fontSize: 12, whiteSpace: "nowrap" }}
+            data-testid={`conversation-id-${row.id}`}
+          >
+            <Tooltip title={row.id}>
+              <span>{shortInstanceId(row.id)}</span>
+            </Tooltip>
+          </Text>
         ),
       },
       {
@@ -303,6 +335,7 @@ export function AgentPage() {
         title: "Last active",
         key: "updatedAt",
         width: 140,
+        onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byText<AgentInstance>((row) => row.updatedAt),
         sortOrder: sortOrderFor(view, "updatedAt"),
         // Clearing returns to the newest-first default, so the click cycle starts there.
@@ -310,7 +343,7 @@ export function AgentPage() {
         render: (_, row) =>
           row.updatedAt ? (
             <Tooltip title={row.updatedAt}>
-              <Text css={{ fontSize: 12 }}>{relativeAge(row.updatedAt)}</Text>
+              <Text css={{ fontSize: 12, whiteSpace: "nowrap" }}>{shortRelativeAge(row.updatedAt)}</Text>
             </Tooltip>
           ) : (
             <ValueOrNotReported value={undefined} />
@@ -320,25 +353,26 @@ export function AgentPage() {
       {
         title: actionsColumnTitle,
         key: "actions",
-        width: 96,
+        width: 64,
+        align: "center",
         render: (_, row) => {
-          // Both writes are scoped to the creator exactly as the read is, so a
-          // conversation somebody else started can be neither retitled nor deleted.
-          // Offered and refused would be worse than plainly unavailable.
+          // Both writes are scoped to the creator exactly as the read is, so somebody
+          // else's conversation gets no menu.
           const mine = openableIds === undefined || openableIds.has(row.id);
-          return (
-            <Space size={0}>
-              <RenameConversationButton instance={row} disabled={!mine} />
-              <DeleteResourceButton
-                kind="conversation"
-                name={titleOf(row)}
-                disabled={!mine}
-                forceLabel="Stop active turns and delete"
-                onDelete={(force) => apiClient.agentInstances.remove(row.id, { force })}
-                onDeleted={conversations.refresh}
-              />
-            </Space>
-          );
+          return mine ? (
+            <RowActionsMenu
+              kind="conversation"
+              name={row.id}
+              label={titleOf(row)}
+              editLabel="Rename"
+              onEdit={() => setRenaming(row)}
+              remove={{
+                forceLabel: "Stop active turns and delete",
+                onDelete: (force) => apiClient.agentInstances.remove(row.id, { force }),
+                onDeleted: conversations.refresh,
+              }}
+            />
+          ) : null;
         },
       },
     ],
@@ -480,7 +514,7 @@ export function AgentPage() {
                   {agent.resource.status?.latestSuccessfulRevision ? (
                     // Shortened, with the full value in a tooltip on the text only and one copy away.
                     <Text
-                      copyable={{ text: agent.resource.status.latestSuccessfulRevision }}
+                      copyable={{ text: agent.resource.status.latestSuccessfulRevision, onCopy: () => toast.success("Revision copied") }}
                       css={{ fontFamily: theme.font.mono, fontSize: 12 }}
                       data-testid="agent-revision"
                     >
@@ -576,7 +610,7 @@ export function AgentPage() {
             narrowing it. Answering with the reader's own conversations and saying so
             is better than answering with nothing — but it must be said, or a partial
             list reads as the whole one. */}
-        {conversations.data?.widerReadRefused ? (
+        {conversations.data?.widerReadRefused && !ownOnly ? (
           <Alert
             type="info"
             showIcon
@@ -594,6 +628,7 @@ export function AgentPage() {
             {
               key: "overview",
               label: "Overview",
+              icon: <LayoutDashboard size={14} aria-hidden />,
               children: agent ? (
                 <AgentStructure key={`${agent.namespace}/${agent.name}`} agent={agent} />
               ) : definition.isLoading ? (
@@ -603,6 +638,7 @@ export function AgentPage() {
             {
               key: "conversations",
               label: conversations.data ? `Conversations (${rows.length})` : "Conversations",
+              icon: <MessagesSquare size={14} aria-hidden />,
               children: (
                 <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
 
@@ -622,6 +658,19 @@ export function AgentPage() {
                       minWidth: 180,
                     },
                   ]}
+                  afterFilters={
+                    othersCount > 0 || conversations.data?.widerReadRefused ? (
+                      <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), cursor: "pointer", whiteSpace: "nowrap" }}>
+                        <Switch
+                          size="small"
+                          checked={ownOnly}
+                          onChange={setOwnOnly}
+                          data-testid="conversations-own-only-toggle"
+                        />
+                        Show only your conversations
+                      </label>
+                    ) : null
+                  }
                   trailing={
                     !conversations.error && !conversations.isLoading ? (
                       <Text
@@ -635,7 +684,7 @@ export function AgentPage() {
                   }
                 />
 
-                {othersCount > 0 ? (
+                {othersCount > 0 && !ownOnly ? (
                   <Alert
                     type="info"
                     showIcon
@@ -645,35 +694,59 @@ export function AgentPage() {
                   />
                 ) : null}
 
-                {/* Offered above the table only when something is ticked: a bar that is always
-                    there costs a row of the page for an action most visits never take. */}
-                {selectedIds.length > 0 ? (
+                {/* Always drawn once there are rows, so ticking one moves nothing below it.
+                    One tri-state box, as in the rail: "Select all", then the count. */}
+                {!conversations.error && rows.length > 0 ? (
                   <div
                     data-testid="conversations-bulk-bar"
                     css={{
                       display: "flex",
                       alignItems: "center",
                       gap: theme.space(3),
-                      // The count and the button drop onto separate lines rather than the
-                      // button being pushed off the edge of a narrow page.
+                      minHeight: 32,
                       flexWrap: "wrap",
                     }}
                   >
-                    <Text css={{ color: theme.color.textMuted }}>
-                      {selectedIds.length}{" "}
-                      {selectedIds.length === 1 ? "conversation" : "conversations"} selected
-                    </Text>
-                    <DeleteResourceButton
-                      kind="conversations"
-                      name={`${selectedIds.length} selected`}
-                      label="Delete selected"
-                      outlined
-                      disabled={isBulkDeleting}
-                      forceLabel="Stop active turns and delete"
-                      onDelete={deleteSelected}
-                      onDeleted={() => undefined}
-                      description="Everything said in them goes too, and none of it can be recovered. The workers they hold are released."
-                    />
+                    <Checkbox
+                      checked={allSelected}
+                      indeterminate={selection.length > 0 && !allSelected}
+                      disabled={selectableIds.length === 0}
+                      onChange={() => setSelectedIds(allSelected ? [] : selectableIds)}
+                      data-testid="conversations-select-all"
+                      css={checkboxStyles(theme)}
+                    >
+                      <Text data-testid="conversations-selection-count" css={{ color: theme.color.textMuted }}>
+                        {selection.length > 0 ? `${selection.length} selected` : "Select all"}
+                      </Text>
+                    </Checkbox>
+                    {selection.length > 0 ? (
+                      <DeleteResourceButton
+                        kind="conversations"
+                        name={`${selection.length} selected`}
+                        label="Delete selected"
+                        outlined
+                        disabled={isBulkDeleting}
+                        forceLabel="Stop active turns and delete"
+                        onDelete={deleteSelected}
+                        onDeleted={() => undefined}
+                        description="Everything said in them goes too, and none of it can be recovered. The workers they hold are released."
+                      />
+                    ) : null}
+                    <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), marginInlineStart: "auto", color: theme.color.textMuted }}>
+                      Rows per page
+                      <Select
+                        size="small"
+                        value={showAll ? "all" : String(pageSize)}
+                        onChange={setPageSize}
+                        data-testid="conversations-page-size"
+                        popupMatchSelectWidth={false}
+                        options={[
+                          ...PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) })),
+                          // "All" only once the rows run past one page, or while it is chosen.
+                          ...(showAll || filtered.length > pageSize ? [{ value: "all", label: "Show all" }] : []),
+                        ]}
+                      />
+                    </label>
                   </div>
                 ) : null}
 
@@ -698,7 +771,11 @@ export function AgentPage() {
                     },
                   }}
                   rowSelection={{
-                    selectedRowKeys: selectedIds as string[],
+                    selectedRowKeys: selection,
+                    // The bar above holds select all, across every page.
+                    hideSelectAll: true,
+                    // Kept across pages: antd's `onChange` reports only the rows it knows.
+                    preserveSelectedRowKeys: true,
                     onChange: (keys) => setSelectedIds(keys.map(String)),
                     // Somebody else's conversation cannot be deleted from here, so it cannot be
                     // ticked either — a checkbox that leads to a refusal is worse than none.
@@ -711,7 +788,7 @@ export function AgentPage() {
                   dataSource={conversations.error ? [] : filtered}
                   loading={conversations.isLoading}
                   onChange={listTableChange<AgentInstance>(view)}
-                  pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+                  pagination={paginationFor(view, filtered.length, pageSize)}
                   locale={{
                     emptyText: conversations.error
                       ? " "
@@ -728,12 +805,16 @@ export function AgentPage() {
                   }
                 />
 
+                {renaming ? (
+                  <RenameConversationDialog instance={renaming} onClose={() => setRenaming(undefined)} />
+                ) : null}
                 </Space>
               ),
             },
             {
               key: "schedules",
               label: schedules.rows ? `Schedules (${schedules.rows.length})` : "Schedules",
+              icon: <resourceIcons.schedule size={14} aria-hidden />,
               children:
                 namespace && name ? <AgentSchedules agent={{ namespace, name }} /> : null,
             },

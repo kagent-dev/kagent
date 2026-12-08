@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { Alert, Button, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronRight, ScrollText, Wrench, type LucideIcon } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import {
   referenceLabel,
@@ -17,13 +17,24 @@ import { groupMcpTools } from "./groupMcpTools";
 import { ToolServerGroup } from "./ToolServerGroup";
 import { linkInk } from "@/components/common/linkStyles";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 
 const { Text } = Typography;
 
-/** Sub-agents expand in place this many levels deep; deeper ones link to their template. */
-const MAX_DEPTH = 2;
+const KIND_ICONS: Record<string, LucideIcon> = {
+  Harness: resourceIcons.harness,
+  "Agent template": resourceIcons.template,
+  "Agent template tool": resourceIcons.template,
+  "Agent templates as tools": resourceIcons.agent,
+  Model: resourceIcons.model,
+  Instructions: ScrollText,
+  Tools: Wrench,
+};
+
+const SUBAGENTS_DESCRIPTION = "Templates this agent uses as tools, each run inside this agent.";
+
 /** Prompts longer than this start clamped, with a "Show all" toggle. */
 const PROMPT_CLAMP_LINES = 3;
 const PROMPT_CLAMP_CHARS = 240;
@@ -135,7 +146,7 @@ export function AgentStructure({ agent }: { agent: Agent }) {
               description={template.error.message}
             />
           ) : templateSpec ? (
-            <TemplateParts spec={templateSpec} namespace={namespace} depth={0} />
+            <TemplateParts spec={templateSpec} namespace={namespace} />
           ) : (
             <TemplatePartsSkeleton />
           )}
@@ -145,15 +156,18 @@ export function AgentStructure({ agent }: { agent: Agent }) {
   );
 }
 
-/** The model, instructions, tools and sub-agents of one template, as child nodes. */
+/**
+ * The model, instructions, tools and templates-as-tools of one template, as child nodes.
+ * The backend allows one level of templates as tools, so a `nested` template lists none.
+ */
 function TemplateParts({
   spec,
   namespace,
-  depth,
+  nested = false,
 }: {
   spec: AgentTemplateSpec;
   namespace: string;
-  depth: number;
+  nested?: boolean;
 }) {
   const theme = useTheme();
   const bindings = spec.tools ?? [];
@@ -247,32 +261,19 @@ function TemplateParts({
         />
       )}
 
-      {subAgents.length > 0 ? (
+      {!nested && subAgents.length > 0 ? (
         <StructureNode
           child
           testId="structure-subagents"
-          kind="Sub-agents"
-          name={`${subAgents.length} ${subAgents.length === 1 ? "sub-agent" : "sub-agents"}`}
-          description="Other agents this one can hand work to."
-          defaultOpen={depth === 0}
+          kind="Agent templates as tools"
+          name={`${subAgents.length} ${subAgents.length === 1 ? "agent template" : "agent templates"}`}
+          description={SUBAGENTS_DESCRIPTION}
+          defaultOpen
         >
           <ChildList>
-            {subAgents.map((subAgent) =>
-              depth >= MAX_DEPTH ? (
-                <SubAgentLink
-                  key={subAgent.name}
-                  subAgent={subAgent}
-                  namespace={namespace}
-                />
-              ) : (
-                <SubAgentNode
-                  key={subAgent.name}
-                  subAgent={subAgent}
-                  namespace={namespace}
-                  depth={depth + 1}
-                />
-              ),
-            )}
+            {subAgents.map((subAgent) => (
+              <SubAgentNode key={subAgent.name} subAgent={subAgent} namespace={namespace} />
+            ))}
           </ChildList>
         </StructureNode>
       ) : null}
@@ -289,39 +290,43 @@ function toolSummary(servers: readonly McpToolBinding[], namespace: string): str
   return `${serverText}, ${tools} ${tools === 1 ? "tool" : "tools"}`;
 }
 
-/** A sub-agent that expands in place, reading its template only once opened. */
-function SubAgentNode({
-  subAgent,
-  namespace,
-  depth,
-}: {
-  subAgent: SubAgentToolBinding;
-  namespace: string;
-  depth: number;
-}) {
+/** An agent template used as a tool, expanding in place and reading its template only once opened. */
+function SubAgentNode({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
+  const theme = useTheme();
+  const location = useLocation();
+  const templateName = subAgent.templateRef.name;
   return (
     <StructureNode
       child
       testId={`structure-subagent-${subAgent.name}`}
-      kind="Sub-agent"
-      name={subAgent.name}
-      description={subAgent.description}
-      badges={<SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />}
+      kind="Agent template tool"
+      name={
+        <span css={{ display: "inline-flex", flexWrap: "wrap", alignItems: "baseline", columnGap: theme.space(2) }}>
+          <ResourceLink
+            mono
+            to={buildPath(paths.agentTemplateDetail, { namespace, name: templateName })}
+            state={backLinkState(location, "Agent")}
+            tooltip="Open this agent template"
+            data-testid={`structure-subagent-${subAgent.name}-link`}
+            css={{ fontSize: 12.5 }}
+          >
+            {subAgent.name}
+          </ResourceLink>
+          {templateName !== subAgent.name ? <Muted>{`template ${namespace}/${templateName}`}</Muted> : null}
+        </span>
+      }
+      description={
+        <span data-testid={`structure-subagent-${subAgent.name}-when`}>
+          <span css={{ fontWeight: 600 }}>When to call it:</span> {subAgent.description}
+        </span>
+      }
     >
-      <SubAgentBody subAgent={subAgent} namespace={namespace} depth={depth} />
+      <SubAgentBody subAgent={subAgent} namespace={namespace} />
     </StructureNode>
   );
 }
 
-function SubAgentBody({
-  subAgent,
-  namespace,
-  depth,
-}: {
-  subAgent: SubAgentToolBinding;
-  namespace: string;
-  depth: number;
-}) {
+function SubAgentBody({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
   const template = useAgentTemplate(namespace, subAgent.templateRef.name);
   const spec = template.data?.resource.spec;
 
@@ -332,70 +337,15 @@ function SubAgentBody({
           type="warning"
           showIcon
           data-testid="structure-subagent-error"
-          title="Could not read this sub-agent's template"
+          title="Could not read this agent template"
           description={template.error.message}
         />
       ) : spec ? (
-        <TemplateParts spec={spec} namespace={namespace} depth={depth} />
+        <TemplateParts spec={spec} namespace={namespace} nested />
       ) : (
         <TemplatePartsSkeleton />
       )}
     </ChildList>
-  );
-}
-
-/** Past `MAX_DEPTH` a sub-agent is a link to its template rather than another level. */
-function SubAgentLink({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
-  const theme = useTheme();
-  return (
-    <div
-      data-testid={`structure-subagent-link-${subAgent.name}`}
-      css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", columnGap: theme.space(3), rowGap: theme.space(2) }}
-    >
-      <span css={{ flex: "1 1 200px", minWidth: 0, display: "grid", gap: theme.space(0.5) }}>
-        <Text css={{ fontWeight: 600 }}>{subAgent.name}</Text>
-        <Text css={{ color: theme.color.textMuted, fontSize: 13 }}>{subAgent.description}</Text>
-      </span>
-      <span css={{ marginInlineStart: "auto" }}>
-        <SubAgentTemplatePill subAgent={subAgent} namespace={namespace} />
-      </span>
-    </div>
-  );
-}
-
-/** A sub-agent is a template used as a tool, so this pill names that template and opens it. */
-function SubAgentTemplatePill({ subAgent, namespace }: { subAgent: SubAgentToolBinding; namespace: string }) {
-  const theme = useTheme();
-  const location = useLocation();
-  return (
-    <Link
-      to={buildPath(paths.agentTemplateDetail, { namespace, name: subAgent.templateRef.name })}
-      state={backLinkState(location, "Agent")}
-      title="Open this sub-agent's template"
-      data-testid={`structure-subagent-${subAgent.name}-link`}
-      css={[
-        {
-          display: "inline-flex",
-          alignItems: "center",
-          gap: theme.space(1),
-          borderRadius: 999,
-          padding: `0 ${theme.space(2.5)}`,
-          fontSize: 12,
-          lineHeight: "20px",
-          fontWeight: 600,
-          whiteSpace: "nowrap",
-          background: theme.color.infoBg,
-          border: `1px solid ${theme.color.infoBorder}`,
-          "&&": { color: theme.color.infoText },
-          "&:hover": { filter: "brightness(0.97)", textDecoration: "underline" },
-          "&:active": { filter: "brightness(0.93)" },
-        },
-        focusRing(theme),
-      ]}
-    >
-      {`Template ${subAgent.templateRef.name}`}
-      <ExternalLink size={12} aria-hidden css={{ flexShrink: 0 }} />
-    </Link>
   );
 }
 
@@ -537,7 +487,7 @@ function StructureNode({
 }: {
   kind: string;
   name: ReactNode;
-  description: string;
+  description: ReactNode;
   badges?: ReactNode;
   children?: ReactNode;
   defaultOpen?: boolean;
@@ -555,7 +505,17 @@ function StructureNode({
   const padding = `${theme.space(3.5)} ${theme.space(4)}`;
 
   // The toggle button covers the whole head, so the name can hold a link without nesting it in the button.
+  const KindIcon = KIND_ICONS[kind];
+  const kindLabel = (
+    <>
+      {KindIcon ? <KindIcon size={13} aria-hidden css={{ flexShrink: 0 }} /> : null}
+      {kind}
+    </>
+  );
   const kindCss = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: theme.space(1.5),
     fontSize: 11,
     letterSpacing: 0.8,
     textTransform: "uppercase" as const,
@@ -610,10 +570,10 @@ function StructureNode({
             onClick={() => setOpen((value) => !value)}
             css={toggleCss}
           >
-            {kind}
+            {kindLabel}
           </button>
         ) : (
-          <span css={kindCss}>{kind}</span>
+          <span css={kindCss}>{kindLabel}</span>
         )}
         <span id={nameId} css={[layered, { fontWeight: 600, wordBreak: "break-word", color: theme.color.text }]}>
           {name}

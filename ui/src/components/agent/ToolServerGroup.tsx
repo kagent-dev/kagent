@@ -34,17 +34,12 @@ function ApprovalIcon({ label, testId }: { label: string; testId: string }) {
 }
 
 function serverIconLabel(group: Group): string | undefined {
-  if (group.approval === "all") return "Every tool asks first";
-  if (group.approval === "some") {
-    const parts = [
-      group.askCount > 0 && `${group.askCount} ask first`,
-      group.freeCount > 0 && `${group.freeCount} run without asking`,
-      group.otherAsks !== undefined &&
-        `all others ${group.otherAsks ? "ask first" : "run without asking"}`,
-    ];
-    return parts.filter(Boolean).join(", ");
-  }
-  return undefined;
+  if (group.approval === "none") return undefined;
+  // A binding with no tool list cannot be counted.
+  if (group.namedCount === 0) return "All tools in this server require user approval to run";
+  const counted = `${group.askCount}/${group.namedCount} tools in this server requires user approval to run`;
+  if (group.otherAsks === undefined) return counted;
+  return `${counted}. All other tools ${group.otherAsks ? "require it too" : "run without approval"}.`;
 }
 
 function countText(group: Group): string {

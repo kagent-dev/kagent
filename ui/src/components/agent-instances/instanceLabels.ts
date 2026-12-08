@@ -148,6 +148,15 @@ export function relativeAge(timestamp: string): string {
   return `${formatDistanceToNow(parsed)} ago`;
 }
 
+const SHORT_UNITS: Record<string, string> = { second: "s", minute: "min", hour: "h", day: "d", month: "mo", year: "y" };
+
+/** `relativeAge` with short units, "22min ago" or "about 23h ago", for a narrow column. */
+export function shortRelativeAge(timestamp: string): string {
+  return relativeAge(timestamp)
+    .replace("less than a minute", "under 1min")
+    .replace(/(\d+) (second|minute|hour|day|month|year)s?/, (_, count: string, unit: string) => `${count}${SHORT_UNITS[unit]}`);
+}
+
 /**
  * The short identifier a table shows for an instance.
  *

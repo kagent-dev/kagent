@@ -18,9 +18,7 @@ const INTERACTIVE = "a, button, input, [role='button'], .ant-popover, .ant-dropd
  *
  * The primitive the two helpers below share, and the reason a row's own link keeps
  * working: the guard sees the `a` and bails, so the link navigates once rather than
- * the row navigating over it. Exported for a clickable row that is not a table row —
- * the agent page's schedules are a `ul` of `li`, which needs the guard but brings its
- * own hover styling.
+ * the row navigating over it.
  */
 export function rowClickHandler(
   activate: () => void,
