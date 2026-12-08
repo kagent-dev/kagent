@@ -101,8 +101,8 @@ describe("pairTaskTools", () => {
     expect(pairTaskTools([agent("calls", [restart]), agent("next", [], "t2")], true).get(restart)?.missing).toBe("no result");
   });
 
-  it("joins a local approval answer with no task yet to the task before it", () => {
-    const local = [agent("calls", [restart, scale]), { ...approval, taskId: undefined }];
+  it("keeps a call running while its task's approval answer is the newest message", () => {
+    const local = [agent("calls", [restart, scale]), approval];
     expect(pairTaskTools(local, true).get(restart)?.missing).toBe("running");
     expect(pairTaskTools(local, false).get(scale)?.missing).toBe("not run");
   });

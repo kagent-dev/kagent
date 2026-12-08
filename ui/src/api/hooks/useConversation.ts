@@ -307,6 +307,8 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
         appendLocal(current, key, {
           id: messageId,
           role: "user",
+          // An answer belongs to the task it resumes.
+          taskId: answering?.request.taskId,
           // HITL decisions still carry fallback prose on the wire, but the transcript
           // renders the structured decision instead of showing protocol text as if it
           // were a new conversation message.

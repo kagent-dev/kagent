@@ -95,7 +95,7 @@ export function pairToolParts(
 
 /**
  * Pairs tool parts across each whole task, since an approval splits a call and its result into separate messages.
- * A local approval answer has no task yet, so it joins the task before it. Only the last task can be live.
+ * Only the last task can be live.
  */
 export function pairTaskTools(
   messages: readonly ConversationMessage[],
@@ -105,9 +105,7 @@ export function pairTaskTools(
   const byTask = new Map<string, ConversationPart[]>();
   let key: string | undefined;
   for (const message of messages) {
-    if (!(key && !message.taskId && message.parts.some((part) => part.kind === "tool_approval"))) {
-      key = message.taskId ?? message.id;
-    }
+    key = message.taskId ?? message.id;
     const parts = byTask.get(key) ?? [];
     parts.push(...message.parts);
     byTask.set(key, parts);
