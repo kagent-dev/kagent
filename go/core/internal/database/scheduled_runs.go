@@ -445,12 +445,11 @@ func (c *Client) ReserveScheduledRunExecutionSession(ctx context.Context, id uui
 			// Reservations are serialized at schedule creation/trigger time. Only
 			// the oldest unfinished execution in this generation may bind or send.
 			type conversationPredecessor struct {
-				SessionID   *uuid.UUID
-				Unavailable bool
-				Blocked     bool
+				SessionID *uuid.UUID
+				Blocked   bool
 			}
 			prior, err := queryOne(ctx, tx, `
-				SELECT live.id AS session_id, (prev.session_id IS NOT NULL AND live.id IS NULL) AS unavailable,
+				SELECT prev.session_id,
 				    EXISTS (SELECT 1 FROM scheduled_run_execution older
 				        WHERE older.scheduled_run_id = e.scheduled_run_id AND older.conversation_generation = e.conversation_generation
 				          AND older.reservation_order < e.reservation_order AND older.completed_at IS NULL) AS blocked
@@ -459,17 +458,27 @@ func (c *Client) ReserveScheduledRunExecutionSession(ctx context.Context, id uui
 				    WHERE p.scheduled_run_id = e.scheduled_run_id AND p.conversation_generation = e.conversation_generation
 				      AND p.reservation_order < e.reservation_order AND p.session_id IS NOT NULL
 				    ORDER BY p.reservation_order DESC LIMIT 1) prev ON true
-				LEFT JOIN session_record live ON live.id = prev.session_id AND live.user_id = $2 AND live.state <> 'RUNTIME_STATE_DELETED'
 				WHERE e.id = $1
-			`, pgx.RowToStructByName[conversationPredecessor], id, creator)
+			`, pgx.RowToStructByName[conversationPredecessor], id)
 			if err != nil {
 				return err
 			}
 			if prior.Blocked {
 				return ErrConflict
 			}
-			sessionID = prior.SessionID
-			execution.PreviousConversationUnavailable = prior.Unavailable
+			if prior.SessionID != nil {
+				previous, err := getOwnedSession(ctx, tx, prior.SessionID.String(), creator)
+				switch {
+				case errors.Is(err, ErrNotFound):
+					execution.PreviousConversationUnavailable = true
+				case err != nil:
+					return err
+				case RuntimeLost(previous):
+					execution.PreviousConversationUnavailable = true
+				default:
+					sessionID = prior.SessionID
+				}
+			}
 		}
 		if sessionID == nil {
 			newID, err := uuid.NewV7()

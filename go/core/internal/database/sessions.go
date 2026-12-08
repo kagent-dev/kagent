@@ -188,7 +188,12 @@ func (c *Client) GetSessionForRuntime(ctx context.Context, id, actorUID string) 
 // GetSession returns a session only when it belongs to userID. Missing sessions
 // and sessions owned by another user return ErrNotFound. Tombstones are hidden.
 func (c *Client) GetSession(ctx context.Context, id, userID string) (*apiv1.Session, error) {
-	row, err := queryOne(ctx, c.db, `
+	return getOwnedSession(ctx, c.db, id, userID)
+}
+
+// getOwnedSession reads the owner's non-deleted session using the caller's transaction or pool.
+func getOwnedSession(ctx context.Context, db dbExecutor, id, userID string) (*apiv1.Session, error) {
+	row, err := queryOne(ctx, db, `
 		SELECT id, user_id, prepared_revision, state, data, operation, context_id,
 		    source_checkpoint_id, history_id, operation_id, executor_id FROM session_record WHERE id = $1 AND user_id = $2 AND state <> 'RUNTIME_STATE_DELETED'
 	`, pgx.RowToStructByName[sessionRow], id, userID)

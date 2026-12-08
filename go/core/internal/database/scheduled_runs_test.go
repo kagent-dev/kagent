@@ -684,12 +684,23 @@ func TestScheduledConversationContinuity(t *testing.T) {
 	require.True(t, replacement.PreviousConversationUnavailable)
 	require.NotEqual(t, b.SessionId, replacement.SessionId)
 
+	_, err = markSessionReady(ctx, c, replacement.SessionId, "agent.example")
+	require.NoError(t, err)
+	generation := sessionGeneration(t, c, replacement.SessionId)
+	_, err = c.RecordLostSessionRuntime(ctx, replacement.SessionId, generation.OperationID, "actor lost")
+	require.NoError(t, err)
+	afterLoss := finish(trigger())
+	require.NotEqual(t, replacement.SessionId, afterLoss.SessionId)
+	require.True(t, afterLoss.PreviousConversationUnavailable)
+
 	queued := trigger()
 	setContinuity(false)
 	setContinuity(true)
-	require.Equal(t, replacement.SessionId, finish(queued).SessionId)
+	continued := finish(queued)
+	require.Equal(t, afterLoss.SessionId, continued.SessionId)
+	require.False(t, continued.PreviousConversationUnavailable)
 	fresh := finish(trigger())
-	require.NotEqual(t, replacement.SessionId, fresh.SessionId)
+	require.NotEqual(t, afterLoss.SessionId, fresh.SessionId)
 	require.False(t, fresh.PreviousConversationUnavailable)
 }
 

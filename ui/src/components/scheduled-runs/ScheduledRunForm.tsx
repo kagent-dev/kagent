@@ -226,7 +226,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
           value={draft.prompt} onChange={(event) => update({ prompt: event.target.value })} />
       </FormField>
       <FormField htmlFor="schedule-continue-conversation" label="Continue the previous conversation" required={false}
-        help="Successive runs share a conversation until it expires or is deleted. Turning this off and on starts a fresh conversation.">
+        help="Successive runs share a conversation until it expires, is deleted, or loses its runtime permanently. Turning this off and on starts a fresh conversation.">
         <Switch id="schedule-continue-conversation" checked={draft.continueConversation}
           onChange={(continueConversation) => update({ continueConversation })} />
       </FormField>

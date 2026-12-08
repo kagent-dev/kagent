@@ -893,7 +893,7 @@ type ScheduledRunExecution struct {
 	FailureReason string `protobuf:"bytes,13,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
 	// Conversation policy captured at reservation.
 	ContinueConversation bool `protobuf:"varint,14,opt,name=continue_conversation,json=continueConversation,proto3" json:"continue_conversation,omitempty"`
-	// This execution started fresh because the previous session was deleted or expired.
+	// This execution started fresh because the previous session expired, was deleted, or permanently lost its runtime.
 	PreviousConversationUnavailable bool `protobuf:"varint,15,opt,name=previous_conversation_unavailable,json=previousConversationUnavailable,proto3" json:"previous_conversation_unavailable,omitempty"`
 	// Latest reported model call on the main conversation during this firing.
 	LastModelCall *ModelCallUsage `protobuf:"bytes,16,opt,name=last_model_call,json=lastModelCall,proto3" json:"last_model_call,omitempty"`

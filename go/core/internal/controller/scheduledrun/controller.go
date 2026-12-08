@@ -172,7 +172,7 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
 		}
 	}
 	if execution.ContinueConversation && database.RuntimeLost(session) {
-		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, "Session runtime was lost. Start a new conversation.")
+		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, "Session runtime was lost. The next firing will start a new conversation.")
 		return nil
 	}
 	if database.CrashRecoveryAdmitted(session) && execution.ContinueConversation {

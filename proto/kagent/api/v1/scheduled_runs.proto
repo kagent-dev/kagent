@@ -152,7 +152,7 @@ message ScheduledRunExecution {
   string failure_reason = 13;
   // Conversation policy captured at reservation.
   bool continue_conversation = 14;
-  // This execution started fresh because the previous session was deleted or expired.
+  // This execution started fresh because the previous session expired, was deleted, or permanently lost its runtime.
   bool previous_conversation_unavailable = 15;
   // Latest reported model call on the main conversation during this firing.
   ModelCallUsage last_model_call = 16;

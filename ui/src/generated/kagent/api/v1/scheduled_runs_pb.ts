@@ -463,7 +463,7 @@ export type ScheduledRunExecution = Message<"kagent.api.v1.ScheduledRunExecution
   continueConversation: boolean;
 
   /**
-   * This execution started fresh because the previous session was deleted or expired.
+   * This execution started fresh because the previous session expired, was deleted, or permanently lost its runtime.
    *
    * @generated from field: bool previous_conversation_unavailable = 15;
    */
