@@ -181,6 +181,8 @@ describe("handlesKeys", () => {
   const end: Binding = { key: "End" };
   it.each([
     ["/ from a text field", "<input />", slash, true],
+    ["/ from a radio button", '<input type="radio" />', slash, false],
+    ["/ from a checkbox", '<input type="checkbox" />', slash, false],
     ["/ from a menu item", '<ul role="menu"><li role="menuitem" data-target tabindex="-1"></li></ul>', slash, false],
     ["/ from a role=button div", '<div role="button" tabindex="0"></div>', slash, false],
     ["/ from a focusable payload block", '<pre tabindex="0"></pre>', slash, false],

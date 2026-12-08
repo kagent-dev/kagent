@@ -307,7 +307,7 @@ export function useShortcutBindings(): Bindings {
 
 // region Page shortcuts
 
-const TEXT_FIELDS = "input, textarea, select, [role=textbox], [role=combobox], [role=spinbutton]";
+const TEXT_FIELDS = "input:not([type=radio]):not([type=checkbox]), textarea, select, [role=textbox], [role=combobox], [role=spinbutton]";
 const WIDGETS = "[role=listbox], [role=tablist], [role=menu], [role=menubar], [role=grid], [role=treegrid], [role=tree], [role=slider], [role=radiogroup]";
 
 /**
