@@ -687,12 +687,22 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
           kind: "tool_approval",
           approval: {
             tools: [
-              { id: "call-seed-3a", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
-              { id: "call-seed-3b", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+              {
+                id: "adk-seed-3a",
+                callId: "call-seed-3a",
+                name: "k8s_rollout_restart",
+                args: { namespace: "shop", resource: "deployment/checkout" },
+              },
+              {
+                id: "adk-seed-3b",
+                callId: "call-seed-3b",
+                name: "k8s_scale",
+                args: { namespace: "shop", resource: "deployment/cart", replicas: 0 },
+              },
             ],
             decisions: [
-              { id: "call-seed-3a", approved: true },
-              { id: "call-seed-3b", approved: false, rejectionReason: "Cart must stay up" },
+              { id: "adk-seed-3a", approved: true },
+              { id: "adk-seed-3b", approved: false, rejectionReason: "Cart must stay up" },
             ],
           },
         },

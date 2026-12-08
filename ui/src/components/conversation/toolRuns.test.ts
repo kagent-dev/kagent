@@ -60,6 +60,7 @@ describe("pairTaskTools", () => {
   });
   const restart = call("call-restart", "restart");
   const scale = call("call-scale", "scale");
+  // As the controller sends it: decisions answer the approval id, and callId names the call.
   const approval: ConversationMessage = {
     id: "approval",
     role: "user",
@@ -70,12 +71,12 @@ describe("pairTaskTools", () => {
         kind: "tool_approval",
         approval: {
           tools: [
-            { id: "call-restart", name: "restart", args: {} },
-            { id: "call-scale", name: "scale", args: {} },
+            { id: "adk-restart", callId: "call-restart", name: "restart", args: {} },
+            { id: "adk-scale", callId: "call-scale", name: "scale", args: {} },
           ],
           decisions: [
-            { id: "call-restart", approved: true },
-            { id: "call-scale", approved: false },
+            { id: "adk-restart", approved: true },
+            { id: "adk-scale", approved: false },
           ],
         },
       },

@@ -60,9 +60,10 @@ export function pairToolParts(
     if (part.kind === "tool_approval") {
       for (const decision of part.approval.decisions) {
         if (decision.approved) continue;
-        rejected.add(`id:${decision.id}`);
-        const name = part.approval.tools.find((tool) => tool.id === decision.id)?.name;
-        if (name) rejected.add(`name:${name}`);
+        // A decision answers the approval id; the call it rejects is the tool's callId.
+        const tool = part.approval.tools.find((candidate) => candidate.id === decision.id);
+        rejected.add(`id:${tool?.callId ?? decision.id}`);
+        if (tool?.name) rejected.add(`name:${tool.name}`);
       }
       continue;
     }
