@@ -8,6 +8,7 @@ import {
   keysOf,
   matches,
   parseOverrides,
+  typesText,
   type Binding,
 } from "./shortcuts";
 
@@ -121,13 +122,18 @@ describe("bindingProblem", () => {
     expect(bindingProblem("send", binding, DEFAULT_BINDINGS, false)).toBe("Add Ctrl, or it fires while you type.");
   });
 
-  it("refuses Option on a Mac and AltGr elsewhere for a shortcut that fires while typing", () => {
-    expect(bindingProblem("send", { code: "KeyE", alt: true, mod: true }, DEFAULT_BINDINGS, true)).toBe(
-      "Option types characters. Use ⌘ instead.",
+  it("refuses Option without ⌘ on a Mac and Ctrl+Alt elsewhere for a shortcut that fires while typing", () => {
+    expect(bindingProblem("send", { code: "KeyE", alt: true }, DEFAULT_BINDINGS, true)).toBe(
+      "Option types characters. Add ⌘.",
     );
     expect(bindingProblem("send", { code: "KeyQ", alt: true, mod: true }, DEFAULT_BINDINGS, false)).toBe(
       "Ctrl+Alt types characters on some keyboards. Drop Alt.",
     );
+  });
+
+  it("allows ⌘⌥ on a Mac and Alt without Ctrl elsewhere", () => {
+    expect(bindingProblem("send", { code: "KeyE", alt: true, mod: true }, DEFAULT_BINDINGS, true)).toBeUndefined();
+    expect(bindingProblem("send", { code: "KeyQ", alt: true }, DEFAULT_BINDINGS, false)).toBeUndefined();
   });
 
   it("allows a plain key for a page shortcut, but not Tab", () => {
@@ -171,15 +177,35 @@ describe("parseOverrides", () => {
 });
 
 describe("handlesKeys", () => {
+  const slash: Binding = { key: "/" };
+  const end: Binding = { key: "End" };
   it.each([
-    ["a text field", "<input />", true],
-    ["a focusable scroll region", '<pre tabindex="0"></pre>', true],
-    ["an option in a listbox", '<div role="listbox"><div role="option" tabindex="-1"></div></div>', true],
-    ["a button", '<button tabindex="0"></button>', false],
-    ["a region focused by script only", '<div tabindex="-1"></div>', false],
-  ])("%s", (_, html, expected) => {
+    ["/ from a text field", "<input />", slash, true],
+    ["/ from a menu item", '<ul role="menu"><li role="menuitem" data-target tabindex="-1"></li></ul>', slash, false],
+    ["/ from a role=button div", '<div role="button" tabindex="0"></div>', slash, false],
+    ["/ from a focusable payload block", '<pre tabindex="0"></pre>', slash, false],
+    ["End from a text field", "<textarea></textarea>", end, true],
+    ["End from a focusable payload block", '<pre tabindex="0"></pre>', end, true],
+    ["End from an option in a listbox", '<div role="listbox"><div role="option" data-target tabindex="-1"></div></div>', end, true],
+    ["End from a button", '<button tabindex="0"></button>', end, false],
+    ["End from a region focused by script only", '<div tabindex="-1"></div>', end, false],
+  ] as [string, string, Binding, boolean][])("%s", (_, html, binding, expected) => {
     document.body.innerHTML = html;
-    const target = document.body.querySelector("[role=option]") ?? document.body.firstElementChild;
-    expect(handlesKeys(target)).toBe(expected);
+    const target = document.body.querySelector("[data-target]") ?? document.body.firstElementChild;
+    expect(handlesKeys(target, binding)).toBe(expected);
+  });
+});
+
+describe("typesText", () => {
+  it.each([
+    ["a plain letter", { key: "k" }, false, true],
+    ["End", { key: "End" }, false, false],
+    ["Ctrl and a letter", { key: "k", mod: true }, false, false],
+    ["Ctrl+Alt (AltGr) elsewhere", { code: "KeyQ", mod: true, alt: true }, false, true],
+    ["Alt without Ctrl elsewhere", { code: "KeyQ", alt: true }, false, false],
+    ["Option without ⌘ on a Mac", { code: "KeyE", alt: true }, true, true],
+    ["⌘⌥ on a Mac", { code: "KeyE", mod: true, alt: true }, true, false],
+  ] as [string, Binding, boolean, boolean][])("%s", (_, binding, mac, expected) => {
+    expect(typesText(binding, mac)).toBe(expected);
   });
 });

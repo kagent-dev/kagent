@@ -192,9 +192,14 @@ export function withKeys(label: string, binding: Binding | null): string {
 
 const PRINTABLE_CODE = /^(Key[A-Z]|Digit\d|Numpad\d|Space|Period|Comma|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|IntlBackslash)$/;
 
-// Typing it without ⌘/Ctrl puts text in a field. Alt combos are refused separately.
-const types = (binding: Binding) =>
+const printable = (binding: Binding) =>
   binding.key === undefined ? PRINTABLE_CODE.test(binding.code) : binding.key.length === 1 || binding.key === "Space";
+
+/** Whether pressing it in a field types a character: plain keys, Option without ⌘ on a Mac, Ctrl+Alt (AltGr) elsewhere. */
+export function typesText(binding: Binding, mac = IS_MAC): boolean {
+  if (binding.alt) return mac ? !binding.mod : !!binding.mod;
+  return !binding.mod && printable(binding);
+}
 
 /** Why a binding can't be used for a shortcut, or undefined when it can. */
 export function bindingProblem(id: ShortcutId, binding: Binding, bindings: Bindings, mac = IS_MAC): string | undefined {
@@ -207,10 +212,8 @@ export function bindingProblem(id: ShortcutId, binding: Binding, bindings: Bindi
   }
   const mod = mac ? "⌘" : "Ctrl";
   // Option types characters on a Mac (⌥E is é), and Ctrl+Alt is AltGr elsewhere.
-  if (SHORTCUTS[id].scope === "composer" && binding.alt) {
-    return mac ? "Option types characters. Use ⌘ instead." : "Ctrl+Alt types characters on some keyboards. Drop Alt.";
-  }
-  if (SHORTCUTS[id].scope === "composer" && !binding.mod && types(binding)) {
+  if (SHORTCUTS[id].scope === "composer" && typesText(binding, mac)) {
+    if (binding.alt) return mac ? "Option types characters. Add ⌘." : "Ctrl+Alt types characters on some keyboards. Drop Alt.";
     return `Add ${mod}, or it fires while you type.`;
   }
   // These move focus and press buttons, so they need a modifier.
@@ -304,15 +307,18 @@ export function useShortcutBindings(): Bindings {
 
 // region Page shortcuts
 
-const HANDLES_KEYS =
-  "input, textarea, select, [contenteditable]:not([contenteditable=false]), " +
-  "[role=listbox], [role=tablist], [role=menu], [role=menubar], [role=grid], [role=treegrid], [role=tree], " +
-  "[role=slider], [role=spinbutton], [role=radiogroup], [role=combobox], [role=textbox]";
+const TEXT_FIELDS = "input, textarea, select, [role=textbox], [role=combobox], [role=spinbutton]";
+const WIDGETS = "[role=listbox], [role=tablist], [role=menu], [role=menubar], [role=grid], [role=treegrid], [role=tree], [role=slider], [role=radiogroup]";
 
-/** Whether the focused element uses keys itself: a field, a widget, or a focusable scroll region like a payload block. */
-export function handlesKeys(target: EventTarget | null): boolean {
+/**
+ * Whether the focused element uses this binding's keys itself. A character only gives way to
+ * text fields; a named key like End also gives way to widgets and focusable scroll regions.
+ */
+export function handlesKeys(target: EventTarget | null, binding: Binding): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || !!target.closest(HANDLES_KEYS) || target.matches('[tabindex]:not([tabindex^="-"]):not(a, button)');
+  if (target.isContentEditable || target.closest(TEXT_FIELDS)) return true;
+  if (printable(binding)) return false;
+  return !!target.closest(WIDGETS) || target.matches('[tabindex]:not([tabindex^="-"]):not(a, button, [role])');
 }
 
 /**
@@ -331,9 +337,9 @@ export function usePageShortcuts(handlers: Partial<Record<ShortcutId, () => void
       const { bindings, handlers } = latest.current;
       for (const [id, run] of Object.entries(handlers) as [ShortcutId, () => void][]) {
         const binding = bindings[id];
-        if (!run || !matches(binding, event)) continue;
-        // Alt counts as typing too: Option and AltGr combos produce characters.
-        if ((!binding?.mod || binding.alt) && handlesKeys(event.target)) continue;
+        if (!run || !binding || !matches(binding, event)) continue;
+        // ⌘/Ctrl stops text input, except Ctrl+Alt (AltGr), so only those combos fire from a field.
+        if ((!binding.mod || typesText(binding)) && handlesKeys(event.target, binding)) continue;
         event.preventDefault();
         run();
         return;
