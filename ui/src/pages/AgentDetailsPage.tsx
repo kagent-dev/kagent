@@ -19,6 +19,7 @@ import { agentPageUrl } from "@/components/agent/agentUrl";
 import { bareName, isNotFound, useAgent, useAgentInstance, useAgentInstances } from "@/api";
 import { buildPath } from "@/router/routes";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { backLinkState } from "@/router/backLink";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 
@@ -115,7 +116,7 @@ export function AgentDetailsPage() {
           // therefore a test failure rather than a cosmetic one.
           span: 2,
           children: agentHref ? (
-            <ResourceLink mono to={agentHref} data-testid="instance-agent-link">
+            <ResourceLink mono to={agentHref} icon={resourceIcons.agent} data-testid="instance-agent-link">
               {data.agent}
             </ResourceLink>
           ) : (
@@ -136,6 +137,7 @@ export function AgentDetailsPage() {
                     mono
                     to={buildPath(paths.agentTemplateDetail, { namespace: agentNamespace, name: agentSpec.template.ref.name })}
                     state={back}
+                    icon={resourceIcons.template}
                     data-testid="instance-template-link"
                   >
                     {agentSpec.template.ref.name}
@@ -153,6 +155,7 @@ export function AgentDetailsPage() {
                     mono
                     to={buildPath(paths.harness, { namespace: agentNamespace, name: agentSpec.harnessRef.name })}
                     state={back}
+                    icon={resourceIcons.harness}
                     data-testid="instance-harness-link"
                   >
                     {agentSpec.harnessRef.name}
@@ -181,6 +184,7 @@ export function AgentDetailsPage() {
                         mono
                         to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace ?? "", name: ref.name })}
                         state={back}
+                        icon={resourceIcons.egressPolicy}
                       >
                         {ref.name}
                       </ResourceLink>
