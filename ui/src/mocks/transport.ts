@@ -81,6 +81,7 @@ import type {
   MessageShape,
 } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { parseSchedule } from "@/components/scheduled-runs/scheduleTiming";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { Transport, UnaryResponse } from "@connectrpc/connect";
 import { HarnessService } from "@/generated/kagent/api/v1/harnesses_pb";
@@ -1591,6 +1592,22 @@ function publishCallCounts(): void {
 // last thing in the file.
 publishCallCounts();
 
+/**
+ * The next occurrence, as the controller stamps it: none while paused. Only daily
+ * schedules in UTC are worked out here; any other schedule has no next run in mock mode.
+ */
+function mockNextExecution(config: ScheduledRun["config"]) {
+  if (!config || config.paused) return undefined;
+  const timing = parseSchedule(config.schedule);
+  if (timing.frequency !== "daily" || (config.timeZone || "UTC") !== "UTC") return undefined;
+  const [hour, minute] = timing.time.split(":").map(Number);
+  const now = new Date();
+  const next = new Date(now);
+  next.setUTCHours(hour, minute, 0, 0);
+  if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
+  return timestampFromDate(next);
+}
+
 // Scheduling fixtures do not run agents. Manual triggers remain pending.
 const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   id: `c686bd1d-9124-4e96-8df7-00000000000${n}`,
@@ -1600,6 +1617,7 @@ const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
   createdAt: stamp("2026-09-01T09:00:00Z"),
 }));
+for (const schedule of scheduledRuns) schedule.nextExecutionTime = mockNextExecution(schedule.config);
 /*
  * One already deleted, because a delete now leaves the detail page and a reload resets
  * these fixtures — so the state a held link lands on had no way to be read otherwise.
@@ -1651,7 +1669,7 @@ on(ScheduledRunService.method.createScheduledRun, (input) => {
   const schedule = create(ScheduledRunSchema, {
     id: randomId(), etag: randomId(), creator: MOCK_INSTANCE_CREATOR,
     agent: input.agent, config: input.config,
-    createdAt: timestampFromDate(new Date()),
+    createdAt: timestampFromDate(new Date()), nextExecutionTime: mockNextExecution(input.config),
   });
   scheduledRuns.unshift(schedule);
   scheduleRequests.set(input.requestId, schedule);
@@ -1662,6 +1680,7 @@ on(ScheduledRunService.method.updateScheduledRun, (input, call) => {
   if (schedule.deletedAt) throw new ConnectError("Schedule was deleted", Code.FailedPrecondition);
   if (schedule.etag !== input.etag) throw new ConnectError("Schedule changed. Reopen the editor and retry.", Code.Aborted);
   schedule.config = input.config;
+  schedule.nextExecutionTime = mockNextExecution(input.config);
   schedule.etag = randomId();
   return { scheduledRun: schedule };
 });
