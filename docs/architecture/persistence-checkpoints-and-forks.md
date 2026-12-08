@@ -151,6 +151,18 @@ and replay use the same protobuf reducer, preserving opaque fields in unchanged
 subtrees. Event writes and task-view updates commit atomically. Runtime boundaries
 are retained on their final task events so the task's snapshot index is rebuildable.
 
+A streamed artifact update saved without its task (see
+`sessions.incrementalArtifactSaves`) is the exception to rewriting the task view:
+the controller stores only its event, so a chunk costs its own size rather than the
+size of the task so far. `session_task` records the event sequence its stored
+task is current through and the artifact IDs of the task including the updates
+since, which is enough to reject an append to an artifact the task lacks. Every
+read applies the updates saved since to the stored task with the same reducer,
+and the next save of the task — any status change — writes the result and clears
+the marker. A release that predates the marker reads the stored task alone, which
+is why the setting is disabled, and running turns left to finish, before a
+rollback.
+
 Forks rewrite public identities while copying event payloads. Private mutation
 receipts, settlement acknowledgements, and idle lifecycle claims are not inherited.
 Fork task versions belong to the fork's new event sequence. The new actor's projected identity and JWT

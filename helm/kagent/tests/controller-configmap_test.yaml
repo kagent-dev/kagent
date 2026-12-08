@@ -152,6 +152,9 @@ tests:
       - notMatchRegex:
           path: data["controller.yaml"]
           pattern: idleTimeout
+      - notMatchRegex:
+          path: data["controller.yaml"]
+          pattern: incrementalArtifactSaves
   - it: renders the runtime idle timeout when set
     template: controller-configmap.yaml
     set:
@@ -168,6 +171,14 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'automaticRecovery: true'
+  - it: renders incremental artifact saves when enabled
+    template: controller-configmap.yaml
+    set:
+      config.sessions.incrementalArtifactSaves: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'incrementalArtifactSaves: true'
   - it: preserves explicit false and zero duration
     template: controller-configmap.yaml
     set:

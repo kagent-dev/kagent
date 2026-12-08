@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"buf.build/go/protovalidate"
+	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	protovalidatemiddleware "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -171,6 +172,50 @@ func TestAgentRequestValidation(t *testing.T) {
 			}
 			if status.Code(err) != want {
 				t.Fatalf("validation code = %v, want %v", status.Code(err), want)
+			}
+		})
+	}
+}
+
+func TestTaskUpdateRequestValidation(t *testing.T) {
+	validator, err := protovalidate.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &a2apb.Task{Id: "task", ContextId: "conversation"}
+	artifact := func(taskID, contextID, artifactID string) *a2apb.StreamResponse {
+		return &a2apb.StreamResponse{Payload: &a2apb.StreamResponse_ArtifactUpdate{ArtifactUpdate: &a2apb.TaskArtifactUpdateEvent{
+			TaskId: taskID, ContextId: contextID, Artifact: &a2apb.Artifact{ArtifactId: artifactID},
+		}}}
+	}
+	working := &a2apb.StreamResponse{Payload: &a2apb.StreamResponse_StatusUpdate{StatusUpdate: &a2apb.TaskStatusUpdateEvent{
+		TaskId: "task", ContextId: "conversation", Status: &a2apb.TaskStatus{State: a2apb.TaskState_TASK_STATE_WORKING},
+	}}}
+	for _, test := range []struct {
+		name  string
+		task  *a2apb.Task
+		event *a2apb.StreamResponse
+		valid bool
+	}{
+		{"Given an update with only an artifact update, when it is validated, assert that it is accepted", nil, artifact("task", "conversation", "answer"), true},
+		{"Given an update with a task and an artifact update, when it is validated, assert that it is accepted", task, artifact("task", "conversation", "answer"), true},
+		{"Given an update with only a task, when it is validated, assert that it is accepted", task, nil, true},
+		{"Given an update with neither a task nor an event, when it is validated, assert that it is rejected", nil, nil, false},
+		{"Given an update with only a status update, when it is validated, assert that it is rejected", nil, working, false},
+		{"Given an update with only an artifact update that names no task, when it is validated, assert that it is rejected", nil, artifact("", "conversation", "answer"), false},
+		{"Given an update with only an artifact update that names no context, when it is validated, assert that it is rejected", nil, artifact("task", "", "answer"), false},
+		{"Given an update with only an artifact update that names no artifact, when it is validated, assert that it is rejected", nil, artifact("task", "conversation", ""), false},
+		{"Given an update with a task that has no ID, when it is validated, assert that it is rejected", &a2apb.Task{ContextId: "conversation"}, nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := &runtimev1.TaskStoreServiceUpdateTaskRequest{
+				SessionId: "11111111-1111-4111-8111-111111111111", ExpectedVersion: 1, Task: test.task, Event: test.event,
+			}
+
+			err := validator.Validate(request)
+
+			if (err == nil) != test.valid {
+				t.Fatalf("Validate() error = %v, valid = %t", err, test.valid)
 			}
 		})
 	}

@@ -72,6 +72,7 @@ func TestHelmControllerConfig(t *testing.T) {
 	require.Equal(t, "http://demo-controller.team.svc.cluster.local:8083", base.RuntimeDefaults.GetControlPlaneUrl())
 	require.NotEmpty(t, checksum)
 	require.False(t, base.GetSessions().GetAutomaticRecovery())
+	require.False(t, base.GetSessions().GetIncrementalArtifactSaves())
 	require.Equal(t, 5*time.Minute, base.GetRuntimeDefaults().GetIdleTimeout().AsDuration(), "the controller defaults the unrendered idle timeout")
 	idle, _, err := render("config:\n  runtimeDefaults: {idleTimeout: 60s}\n")
 	require.NoError(t, err)

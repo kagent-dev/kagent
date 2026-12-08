@@ -71,6 +71,17 @@ flowchart LR
 ## Durable ordering
 
 The SDK creates a task through CreateTask and applies versioned UpdateTask saves.
+With `sessions.incrementalArtifactSaves` enabled, a save that only adds, extends,
+or replaces one artifact carries that artifact update without the task, and the
+controller applies it to the task it stored. A streamed chunk then costs its own
+size on the wire, not the size of the task. Every other save carries the complete
+task, which the controller checks against the result of applying the event to
+its stored copy. The controller reports the setting in each CreateTask, GetTask,
+and UpdateTask response, and a runtime omits the task only while the last
+response it received reported it. A controller that predates the setting never
+reports it, so runtimes send it the complete task on every save. The controller
+accepts a save without the task whatever the setting, because a runtime may act
+on a response from before the setting was disabled.
 Native work waits for the initial active task save, so lifecycle operations cannot
 miss an execution that has already started. Immutable storage mutation receipts
 allow lost save responses to be retried without duplicating history. Both SDKs persist intermediate updates

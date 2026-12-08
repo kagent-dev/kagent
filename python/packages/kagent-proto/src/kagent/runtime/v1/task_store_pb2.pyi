@@ -26,10 +26,12 @@ class TaskStoreServiceCreateTaskRequest(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., task: _Optional[_Union[_a2a_pb2.Task, _Mapping]] = ..., dispatch_id: _Optional[str] = ...) -> None: ...
 
 class TaskStoreServiceCreateTaskResponse(_message.Message):
-    __slots__ = ("version",)
+    __slots__ = ("version", "incremental_artifact_saves")
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    INCREMENTAL_ARTIFACT_SAVES_FIELD_NUMBER: _ClassVar[int]
     version: int
-    def __init__(self, version: _Optional[int] = ...) -> None: ...
+    incremental_artifact_saves: bool
+    def __init__(self, version: _Optional[int] = ..., incremental_artifact_saves: _Optional[bool] = ...) -> None: ...
 
 class TaskStoreServiceGetTaskRequest(_message.Message):
     __slots__ = ("session_id", "task_id")
@@ -40,10 +42,12 @@ class TaskStoreServiceGetTaskRequest(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., task_id: _Optional[str] = ...) -> None: ...
 
 class TaskStoreServiceGetTaskResponse(_message.Message):
-    __slots__ = ("stored",)
+    __slots__ = ("stored", "incremental_artifact_saves")
     STORED_FIELD_NUMBER: _ClassVar[int]
+    INCREMENTAL_ARTIFACT_SAVES_FIELD_NUMBER: _ClassVar[int]
     stored: StoredTask
-    def __init__(self, stored: _Optional[_Union[StoredTask, _Mapping]] = ...) -> None: ...
+    incremental_artifact_saves: bool
+    def __init__(self, stored: _Optional[_Union[StoredTask, _Mapping]] = ..., incremental_artifact_saves: _Optional[bool] = ...) -> None: ...
 
 class TaskStoreServiceUpdateTaskRequest(_message.Message):
     __slots__ = ("session_id", "task", "expected_version", "event", "dispatch_id")
@@ -60,10 +64,12 @@ class TaskStoreServiceUpdateTaskRequest(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., task: _Optional[_Union[_a2a_pb2.Task, _Mapping]] = ..., expected_version: _Optional[int] = ..., event: _Optional[_Union[_a2a_pb2.StreamResponse, _Mapping]] = ..., dispatch_id: _Optional[str] = ...) -> None: ...
 
 class TaskStoreServiceUpdateTaskResponse(_message.Message):
-    __slots__ = ("version",)
+    __slots__ = ("version", "incremental_artifact_saves")
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    INCREMENTAL_ARTIFACT_SAVES_FIELD_NUMBER: _ClassVar[int]
     version: int
-    def __init__(self, version: _Optional[int] = ...) -> None: ...
+    incremental_artifact_saves: bool
+    def __init__(self, version: _Optional[int] = ..., incremental_artifact_saves: _Optional[bool] = ...) -> None: ...
 
 class TaskStoreServiceListTasksRequest(_message.Message):
     __slots__ = ("session_id", "request")
