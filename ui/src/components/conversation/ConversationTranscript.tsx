@@ -8,6 +8,7 @@ import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { mergeToolMessages } from "./toolRuns";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
@@ -124,17 +125,18 @@ export function ConversationTranscript({
   );
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
-  const groups = useMemo(
-    () => groupByCheckpoint(messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
-    [messages, checkpointByMessage],
-  );
+  const groups = useMemo(() => {
+    const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
+    return groupByCheckpoint(mergeToolMessages(messages, byMessage), byMessage);
+  }, [messages, checkpointByMessage]);
+  // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
-    for (const message of conversation.messages) {
+    for (const message of groups.flatMap((group) => group.messages)) {
       if (message.taskId) last.set(message.taskId, message.id);
     }
     return last;
-  }, [conversation.messages]);
+  }, [groups]);
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);

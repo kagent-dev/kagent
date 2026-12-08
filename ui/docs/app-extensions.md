@@ -574,6 +574,8 @@ conversationPartRenderers: {
 
 The replacement owns the part completely, bubble included. Empty text parts are
 not rendered at all, so a `text` renderer never sees a reply before it has words.
+The core draws back-to-back tool parts as one collapsible line; a tool key you
+replace is drawn part by part with your renderer instead.
 
 ## App-level providers
 

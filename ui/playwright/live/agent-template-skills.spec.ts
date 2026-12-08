@@ -244,12 +244,13 @@ test("live: an agent built with a kagent skill loads it in a conversation", asyn
     await expect(page.locator('[data-testid="conversation-message"][data-role="agent"]').first()).toBeVisible({ timeout: 240_000 });
     await expect(page.getByTestId("conversation-cancel")).toHaveCount(0, { timeout: 240_000 });
 
-    const call = page.locator('[data-testid="conversation-tool-call"][data-tool-name="load_skill"]');
-    await expect(call.first()).toBeVisible();
-    await expect(call.first().getByTestId("conversation-tool-payload")).toContainText(BUILTIN);
+    // Several tools in a row collapse into one line, so open those first.
+    for (const group of await page.getByTestId("conversation-tool-group-toggle").all()) await group.click();
+    const call = page.locator('[data-testid="conversation-tool-call"][data-tool-name="load_skill"]').first();
+    await call.getByTestId("conversation-tool-toggle").click();
+    await expect(call.getByTestId("conversation-tool-args")).toContainText(BUILTIN);
     // The skill's own text, from opt/kagent-tools-skills/skills/k8s-troubleshooting/SKILL.md in the kagent-tools image.
-    const loaded = page.locator('[data-testid="conversation-tool-result"][data-tool-name="load_skill"]');
-    await expect(loaded.first().getByTestId("conversation-tool-payload")).toContainText("Work from symptoms to cause.");
+    await expect(call.getByTestId("conversation-tool-result")).toContainText("Work from symptoms to cause.");
     // The reply's wording varies between runs (it sometimes quotes the heading), so the
     // skill's text is checked in the tool result above, not in the reply.
     await expect(page.locator('[data-testid="conversation-message"][data-role="agent"]').last()).not.toBeEmpty();

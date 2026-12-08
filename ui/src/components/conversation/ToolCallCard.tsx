@@ -1,98 +1,125 @@
-import { Tag, Typography } from "antd";
-import { useMemo } from "react";
-import { useTheme } from "@emotion/react";
-import { ChevronRight, Wrench } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { keyframes, useTheme, type Theme } from "@emotion/react";
+import { Ban, Check, ChevronRight, LoaderCircle, Wrench, X } from "lucide-react";
 import type { ConversationDataPart } from "@/api";
 import { stableJson } from "./stableJson";
-import { splitToolImages, type ToolImage } from "./toolImages";
+import { splitToolImages } from "./toolImages";
+import { pairToolParts, type ToolUse } from "./toolRuns";
 
-const { Text } = Typography;
+type ToolStatus = "running" | "done" | "failed" | "not run";
+
+type ToolSummary = {
+  name: string;
+  status: ToolStatus;
+  args?: string;
+  result?: string;
+  /** A short line shown without expanding: the error, or why the tool did not run. */
+  note?: string;
+  images: string[];
+};
+
+/** One tool part on its own, for the part-renderer map. */
+export function ToolCallCard({ part }: { part: ConversationDataPart }) {
+  return <ToolCallGroup parts={[part]} />;
+}
 
 /**
- * A tool call or its result.
- *
- * Rendered as a compact card rather than raw JSON: what a reader needs at a
- * glance is which tool ran and whether it worked, with the payload available but
- * not shouting. A failed result is called out, because a tool that errored and a
- * tool that returned nothing look identical otherwise.
+ * Back-to-back tool parts as one line per tool, or "Used N tools" for several.
+ * Failures and images stay visible while collapsed; the JSON is behind "Show details".
  */
-export function ToolCallCard({ part }: { part: ConversationDataPart }) {
+export function ToolCallGroup({ parts }: { parts: ConversationDataPart[] }) {
   const theme = useTheme();
-  const isCall = part.dataKind === "tool_call";
-  const wasNotRun = part.dataKind === "tool_not_run";
-  const name = typeof part.data.name === "string" ? part.data.name : "tool";
-  // Memoised: an image `src` is megabytes of base64, and the card re-renders while the conversation streams.
-  const { body, failed, sources } = useMemo(() => {
-    const { images, ...rest } = describe(part);
-    return { ...rest, sources: images.map((image) => `data:${image.mimeType};base64,${image.data}`) };
-  }, [part]);
+  const [isOpen, setOpen] = useState(false);
+  // Memoised: an image `src` is megabytes of base64, and this re-renders while the conversation streams.
+  const tools = useMemo(() => pairToolParts(parts).map(summarize), [parts]);
 
+  if (tools.length === 1) return <ToolRow tool={tools[0]!} />;
+
+  const failed = tools.filter((tool) => tool.status === "failed").length;
+  const isRunning = tools.some((tool) => tool.status === "running");
+  const shown = isOpen ? tools : tools.filter((tool) => tool.status === "failed" || tool.images.length > 0);
+  return (
+    <div data-testid="conversation-tool-group" css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
+      <ToggleLine
+        testId="conversation-tool-group-toggle"
+        isOpen={isOpen}
+        onToggle={() => setOpen(!isOpen)}
+        label={isOpen ? "Hide tools" : "Show tools"}
+      >
+        <StatusIcon status={isRunning ? "running" : "done"} neutral />
+        <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
+        {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
+      </ToggleLine>
+      {shown.length > 0 ? (
+        <div css={{ display: "grid", gap: theme.space(1), paddingInlineStart: theme.space(4), minWidth: 0 }}>
+          {shown.map((tool, index) => (
+            <ToolRow key={index} tool={tool} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ToolRow({ tool }: { tool: ToolSummary }) {
+  const theme = useTheme();
+  const [isOpen, setOpen] = useState(false);
+  const hasDetails = tool.args !== undefined || tool.result !== undefined;
   return (
     <div
-      data-testid={isCall ? "conversation-tool-call" : "conversation-tool-result"}
-      data-tool-name={name}
-      css={{
-        border: `1px solid ${failed ? theme.color.danger : theme.color.border}`,
-        borderRadius: theme.radius.md,
-        background: theme.color.bgElevated,
-        padding: theme.space(3),
-        display: "grid",
-        gap: theme.space(2),
-      }}
+      data-testid="conversation-tool-call"
+      data-tool-name={tool.name}
+      data-status={tool.status}
+      css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}
     >
-      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
-        {isCall ? (
-          <Wrench size={14} css={{ color: theme.color.textMuted }} />
-        ) : (
-          <ChevronRight size={14} css={{ color: theme.color.textMuted }} />
-        )}
-        <Text css={{ fontWeight: 600, fontSize: 13 }}>{name}</Text>
-        <Tag
-          color={failed ? "error" : isCall ? "processing" : wasNotRun ? "default" : "success"}
-          css={{ marginInlineStart: "auto" }}
-        >
-          {failed ? "failed" : isCall ? "called" : wasNotRun ? "not run" : "result"}
-        </Tag>
-      </div>
-      {/* An image-only result has no text to show. */}
-      {(sources.length === 0 || (body !== "" && body !== "{}")) && (
-        <pre
-          data-testid="conversation-tool-payload"
+      <ToggleLine
+        testId="conversation-tool-toggle"
+        isOpen={isOpen}
+        onToggle={hasDetails ? () => setOpen(!isOpen) : undefined}
+        label={isOpen ? "Hide details" : "Show details"}
+      >
+        <StatusIcon status={tool.status} />
+        <span css={{ color: theme.color.text, fontFamily: theme.font.mono, overflowWrap: "anywhere" }}>
+          {tool.name}
+        </span>
+        <span>{tool.status}</span>
+      </ToggleLine>
+      {tool.note ? (
+        <div
+          data-testid="conversation-tool-error"
+          title={tool.note}
           css={{
-            margin: 0,
-            padding: theme.space(2),
-            border: `1px solid ${theme.color.border}`,
-            borderRadius: theme.radius.sm,
-            background: theme.color.bg,
-            fontFamily: theme.font.mono,
+            color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted,
             fontSize: 12,
-            color: theme.color.text,
-            /*
-             * Not wrapped. A tool's payload is JSON, and wrapping it breaks lines wherever
-             * the column happens to end — so indentation stops meaning depth, keys and
-             * values split across lines, and an identifier or URL is cut mid-token. It
-             * scrolls sideways instead, which keeps every line the line the tool actually
-             * returned.
-             */
-            whiteSpace: "pre",
-            overflowX: "auto",
-            maxWidth: "100%",
+            paddingInlineStart: theme.space(6),
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
           }}
         >
-          {body}
-        </pre>
-      )}
+          {tool.note}
+        </div>
+      ) : null}
+      {isOpen ? (
+        <div css={{ display: "grid", gap: theme.space(2), paddingInlineStart: theme.space(6), minWidth: 0 }}>
+          {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
+          {tool.result !== undefined ? (
+            <Payload label="Result" testId="conversation-tool-result" body={tool.result} />
+          ) : null}
+        </div>
+      ) : null}
       {/* Not through markdown: react-markdown strips `data:` URIs. */}
-      {sources.map((src, index) => (
+      {tool.images.map((src, index) => (
         <img
           key={index}
           data-testid="conversation-tool-image"
           src={src}
-          alt={`${name} result image ${index + 1}`}
+          alt={`${tool.name} result image ${index + 1}`}
           css={{
             display: "block",
             maxWidth: "100%",
             maxHeight: 480,
+            marginInlineStart: theme.space(6),
             borderRadius: theme.radius.sm,
             border: `1px solid ${theme.color.border}`,
           }}
@@ -102,36 +129,141 @@ export function ToolCallCard({ part }: { part: ConversationDataPart }) {
   );
 }
 
-/** Pulls the readable payload out of either shape, and notices a failure. */
-function describe(part: ConversationDataPart): { body: string; failed: boolean; images: ToolImage[] } {
-  if (part.dataKind === "tool_call") {
-    return { body: stableJson(part.data.args ?? {}), failed: false, images: [] };
-  }
-  if (part.dataKind === "tool_not_run") {
-    return { body: "Permission was denied, so this tool was not run.", failed: false, images: [] };
+/** A one-line button that opens a section below it; plain text when there is nothing to open. */
+function ToggleLine({
+  testId,
+  isOpen,
+  onToggle,
+  label,
+  children,
+}: {
+  testId: string;
+  isOpen: boolean;
+  onToggle?: () => void;
+  label: string;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
+  const line = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: theme.space(2),
+    justifySelf: "start",
+    maxWidth: "100%",
+    minHeight: 28,
+    paddingInline: theme.space(2),
+    marginInlineStart: `calc(-1 * ${theme.space(2)})`,
+    border: "none",
+    borderRadius: theme.radius.sm,
+    background: "transparent",
+    color: theme.color.textMuted,
+    fontSize: 13,
+    fontFamily: "inherit",
+    textAlign: "start",
+  } as const;
+  if (!onToggle) return <div css={line}>{children}</div>;
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-expanded={isOpen}
+      onClick={onToggle}
+      css={{
+        ...line,
+        cursor: "pointer",
+        transition: "none",
+        "&:hover": { background: theme.color.rowHoverBg },
+        "&:active": { background: theme.color.rowPressBg },
+        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
+      }}
+    >
+      {children}
+      <span css={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 12, whiteSpace: "nowrap" }}>
+        {label}
+        <ChevronRight size={14} aria-hidden css={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
+      </span>
+    </button>
+  );
+}
+
+const spin = keyframes({ from: { transform: "rotate(0deg)" }, to: { transform: "rotate(360deg)" } });
+
+function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?: boolean }) {
+  const theme = useTheme();
+  const props = { size: 14, "aria-hidden": true, css: { flexShrink: 0, color: iconColor(theme, status) } };
+  if (status === "running") return <LoaderCircle {...props} css={{ ...props.css, animation: `${spin} 1s linear infinite` }} />;
+  if (neutral) return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
+  if (status === "failed") return <X {...props} />;
+  if (status === "not run") return <Ban {...props} />;
+  return <Check {...props} />;
+}
+
+function iconColor(theme: Theme, status: ToolStatus): string {
+  if (status === "failed") return theme.color.dangerText;
+  if (status === "done") return theme.color.successText;
+  return theme.color.textMuted;
+}
+
+function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
+  const theme = useTheme();
+  return (
+    <div css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
+      <span css={{ color: theme.color.textMuted, fontSize: 12 }}>{label}</span>
+      <pre
+        data-testid={testId}
+        css={{
+          margin: 0,
+          padding: theme.space(2),
+          border: `1px solid ${theme.color.border}`,
+          borderRadius: theme.radius.sm,
+          background: theme.color.bgElevated,
+          fontFamily: theme.font.mono,
+          fontSize: 12,
+          color: theme.color.text,
+          // Not wrapped: wrapping JSON breaks indentation and splits tokens, so it scrolls instead.
+          whiteSpace: "pre",
+          overflowX: "auto",
+          maxWidth: "100%",
+        }}
+      >
+        {body}
+      </pre>
+    </div>
+  );
+}
+
+/** Reduces a call and its answer to what the line and its details show. */
+function summarize({ call, result }: ToolUse): ToolSummary {
+  const name = [call?.data.name, result?.data.name].find((value) => typeof value === "string") ?? "tool";
+  const args = call ? stableJson(call.data.args ?? {}) : undefined;
+  if (!result) return { name, status: "running", args, images: [] };
+  if (result.dataKind === "tool_not_run") {
+    return { name, status: "not run", args, note: "Permission was denied, so this tool was not run.", images: [] };
   }
 
-  const response = part.data.response;
-  if (response && typeof response === "object") {
-    // `output` is what the controller sends; `result` is the other spelling seen
-    // in the wild. Neither is guaranteed, so an unrecognised response is printed
-    // whole rather than reduced to `{}` — a tool that returned a page of text
-    // should never be rendered as though it returned nothing, which is exactly
-    // what happened when only one of these names was read.
-    const { images, rest } = splitToolImages(response as Record<string, unknown>);
-    const { output, result, isError, error } = rest as {
-      output?: unknown;
-      result?: unknown;
-      isError?: unknown;
-      error?: unknown;
-    };
-    const payload = output ?? result;
-
-    return {
-      body: typeof payload === "string" ? payload : stableJson(payload ?? rest),
-      failed: isError === true || error !== undefined,
-      images,
-    };
+  const response = result.data.response;
+  if (result.dataKind !== "tool_result" || !response || typeof response !== "object") {
+    return { name, status: "done", args, result: stableJson(result.data), images: [] };
   }
-  return { body: stableJson(part.data), failed: false, images: [] };
+  // `output` is what the controller sends and `result` the other spelling; anything else prints whole.
+  const { images, rest } = splitToolImages(response as Record<string, unknown>);
+  const { output, result: other, isError, error } = rest as Record<string, unknown>;
+  const payload = output ?? other;
+  const body = typeof payload === "string" ? payload : stableJson(payload ?? rest);
+  const failed = isError === true || error !== undefined;
+  const sources = images.map((image) => `data:${image.mimeType};base64,${image.data}`);
+  // An image-only result has no text worth a details section.
+  const resultText = sources.length > 0 && (body === "" || body === "{}") ? undefined : body;
+  return {
+    name,
+    status: failed ? "failed" : "done",
+    args,
+    result: resultText,
+    note: failed ? firstLine(typeof error === "string" ? error : body) : undefined,
+    images: sources,
+  };
+}
+
+function firstLine(text: string): string {
+  return text.trim().split("\n", 1)[0] ?? "";
 }

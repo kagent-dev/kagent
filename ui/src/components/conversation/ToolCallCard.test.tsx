@@ -1,28 +1,30 @@
 import { ThemeProvider } from "@emotion/react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { ConversationDataPart } from "@/api";
 import { themeFor } from "@/theme/theme";
-import { ToolCallCard } from "./ToolCallCard";
+import { ToolCallCard, ToolCallGroup } from "./ToolCallCard";
+
+const PIXEL = "iVBORw0KGgo=";
 
 describe("ToolCallCard", () => {
-  it("keeps invocation arguments in the tool call card", () => {
+  it("shows a call as one line and its arguments only after Show details", () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>
         <ToolCallCard
           part={{
             kind: "data",
             dataKind: "tool_call",
-            data: {
-              name: "k8s_get_resources",
-              args: { namespace: "default", kind: "Pod" },
-            },
+            data: { name: "k8s_get_resources", args: { namespace: "default", kind: "Pod" } },
           }}
         />
       </ThemeProvider>,
     );
 
-    expect(screen.getByText(/"namespace": "default"/)).toBeTruthy();
-    expect(screen.getByText(/"kind": "Pod"/)).toBeTruthy();
+    expect(screen.getByTestId("conversation-tool-call")).toHaveAttribute("data-status", "running");
+    expect(screen.queryByTestId("conversation-tool-args")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show details/ }));
+    expect(screen.getByTestId("conversation-tool-args")).toHaveTextContent('"namespace": "default"');
   });
 
   it("renders a denied legacy invocation as not run rather than failed", () => {
@@ -45,5 +47,47 @@ describe("ToolCallCard", () => {
     expect(screen.getByText("Permission was denied, so this tool was not run.")).toBeTruthy();
     expect(screen.queryByText("failed")).toBeNull();
     expect(screen.queryByText(/call is rejected/)).toBeNull();
+  });
+});
+
+describe("ToolCallGroup", () => {
+  const parts: ConversationDataPart[] = [
+    { kind: "data", dataKind: "tool_call", data: { id: "a", name: "get_pods", args: {} } },
+    { kind: "data", dataKind: "tool_call", data: { id: "b", name: "get_logs", args: {} } },
+    { kind: "data", dataKind: "tool_call", data: { id: "c", name: "screenshot", args: {} } },
+    { kind: "data", dataKind: "tool_result", data: { id: "a", name: "get_pods", response: { output: "3 pods" } } },
+    {
+      kind: "data",
+      dataKind: "tool_result",
+      data: { id: "b", name: "get_logs", response: { isError: true, output: "pod not found\nstack…" } },
+    },
+    {
+      kind: "data",
+      dataKind: "tool_result",
+      data: { id: "c", name: "screenshot", response: { images: [{ mimeType: "image/png", data: PIXEL }] } },
+    },
+  ];
+
+  it("collapses several tools into one line, keeping failures and images visible", () => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ToolCallGroup parts={parts} />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Used 3 tools")).toBeTruthy();
+    expect(screen.getByText("1 failed")).toBeTruthy();
+    expect(screen.getByTestId("conversation-tool-error")).toHaveTextContent(/^pod not found$/);
+    expect(screen.getByTestId("conversation-tool-image")).toHaveAttribute("src", `data:image/png;base64,${PIXEL}`);
+    expect(screen.getAllByTestId("conversation-tool-call").map((row) => row.dataset.toolName)).toEqual([
+      "get_logs",
+      "screenshot",
+    ]);
+
+    fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
+    const pods = screen.getAllByTestId("conversation-tool-call")[0]!;
+    expect(pods).toHaveAttribute("data-status", "done");
+    fireEvent.click(within(pods).getByRole("button", { name: /Show details/ }));
+    expect(within(pods).getByTestId("conversation-tool-result")).toHaveTextContent("3 pods");
   });
 });

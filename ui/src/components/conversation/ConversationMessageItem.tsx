@@ -1,11 +1,12 @@
-import type { ComponentType } from "react";
+import { useMemo, type ComponentType } from "react";
 import { Button, Tooltip, Typography } from "antd";
 import { Bell } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { ExtensionSlot, useExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationPartRendererProps, ExtensionConversationPartRenderers } from "@/appExtensions";
-import type { ConversationMessage } from "@/api";
-import { ToolCallCard } from "./ToolCallCard";
+import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
+import { ToolCallCard, ToolCallGroup } from "./ToolCallCard";
+import { isToolPart } from "./toolRuns";
 import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -47,6 +48,21 @@ export function ConversationMessageItem({
   const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user");
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
+  // Tool parts no extension replaces are drawn as groups, keyed by the index of each run's first part.
+  const isCoreToolPart = (part: ConversationPart) => isToolPart(part) && !partRenderers[part.dataKind];
+  const toolRuns = useMemo(() => {
+    const runs = new Map<number, ConversationDataPart[]>();
+    let run: ConversationDataPart[] | undefined;
+    for (const [index, part] of message.parts.entries()) {
+      if (!isToolPart(part) || partRenderers[part.dataKind]) {
+        run = undefined;
+        continue;
+      }
+      if (!run) runs.set(index, (run = []));
+      run.push(part);
+    }
+    return runs;
+  }, [message.parts, partRenderers]);
 
   return (
     <article
@@ -120,6 +136,8 @@ export function ConversationMessageItem({
           // Empty text is a reply still streaming in, so nothing renders it yet.
           if (part.kind === "text" && !part.text) return null;
           const key = part.kind === "data" ? part.dataKind : part.kind;
+          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} />;
+          if (isCoreToolPart(part)) return null;
           // The key picks a renderer typed for this part; TS cannot correlate the two.
           const Renderer = (partRenderers[key] ?? CORE_PART_RENDERERS[key]) as ComponentType<
             ConversationPartRendererProps
