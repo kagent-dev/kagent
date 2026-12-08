@@ -19,7 +19,8 @@ export function Collapse({ open, lazy = false, children }: { open: boolean; lazy
         display: "grid",
         gridTemplateRows: open ? "1fr" : "0fr",
         opacity: open ? 1 : 0,
-        visibility: open ? "visible" : "hidden",
+        // Inherited when open, so an open child of a closed parent stays hidden.
+        visibility: open ? undefined : "hidden",
         minWidth: 0,
         transition: `grid-template-rows ${DURATION} ${ease}, opacity ${DURATION} ${ease}, ${visibility}`,
         "@media (prefers-reduced-motion: reduce)": { transition: `opacity ${DURATION} ${ease}, ${visibility}` },

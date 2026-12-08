@@ -89,6 +89,9 @@ export function bindingOf(event: KeyEventLike, mac = IS_MAC): Binding | undefine
   const key = event.key === " " ? "Space" : event.key;
   if (!key || key === "Dead" || key === "Process" || key === "Unidentified") return undefined;
   if (event.shiftKey && !isSymbol(key)) mods.shift = true;
+  // With ⌘/Ctrl, a non-Latin letter records as its Latin key (Ctrl+J, not Ctrl+о), as matching expects.
+  const latin = /^Key([A-Z])$/.exec(event.code)?.[1];
+  if (mods.mod && latin && /^\p{L}$/u.test(key) && !/^[a-z]$/i.test(key)) return { key: latin.toLowerCase(), ...mods };
   return { key: key.length === 1 ? key.toLowerCase() : key, ...mods };
 }
 
@@ -189,7 +192,7 @@ export function withKeys(label: string, binding: Binding | null): string {
 
 const PRINTABLE_CODE = /^(Key[A-Z]|Digit\d|Numpad\d|Space|Period|Comma|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|IntlBackslash)$/;
 
-// Typing it without ⌘/Ctrl puts text in a field, Option and AltGr combos included.
+// Typing it without ⌘/Ctrl puts text in a field. Alt combos are refused separately.
 const types = (binding: Binding) =>
   binding.key === undefined ? PRINTABLE_CODE.test(binding.code) : binding.key.length === 1 || binding.key === "Space";
 
@@ -203,6 +206,10 @@ export function bindingProblem(id: ShortcutId, binding: Binding, bindings: Bindi
     return `${formatBinding(binding, mac)} is used by ${label}.`;
   }
   const mod = mac ? "⌘" : "Ctrl";
+  // Option types characters on a Mac (⌥E is é), and Ctrl+Alt is AltGr elsewhere.
+  if (SHORTCUTS[id].scope === "composer" && binding.alt) {
+    return mac ? "Option types characters. Use ⌘ instead." : "Ctrl+Alt types characters on some keyboards. Drop Alt.";
+  }
   if (SHORTCUTS[id].scope === "composer" && !binding.mod && types(binding)) {
     return `Add ${mod}, or it fires while you type.`;
   }
@@ -240,6 +247,12 @@ export function parseOverrides(raw: string | null): Overrides {
   for (const id of SHORTCUT_IDS) {
     const value = (data as Record<string, unknown>)[id];
     if (value === null || isBinding(value)) overrides[id] = value;
+  }
+  // A stored binding the dialog would refuse (a clash, or a key that types) falls back to its default.
+  const merged = { ...DEFAULT_BINDINGS, ...overrides };
+  for (const id of SHORTCUT_IDS) {
+    const value = overrides[id];
+    if (value && bindingProblem(id, value, merged)) delete overrides[id];
   }
   return overrides;
 }
@@ -291,13 +304,20 @@ export function useShortcutBindings(): Bindings {
 
 // region Page shortcuts
 
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select"));
+const HANDLES_KEYS =
+  "input, textarea, select, [contenteditable]:not([contenteditable=false]), " +
+  "[role=listbox], [role=tablist], [role=menu], [role=menubar], [role=grid], [role=treegrid], [role=tree], " +
+  "[role=slider], [role=spinbutton], [role=radiogroup], [role=combobox], [role=textbox]";
+
+/** Whether the focused element uses keys itself: a field, a widget, or a focusable scroll region like a payload block. */
+export function handlesKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || !!target.closest(HANDLES_KEYS) || target.matches('[tabindex]:not([tabindex^="-"]):not(a, button)');
 }
 
 /**
- * Runs page-scope shortcuts from a window listener. Plain keys skip editable fields,
- * and nothing fires from inside a dialog.
+ * Runs page-scope shortcuts from a window listener. Plain and Alt keys skip elements
+ * that handle keys themselves, and nothing fires from inside a dialog.
  */
 export function usePageShortcuts(handlers: Partial<Record<ShortcutId, () => void>>) {
   const bindings = useShortcutBindings();
@@ -312,7 +332,8 @@ export function usePageShortcuts(handlers: Partial<Record<ShortcutId, () => void
       for (const [id, run] of Object.entries(handlers) as [ShortcutId, () => void][]) {
         const binding = bindings[id];
         if (!run || !matches(binding, event)) continue;
-        if (!binding?.mod && !binding?.alt && isTyping(event.target)) continue;
+        // Alt counts as typing too: Option and AltGr combos produce characters.
+        if ((!binding?.mod || binding.alt) && handlesKeys(event.target)) continue;
         event.preventDefault();
         run();
         return;

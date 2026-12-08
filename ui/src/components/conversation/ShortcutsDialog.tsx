@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button, Modal, Tooltip } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
 import { Eraser, Lock, RotateCcw } from "lucide-react";
@@ -61,6 +61,7 @@ const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const theme = useTheme();
   const bindings = useShortcutBindings();
+  const headingId = useId();
   const [listening, setListening] = useState<ShortcutId>();
   const [notice, setNotice] = useState<{ id: ShortcutId; text: string; error?: boolean }>();
   const anyCustom = SHORTCUT_IDS.some((id) => !sameBinding(bindings[id], SHORTCUTS[id].binding));
@@ -71,27 +72,35 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
     onClose();
   }
 
-  // While listening, the next key or combo is the new binding; Escape cancels.
-  function capture(event: KeyboardEvent) {
+  // While listening, the next key or combo anywhere is the new binding; Escape or a click outside the row cancels.
+  useEffect(() => {
     if (!listening) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape") {
+    const cancel = () => {
       setListening(undefined);
       setNotice(undefined);
-      return;
-    }
-    const binding = bindingOf(event.nativeEvent);
-    if (!binding) return;
-    const problem = bindingProblem(listening, binding, bindings);
-    if (problem) {
-      setNotice({ id: listening, text: problem, error: true });
-      return;
-    }
-    setBinding(listening, binding);
-    setNotice({ id: listening, text: `Set to ${formatBinding(binding)}` });
-    setListening(undefined);
-  }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") return cancel();
+      const binding = bindingOf(event);
+      if (!binding) return;
+      const problem = bindingProblem(listening, binding, bindings);
+      if (problem) return setNotice({ id: listening, text: problem, error: true });
+      setBinding(listening, binding);
+      setNotice({ id: listening, text: `Set to ${formatBinding(binding)}` });
+      setListening(undefined);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest(`[data-shortcut-row="${listening}"]`))) cancel();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [listening, bindings]);
 
   function act(id: ShortcutId, binding: Binding | null | undefined, text: string) {
     setListening(undefined);
@@ -153,12 +162,12 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         </>
       }
     >
-      <div data-testid="shortcuts-dialog" onKeyDown={capture} css={{ display: "grid", gap: theme.space(3) }}>
-        <p css={{ margin: 0, color: theme.color.textMuted }}>Click Change, then press the new keys.</p>
-        {GROUPS.map((group) => (
+      <div data-testid="shortcuts-dialog" css={{ display: "grid", gap: theme.space(3) }}>
+        <p css={{ margin: 0, color: theme.color.textMuted }}>Click Change, then press the new keys. Esc cancels.</p>
+        {GROUPS.map((group, index) => (
           <section
             key={group}
-            aria-labelledby={`shortcuts-group-${group}`}
+            aria-labelledby={`${headingId}-${index}`}
             css={{
               border: `1px solid ${theme.color.border}`,
               borderRadius: theme.radius.md,
@@ -166,7 +175,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
             }}
           >
             <h3
-              id={`shortcuts-group-${group}`}
+              id={`${headingId}-${index}`}
               css={{
                 margin: 0,
                 padding: `${theme.space(2)} ${theme.space(3)}`,
@@ -189,6 +198,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
                   <li
                     key={key}
                     data-testid={`shortcut-row-${key}`}
+                    data-shortcut-row={key}
                     data-custom={custom}
                     css={{
                       height: ROW_HEIGHT,

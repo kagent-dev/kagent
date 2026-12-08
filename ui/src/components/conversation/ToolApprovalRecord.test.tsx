@@ -1,5 +1,5 @@
 import { ThemeProvider } from "@emotion/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { themeFor } from "@/theme/theme";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -30,7 +30,7 @@ describe("ToolApprovalRecord", () => {
     expect(screen.getByTestId("conversation-approval-args")).toHaveTextContent('"name": "old"');
   });
 
-  it("locks each decided choice with a description, and opens every row's arguments with Expand all", () => {
+  it("locks each decided choice with a description, and opens every row's arguments with Expand all", async () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>
         <ToolApprovalRecord
@@ -53,7 +53,10 @@ describe("ToolApprovalRecord", () => {
 
     const allow = screen.getAllByRole("button", { name: "Allow" })[0]!;
     expect(allow).toHaveAttribute("aria-disabled", "true");
-    expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed.");
+    // The tooltip, shown on focus, is the button's only description.
+    fireEvent.focus(allow);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("You already decided this. It can't be changed.");
+    await waitFor(() => expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed."));
 
     fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
     expect(screen.getAllByRole("button", { name: /hide arguments/i })).toHaveLength(2);

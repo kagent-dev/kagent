@@ -1,4 +1,4 @@
-import { useId, useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
@@ -94,7 +94,6 @@ export function ToolApprovalCard({
       : approved === 0
         ? theme.color.dangerText
         : theme.color.textMuted;
-  const lockedId = useId();
   const [openIds, setOpenIds] = useState(() => new Set(rows.map((row) => row.tool.id).filter((id) => openArgs.has(id))));
   const withArgs = rows.filter((row) => hasArgs(row.tool)).map((row) => row.tool.id);
   const isAllOpen = withArgs.every((id) => openIds.has(id));
@@ -150,12 +149,6 @@ export function ToolApprovalCard({
           />
         ) : null}
       </div>
-      {/* A decided choice is described once, for every locked Allow and Deny. */}
-      {isDecided ? (
-        <span id={lockedId} css={visuallyHidden}>
-          {LOCKED_NOTE}
-        </span>
-      ) : null}
       {/* Raised tiles, inset like the rows of an open tool group. */}
       <div css={{ display: "grid", gap: theme.space(1), padding: `${theme.space(1)} ${theme.space(2)}`, minWidth: 0 }}>
         {rows.map((row) => (
@@ -166,7 +159,7 @@ export function ToolApprovalCard({
             hasChoices={rows.length > 1}
             isOpen={openIds.has(row.tool.id)}
             onToggle={() => setArgsOpen([row.tool.id], !openIds.has(row.tool.id))}
-            lockedId={isDecided ? lockedId : undefined}
+            isLocked={isDecided}
           />
         ))}
       </div>
@@ -207,22 +200,22 @@ function Row({
   hasChoices,
   isOpen,
   onToggle,
-  lockedId,
+  isLocked,
 }: {
   row: ApprovalRow;
   controls?: ApprovalControls;
   hasChoices: boolean;
   isOpen: boolean;
   onToggle: () => void;
-  /** Set on the record: Allow and Deny are locked, described by this element and a tooltip. */
-  lockedId?: string;
+  /** Set on the record: Allow and Deny are locked, and the tooltip (which sets aria-describedby on focus) says why. */
+  isLocked?: boolean;
 }) {
   const theme = useTheme();
   const tile = useNestedTile();
   const { tool, decision } = row;
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
   const choice = (button: ReactElement) =>
-    lockedId ? (
+    isLocked ? (
       // Motion off: tooltips appear without an open animation.
       <ConfigProvider theme={{ token: { motion: false } }}>
         <Tooltip title={LOCKED_NOTE} trigger={["hover", "focus"]}>
@@ -232,7 +225,7 @@ function Row({
     ) : (
       button
     );
-  const lock = lockedId ? { "aria-disabled": true, "aria-describedby": lockedId } : { disabled: controls?.isLocked };
+  const lock = isLocked ? { "aria-disabled": true } : { disabled: controls?.isLocked };
 
   const line = (
     <>

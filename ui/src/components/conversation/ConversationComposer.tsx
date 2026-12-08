@@ -445,7 +445,7 @@ export function ConversationComposer({
             </Tooltip>
           ) : (
             <Tooltip
-              title={`Send with Enter${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. Shift+Enter adds a new line.`}
+              title={`Send with ${formatBinding({ key: "Enter" })}${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. ${formatBinding({ key: "Enter", shift: true })} adds a new line.`}
             >
               <Button
                 type="primary"

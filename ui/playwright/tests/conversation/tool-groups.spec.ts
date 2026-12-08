@@ -55,8 +55,10 @@ test("conversation: a decided approval explains its locked choices", async ({ pa
   await expect(record.getByTestId("conversation-approval-args")).toHaveCount(2);
   for (const args of await record.getByTestId("conversation-approval-args").all()) await expect(args).toBeVisible();
 
-  await allow.hover();
+  // The tooltip on focus is the button's description, read once.
+  await allow.focus();
   await expect(page.getByRole("tooltip")).toHaveText("You already decided this. It can't be changed.");
+  await expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed.");
   // Not actionable: the record keeps its outcome.
   await allow.click({ force: true });
   await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You approved 1 and rejected 1");

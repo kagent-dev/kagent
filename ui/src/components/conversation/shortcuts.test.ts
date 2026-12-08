@@ -4,6 +4,7 @@ import {
   bindingProblem,
   DEFAULT_BINDINGS,
   formatBinding,
+  handlesKeys,
   keysOf,
   matches,
   parseOverrides,
@@ -72,6 +73,11 @@ describe("matches", () => {
     expect(matches({ code: "KeyD", alt: true, mod: true }, pressed, true)).toBe(true);
   });
 
+  it("records a non-Latin letter with ⌘/Ctrl as its Latin key", () => {
+    expect(bindingOf(press({ key: "о", code: "KeyJ", ctrlKey: true }), false)).toEqual({ key: "j", mod: true });
+    expect(bindingOf(press({ key: "о", code: "KeyJ" }), false)).toEqual({ key: "о" });
+  });
+
   it("ignores dead keys and lone modifiers", () => {
     expect(bindingOf(press({ key: "Dead", code: "Quote" }), false)).toBeUndefined();
     expect(bindingOf(press({ key: "Shift", code: "ShiftLeft", shiftKey: true }), false)).toBeUndefined();
@@ -111,9 +117,17 @@ describe("bindingProblem", () => {
   it.each([
     ["a letter", { key: "k" }],
     ["Shift and a letter", { key: "k", shift: true }],
-    ["Option and a letter", { code: "KeyK", alt: true }],
   ] as [string, Binding][])("refuses %s for a shortcut that fires while typing", (_, binding) => {
     expect(bindingProblem("send", binding, DEFAULT_BINDINGS, false)).toBe("Add Ctrl, or it fires while you type.");
+  });
+
+  it("refuses Option on a Mac and AltGr elsewhere for a shortcut that fires while typing", () => {
+    expect(bindingProblem("send", { code: "KeyE", alt: true, mod: true }, DEFAULT_BINDINGS, true)).toBe(
+      "Option types characters. Use ⌘ instead.",
+    );
+    expect(bindingProblem("send", { code: "KeyQ", alt: true, mod: true }, DEFAULT_BINDINGS, false)).toBe(
+      "Ctrl+Alt types characters on some keyboards. Drop Alt.",
+    );
   });
 
   it("allows a plain key for a page shortcut, but not Tab", () => {
@@ -145,5 +159,27 @@ describe("parseOverrides", () => {
     ["neither key nor code", JSON.stringify({ send: { mod: true } })],
   ])("falls back to defaults for %s", (_, raw) => {
     expect(parseOverrides(raw)).toEqual({});
+  });
+
+  it.each([
+    ["plain Enter, which would send twice", { send: { key: "Enter" } }],
+    ["a key that types, for a composer shortcut", { dictate: { key: "k" } }],
+    ["a clash with another shortcut", { latest: { key: "Enter", mod: true } }],
+  ])("drops a stored binding the dialog would refuse: %s", (_, stored) => {
+    expect(parseOverrides(JSON.stringify(stored))).toEqual({});
+  });
+});
+
+describe("handlesKeys", () => {
+  it.each([
+    ["a text field", "<input />", true],
+    ["a focusable scroll region", '<pre tabindex="0"></pre>', true],
+    ["an option in a listbox", '<div role="listbox"><div role="option" tabindex="-1"></div></div>', true],
+    ["a button", '<button tabindex="0"></button>', false],
+    ["a region focused by script only", '<div tabindex="-1"></div>', false],
+  ])("%s", (_, html, expected) => {
+    document.body.innerHTML = html;
+    const target = document.body.querySelector("[role=option]") ?? document.body.firstElementChild;
+    expect(handlesKeys(target)).toBe(expected);
   });
 });
