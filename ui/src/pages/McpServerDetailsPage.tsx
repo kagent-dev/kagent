@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { Copy, FilterX, Info, Search } from "lucide-react";
+import { Copy, FilterX, Info, Search, Wrench } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, type To } from "react-router-dom";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
@@ -426,9 +426,10 @@ export function McpServerDetailsPage() {
                 {
                   key: "tools",
                   label: live.terms.length ? `Tools (${matchingTools.length} of ${discovered.length})` : `Tools (${discovered.length})`,
+                  icon: <Wrench size={14} aria-hidden />,
                   children: <div data-testid="mcp-server-tools">{toolsTab}</div>,
                 },
-                { key: REFERENCED_BY, label: "Referenced by", children: referencedByTab },
+                { key: REFERENCED_BY, label: "Referenced by", icon: <resourceIcons.template size={14} aria-hidden />, children: referencedByTab },
               ]}
             />
           </>

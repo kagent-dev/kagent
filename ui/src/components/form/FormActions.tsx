@@ -76,7 +76,7 @@ export function FormActions({
   };
 
   return (
-    <div ref={footer} css={{ display: "flex", flexDirection: "column", gap: theme.space(3) }}>
+    <div ref={footer} data-form-actions css={{ display: "flex", flexDirection: "column", gap: theme.space(3) }}>
       {error}
       {/* Like a dialog footer: why it's blocked on the left, Cancel then the primary action on the right. */}
       <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: theme.space(3) }}>

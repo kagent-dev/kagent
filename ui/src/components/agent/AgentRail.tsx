@@ -22,6 +22,7 @@ import {
   ChevronsUpDown,
   Copy,
   FileText,
+  MessageSquare,
   MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
@@ -1492,8 +1493,8 @@ function ConversationEntry({
           Stop active turns and delete
         </Checkbox></div>
       </Modal>
-      {/* The checkbox keeps its slot while hidden, so nothing moves as the pointer
-          crosses a row. It shows on hover, on focus, and while anything is selected. */}
+      {/* The icon and checkbox share one slot, so nothing moves as the pointer crosses a
+          row. The checkbox replaces the icon on hover, on focus, and while anything is selected. */}
       <span
         css={{
           display: "grid",
@@ -1502,8 +1503,21 @@ function ConversationEntry({
           width: 16,
           height: 22,
           flexShrink: 0,
+          "& > *": { gridArea: "1 / 1" },
+          "&:focus-within > svg": { opacity: 0 },
         }}
       >
+        <MessageSquare
+          size={13}
+          aria-hidden
+          data-testid={`rail-conversation-icon-${instance.id}`}
+          css={{
+            color: theme.color.textMuted,
+            opacity: isSelecting || isSelected ? 0 : 1,
+            transition: "opacity 100ms ease",
+            "li:hover &": { opacity: 0 },
+          }}
+        />
         <Checkbox
           checked={isSelected}
           data-testid={`rail-conversation-select-${instance.id}`}

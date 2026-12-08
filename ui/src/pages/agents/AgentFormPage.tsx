@@ -27,6 +27,7 @@ import { isValidNamespace, isValidObjectName, OBJECT_NAME_HINT } from "@/compone
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { BackLink } from "@/components/form/BackLink";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { NameInput } from "@/components/form/NameInput";
 import { NamespaceSelect } from "@/components/form/NamespaceSelect";
@@ -86,7 +87,7 @@ export function AgentFormPage() {
           // A copy source that could not be had leaves a blank form, with the reason above it.
           <>
             {copying ? (
-              <div css={{ maxWidth: 860 }}>
+              <div css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
                 <CopyNotice kind="agent" from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="agent-copy-error" />
               </div>
             ) : null}
@@ -106,7 +107,7 @@ export function AgentFormPage() {
         ) : editing && existing.data ? (
           <AgentForm agent={existing.data} />
         ) : (
-          <div css={{ maxWidth: 860 }}>
+          <div css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
             <Skeleton active paragraph={{ rows: 8 }} />
           </div>
         )}
@@ -242,12 +243,8 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
   };
 
   return (
-    <div
+    <FormColumn
       css={{
-        display: "flex",
-        flexDirection: "column",
-        gap: theme.space(5),
-        maxWidth: 860,
         // A section's last field drops antd's item margin, so the card's padding alone frames it.
         "& > section .ant-form:last-child > .ant-form-item:last-child": { marginBottom: 0 },
       }}
@@ -474,7 +471,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="agent-form" />
-    </div>
+    </FormColumn>
   );
 }
 

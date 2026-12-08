@@ -8,6 +8,7 @@ import { DurationInput } from "@/components/form/DurationInput";
 import { durationFromSeconds } from "@/components/form/duration";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { toastSaved } from "@/components/form/saveToast";
 import { UnsavedChangesModal } from "@/components/form/UnsavedChangesModal";
@@ -16,7 +17,6 @@ import { useUnsavedChangesGuard } from "@/components/form/useUnsavedChangesGuard
 import type { ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 import { fromJson } from "@bufbuild/protobuf";
 import { DurationSchema } from "@bufbuild/protobuf/wkt";
-import { useTheme } from "@emotion/react";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { DEFAULT_TIMEOUT_SECONDS, TIMEOUT_MAX_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
@@ -57,7 +57,6 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
   cancelTo: string;
   onSaved: (schedule: ScheduledRun) => void;
 }) {
-  const theme = useTheme();
   const invalidateSchedules = useInvalidateScheduledRuns();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<unknown>();
@@ -147,7 +146,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
     {scheduleDescription(scheduleCron(timing))} ({draft.timeZone.trim() || "UTC"})
   </span> : undefined;
 
-  return <div css={{ display: "flex", flexDirection: "column", gap: theme.space(4), maxWidth: 720 }}>
+  return <FormColumn>
     <Form layout="vertical" component="div" disabled={saving} onKeyDown={submitOnEnter}>
       {!schedule && <>
         {loadError && <Alert type="error" showIcon title="Could not load agents" description={loadError.message} />}
@@ -260,5 +259,5 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         data-testid="schedule-form-error" /> : undefined}
     />
     <UnsavedChangesModal blocker={blocker} testIdPrefix="schedule" />
-  </div>;
+  </FormColumn>;
 }

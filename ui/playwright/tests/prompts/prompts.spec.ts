@@ -89,6 +89,21 @@ test("prompts: a library is created, read, changed and deleted", async ({
     await expectSettled(page);
   });
 
+  await test.step("2b. the overview explains includes and stays collapsed across a reload", async () => {
+    const toggle = page.getByTestId("prompts-overview-toggle");
+    const example = page.getByTestId("prompts-include-example");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(example).toContainText('{{include "library/key"}}');
+    await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(example).toBeHidden();
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(example).toBeVisible();
+    await expect(rowNamed(page, SEEDED[0])).toHaveCount(1, { timeout: 30_000 });
+  });
+
   await test.step("3. opening a library shows each fragment and how to include it", async () => {
     await rowNamed(page, "shared-fragments").getByRole("link").first().click();
     await expect(page).toHaveURL(/\/prompts\/kagent\/shared-fragments$/);

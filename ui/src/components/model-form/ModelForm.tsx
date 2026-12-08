@@ -21,6 +21,7 @@ import { SubmitError } from "@/components/common/SubmitError";
 import { DurationInput } from "@/components/form/DurationInput";
 import { secondsFromText, secondsText } from "@/components/form/duration";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
 import { NameInput } from "@/components/form/NameInput";
@@ -418,7 +419,7 @@ export function ModelForm({
   };
 
   return (
-    <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 720 }}>
+    <FormColumn>
       {providers.error || providerModels.error ? (
         <Alert
           type="warning"
@@ -816,6 +817,6 @@ export function ModelForm({
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="model" />
-    </Space>
+    </FormColumn>
   );
 }

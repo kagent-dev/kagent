@@ -20,6 +20,7 @@ import { BackLink } from "@/components/form/BackLink";
 import { DurationInput } from "@/components/form/DurationInput";
 import { durationFromSeconds, secondsFromDuration } from "@/components/form/duration";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
 import { NameInput } from "@/components/form/NameInput";
@@ -140,11 +141,7 @@ export function McpServerNewPage() {
       icon={resourceIcons.mcpServer}
       description="Connect an MCP server you already host. Agents can then call its tools."
     >
-      <Space
-        orientation="vertical"
-        size="middle"
-        css={{ display: "flex", maxWidth: 720 }}
-      >
+      <FormColumn>
         {from ? (
           <Alert
             type="info"
@@ -318,7 +315,7 @@ export function McpServerNewPage() {
         />
 
         <UnsavedChangesModal blocker={blocker} testIdPrefix="mcp" />
-      </Space>
+      </FormColumn>
     </PageFrame>
     </>
   );

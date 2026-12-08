@@ -15,6 +15,7 @@ export function FieldRow({
   const theme = useTheme();
   return (
     <div
+      data-field-row
       css={{
         display: "grid",
         gridTemplateColumns: columns ?? "repeat(auto-fit, minmax(240px, 1fr))",
