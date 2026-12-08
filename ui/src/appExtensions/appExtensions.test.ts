@@ -6,6 +6,7 @@ import {
   buildSidebarSections,
   defineExtensionFormField,
   extensionAgentLinks,
+  extensionAgentPageTabs,
   extensionBranding,
   extensionConversationPartRenderers,
   extensionFormFields,
@@ -358,6 +359,16 @@ describe("composing several installed extensions", () => {
     expect(items.map((item) => item.key)).toEqual(["early", "late"]);
   });
 
+  it("concatenates agent page tabs from every extension and re-sorts them", () => {
+    const tab = (key: string, order: number) => ({ key, order, label: key, Component: noopComponent });
+    const tabs = extensionAgentPageTabs([
+      extension("a", { agentPageTabs: [tab("late", 400)] }),
+      extension("b", { agentPageTabs: [tab("early", 150)] }),
+    ]);
+
+    expect(tabs.map((item) => item.key)).toEqual(["early", "late"]);
+  });
+
   it("concatenates form fields for the form they target", () => {
     const field = (id: string) =>
       defineExtensionFormField<string>({
@@ -589,6 +600,16 @@ describe("validateAppExtensions", () => {
    * without this the second extension's page is simply unreachable and nothing says
    * so — which is the whole class of failure the array introduces.
    */
+  it("rejects two extensions contributing the same agent page tab key", () => {
+    const tab = { key: "diagram", order: 150, label: "Diagram", Component: () => null };
+    expect(() =>
+      validateAppExtensions([
+        { id: "a", name: "A", agentPageTabs: [tab] },
+        { id: "b", name: "B", agentPageTabs: [tab] },
+      ]),
+    ).toThrow(/agent page tab key "diagram" is contributed by more than one extension/);
+  });
+
   it("rejects two extensions claiming the same route path", () => {
     expect(() =>
       validateAppExtensions([
@@ -724,6 +745,20 @@ describe("validateExtensionConfig", () => {
       agentRailItems: [extensionItem("newConversation", 10)],
     };
     expect(() => validateExtensionConfig(config)).toThrow(/agentRailOverrides/);
+  });
+
+  it("rejects duplicate agent page tab keys", () => {
+    const tab = { key: "dup", order: 400, label: "Dup", Component: () => null };
+    const config: AppExtensionConfig = { ...base, agentPageTabs: [tab, tab] };
+    expect(() => validateExtensionConfig(config)).toThrow(/agent page tab key "dup" is declared twice/);
+  });
+
+  it("rejects an agent page tab key that is one of the application's own", () => {
+    const config: AppExtensionConfig = {
+      ...base,
+      agentPageTabs: [{ key: "overview", order: 50, label: "Mine", Component: () => null }],
+    };
+    expect(() => validateExtensionConfig(config)).toThrow(/application's own/);
   });
 
   it("reports every problem in one throw", () => {

@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { Alert, Descriptions, Modal, Skeleton } from "antd";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Alert, Button, Descriptions, Modal, Skeleton } from "antd";
+import { ArrowUpRight } from "lucide-react";
 import { useTheme } from "@emotion/react";
+import { useExtensionAgentLinks } from "@/appExtensions";
 import { instanceFields } from "@/components/agent-instances/instanceFields";
 import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
-import { agentPageUrl } from "@/components/agent/agentUrl";
+import { agentPageUrl, agentUrl } from "@/components/agent/agentUrl";
 import { bareName, type AgentInstance, type ApiError } from "@/api";
 
 /**
@@ -43,6 +46,11 @@ export function ConversationDetailsModal({
   const theme = useTheme();
   const data = instance.data;
   const [isRenaming, setRenaming] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const links = useExtensionAgentLinks();
+  // Through `agentLinks.details` like the rail, so a product serving this page itself gets it.
+  const detailsHref = data ? links?.details?.({ id: data.id }) ?? agentUrl.details({ id: data.id }) : undefined;
 
   const agentHref = data?.agent
     ? agentPageUrl({
@@ -56,7 +64,26 @@ export function ConversationDetailsModal({
     <Modal
       open={open}
       onCancel={onClose}
-      footer={null}
+      footer={
+        // Not on the page it leads to: there it would only reopen what is showing.
+        detailsHref && detailsHref !== location.pathname ? (
+          // A real `href`, so it reads as a link and opens in a new tab on a modified
+          // click; a plain click stays in the app.
+          <Button
+            href={detailsHref}
+            icon={<ArrowUpRight size={14} aria-hidden />}
+            data-testid="conversation-details-open-page"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onClose();
+              void navigate(detailsHref);
+            }}
+          >
+            Open details page
+          </Button>
+        ) : null
+      }
       width={720}
       title="Conversation details"
       data-testid="conversation-details-modal"

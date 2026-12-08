@@ -1,7 +1,7 @@
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import type { ExtensionSlotComponents } from "./extensionPoints";
 import type { ExtensionFormFieldContribution } from "./formFields";
-import type { AgentInstance, ApiCallId, ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
+import type { Agent, AgentInstance, ApiCallId, ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
 import type { ExtensionApi } from "./api/extensionApi";
 import type { ExtensionTheme } from "./theme";
 import type { ExtensionAgentRailOverrides } from "./railOverrides";
@@ -159,6 +159,28 @@ export interface ExtensionAgentRailItemContribution {
   Component: ComponentType<ExtensionAgentRailItemProps>;
 }
 
+/** Props a contributed agent page tab receives. */
+export interface ExtensionAgentPageTabProps {
+  /** The Agent the page is showing. The tab renders only once it has been read. */
+  agent: Agent;
+}
+
+/**
+ * A tab a product adds to the agent page, beside Overview, Conversations and Schedules.
+ *
+ * The application's tabs carry orders 100, 200 and 300, so `order` places a
+ * contribution between or after them. `key` is also the tab's `?tab=` value, so a
+ * link can open it directly.
+ */
+export interface ExtensionAgentPageTabContribution {
+  /** Unique across core and contributed tabs; also its `?tab=` value. */
+  key: string;
+  order: number;
+  label: ReactNode;
+  icon?: ReactNode;
+  Component: ComponentType<ExtensionAgentPageTabProps>;
+}
+
 /**
  * Agent-navigation links an extension may redefine.
  *
@@ -293,6 +315,12 @@ export interface AppExtensionConfig {
    * application ships: hide, rename, retarget, re-icon, reorder.
    */
   agentRailOverrides?: ExtensionAgentRailOverrides;
+
+  /**
+   * **Additive.** Tabs added to the agent page, interleaved with the application's
+   * own by `order`.
+   */
+  agentPageTabs?: readonly ExtensionAgentPageTabContribution[];
 }
 
 /** A conversation part's renderer key: its `kind`, or its `dataKind` for a data part. */

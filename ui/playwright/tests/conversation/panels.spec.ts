@@ -41,6 +41,13 @@ test("conversation: a conversation's record is read without leaving the conversa
   // *is* lives on its AgentTemplate and how it *runs* on its Harness, so a control here
   // would offer something that does not exist.
   await expect(page.getByTestId("agent-details-edit")).toHaveCount(0);
+
+  // The full details page is one click away, as a real link.
+  const openPage = page.getByTestId("conversation-details-open-page");
+  await expect(openPage).toHaveAttribute("href", `/agents/${instances.ready}`);
+  await openPage.click();
+  await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}$`));
+  await expect(page.getByTestId("conversation-details-modal")).toBeHidden();
 });
 
 test("conversation: the agent panel says what the conversation cannot", async ({ page }) => {

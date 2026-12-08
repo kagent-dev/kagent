@@ -5,6 +5,7 @@ import { isExtensionTableId } from "./tableColumns";
 import { coreRouteKeys } from "@/router/router";
 import type { AppExtensionConfig } from "./types";
 import { CORE_RAIL_KEYS } from "@/components/agent/railItems";
+import { CORE_AGENT_PAGE_TAB_KEYS } from "@/components/agent/agentPageTabs";
 
 /**
  * Thrown when an install is malformed. A broken extension config is a deployment
@@ -165,6 +166,18 @@ function problemsIn(
     seenRailKeys.add(item.key);
   }
 
+  // A tab's key is its `?tab=` value, so one sharing a core key could never be selected.
+  const seenTabKeys = new Set<string>();
+  for (const tab of config.agentPageTabs ?? []) {
+    if (seenTabKeys.has(tab.key)) {
+      problems.push(`agent page tab key "${tab.key}" is declared twice`);
+    }
+    if (CORE_AGENT_PAGE_TAB_KEYS.includes(tab.key)) {
+      problems.push(`agent page tab key "${tab.key}" is one of the application's own`);
+    }
+    seenTabKeys.add(tab.key);
+  }
+
   const reserved = new Set(reservedPaths);
   const seenPaths = new Set<string>();
   for (const route of config.routes ?? []) {
@@ -238,6 +251,20 @@ function collisionsAcross(extensions: readonly AppExtensionConfig[]): string[] {
     ).map(
       ([key, owners]) =>
         `agent rail item key "${key}" is contributed by more than one extension (${owners.join(", ")})`,
+    ),
+  );
+
+  problems.push(
+    ...duplicates(
+      extensions.flatMap((extension) =>
+        (extension.agentPageTabs ?? []).map((tab) => ({
+          owner: extension.id,
+          value: tab.key,
+        })),
+      ),
+    ).map(
+      ([key, owners]) =>
+        `agent page tab key "${key}" is contributed by more than one extension (${owners.join(", ")})`,
     ),
   );
 
