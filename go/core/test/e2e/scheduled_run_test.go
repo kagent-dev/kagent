@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -140,9 +139,12 @@ func TestSharedScheduleContinuesAfterApprovalExpires(t *testing.T) {
 		expired := f.waitExecution(t, first.Id, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT)
 		require.Equal(t, a2atype.TaskStateCanceled, f.task(t, expired).Status.State)
 
-		next := f.waitForTaskState(t, f.trigger(t).Id, a2atype.TaskStateInputRequired, a2atype.TaskStateCompleted)
+		// A text-only reply proves the new task can finish without replaying
+		// the mock tool search or leaving another approval parked.
+		next := f.runInConversation(t, "Confirm the scheduled conversation resumed.", timeout, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
 		require.Equal(t, first.SessionId, next.SessionId)
 		require.NotEqual(t, first.TaskId, next.TaskId)
+		require.Contains(t, taskText(f.task(t, next)), "The scheduled conversation resumed.")
 	})
 }
 
@@ -327,23 +329,28 @@ func (f *scheduledFixture) waitExecution(t *testing.T, id string, want apiv1.Sch
 	return execution
 }
 
-func (f *scheduledFixture) waitForTaskState(t *testing.T, id string, states ...a2atype.TaskState) *apiv1.ScheduledRunExecution {
+func (f *scheduledFixture) waitForTaskState(t *testing.T, id string, want a2atype.TaskState) *apiv1.ScheduledRunExecution {
 	t.Helper()
 	var execution *apiv1.ScheduledRunExecution
-	require.NoError(t, wait.PollUntilContextTimeout(f.ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+	var taskState a2atype.TaskState
+	err := wait.PollUntilContextTimeout(f.ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
 		result, err := f.schedules.GetScheduledRunExecution(ctx, &apiv1.GetScheduledRunExecutionRequest{ExecutionId: id})
 		if err != nil {
 			return false, err
 		}
 		execution = result.GetExecution()
-		if execution.GetTaskId() != "" && slices.Contains(states, f.task(t, execution).Status.State) {
-			return true, nil
+		if execution.GetTaskId() != "" {
+			taskState = f.task(t, execution).Status.State
+			if taskState == want {
+				return true, nil
+			}
 		}
 		if execution.GetCompletedAt() != nil {
 			return false, fmt.Errorf("execution ended in %s: %s", execution.State, execution.FailureReason)
 		}
 		return false, nil
-	}))
+	})
+	require.NoError(t, err, "waiting for task state %s, last task state %s, last execution: %v", want, taskState, execution)
 	return execution
 }
 
