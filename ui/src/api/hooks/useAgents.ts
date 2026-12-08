@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { isNotFound, isPermissionDenied } from "../ApiError";
 import { isAgentSettling, type Agent } from "../domain/agents";
 import { parseRef } from "../domain/common";
@@ -6,12 +7,25 @@ import { type ApiResource, useApiResource } from "./useApiResource";
 import { useListAcrossNamespaces } from "./useListAcrossNamespaces";
 import { useInvalidateKeys } from "./useInvalidateKeys";
 
+/** How long one caller keeps re-reading an agent that stays settling. */
+const SETTLING_POLL_LIMIT_MS = 10 * 60 * 1000;
+
 export function useAgent(namespace: string | undefined, name: string | undefined) {
+  const polling = useRef<{ ref: string; since: number }>(undefined);
   return useApiResource(
     namespace && name ? ["agents.get", namespace, name] : null,
     () => apiClient.agentBuildingBlocks.agent(namespace!, name!),
-    // Re-reads while a revision is being prepared, so a new agent turns ready without a reload.
-    { refreshInterval: (agent) => (agent && isAgentSettling(agent) ? 3000 : 0) },
+    // Re-reads while a revision is being prepared, so a new agent turns ready without a reload, for up to 10 minutes.
+    {
+      refreshInterval: (agent) => {
+        if (!agent || !isAgentSettling(agent)) {
+          polling.current = undefined;
+          return 0;
+        }
+        if (polling.current?.ref !== agent.ref) polling.current = { ref: agent.ref, since: Date.now() };
+        return Date.now() - polling.current.since < SETTLING_POLL_LIMIT_MS ? 3000 : 0;
+      },
+    },
   );
 }
 

@@ -4,6 +4,7 @@ import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import {
   createEach,
   enableExamplesCommand,
+  harnessPoolMissing,
   isPending,
   isPresent,
   itemStatus,
@@ -104,7 +105,7 @@ describe("quickstart install settings", () => {
 
   it("upgrades the default release, without --version, when the chart passes nothing", () => {
     expect(enableExamplesCommand()).toBe(
-      "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+      "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
     );
   });
 
@@ -117,13 +118,25 @@ describe("quickstart install settings", () => {
       CHART_VERSION: "1.2.3",
     };
     expect(enableExamplesCommand()).toBe(
-      "helm upgrade my-rel oci://ghcr.io/kagent-dev/kagent/helm/kagent -n other-ns --version 1.2.3 --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+      "helm upgrade my-rel oci://ghcr.io/kagent-dev/kagent/helm/kagent -n other-ns --version 1.2.3 --reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
     );
     const helm = specialistTemplate(byKey("helm"), catalog, MODEL)!;
     expect(helm.metadata.namespace).toBe("agents");
     expect(helm.spec.tools?.[0].mcp?.server).toEqual({ kind: "RemoteMCPServer", name: "my-rel-tool-server" });
     expect(quickstartHarness().metadata.namespace).toBe("agents");
     expect(quickstartAgent("helm-agent", "platform-helm").metadata.namespace).toBe("agents");
+  });
+
+  it("builds the harness on the chart's pool and snapshot location, and says when that pool is missing", () => {
+    window.environmentVariables = { HARNESS_WORKER_POOL: "gpu-pool", HARNESS_SNAPSHOT_LOCATION: "s3://team-bucket/snapshots/" };
+    expect(quickstartHarness().spec.substrate).toEqual({
+      workerPoolRef: { name: "gpu-pool" },
+      snapshotPolicy: { location: "s3://team-bucket/snapshots/" },
+    });
+    expect(harnessPoolMissing(["gpu-pool"])).toBeUndefined();
+    expect(harnessPoolMissing(["kagent-default"])).toBe("The gpu-pool worker pool isn't in kagent. Create it, or use Custom.");
+    // A pool list the caller can't read leaves the check to the controller.
+    expect(harnessPoolMissing(undefined)).toBeUndefined();
   });
 });
 

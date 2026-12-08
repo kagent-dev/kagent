@@ -406,7 +406,6 @@ export function AgentTemplateForm({
               />
             </div>
 
-            {/* Read-only, the prompt is one framed block; long lines scroll inside it. */}
             {draft.promptSource === "inline" && asInputs ? (
               // Read-only rather than disabled, so it can still take focus and scroll; long lines scroll inside it.
               <Input.TextArea

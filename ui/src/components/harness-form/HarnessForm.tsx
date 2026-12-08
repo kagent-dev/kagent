@@ -57,7 +57,7 @@ export function HarnessForm({
   inDialog?: boolean;
   /** Told whenever the form starts or stops differing from the one it opened with. */
   onDirtyChange?: (dirty: boolean) => void;
-} &({ copyOf?: undefined } | { namespace?: undefined })) {
+} & ({ copyOf?: undefined } | { namespace?: undefined })) {
   const namespaces = useNamespaces();
   const invalidateHarnesses = useInvalidateHarnesses();
   const existing = (harness ?? copyOf)?.resource.spec as HarnessSpec | undefined;

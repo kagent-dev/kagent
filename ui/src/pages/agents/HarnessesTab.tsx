@@ -22,7 +22,7 @@ import { backLinkState } from "@/router/backLink";
 import { useTheme } from "@emotion/react";
 import { Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Container } from "lucide-react";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { useMemo } from "react";
 import { harnessDeleteWarning } from "./harnessDeleteWarning";
 import { QuickstartEmptyState } from "./QuickstartEmptyState";
@@ -188,7 +188,7 @@ export function HarnessesTab() {
       ) : showEmpty ? (
         <QuickstartEmptyState
           testId="harnesses-empty"
-          icon={Container}
+          icon={resourceIcons.harness}
           title="No harnesses yet"
           description="Create the example harness with the Quickstart."
         />

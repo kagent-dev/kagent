@@ -256,6 +256,12 @@ export const mockTransport: Transport = {
       );
     }
 
+    // `?fail=create:a,b` fails the creates of resources named a or b, for a run where only some fail.
+    const failedCreates = new URLSearchParams(window.location.search).get("fail")?.match(/^create:(.+)$/)?.[1].split(",");
+    if (failedCreates && /\/Create/.test(rpc) && failedCreates.includes((message as { ref?: { name?: string } }).ref?.name ?? "")) {
+      throw new ConnectError("The mock backend was asked to fail this create.", Code.Internal);
+    }
+
     // `?fail=models` fails only the model list, for a page that reads it beside others.
     if (
       new URLSearchParams(window.location.search).get("fail") === "models" &&
@@ -1066,8 +1072,8 @@ const agentTemplateMessage = (template: AgentTemplate) => ({
 });
 
 /** The template at this ref, or the controller's own `NotFound`. */
-function templateFor(namespace: string, name: string): AgentTemplate {
-  const found = allAgentTemplates().find(
+function templateFor(namespace: string, name: string, seed: Seed): AgentTemplate {
+  const found = allAgentTemplates(seed).find(
     (template) => template.namespace === namespace && template.name === name,
   );
   if (!found) {
@@ -1151,9 +1157,9 @@ on(AgentTemplateService.method.listAgentTemplates, (input, call) => {
   };
 });
 
-on(AgentTemplateService.method.getAgentTemplate, (input) => ({
+on(AgentTemplateService.method.getAgentTemplate, (input, call) => ({
   agentTemplate: agentTemplateMessage(
-    templateFor(requireNamespace(input.ref?.namespace ?? ""), input.ref?.name ?? ""),
+    templateFor(requireNamespace(input.ref?.namespace ?? ""), input.ref?.name ?? "", call.seed),
   ),
 }));
 
@@ -1302,7 +1308,7 @@ on(AgentTemplateService.method.updateAgentTemplate, (input, call) => {
   const name = input.ref?.name ?? "";
   // Reads first, so updating something that is not there fails the way it would on
   // a cluster rather than quietly creating it.
-  templateFor(namespace, name);
+  templateFor(namespace, name, call.seed);
   if (call.scenario === "error") {
     throw new ConnectError("the mock backend was asked to fail", Code.Internal);
   }
@@ -1314,10 +1320,10 @@ on(AgentTemplateService.method.updateAgentTemplate, (input, call) => {
   };
 });
 
-on(AgentTemplateService.method.deleteAgentTemplate, (input) => {
+on(AgentTemplateService.method.deleteAgentTemplate, (input, call) => {
   const namespace = requireNamespace(input.ref?.namespace ?? "");
   const name = input.ref?.name ?? "";
-  templateFor(namespace, name);
+  templateFor(namespace, name, call.seed);
   markDeleted(`${namespace}/${name}`);
   return {};
 });
@@ -1443,11 +1449,12 @@ function substratePage<T>(rows: T[], pageSize: number, pageToken: string) {
 
 // Kubernetes only, like the controller, so it answers whatever ate-api is doing.
 on(SystemService.method.listWorkerPools, (input, call) => {
-  if (call.scenario === "empty") return { workerPools: [] };
+  // `fresh` keeps the pool the chart's harness needs; `empty` has none.
+  if (call.seed === "none") return { workerPools: [] };
   const inScope = substrateScope(input.namespace);
   return {
     workerPools: mockSubstrateInventory.workerPools
-      .filter((pool) => inScope(pool.namespace))
+      .filter((pool) => inScope(pool.namespace) && (call.seed === "all" || pool.name === "kagent-default"))
       .map(substrateWorkerPoolMessage),
   };
 });
@@ -1702,13 +1709,13 @@ on(ScheduledRunService.method.listScheduledRunExecutions, (input, call) => {
 });
 
 const agentMessage = (agent: Agent) => ({ ref: { namespace: agent.namespace, name: agent.name }, resource: structured("Agent", agent.resource) });
-function agentFor(namespace: string, name: string): Agent {
-  const found = allAgents().find(agent => agent.namespace === namespace && agent.name === name);
+function agentFor(namespace: string, name: string, seed: Seed): Agent {
+  const found = allAgents(seed).find(agent => agent.namespace === namespace && agent.name === name);
   if (!found) throw notFound("Agent");
   return found;
 }
 on(AgentService.method.listAgents, (input, call) => ({ agents: allAgents(call.seed).filter(agent => !input.namespace || agent.namespace === input.namespace).map(agentMessage) }));
-on(AgentService.method.getAgent, input => ({ agent: agentMessage(agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "")) }));
+on(AgentService.method.getAgent, (input, call) => ({ agent: agentMessage(agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed)) }));
 function writeAgent(ref: {namespace: string; name: string} | undefined, value: JsonObject | undefined, seed: Seed, previous?: Agent): Agent {
   const namespace = requireNamespace(ref?.namespace ?? "");
   const name = requireOptionalName("agent", ref?.name);
@@ -1774,12 +1781,12 @@ on(AgentService.method.createAgent, (input, call) => {
   return {agent: agentMessage(saveAgent(agent))};
 });
 on(AgentService.method.updateAgent, (input, call) => {
-  const previous = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "");
+  const previous = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed);
   const agent = writeAgent(input.ref, input.resource?.value, call.seed, previous);
   return {agent: agentMessage(saveAgent(agent))};
 });
-on(AgentService.method.deleteAgent, input => {
-  const agent = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "");
+on(AgentService.method.deleteAgent, (input, call) => {
+  const agent = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed);
   markDeleted(`Agent:${agent.ref}`);
   return {};
 });

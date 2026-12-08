@@ -32,6 +32,9 @@ export interface EnvironmentVariables {
   INSTALL_NAMESPACE: string;
   /** The chart's kagent tool server, a RemoteMCPServer in `INSTALL_NAMESPACE`. */
   TOOL_SERVER: string;
+  /** The chart's worker pool and snapshot location, which its `kagent-default` harness uses. */
+  HARNESS_WORKER_POOL: string;
+  HARNESS_SNAPSHOT_LOCATION: string;
   /** Helm release name, namespace and chart version, for the Quickstart's `helm upgrade` command. */
   RELEASE_NAME: string;
   RELEASE_NAMESPACE: string;
@@ -60,6 +63,8 @@ export const CORE_ENV_VARS = {
   BUILTIN_SKILLS: "KAGENT_UI_BUILTIN_SKILLS",
   INSTALL_NAMESPACE: "KAGENT_UI_INSTALL_NAMESPACE",
   TOOL_SERVER: "KAGENT_UI_TOOL_SERVER",
+  HARNESS_WORKER_POOL: "KAGENT_UI_HARNESS_WORKER_POOL",
+  HARNESS_SNAPSHOT_LOCATION: "KAGENT_UI_HARNESS_SNAPSHOT_LOCATION",
   RELEASE_NAME: "KAGENT_UI_RELEASE_NAME",
   RELEASE_NAMESPACE: "KAGENT_UI_RELEASE_NAMESPACE",
   CHART_VERSION: "KAGENT_UI_CHART_VERSION",
@@ -79,6 +84,8 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   BUILTIN_SKILLS: "",
   INSTALL_NAMESPACE: "kagent",
   TOOL_SERVER: "kagent-tool-server",
+  HARNESS_WORKER_POOL: "kagent-default",
+  HARNESS_SNAPSHOT_LOCATION: "s3://ate-snapshots/kagent/",
   RELEASE_NAME: "kagent",
   RELEASE_NAMESPACE: "kagent",
   CHART_VERSION: "",

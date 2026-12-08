@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Modal, Space, Tabs } from "antd";
 import { useTheme } from "@emotion/react";
-import { Plus } from "lucide-react";
+import { Plus, Rocket } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { backLinkState } from "@/router/backLink";
 import { paths } from "@/router/routes";
@@ -104,6 +104,7 @@ export function AgentsLandingPage() {
             state={backLinkState(location, "Agents")}
             description="An interactive guide for creating agents."
             testId="agents-create-quickstart"
+            icon={<Rocket size={16} />}
           />
         </div>
       </Modal>

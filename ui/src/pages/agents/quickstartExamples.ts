@@ -4,7 +4,7 @@
  */
 import type { AgentResource } from "@/api/domain/agents";
 import type { AgentTemplateResource, ToolBinding } from "@/api/domain/agentTemplates";
-import { DEFAULT_HARNESS_WORKER_POOL, type HarnessResource } from "@/api/domain/harnesses";
+import type { HarnessResource } from "@/api/domain/harnesses";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
 import { env } from "@/env";
@@ -12,6 +12,9 @@ import { env } from "@/env";
 /** The chart's install namespace and tool server, as the chart passes them to the UI. */
 export const quickstartNamespace = () => env("INSTALL_NAMESPACE");
 export const toolServer = () => env("TOOL_SERVER");
+/** The chart's worker pool and snapshot location, which its kagent-default harness uses. */
+export const harnessWorkerPool = () => env("HARNESS_WORKER_POOL");
+export const harnessSnapshotLocation = () => env("HARNESS_SNAPSHOT_LOCATION");
 /** The chart's default model (the Model step's preselection) and kagent harness. */
 export const DEFAULT_MODEL_CONFIG = "default-model-config";
 export const QUICKSTART_HARNESS = "kagent-default";
@@ -25,7 +28,7 @@ export function enableExamplesCommand(): string {
   return [
     `helm upgrade ${env("RELEASE_NAME")} oci://ghcr.io/kagent-dev/kagent/helm/kagent -n ${env("RELEASE_NAMESPACE")}`,
     ...(version ? [`--version ${version}`] : []),
-    "--reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+    "--reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
   ].join(" ");
 }
 export const PLATFORM_AGENT = "platform-agent";
@@ -154,8 +157,14 @@ export const agentName = (specialist: Specialist) => `${specialist.key}-agent`;
 export function quickstartHarness(namespace = quickstartNamespace()): HarnessResource {
   return {
     metadata: { name: QUICKSTART_HARNESS, namespace },
-    spec: harnessSpecFromDraft({ ...emptyHarnessDraft(), workerPool: DEFAULT_HARNESS_WORKER_POOL }),
+    spec: harnessSpecFromDraft({ ...emptyHarnessDraft(), workerPool: harnessWorkerPool(), snapshotLocation: harnessSnapshotLocation() }),
   };
+}
+
+/** Why the chart's harness can't be made: its pool isn't listed. A list that can't be read leaves it to the controller. */
+export function harnessPoolMissing(pools: string[] | undefined, namespace = quickstartNamespace()): string | undefined {
+  const pool = harnessWorkerPool();
+  return pools && !pools.includes(pool) ? `The ${pool} worker pool isn't in ${namespace}. Create it, or use Custom.` : undefined;
 }
 
 /** Read-only tools run freely; tools that change things wait for approval. */

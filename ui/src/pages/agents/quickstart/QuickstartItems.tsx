@@ -33,7 +33,6 @@ export const SKILL_TOOLTIP = "Built into kagent. The kagent-tools image ships th
 
 /** One width for a row's create button and the status that replaces it, so the row never reflows. */
 const SLOT_WIDTH = 140;
-const SELECTED_WIDTH = 80;
 
 /** A retry icon when every item has already been tried. */
 export function CreateIcon({ items }: { items: Item[] }) {
@@ -116,7 +115,7 @@ export function ItemList({
   onDetails?: (item: Item) => void;
   /** A control in place of the row's own create button, such as the step's main Create. */
   action?: ReactNode;
-  /** Rows that exist get a radio, and the selected one says so. */
+  /** Rows that exist get a radio. */
   select?: ItemSelect;
   /** Leaves out the status pill, for rows that all exist. */
   statusless?: boolean;
@@ -296,27 +295,6 @@ function ItemRow({
         }}
       >
         {slot}
-        {select ? (
-          <span
-            data-testid={`${testId}-selected`}
-            aria-hidden={!selected}
-            css={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: SELECTED_WIDTH,
-              height: 24,
-              borderRadius: theme.radius.sm - 2,
-              border: `1px solid ${color.primaryText}`,
-              color: color.primaryText,
-              fontSize: 12,
-              fontWeight: 600,
-              visibility: selected ? undefined : "hidden",
-            }}
-          >
-            Selected
-          </span>
-        ) : null}
         {onDetails ? (
           <Button
             icon={<Eye size={14} aria-hidden />}

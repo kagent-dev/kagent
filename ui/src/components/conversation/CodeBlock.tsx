@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps } from "react";
+import type MonacoCodeViewType from "./MonacoCodeView";
 import { css, useTheme } from "@emotion/react";
 import type { Theme } from "@emotion/react";
 import { Button, ConfigProvider, Tooltip } from "antd";
@@ -10,7 +11,12 @@ import { markdownPalette, type MarkdownPalette } from "./markdownPalette";
 import { CODE_METRICS } from "./codeMetrics";
 
 // Monaco is large: the first code block on the page pays the import, prose-only answers never do.
-const MonacoCodeView = lazy(() => import("./MonacoCodeView"));
+// A failed import (as when the page closes mid-load) keeps the plain frame rather than crashing the route.
+const MonacoCodeView = lazy(() => import("./MonacoCodeView").catch(() => ({ default: PlainCode })));
+
+function PlainCode({ loading }: ComponentProps<typeof MonacoCodeViewType>) {
+  return <>{loading}</>;
+}
 
 /**
  * A fenced code block, shown in a read-only Monaco editor sized to its content.
