@@ -1,0 +1,51 @@
+import { useState } from "react";
+import { InputNumber, Select, Space } from "antd";
+import { DURATION_UNITS, roundSeconds, unitFor } from "./duration";
+
+interface DurationInputProps {
+  /** In seconds; null when empty. */
+  value: number | null;
+  onChange: (seconds: number | null) => void;
+  id?: string;
+  "data-testid"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
+  /** Shown when empty, in seconds; also picks the unit an empty field starts in. */
+  placeholder?: number;
+  disabled?: boolean;
+  status?: "error";
+}
+
+/** An amount and a unit for a length of time. The value is always in seconds. */
+export function DurationInput({ value, onChange, status, placeholder, "data-testid": testId, ...rest }: DurationInputProps) {
+  const [unit, setUnit] = useState(() => unitFor(value ?? placeholder ?? null));
+  const amount = value === null ? null : roundSeconds(value / unit);
+
+  return (
+    <Space.Compact block>
+      <InputNumber<number>
+        {...rest}
+        data-testid={testId}
+        min={0}
+        placeholder={placeholder === undefined ? undefined : String(placeholder / unit)}
+        status={status}
+        value={amount}
+        onChange={(next) => onChange(next === null ? null : roundSeconds(next * unit))}
+        css={{ "&&": { flex: 1, minWidth: 0 } }}
+      />
+      <Select
+        aria-label="Unit"
+        data-testid={testId ? `${testId}-unit` : undefined}
+        disabled={rest.disabled}
+        value={unit}
+        options={DURATION_UNITS}
+        // The amount keeps its number: 5 seconds becomes 5 minutes.
+        onChange={(next: number) => {
+          setUnit(next);
+          if (amount !== null) onChange(roundSeconds(amount * next));
+        }}
+        css={{ "&&": { width: 116, flex: "none" } }}
+      />
+    </Space.Compact>
+  );
+}

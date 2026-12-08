@@ -106,7 +106,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
   await test.step("4. refreshing re-reads the list, and says that it did", async () => {
     // Navigates in-app, since a full load costs seconds under parallel load.
     // Step 1 left the scenario on `ok`, so the refresh is not slowed per call.
-    await page.getByRole("button", { name: "Libraries" }).click();
+    await page.getByTestId("prompt-back").click();
     await expectPageTitle(page, "Prompts");
     await expect(rowNamed(page, "shared-fragments")).toHaveCount(1, {
       timeout: 30_000,
@@ -167,7 +167,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
     await expect(page.getByTestId("prompt-submit")).toHaveAttribute("aria-disabled", "true");
     await page.getByTestId("prompt-name").focus();
     await page.getByTestId("prompt-name").blur();
-    await expect(page.getByText("A library name is required.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("A library name is required.")).toBeVisible();
 
     // Half-typed counts as work to lose too: the baseline is the empty draft rather
     // than a loaded resource, so a library being written for the first time is guarded
@@ -318,7 +318,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
   });
 
   await test.step("11. the list behind it was re-read, and nothing else moved", async () => {
-    await page.getByRole("button", { name: "Libraries" }).click();
+    await page.getByTestId("prompt-back").click();
     const row = rowNamed(page, "shared-fragments");
     await expect(row).toContainText("4 keys", { timeout: 30_000 });
     // The keys column too, which is what the search on this page also covers.
@@ -350,7 +350,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
     await expect(page).toHaveURL(/\/prompts\/kagent\/shared-fragments$/);
     await expect(page.getByTestId("prompt-discard-body")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Libraries" }).click();
+    await page.getByTestId("prompt-back").click();
     await expect(rowNamed(page, CREATED)).toHaveCount(1, { timeout: 30_000 });
   });
 
@@ -413,7 +413,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
 
   await test.step("17. retrying asks the backend again, and it recovers", async () => {
     // Still on `error` from step 16, which the scenario keeps across in-app navigation.
-    await page.getByRole("button", { name: "Libraries" }).click();
+    await page.getByTestId("prompt-back").click();
     await expect(page.getByTestId("prompts-error")).toBeVisible();
 
     /*

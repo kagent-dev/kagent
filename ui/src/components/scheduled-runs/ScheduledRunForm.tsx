@@ -4,6 +4,7 @@ import { useInvalidateScheduledRuns } from "@/api/hooks/useInvalidateScheduledRu
 import { invoke } from "@/api/operations";
 import { randomId } from "@/api/randomId";
 import { SubmitError } from "@/components/common/SubmitError";
+import { DurationInput } from "@/components/form/DurationInput";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormActions } from "@/components/form/FormActions";
 import { FormField } from "@/components/form/FormField";
@@ -17,7 +18,7 @@ import { DurationSchema } from "@bufbuild/protobuf/wkt";
 import { useTheme } from "@emotion/react";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { draftFromSchedule, NAME_MAX, scheduleIssues, TIMEOUT_MAX_SECONDS, type ScheduleDraft } from "./scheduleDraft";
+import { DEFAULT_TIMEOUT_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
 import { minuteIntervals, scheduleCron, scheduleDescription, weekdays, type ScheduleTiming } from "./scheduleTiming";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone")].map((value) => ({ value }));
@@ -227,12 +228,9 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
       <FieldRow>
         <FormField htmlFor="schedule-timeout-input" label="Execution timeout" required {...validation.field("timeoutSeconds")}
           help="Time limit for queueing and agent startup.">
-          <div css={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <InputNumber id="schedule-timeout-input" data-testid="schedule-timeout" placeholder="e.g. 900" min={0.000001} max={TIMEOUT_MAX_SECONDS}
-              css={{ width: 96 }} status={status("timeoutSeconds")} value={draft.timeoutSeconds}
-              onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
-            <span>Seconds</span>
-          </div>
+          <DurationInput id="schedule-timeout-input" data-testid="schedule-timeout" placeholder={DEFAULT_TIMEOUT_SECONDS}
+            status={status("timeoutSeconds")} value={draft.timeoutSeconds}
+            onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
         </FormField>
         <FormField htmlFor="schedule-enabled" label="Enabled" required={false}
           /* The one thing on screen that says whether creating or saving starts it
@@ -247,7 +245,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
     </Form>
     <FormActions
       testIdPrefix="schedule"
-      blocked={!validation.valid}
+      validation={validation}
       submitLabel={schedule ? "Save" : "Create"}
       onSubmit={() => void submit()}
       submitting={saving}

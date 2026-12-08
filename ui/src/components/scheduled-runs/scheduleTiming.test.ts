@@ -34,4 +34,24 @@ describe("schedule controls", () => {
     expect(parseSchedule(cron).frequency).toBe("custom");
     expect(scheduleCron(parseSchedule(cron))).toBe(cron);
   });
+
+  it.each([
+    ["0 6 1 1 *", "On day 1 of January at 06:00"],
+    ["0 8 1 1,4,7,10 *", "On day 1 of January, April, July and October at 08:00"],
+    ["0 9 1,15 * *", "On day 1 and 15 of every month at 09:00"],
+    ["0 9-17 * * 1-5", "Weekdays, hourly from 09:00 to 17:00"],
+    ["0 9 * * MON-FRI", "Weekdays at 09:00"],
+    ["30 7 * * 6,7", "Every Sunday and Saturday at 07:30"],
+    ["0 9 * 1 *", "Every day in January at 09:00"],
+    ["0 9,17 * * *", "Every day at 09:00 and 17:00"],
+  ])("describes the custom expression %s in words", (cron, description) => {
+    expect(scheduleDescription(cron)).toBe(description);
+  });
+
+  it.each(["*/7 * * * *", "0 9 1 * 1", "0 */2 * * *", "0 24 * * *", "0 9 * * * *"])(
+    "keeps the raw expression where it has no plain wording: %s",
+    (cron) => {
+      expect(scheduleDescription(cron)).toBe(`Custom: ${cron}`);
+    },
+  );
 });

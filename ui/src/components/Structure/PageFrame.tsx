@@ -16,7 +16,7 @@ interface PageFrameProps {
   title?: string;
   /** The resource kind's icon, shown before the title (see `resourceIcons`). */
   icon?: LucideIcon;
-  description?: string;
+  description?: ReactNode;
   /** Rendered at the top right of the frame — page-level actions. */
   actions?: ReactNode;
   children?: ReactNode;

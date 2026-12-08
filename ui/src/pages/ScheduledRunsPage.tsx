@@ -1,8 +1,9 @@
 import { useTheme } from "@emotion/react";
 import { useMemo, useState } from "react";
-import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Descriptions, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { formatDistanceToNow } from "date-fns";
 import { DataPill } from "@/components/form/DataPill";
-import { ArrowLeft, CalendarClock, ChevronsDownUp, Copy, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
+import { CalendarClock, ChevronsDownUp, Copy, ChevronsUpDown, ExternalLink, Globe, Pause, Pencil, Play, Plus } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { invoke } from "@/api/operations";
@@ -10,8 +11,12 @@ import { randomId } from "@/api/randomId";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { useInvalidateScheduledRuns } from "@/api/hooks/useInvalidateScheduledRuns";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { BackLink } from "@/components/form/BackLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { SearchInput } from "@/components/table/SearchInput";
+import { FilterBar } from "@/components/table/FilterBar";
+import { useListView } from "@/components/table/useListView";
+import { byText, listTableChange, matchesQuery, sortOrderFor } from "@/components/table/listTable";
 import { PageControls, usePageStack } from "@/components/table/PageControls";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { clickableRow, linkRow, useExpandedRows } from "@/components/table/rowClick";
@@ -25,18 +30,64 @@ import { buildPath, paths } from "@/router/routes";
 import { useUrlStateWriter } from "@/router/useUrlState";
 import { ScheduledRunExecutionState, type ScheduledRun, type ScheduledRunExecution } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 
-function time(value: Timestamp | undefined) {
-  return value ? timestampDate(value).toLocaleString() : "—";
+/** Locale order, no seconds: "Jan 1, 2027, 1:00 AM" in en-US. */
+function exactTime(date: Date) {
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
+
+function time(value: Timestamp | undefined) {
+  return value ? exactTime(timestampDate(value)) : "—";
+}
+
+/** "in 3 days", with the exact local time on hover, as the other lists show times. */
+function RelativeTime({ value }: { value: Timestamp | undefined }) {
+  if (!value) return <>—</>;
+  const date = timestampDate(value);
+  return <Tooltip title={exactTime(date)}>
+    <span css={{ whiteSpace: "nowrap" }}>{formatDistanceToNow(date, { addSuffix: true })}</span>
+  </Tooltip>;
+}
+
+/** The cadence in words, with the cron it came from on hover. */
+function ScheduleText({ cron }: { cron: string }) {
+  const theme = useTheme();
+  const description = scheduleDescription(cron);
+  const raw = description === `Custom: ${cron}`;
+  return <Tooltip title={raw ? undefined : <code>{cron}</code>}>
+    <span>{raw ? <>Custom: <code css={{ fontFamily: theme.font.mono }}>{cron}</code></> : description}</span>
+  </Tooltip>;
+}
+
+const FILTER_IDS: readonly string[] = ["ns", "status"];
+
+const statusLabel = (row: ScheduledRun) => row.deletedAt ? "Deleted" : row.config?.paused ? "Paused" : "Active";
+const nextMillis = (row: ScheduledRun) => row.nextExecutionTime ? timestampDate(row.nextExecutionTime).getTime() : Infinity;
 
 export function ScheduledRunsPage() {
   const theme = useTheme();
   const invalidate = useInvalidateScheduledRuns();
+  const view = useListView(FILTER_IDS);
   const page = usePageStack("schedules", "pages");
+  // The RPC takes a page and no filter, so search and sort cover the loaded page only.
   const runs = useApiResource(["scheduledRuns.list", page.current],
-    () => invoke("scheduledRuns.list", { page: { limit: 25, pageToken: page.current } }), { refreshInterval: 10000 });
+    () => invoke("scheduledRuns.list", { page: { limit: 100, pageToken: page.current } }), { refreshInterval: 10000 });
 
-  const scheduledRuns = runs.data?.scheduledRuns ?? [];
+  const scheduledRuns = useMemo(() => runs.data?.scheduledRuns ?? [], [runs.data]);
+  const hasNext = Boolean(runs.data?.page?.nextPageToken);
+  const paged = hasNext || page.canGoBack;
+
+  const namespaceOptions = useMemo(
+    () => [...new Set(scheduledRuns.map((row) => row.agent?.namespace ?? ""))].filter(Boolean).sort().map((value) => ({ value })),
+    [scheduledRuns],
+  );
+  const selectedNamespaces = view.selected("ns");
+  const selectedStatuses = view.selected("status");
+  const filtered = useMemo(() => scheduledRuns.filter((row) =>
+    (selectedNamespaces.length === 0 || selectedNamespaces.includes(row.agent?.namespace ?? "")) &&
+    (selectedStatuses.length === 0 || selectedStatuses.includes(statusLabel(row))) &&
+    matchesQuery(view.query, [row.config?.name, row.agent?.name, row.agent?.namespace,
+      row.config ? scheduleDescription(row.config.schedule) : undefined, row.config?.schedule, row.config?.timeZone || "UTC"]),
+  ), [scheduledRuns, selectedNamespaces, selectedStatuses, view.query]);
 
   return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation."
     actions={<Space size={8}>
@@ -46,22 +97,43 @@ export function ScheduledRunsPage() {
       <RefreshButton onRefresh={runs.refresh} what="Schedules" loading={runs.isValidating} iconOnly /></Space>}>
     <Space orientation="vertical" css={{ display: "flex", ...linkStyles(theme) }} size="middle">
       {runs.error && <Alert data-testid="schedules-error" type="error" showIcon title="Could not load schedules" description={runs.error.message} />}
+      <FilterBar testId="schedules-filters" view={view}
+        search={{ label: "Search schedules", placeholder: "Search names, agents and schedules" }}
+        filters={[
+          { id: "ns", label: "Namespace", allLabel: "All namespaces", options: namespaceOptions },
+          { id: "status", label: "Status", allLabel: "Any status", options: [{ value: "Active" }, { value: "Paused" }] },
+        ]}
+        trailing={!runs.error && !runs.isLoading
+          ? <Typography.Text data-testid="schedules-summary" css={{ color: theme.color.textMuted }}>
+            {paged ? `${filtered.length} on this page`
+              : `${filtered.length} of ${scheduledRuns.length} ${scheduledRuns.length === 1 ? "schedule" : "schedules"}`}
+          </Typography.Text> : null} />
       {/* The width floor is what the columns need, and an empty table has no columns to
           fit — so reserving it left the empty state with a horizontal scrollbar under it
           and nothing to scroll to. */}
       <Table<ScheduledRun> rowKey="id" loading={runs.isLoading} pagination={false}
-        scroll={scheduledRuns.length > 0 ? { x: 800 } : undefined}
+        scroll={filtered.length > 0 ? { x: "max-content" } : undefined}
         data-testid="schedules-table"
-        dataSource={scheduledRuns} locale={{ emptyText: runs.error
+        onChange={listTableChange<ScheduledRun>(view)}
+        dataSource={runs.error ? [] : filtered} locale={{ emptyText: runs.error
           ? <span data-testid="schedules-unavailable">Schedules unavailable</span>
-          : <span data-testid="schedules-empty">No schedules were found.</span> }} columns={[
-          { title: "Name", key: "name", render: (_, row) => <RowLink data-testid={`schedule-link-${row.config?.name || row.id}`}
-            to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</RowLink> },
-          { title: "Agent", key: "agent", render: (_, row) => `${row.agent?.name ?? "—"} on ${row.agent?.namespace ?? "—"}` },
-          { title: "Schedule", key: "schedule", render: (_, row) => row.config ? scheduleDescription(row.config.schedule) : "—" },
-          { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
-          { title: "Status", key: "status", render: (_, row) => scheduleStatusTag(row) },
-          { title: "Next execution (local)", key: "next", render: (_, row) => time(row.nextExecutionTime) },
+          : view.isNarrowed && scheduledRuns.length > 0
+            ? <span data-testid="schedules-no-match">No schedules match those filters.</span>
+            : <span data-testid="schedules-empty">No schedules were found.</span> }} columns={[
+          { title: "Name", key: "name", sorter: byText<ScheduledRun>((row) => row.config?.name || row.id), sortOrder: sortOrderFor(view, "name"),
+            render: (_, row) => <RowLink data-testid={`schedule-link-${row.config?.name || row.id}`}
+              to={buildPath(paths.scheduledRun, { id: row.id })}>{row.config?.name || row.id}</RowLink> },
+          { title: "Agent", key: "agent", sorter: byText<ScheduledRun>((row) => row.agent?.name ?? ""), sortOrder: sortOrderFor(view, "agent"),
+            render: (_, row) => row.agent?.name || "—" },
+          { title: "Namespace", key: "namespace", sorter: byText<ScheduledRun>((row) => row.agent?.namespace ?? ""), sortOrder: sortOrderFor(view, "namespace"),
+            render: (_, row) => row.agent?.namespace || "—" },
+          { title: "Schedule", key: "schedule", render: (_, row) => row.config ? <ScheduleText cron={row.config.schedule} /> : "—" },
+          { title: "Time zone", key: "zone", sorter: byText<ScheduledRun>((row) => row.config?.timeZone || "UTC"), sortOrder: sortOrderFor(view, "zone"),
+            render: (_, row) => row.config?.timeZone || "UTC" },
+          { title: "Status", key: "status", sorter: byText<ScheduledRun>(statusLabel), sortOrder: sortOrderFor(view, "status"),
+            render: (_, row) => scheduleStatusTag(row) },
+          { title: "Next execution", key: "next", sorter: (a, b) => nextMillis(a) - nextMillis(b), sortOrder: sortOrderFor(view, "next"),
+            render: (_, row) => <RelativeTime value={row.nextExecutionTime} /> },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
           { title: actionsColumnTitle, key: "actions", width: 64, align: "center", render: (_, row) => (
@@ -76,7 +148,7 @@ export function ScheduledRunsPage() {
           ) },
         ]}
         onRow={() => linkRow()} />
-      <PageControls testId="schedules-pages" page={page} hasNext={Boolean(runs.data?.page?.nextPageToken)}
+      <PageControls testId="schedules-pages" page={page} hasNext={hasNext}
         onNext={() => page.next(runs.data?.page?.nextPageToken ?? "")} onBack={page.back} isLoading={runs.isLoading} />
     </Space>
   </PageFrame>;
@@ -156,7 +228,6 @@ function ScheduledRunDetails({ id }: { id: string }) {
      schedule with a few firings. Ordered leaving-to-doing, with the filled Run last
      before Refresh, and Delete not beside it at all. */
   const controls = <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2), justifyContent: "flex-end" }}>
-    <Link to={paths.scheduledRuns}><Button data-testid="schedule-back" icon={<ArrowLeft size={14} />}>Back</Button></Link>
     {schedule && <Link to={copyIdPath(paths.scheduledRunNew, id)}>
       <Button data-testid="schedule-copy" icon={<Copy size={14} />}>New schedule from this</Button></Link>}
     <Button data-testid="schedule-edit" icon={<Pencil size={14} />} disabled={disabled}
@@ -176,6 +247,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
     <div css={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start",
       justifyContent: "space-between", gap: theme.space(4), marginBottom: theme.space(6) }}>
       <div css={{ flex: "1 1 320px", minWidth: 0 }}>
+        <BackLink to={paths.scheduledRuns} resource="Schedules" data-testid="schedule-back" />
         <Typography.Title level={2} css={{ margin: 0, display: "flex", alignItems: "center", gap: theme.space(3) }} data-testid="page-title">
           <CalendarClock size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
           {config?.name ? `Schedule: ${config.name}` : "Schedule"}
@@ -185,7 +257,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
         {schedule && config && <Space size={8} wrap data-testid="schedule-meta" css={{ marginTop: theme.space(2) }}>
           {scheduleStatusTag(schedule)}
           <DataPill>
-            <CalendarClock size={12} aria-hidden /> {scheduleDescription(config.schedule)}
+            <CalendarClock size={12} aria-hidden /> <ScheduleText cron={config.schedule} />
           </DataPill>
           <DataPill>
             <Globe size={12} aria-hidden /> {config.timeZone || "UTC"}
@@ -203,7 +275,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
         { key: "agent", label: "Agent", children: schedule.agent
           ? <Link to={buildPath(paths.agent, { namespace: schedule.agent.namespace, name: schedule.agent.name })}>
             {schedule.agent.namespace}/{schedule.agent.name}</Link> : "—" },
-        { key: "next", label: "Next execution (local)", children: time(schedule.nextExecutionTime) },
+        { key: "next", label: "Next execution", children: <RelativeTime value={schedule.nextExecutionTime} /> },
         { key: "created", label: "Created", children: time(schedule.createdAt) },
         { key: "timeout", label: "Execution timeout", children: config.executionTimeout ? `${Number(config.executionTimeout.seconds) + config.executionTimeout.nanos / 1e9} seconds` : "15 minutes" },
         { key: "prompt", label: "Prompt", span: 2, children: <Typography.Paragraph css={{ whiteSpace: "pre-wrap", margin: 0 }}>{config.prompt}</Typography.Paragraph> },

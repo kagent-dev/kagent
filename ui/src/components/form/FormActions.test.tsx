@@ -41,6 +41,38 @@ describe("FormActions", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("names the first problem, and a press shows every error instead of submitting", () => {
+    const onSubmit = vi.fn();
+    const attempt = vi.fn(() => false);
+    const allIssues = [
+      { field: "template", message: "Choose an agent template." },
+      { field: "name", message: "A name is required." },
+      { field: "harness", message: "Choose a harness." },
+    ];
+    render(
+      <MemoryRouter>
+        <FormActions submitLabel="Create" onSubmit={onSubmit} cancel={{ onClick: () => {} }}
+          validation={{ valid: false, allIssues, attempt }} testIdPrefix="agent" />
+      </MemoryRouter>,
+    );
+    const submit = screen.getByTestId("agent-submit");
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("agent-blocked")).toHaveTextContent("Choose an agent template. 2 more fields need a fix.");
+    fireEvent.click(submit);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("puts Cancel left of the primary action", () => {
+    render(
+      <MemoryRouter>
+        <FormActions submitLabel="Create" onSubmit={() => {}} cancel={{ onClick: () => {} }} />
+      </MemoryRouter>,
+    );
+    const cancel = screen.getByTestId("form-cancel");
+    expect(cancel.compareDocumentPosition(screen.getByTestId("form-submit")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("navigates to the cancel route", () => {
     render(
       <MemoryRouter initialEntries={["/models/new"]}>

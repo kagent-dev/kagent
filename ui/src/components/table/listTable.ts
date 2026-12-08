@@ -1,4 +1,5 @@
-import type { TablePaginationConfig, TableProps } from "antd";
+import { Grid } from "antd";
+import type { Breakpoint, TablePaginationConfig, TableProps } from "antd";
 import type { SortOrder } from "antd/es/table/interface";
 import type { ListView } from "./useListView";
 
@@ -41,7 +42,8 @@ export function paginationFor(
     // the controls; repeating a bare number here would invite reading it as the
     // whole collection.
     showTotal: (count, [from, to]) => `${from}–${to} of ${count}`,
-    hideOnSinglePage: false,
+    // A pager over one page offers nothing to do.
+    hideOnSinglePage: true,
   };
 }
 
@@ -103,4 +105,38 @@ export function matchesQuery(query: string, fields: readonly (string | undefined
   return fields
     .filter((field): field is string => Boolean(field))
     .some((field) => field.toLocaleLowerCase().includes(needle));
+}
+
+/** A cell value kept to one line, cut with an ellipsis when the column is too narrow. */
+export const oneLineCell = {
+  display: "block",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+} as const;
+
+/** Text cut after `lines` lines, for descriptions under a name. */
+export const clampLines = (lines: number) =>
+  ({ display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }) as const;
+
+/**
+ * The `scroll.x` for a fixed-layout table: the shown fixed columns plus room for the
+ * one flexible column. Narrower containers scroll inside the table, not the page.
+ */
+export function minTableWidth(
+  columns: readonly { width?: string | number; responsive?: unknown }[],
+  wide: boolean,
+  flexibleMin: number,
+) {
+  return columns
+    .filter((column) => wide || !column.responsive)
+    .reduce((sum, column) => sum + Number(column.width ?? 0), flexibleMin);
+}
+
+/** Low-priority columns drop below this breakpoint so the name column keeps room. */
+export const WIDE_ONLY: Breakpoint[] = ["lg"];
+
+/** Whether `WIDE_ONLY` columns are showing. */
+export function useWideTable() {
+  return Grid.useBreakpoint().lg ?? true;
 }

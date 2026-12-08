@@ -101,7 +101,7 @@ export function UnmappedConversationsPage() {
       title: "Last active",
       key: "updated",
       render: (_, row) => (
-        <Text css={{ color: theme.color.textMuted }}>
+        <Text css={{ color: theme.color.textMuted, whiteSpace: "nowrap" }}>
           {row.updatedAt ? relativeAge(row.updatedAt) : "not reported"}
         </Text>
       ),

@@ -7,7 +7,6 @@ import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
-import { RefreshButton } from "@/components/table/RefreshButton";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import { byNumber, byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
@@ -165,7 +164,6 @@ export function EgressPoliciesTab() {
         view={view}
         search={{ label: egressCopy.list.search, placeholder: egressCopy.list.search }}
         filters={[{ id: "ns", label: "Namespace", allLabel: "All namespaces", options: namespaceOptions }]}
-        trailing={<RefreshButton onRefresh={invalidate} what="Egress policies" loading={policies.isLoading} iconOnly />}
       />
 
       <Text css={{ color: theme.color.textMuted, fontSize: 12 }} data-testid="egress-policies-used-by-scope">

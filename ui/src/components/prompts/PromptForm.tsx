@@ -180,7 +180,7 @@ export function PromptForm({
         submitting={saving}
         cancel={onCancel ? { onClick: onCancel } : { to: paths.prompts }}
         testIdPrefix="prompt"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError

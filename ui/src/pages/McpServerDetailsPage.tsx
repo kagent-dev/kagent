@@ -7,7 +7,7 @@ import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
@@ -345,12 +345,13 @@ export function McpServerDetailsPage() {
   );
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="mcp-server-back" />
     <PageFrame
       title={name ? `MCP Server: ${name}` : "MCP Server"}
       icon={resourceIcons.mcpServer}
       actions={
         <Space size={8} wrap>
-          <BackButton back={back} testId="mcp-server-back" />
           {server && namespace && name ? (
             <>
               <DeleteResourceButton
@@ -401,7 +402,6 @@ export function McpServerDetailsPage() {
               bordered
               column={1}
               size="small"
-              css={{ maxWidth: 900 }}
               styles={{ label: { width: 180 } }}
               data-testid="mcp-server-details"
               items={[
@@ -436,6 +436,7 @@ export function McpServerDetailsPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }
 

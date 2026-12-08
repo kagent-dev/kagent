@@ -11,7 +11,7 @@ import { apiClient, isNotFound, useInvalidatePrompts, usePrompt } from "@/api";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 
 const { Text } = Typography;
@@ -28,7 +28,7 @@ export function PromptDetailPage() {
   const theme = useTheme();
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const { data, isLoading, error, refresh } = usePrompt(namespace, name);
-  const back = useGoBack({ to: paths.prompts, label: "Libraries" });
+  const back = useGoBack({ to: paths.prompts, label: "Prompts" });
   const navigate = useNavigate();
   const invalidatePrompts = useInvalidatePrompts();
 
@@ -49,6 +49,8 @@ export function PromptDetailPage() {
   );
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="prompt-back" />
     <PageFrame
       title={name ? `Prompt Library: ${name}` : "Prompt Library"}
       icon={resourceIcons.prompt}
@@ -61,7 +63,6 @@ export function PromptDetailPage() {
       }
       actions={
         <Space size={8} wrap>
-          <BackButton back={back} testId="prompt-back" />
           {data && namespace && name ? (
             <>
               <DeleteResourceButton
@@ -168,5 +169,6 @@ export function PromptDetailPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

@@ -153,7 +153,7 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
             submitting={isSubmitting}
             cancel={{ to: agentTemplatesTab }}
             testIdPrefix="template"
-            blocked={!validation.valid}
+            validation={validation}
             error={
               failure !== undefined ? (
                 <SubmitError

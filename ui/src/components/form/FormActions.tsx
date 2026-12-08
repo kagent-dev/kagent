@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button, Space } from "antd";
 import { useTheme } from "@emotion/react";
 import { useNavigate } from "react-router-dom";
 import { ValidationNotice } from "@/components/form/ValidationNotice";
+import { blockedMessage, type FieldIssue } from "@/components/form/useSubmitValidation";
 
 interface FormActionsProps {
   /** "Create", "Save" or a more specific verb. */
@@ -15,24 +16,32 @@ interface FormActionsProps {
   error?: ReactNode;
   /** Invalid fields hold the submit back; a note beside it says why. */
   blocked?: boolean;
+  /**
+   * The form's `useSubmitValidation`. Holds the submit back while invalid, names the first
+   * problem, and on a press shows every field's error and moves to the first.
+   */
+  validation?: { valid: boolean; allIssues: readonly FieldIssue[]; attempt: () => boolean };
   /** Prefix for `-submit`, `-cancel` and `-blocked` test ids. */
   testIdPrefix?: string;
 }
 
-/** A form's footer: any error, then the primary action and Cancel. */
+/** A form's footer: any error, then Cancel and the primary action on its right. */
 export function FormActions({
   submitLabel,
   onSubmit,
   submitting = false,
   cancel,
   error,
-  blocked = false,
+  blocked: blockedProp = false,
+  validation,
   testIdPrefix = "form",
 }: FormActionsProps) {
   const theme = useTheme();
   const navigate = useNavigate();
   const footer = useRef<HTMLDivElement>(null);
   const noteId = useId();
+  const [revealed, setRevealed] = useState(0);
+  const blocked = blockedProp || (validation !== undefined && !validation.valid);
   const hasError = error !== undefined && error !== null && error !== false;
   // aria-disabled keeps the button focusable, so keyboard and screen reader users reach the note.
   const disabledLook = {
@@ -48,21 +57,27 @@ export function FormActions({
     if (hasError) footer.current?.scrollIntoView?.({ block: "nearest" });
   }, [hasError]);
 
+  // After a blocked press has shown every error, move to the first invalid field of this form,
+  // found by walking up from the footer so a form in a dialog skips the page behind it.
+  useEffect(() => {
+    if (revealed === 0) return;
+    let scope = footer.current?.parentElement;
+    while (scope && !scope.querySelector(".ant-form-item-has-error")) scope = scope.parentElement;
+    const item = scope?.querySelector<HTMLElement>(".ant-form-item-has-error");
+    item?.scrollIntoView?.({ block: "center" });
+    item?.querySelector<HTMLElement>("input:not([type=hidden]), textarea, button")?.focus({ preventScroll: true });
+  }, [revealed]);
+
+  const revealIssues = () => {
+    if (!validation) return;
+    validation.attempt();
+    setRevealed((count) => count + 1);
+  };
+
   return (
     <div ref={footer} css={{ display: "flex", flexDirection: "column", gap: theme.space(3) }}>
       {error}
       <Space size={8} wrap>
-        <Button
-          type="primary"
-          data-testid={`${testIdPrefix}-submit`}
-          loading={submitting}
-          aria-disabled={blocked || undefined}
-          aria-describedby={blocked ? noteId : undefined}
-          onClick={blocked ? undefined : onSubmit}
-          css={blocked ? { "&&&, &&&:hover, &&&:active, &&&:focus-visible": disabledLook } : undefined}
-        >
-          {submitLabel}
-        </Button>
         <Button
           data-testid={`${testIdPrefix}-cancel`}
           disabled={submitting}
@@ -70,7 +85,24 @@ export function FormActions({
         >
           Cancel
         </Button>
-        {blocked ? <ValidationNotice id={noteId} data-testid={`${testIdPrefix}-blocked`} /> : null}
+        <Button
+          type="primary"
+          data-testid={`${testIdPrefix}-submit`}
+          loading={submitting}
+          aria-disabled={blocked || undefined}
+          aria-describedby={blocked ? noteId : undefined}
+          onClick={blocked ? revealIssues : onSubmit}
+          css={blocked ? { "&&&, &&&:hover, &&&:active, &&&:focus-visible": disabledLook } : undefined}
+        >
+          {submitLabel}
+        </Button>
+        {blocked ? (
+          <ValidationNotice
+            id={noteId}
+            data-testid={`${testIdPrefix}-blocked`}
+            message={validation ? blockedMessage(validation.allIssues) : undefined}
+          />
+        ) : null}
       </Space>
     </div>
   );

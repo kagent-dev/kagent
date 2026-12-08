@@ -92,9 +92,14 @@ export function ToolsPerServerChart({
   return (
     <div
       data-testid="tools-per-server-chart"
-      // Height is fixed and the aspect ratio is off, so the plot keeps its
-      // proportions instead of growing a bar's thickness with the viewport.
-      css={{ height: 30 * Math.max(servers.length, 1) + 72, minHeight: 140 }}
+      // A minimum height per bar, growing to fill its card. The canvas is taken out of
+      // flow so it never holds the card open after the window shrinks.
+      css={{
+        position: "relative",
+        flex: 1,
+        minHeight: Math.max(30 * Math.max(servers.length, 1) + 72, 140),
+        "& canvas": { position: "absolute", inset: 0 },
+      }}
     >
       <Bar
         data={chart}

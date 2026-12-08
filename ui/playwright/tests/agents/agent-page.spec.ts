@@ -49,12 +49,10 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     await expectSettled(page);
   });
 
-  await test.step("2. the rail names the agent by its template and says what runs it", async () => {
-    // The rail, not a page heading: this page has none. The rail names the agent, holds
-    // the way back and offers a new conversation, so a title repeating the name and
-    // three buttons repeating rail entries were a band across the top saying nothing.
+  await test.step("2. the page names the agent and the context panel says what runs it", async () => {
     await expect(page.getByTestId("agent-rail-identity")).toContainText("shared-brain");
-    await expect(page.getByTestId("agent-identity")).toContainText("k8s-agent");
+    await expect(page.getByTestId("agent-title")).toHaveText(/Agent: shared-brain/);
+    await expect(page.getByTestId("conversation-agent-context-harness")).toContainText("k8s-agent");
     await expect(page.getByTestId("agent-identity").getByRole("link", { name: "New agent from this" })).toHaveAttribute("href", /^\/agents\/new\?from=/);
   });
 
@@ -349,14 +347,9 @@ test("agents: an agent links to its template, and a conversation links up to its
 
     // To the template itself, because a template is a real object a reader may want
     // to change — and it is the half of the pair that this build can edit.
-    await expect(page.getByTestId("agent-template-link")).toHaveAttribute(
+    await expect(page.getByTestId("conversation-agent-context-template")).toHaveAttribute(
       "href",
       `/agent-templates/kagent/${agents.k8s.template}`,
-    );
-    // Said on the page, because readers need to distinguish inline templates from
-    // shared templates and understand that Harnesses always remain separate.
-    await expect(page.getByTestId("agent-identity-note")).toContainText(
-      "Templates may be inline or shared; Harnesses are always referenced",
     );
   });
 

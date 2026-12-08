@@ -1,7 +1,6 @@
 import { Card, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { Plus } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { ExtensionSlot } from "@/appExtensions";
 import { inlineLink } from "@/components/common/linkStyles";
 import { CREATE_OPTIONS, type CreateOption } from "./createOptions";
@@ -125,15 +124,14 @@ function Box({
   kind: string;
   detail: string;
   onOpen?: () => void;
-  /** Adds a corner "+" that goes to this option's create form. */
+  /** Mounts extension create actions in the corner for this kind. */
   create?: CreateOption;
 }) {
   const theme = useTheme();
   const interactive = Boolean(onOpen);
 
   return (
-    // The "+" is a sibling of the box button, not a child: a button inside a button is
-    // invalid, and a sibling keeps a click on the "+" from also opening the tab.
+    // Extension actions sit beside the button, not inside it: nested buttons are invalid.
     <div css={{ position: "relative", display: "flex", flex: "1 1 220px", minWidth: 0 }}>
       <button
         type="button"
@@ -152,8 +150,6 @@ function Box({
           gap: 2,
           font: "inherit",
           padding: `${theme.space(3)} ${theme.space(3)}`,
-          // Room for the corner "+" so the text never runs underneath it.
-          paddingRight: create ? theme.space(6) : theme.space(3),
           borderRadius: theme.radius.md,
           border: `1px solid ${theme.color.border}`,
           background: theme.color.bg,
@@ -193,36 +189,6 @@ function Box({
             id="app_agents_agentsList_overview_createActions"
             context={{ kind: create.kind }}
           />
-          <Link
-            to={create.to}
-            aria-label={`New ${create.kind}`}
-            title={`New ${create.kind}`}
-            data-testid={`concept-create-${kind}`}
-            css={{
-              display: "flex",
-              padding: 5,
-              borderRadius: theme.radius.md,
-              // A faint outline at rest (about 2:1) so it doesn't compete with the header's Create
-              // button; hover fills it solid and pressed darkens the fill.
-              color: theme.color.primaryText,
-              border: `1px solid ${theme.color.primaryText}66`,
-              background: `${theme.color.primary}14`,
-              transition: "none",
-              "&:hover": {
-                background: theme.color.primary,
-                borderColor: theme.color.primaryText,
-                color: theme.color.textOnPrimary,
-              },
-              "&:active": {
-                background: theme.color.primaryHover,
-                borderColor: theme.color.primaryText,
-                color: theme.color.textOnPrimary,
-              },
-              "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}` },
-            }}
-          >
-            <Plus size={14} />
-          </Link>
         </div>
       )}
     </div>

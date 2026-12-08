@@ -199,7 +199,7 @@ export function EgressPolicyForm({
 
       <FormActions
         testIdPrefix="egress-form"
-        blocked={!validation.valid}
+        validation={validation}
         submitLabel={editing ? egressCopy.form.save : egressCopy.form.create}
         onSubmit={() => void submit()}
         submitting={saving}

@@ -195,7 +195,7 @@ export function HarnessForm({
         submitting={saving}
         cancel={cancel}
         testIdPrefix="harness"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError

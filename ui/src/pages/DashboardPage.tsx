@@ -145,46 +145,56 @@ export function DashboardPage() {
           />
         ) : null}
 
-        <div
-          data-testid="dashboard-summary-grid"
-          css={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-            gap: theme.space(4),
-          }}
-        >
-          {/* Ahead of the application's own figures, so a distribution can lead
-              with something of its own without displacing any of them. */}
-          <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
+        {/* Fixed column counts (4, 2, 1) so the tiles never leave one alone on a row. */}
+        <div css={{ containerType: "inline-size" }}>
+          <div
+            data-testid="dashboard-summary-grid"
+            css={{
+              display: "grid",
+              gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+              gap: theme.space(4),
+              "@container (max-width: 860px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+              "@container (max-width: 420px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+            }}
+          >
+            {/* Ahead of the application's own figures, so a distribution can lead
+                with something of its own without displacing any of them. */}
+            <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
 
-          <StatTile
-            label="Agents"
-            testId="stat-agents"
-            value={agentList?.length}
-            isLoading={namespaces.isLoading || definitions.isLoading}
-            hint={agentsHint}
-          />
-          <StatTile
-            label="Model configurations"
-            testId="stat-models"
-            value={models.error ? undefined : models.data?.length}
-            isLoading={models.isLoading}
-            hint={models.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="MCP servers"
-            testId="stat-mcp-servers"
-            value={servers.error ? undefined : servers.data?.length}
-            isLoading={servers.isLoading}
-            hint={servers.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="Tools discovered"
-            testId="stat-tools"
-            value={tools.error ? undefined : tools.data?.length}
-            isLoading={tools.isLoading}
-            hint={tools.error ? UNREADABLE : undefined}
-          />
+            <StatTile
+              label="Agents"
+              testId="stat-agents"
+              value={agentList?.length}
+              isLoading={namespaces.isLoading || definitions.isLoading}
+              hint={agentsHint}
+              to={paths.agents}
+            />
+            <StatTile
+              label="Model configurations"
+              testId="stat-models"
+              value={models.error ? undefined : models.data?.length}
+              isLoading={models.isLoading}
+              hint={models.error ? UNREADABLE : undefined}
+              to={paths.models}
+            />
+            <StatTile
+              label="MCP servers"
+              testId="stat-mcp-servers"
+              value={servers.error ? undefined : servers.data?.length}
+              isLoading={servers.isLoading}
+              hint={servers.error ? UNREADABLE : undefined}
+              to={paths.mcpServers}
+            />
+            {/* Tools have no list of their own; each MCP server lists its tools. */}
+            <StatTile
+              label="Tools discovered"
+              testId="stat-tools"
+              value={tools.error ? undefined : tools.data?.length}
+              isLoading={tools.isLoading}
+              hint={tools.error ? UNREADABLE : undefined}
+              to={paths.mcpServers}
+            />
+          </div>
         </div>
 
         <div
@@ -192,12 +202,16 @@ export function DashboardPage() {
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
             gap: theme.space(4),
-            alignItems: "start",
           }}
         >
           <Card
             title="Discovered tools per MCP server"
             data-testid="dashboard-tools-card"
+            css={{
+              display: "flex",
+              flexDirection: "column",
+              ".ant-card-body": { flex: 1, display: "flex", flexDirection: "column" },
+            }}
           >
             <ToolsPerServerChart
               servers={servers.error ? [] : (servers.data ?? [])}
@@ -225,7 +239,10 @@ export function DashboardPage() {
                 )
               ) : (
                 <>
-                  <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                  {/* Shown only when something is not ready; a full bar says nothing. */}
+                  {readyCount < agentRows.length ? (
+                    <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                  ) : null}
                   <ul
                     data-testid="recent-agents"
                     css={{ listStyle: "none", margin: 0, padding: 0 }}
@@ -300,13 +317,8 @@ function RecentAgent({
         </Text>
       </div>
       <div css={{ flexShrink: 0, textAlign: "right" }}>
-        {/* The word carries the state and the colour only reinforces it: red and
-            green are hard to tell apart for a good share of readers. */}
-        {row.state === "ready" ? (
-          <Tag color="success">Ready</Tag>
-        ) : (
-          <Tag color="warning">Not ready</Tag>
-        )}
+        {/* Ready is the norm, so only the exception gets a badge. */}
+        {row.state === "ready" ? null : <Tag color="warning">Not ready</Tag>}
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
           {relativeAge(row.createdAt)}
         </Text>

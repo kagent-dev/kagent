@@ -459,7 +459,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
         submitting={saving}
         cancel={{ to: agentsTab }}
         testIdPrefix="agent-form"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError

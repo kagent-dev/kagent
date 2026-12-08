@@ -300,7 +300,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     // The namespace is a dropdown that always holds a value, and is required.
     await expectRequired(page, {
       marked: ["Name", "Namespace", "Server URL"],
-      unmarked: ["TLS", "Headers sent to the server", "Connection timeout"],
+      unmarked: ["Headers sent to the server", "Connection timeout"],
     });
     await expect(page.getByTestId("mcp-namespace")).toHaveClass(/ant-select/);
     await expect(page.getByTestId("form-back-link")).toContainText("MCP servers");
@@ -310,7 +310,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await page.getByTestId("mcp-name").focus();
     await page.getByTestId("mcp-url").focus();
     await page.getByTestId("mcp-url").blur();
-    await expect(page.getByText("A server name is required.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("A server name is required.")).toBeVisible();
     await expect(page.getByText("A server URL is required.")).toBeVisible();
 
     // A host with spaces is rejected as typed, and no name is guessed from it.
@@ -349,14 +349,14 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length + 1);
   });
 
-  await test.step("9. deleting asks first, and Keep leaves it alone", async () => {
+  await test.step("9. deleting asks first, and Cancel leaves it alone", async () => {
     await page.getByTestId(`row-actions-kagent/${CREATED}`).click();
     await page.getByTestId(`row-delete-kagent/${CREATED}`).click();
     const prompt = dialog(page);
     // The confirmation names the row. "Delete this server?" is no help in a table of
     // four of them, and *which* is the one question the reader has.
     await expect(prompt).toContainText(CREATED);
-    await prompt.getByRole("button", { name: "Keep" }).click();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
     await expect(rowNamed(page, CREATED)).toHaveCount(1);
     // Waited out rather than assumed gone: the dialog stays visible while it animates
     // away, and the next step's click would land on it.

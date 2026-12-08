@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pauseTyping, useTypingTimers } from "@/components/form/typingPause.testing";
 import { themeFor } from "@/theme/theme";
 import { HarnessEditPage, HarnessNewPage } from "./HarnessNewPage";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const IMAGE = `ghcr.io/example/runtime@sha256:${"a".repeat(64)}`;
 
@@ -89,7 +88,7 @@ describe("harness create form", () => {
     renderAt("/harnesses/new");
     const submit = screen.getByTestId("harness-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByTestId("harness-blocked")).toHaveTextContent(FIX_FIELDS_MESSAGE);
+    expect(screen.getByTestId("harness-blocked")).toHaveTextContent("A name is required.");
 
     type("harness-image", "ghcr.io/example/runtime:latest");
     pauseTyping();
@@ -98,7 +97,7 @@ describe("harness create form", () => {
     expect(screen.queryByText("A snapshot location is required.")).not.toBeInTheDocument();
     fireEvent.blur(screen.getByTestId("harness-snapshot"));
     expect(screen.getByText("A snapshot location is required.")).toBeInTheDocument();
-    expect(screen.queryByText("A name is required.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("harness-name")).not.toHaveAccessibleDescription(/A name is required/);
 
     fireEvent.click(submit);
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();

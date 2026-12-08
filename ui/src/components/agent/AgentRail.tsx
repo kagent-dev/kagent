@@ -22,7 +22,6 @@ import {
   ChevronsUpDown,
   Copy,
   FileText,
-  Folder,
   MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
@@ -1109,7 +1108,7 @@ export function AgentRail({
               onOk={() => void deleteSelected()}
               okText="Delete"
               okButtonProps={{ danger: true, loading: isBulkDeleting }}
-              cancelText="Keep"
+              cancelText="Cancel"
               title={`Delete ${selected.size} ${selected.size === 1 ? "conversation" : "conversations"}?`}
               data-testid="conversation-bulk-confirm"
             >
@@ -1481,7 +1480,7 @@ function ConversationEntry({
         }}
         okText="Delete"
         okButtonProps={{ danger: true, loading: isDeleting }}
-        cancelText="Keep"
+        cancelText="Cancel"
         title={`Delete "${conversationLabel(instance, autoTitle, isTitleLoading)}"?`}
         data-testid={`rail-conversation-confirm-${instance.id}`}
       >
@@ -1493,40 +1492,18 @@ function ConversationEntry({
           Stop active turns and delete
         </Checkbox></div>
       </Modal>
-      {/*
-        One slot, two things: the folder that marks a conversation, and the checkbox
-        that picks it.
-
-        They share a place rather than sitting side by side, so nothing moves as the
-        pointer crosses a row — a list that reflows under the cursor is one where the
-        thing you were aiming at has gone. The folder is decoration and the checkbox is
-        the control, so the control takes the space when it is reachable: on hover, on
-        focus, and for as long as anything is selected.
-      */}
+      {/* The checkbox keeps its slot while hidden, so nothing moves as the pointer
+          crosses a row. It shows on hover, on focus, and while anything is selected. */}
       <span
         css={{
           display: "grid",
           placeItems: "center",
-          /* As wide as the box in it, so this checkbox's left edge is the select-all's
-             left edge above the list. A wider cell centred the 16px box inside it and
-             left the column three pixels out of true. */
+          // As wide as the box, so it lines up with the select-all box above the list.
           width: 16,
           height: 22,
           flexShrink: 0,
-          // Both children occupy the same cell; only one is painted.
-          "& > *": { gridArea: "1 / 1" },
         }}
       >
-        <Folder
-          size={13}
-          aria-hidden
-          css={{
-            color: theme.color.textMuted,
-            opacity: isSelecting || isSelected ? 0 : 1,
-            transition: "opacity 100ms ease",
-            "li:hover &": { opacity: 0 },
-          }}
-        />
         <Checkbox
           checked={isSelected}
           data-testid={`rail-conversation-select-${instance.id}`}
@@ -1540,177 +1517,192 @@ function ConversationEntry({
             opacity: isSelecting || isSelected ? 1 : 0,
             transition: "opacity 100ms ease",
             "li:hover &, &:focus-within": { opacity: 1 },
-            /*
-             * A target bigger than the tick drawn in it, shared with the select-all box
-             * above the list: this one replaces the folder icon in a single grid cell,
-             * so it was sized to the icon — about as small as a pointer target gets, and
-             * shift-picking a run means hitting several in succession.
-             */
+            // A target bigger than the tick, shared with the select-all box above the list.
             ...checkboxStyles(theme),
           }}
         />
       </span>
 
-      <Link
-        to={href}
-        data-testid={`rail-conversation-${instance.id}`}
-        data-active={isActive}
-        // As `RailEntry` does for the entries above. The row is a link to a page, so
-        // when it is that page a screen reader should be told -- the highlight is the
-        // only other thing that says so.
-        aria-current={isActive ? "page" : undefined}
-        css={{ ...rowStyles(theme, isActive), flex: 1, fontSize: 13, minWidth: 0 }}
-      >
-        {/* Tooltipped, because the row is narrow and a conversation named after a
-            snapshot carries two ids — the ellipsis would otherwise hide the part that
-            tells two of them apart. antd only raises it when the text actually clips. */}
-        <Text
-          // The title alone, not the row's label: the age is already legible in the
-          // row, and what the ellipsis hides is the name. To the right, so it opens
-          // into the page rather than back over the list it is explaining one of.
-          ellipsis={{
-            tooltip: isTitleLoading
-              ? false
-              : {
-                  title: conversationTitle(instance, autoTitle),
-                  placement: "right",
-                  styles: TITLE_TOOLTIP_STYLES,
-                },
-          }}
-          css={{ color: "inherit", fontSize: "inherit", flex: 1, minWidth: 0 }}
-        >
-          {isTitleLoading ? (
-            <>
-              <ConversationTitlePlaceholder instanceId={instance.id} width="6em" />
-              {ageSuffix(instance)}
-            </>
-          ) : (
-            conversationLabel(instance, autoTitle)
-          )}
-        </Text>
-      </Link>
-      {/*
-        Outside the link, deliberately.
-
-        Inside it, a mark reporting that some *other* page about this conversation is open
-        would be part of the target that opens the conversation itself, and hovering it for
-        its explanation would light the row up as though the pointer were on the link.
-        Between the label and the menu button it is its own thing, which is what it is.
-
-        Nothing here knows what a contribution puts in this space. The row's own state is a
-        tint and a weight decided by `isActive` above, which is exact pathname equality — so
-        anything an extension needs to say about a row the reader is *not* currently on has
-        nowhere else to say it.
-      */}
-      <ExtensionSlot
-        id="app_agents_agentRail_conversationRow_marker"
-        context={slotContext}
-      />
-      {/*
-        A menu, revealed on hover, rather than a trash can on every row.
-
-        The trash was always visible and sat inches from the conversation being read, in
-        a rail where every row looks alike — a slip cost the whole thing with nothing to
-        undo it. Behind a menu it takes two deliberate actions, and the row is quieter
-        for the reader who is not deleting anything, which is almost always.
-
-        It also only existed where a caller passed a handler, so it appeared on the conversation
-        and nowhere else. The rail owns the delete now, so the row behaves the same on
-        every surface that mounts it.
-      */}
-      <Dropdown
-        trigger={["click"]}
-        onOpenChange={setMenuOpen}
-        menu={{
-          items: [
-            /* Details and Share are the gutter controls from the conversation page, offered here
-               for the rows the reader is not in. Both take an instance id, so neither
-               needs the conversation open. */
-            {
-              key: "details",
-              icon: <FileText size={13} />,
-              label: "Conversation details",
-              onClick: () => setShowingDetails(true),
-            },
-            /*
-             * Whatever an installed extension adds to a row, between the application's own
-             * read-only entry and the ones that change the conversation.
-             *
-             * Here rather than at the end because a contribution is almost always another
-             * way to *look at* this conversation, and the divider further down is what
-             * separates looking from destroying. An entry added after Delete would sit on
-             * the wrong side of that line.
-             *
-             * One item holding every contribution rather than one item each: the slot is a
-             * single place in this menu, and two installed extensions land in it in install
-             * order — the same arrangement they would have if this file had written them.
-             *
-             * `position: relative` is for the contribution's benefit. antd owns the item's
-             * padding, so a link inside the label leaves that padding a dead zone which
-             * closes the menu without going anywhere; stretching the hit area across the
-             * item needs a positioned ancestor, and this is the only element in a position
-             * to be one.
-             */
-            ...(contributedMenuItems.length > 0
-              ? [
-                  {
-                    key: "extensionItems",
-                    style: { position: "relative" as const },
-                    label: (
-                      <ExtensionSlot
-                        id="app_agents_agentRail_conversationRow_menuItems"
-                        context={slotContext}
-                      />
-                    ),
-                  },
-                ]
-              : []),
-            {
-              key: "share",
-              icon: <Share2 size={13} />,
-              label: "Share conversation",
-              onClick: () => setSharing(true),
-            },
-            {
-              key: "rename",
-              icon: <Pencil size={13} />,
-              label: "Rename conversation",
-              onClick: () => setRenaming(true),
-            },
-            {
-              key: "duplicate",
-              icon: <Copy size={13} />,
-              label: "Duplicate conversation",
-              onClick: () => onDuplicate(instance),
-            },
-            { type: "divider" as const },
-            {
-              key: "delete",
-              danger: true,
-              icon: <Trash size={13} />,
-              label: "Delete conversation",
-              onClick: () => setConfirming(true),
-            },
-          ],
+      {/* The open row's highlight spans the title and its menu, so the title runs to the
+          menu rather than stopping a padding short of a highlight that ends early. */}
+      <div
+        css={{
+          display: "flex",
+          alignItems: "center",
+          flex: 1,
+          minWidth: 0,
+          borderRadius: theme.radius.sm,
+          background: isActive ? `${theme.color.primary}24` : "transparent",
         }}
       >
-        <Button
-          type="text"
-          size="small"
-          loading={isDeleting || isDuplicating}
-          data-testid={`rail-conversation-menu-${instance.id}`}
-          aria-label={`Actions for ${conversationLabel(instance, autoTitle, isTitleLoading)}`}
-          icon={
-            <MoreVertical
-              size={14}
-              color={isMenuOpen ? theme.color.primaryText : theme.color.textMuted}
-            />
-          }
-          // Square, and as tall as the row beside it: at antd's own size it was a
-          // 24px control against a 38px row and sat visibly short of both edges.
-          css={menuButtonStyles(theme, isMenuOpen)}
+        <Link
+          to={href}
+          data-testid={`rail-conversation-${instance.id}`}
+          data-active={isActive}
+          // As `RailEntry` does for the entries above. The row is a link to a page, so
+          // when it is that page a screen reader should be told -- the highlight is the
+          // only other thing that says so.
+          aria-current={isActive ? "page" : undefined}
+          css={{
+            ...rowStyles(theme, false),
+            flex: 1,
+            fontSize: 13,
+            minWidth: 0,
+            paddingRight: theme.space(1),
+            ...(isActive ? { color: theme.color.text, fontWeight: 600 } : {}),
+          }}
+        >
+          {/* Tooltipped, because the row is narrow and a conversation named after a
+              snapshot carries two ids — the ellipsis would otherwise hide the part that
+              tells two of them apart. antd only raises it when the text actually clips. */}
+          <Text
+            // The title alone, not the row's label: the age is already legible in the
+            // row, and what the ellipsis hides is the name. To the right, so it opens
+            // into the page rather than back over the list it is explaining one of.
+            ellipsis={{
+              tooltip: isTitleLoading
+                ? false
+                : {
+                    title: conversationTitle(instance, autoTitle),
+                    placement: "right",
+                    styles: TITLE_TOOLTIP_STYLES,
+                  },
+            }}
+            css={{ color: "inherit", fontSize: "inherit", flex: 1, minWidth: 0 }}
+          >
+            {isTitleLoading ? (
+              <>
+                <ConversationTitlePlaceholder instanceId={instance.id} width="6em" />
+                {ageSuffix(instance)}
+              </>
+            ) : (
+              conversationLabel(instance, autoTitle)
+            )}
+          </Text>
+        </Link>
+        {/*
+          Outside the link, deliberately.
+
+          Inside it, a mark reporting that some *other* page about this conversation is open
+          would be part of the target that opens the conversation itself, and hovering it for
+          its explanation would light the row up as though the pointer were on the link.
+          Between the label and the menu button it is its own thing, which is what it is.
+
+          Nothing here knows what a contribution puts in this space. The row's own state is a
+          tint and a weight decided by `isActive` above, which is exact pathname equality — so
+          anything an extension needs to say about a row the reader is *not* currently on has
+          nowhere else to say it.
+        */}
+        <ExtensionSlot
+          id="app_agents_agentRail_conversationRow_marker"
+          context={slotContext}
         />
-      </Dropdown>
+        {/*
+          A menu, revealed on hover, rather than a trash can on every row.
+
+          The trash was always visible and sat inches from the conversation being read, in
+          a rail where every row looks alike — a slip cost the whole thing with nothing to
+          undo it. Behind a menu it takes two deliberate actions, and the row is quieter
+          for the reader who is not deleting anything, which is almost always.
+
+          It also only existed where a caller passed a handler, so it appeared on the conversation
+          and nowhere else. The rail owns the delete now, so the row behaves the same on
+          every surface that mounts it.
+        */}
+        <Dropdown
+          trigger={["click"]}
+          onOpenChange={setMenuOpen}
+          menu={{
+            items: [
+              /* Details and Share are the gutter controls from the conversation page, offered here
+                 for the rows the reader is not in. Both take an instance id, so neither
+                 needs the conversation open. */
+              {
+                key: "details",
+                icon: <FileText size={13} />,
+                label: "Conversation details",
+                onClick: () => setShowingDetails(true),
+              },
+              /*
+               * Whatever an installed extension adds to a row, between the application's own
+               * read-only entry and the ones that change the conversation.
+               *
+               * Here rather than at the end because a contribution is almost always another
+               * way to *look at* this conversation, and the divider further down is what
+               * separates looking from destroying. An entry added after Delete would sit on
+               * the wrong side of that line.
+               *
+               * One item holding every contribution rather than one item each: the slot is a
+               * single place in this menu, and two installed extensions land in it in install
+               * order — the same arrangement they would have if this file had written them.
+               *
+               * `position: relative` is for the contribution's benefit. antd owns the item's
+               * padding, so a link inside the label leaves that padding a dead zone which
+               * closes the menu without going anywhere; stretching the hit area across the
+               * item needs a positioned ancestor, and this is the only element in a position
+               * to be one.
+               */
+              ...(contributedMenuItems.length > 0
+                ? [
+                    {
+                      key: "extensionItems",
+                      style: { position: "relative" as const },
+                      label: (
+                        <ExtensionSlot
+                          id="app_agents_agentRail_conversationRow_menuItems"
+                          context={slotContext}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
+              {
+                key: "share",
+                icon: <Share2 size={13} />,
+                label: "Share conversation",
+                onClick: () => setSharing(true),
+              },
+              {
+                key: "rename",
+                icon: <Pencil size={13} />,
+                label: "Rename conversation",
+                onClick: () => setRenaming(true),
+              },
+              {
+                key: "duplicate",
+                icon: <Copy size={13} />,
+                label: "Duplicate conversation",
+                onClick: () => onDuplicate(instance),
+              },
+              { type: "divider" as const },
+              {
+                key: "delete",
+                danger: true,
+                icon: <Trash size={13} />,
+                label: "Delete conversation",
+                onClick: () => setConfirming(true),
+              },
+            ],
+          }}
+        >
+          <Button
+            type="text"
+            size="small"
+            loading={isDeleting || isDuplicating}
+            data-testid={`rail-conversation-menu-${instance.id}`}
+            aria-label={`Actions for ${conversationLabel(instance, autoTitle, isTitleLoading)}`}
+            icon={
+              <MoreVertical
+                size={14}
+                color={isMenuOpen ? theme.color.primaryText : theme.color.textMuted}
+              />
+            }
+            // Square, and as tall as the row beside it: at antd's own size it was a
+            // 24px control against a 38px row and sat visibly short of both edges.
+            css={menuButtonStyles(theme, isMenuOpen)}
+          />
+        </Dropdown>
+      </div>
 
       {/* Beside the menu that opens it rather than at the rail's root: the row already
           holds the delete confirmation the same way, and one dialog per row costs

@@ -9,7 +9,7 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
 import { harnessDeleteWarning } from "./harnessDeleteWarning";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
@@ -98,13 +98,14 @@ export function HarnessDetailsPage() {
     : [];
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="harness-back" />
     <PageFrame
       title={name ? `Harness: ${name}` : "Harness"}
       icon={resourceIcons.harness}
       description={namespace && !missing ? `The runtime agents run on, in the ${namespace} namespace.` : undefined}
       actions={
         <Space size={8} wrap>
-          <BackButton back={back} testId="harness-back" />
           {harness && namespace && name ? (
             <>
               <DeleteResourceButton
@@ -138,7 +139,7 @@ export function HarnessDetailsPage() {
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 900 }}>
+      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
         {harnesses.error ? (
           <Alert
             type="error"
@@ -225,5 +226,6 @@ export function HarnessDetailsPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

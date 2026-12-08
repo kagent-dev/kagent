@@ -50,8 +50,8 @@ describe("MCP server create form", () => {
     expect(screen.getByTestId("form-back-link")).toHaveTextContent("MCP servers");
     // Name, Namespace, Server URL.
     expect(screen.getAllByTestId("field-required")).toHaveLength(3);
-    // TLS, headers, connection timeout; the SSE timeout is hidden on streamable HTTP.
-    expect(screen.getAllByTestId("field-optional")).toHaveLength(3);
+    // Headers, connection timeout; the SSE timeout is hidden on streamable HTTP. TLS always has a value.
+    expect(screen.getAllByTestId("field-optional")).toHaveLength(2);
   });
 
   it("picks the namespace from a dropdown", () => {
@@ -63,13 +63,16 @@ describe("MCP server create form", () => {
     renderPage();
     const submit = screen.getByTestId("mcp-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
-    expect(screen.queryByText("A server name is required.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mcp-blocked")).toHaveTextContent("A server name is required. 1 more field needs a fix.");
 
     fireEvent.blur(screen.getByTestId("mcp-url"));
     expect(screen.getByText("A server URL is required.")).toBeInTheDocument();
     expect(screen.queryByText("A server name is required.")).not.toBeInTheDocument();
+
+    // A press shows every problem instead of sending.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("A server name is required.")).toBeInTheDocument();
 
     type("mcp-name", "tools");
     type("mcp-url", "mcp.example.com/mcp");
@@ -83,7 +86,7 @@ describe("MCP server create form", () => {
     type("mcp-url", "mcp.example.com/mcp");
     type("mcp-headers", "not json");
     pauseTyping();
-    expect(screen.getByText(/Headers must be a JSON object/)).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-headers")).toHaveAccessibleDescription(/Headers must be a JSON object/);
     expect(screen.getByTestId("mcp-submit")).toHaveAttribute("aria-disabled", "true");
   });
 

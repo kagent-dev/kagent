@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pauseTyping, useTypingTimers } from "@/components/form/typingPause.testing";
 import { themeFor } from "@/theme/theme";
 import { AgentFormPage } from "./AgentFormPage";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -97,16 +96,18 @@ describe("agent create form", () => {
     renderAt("/agents/new");
     const submit = screen.getByTestId("agent-form-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    expect(submit).toHaveAccessibleDescription(FIX_FIELDS_MESSAGE);
-    expect(screen.queryByText("A name is required.")).not.toBeInTheDocument();
-
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(submit).toHaveAccessibleDescription("A name is required. 1 more field needs a fix.");
     expect(screen.queryByText("A name is required.")).not.toBeInTheDocument();
 
     fireEvent.blur(screen.getByTestId("agent-form-name"));
     expect(screen.getByTestId("agent-form-name")).toHaveAccessibleDescription(/A name is required\.$/);
     expect(screen.queryByText("Choose an agent template.")).not.toBeInTheDocument();
+
+    // A press on the held-back button shows every problem and moves to the first.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("Choose an agent template.")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-form-name")).toHaveFocus();
 
     type("agent-form-name", "helper");
     choose("agent-form-template-ref", "shared-brain");
@@ -164,7 +165,7 @@ describe("agent create form", () => {
     type("agent-form-name", "Team.Helper.");
     expect(screen.getByTestId("agent-form-name")).toHaveValue("team.helper.");
     pauseTyping();
-    expect(screen.getByText(/lowercase letters, numbers, hyphens and dots/)).toBeInTheDocument();
+    expect(screen.getByTestId("agent-form-name")).toHaveAccessibleDescription(/lowercase letters, numbers, hyphens and dots/);
     expect(screen.getByTestId("agent-form-submit")).toHaveAttribute("aria-disabled", "true");
 
     type("agent-form-name", "team.helper");

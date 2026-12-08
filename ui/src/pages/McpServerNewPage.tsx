@@ -17,6 +17,8 @@ import { PageFrame } from "@/components/Structure/PageFrame";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { SubmitError } from "@/components/common/SubmitError";
 import { BackLink } from "@/components/form/BackLink";
+import { DurationInput } from "@/components/form/DurationInput";
+import { durationFromSeconds, secondsFromDuration } from "@/components/form/duration";
 import { FormActions } from "@/components/form/FormActions";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
@@ -265,22 +267,22 @@ export function McpServerNewPage() {
             />
           </FormField>
 
-          <FormField label="Connection timeout" required={false} help="Time allowed to connect, like 5s or 1m.">
-            <Input
+          <FormField label="Connection timeout" required={false} help="Time allowed to connect.">
+            <DurationInput
               data-testid="mcp-timeout"
-              value={values.timeout}
-              onChange={(event) => set("timeout", event.target.value)}
+              value={secondsFromDuration(values.timeout)}
+              onChange={(seconds) => set("timeout", durationFromSeconds(seconds))}
             />
           </FormField>
 
           {/* Only SSE has a read timeout, so the field disappears when streamable
               HTTP is chosen. */}
           {!values.streamableHttp ? (
-            <FormField label="SSE read timeout" required={false} help="How long to wait for data on the stream, like 300s.">
-              <Input
+            <FormField label="SSE read timeout" required={false} help="How long to wait for data on the stream.">
+              <DurationInput
                 data-testid="mcp-sse-timeout"
-                value={values.sseReadTimeout}
-                onChange={(event) => set("sseReadTimeout", event.target.value)}
+                value={secondsFromDuration(values.sseReadTimeout)}
+                onChange={(seconds) => set("sseReadTimeout", durationFromSeconds(seconds))}
               />
             </FormField>
           ) : null}
@@ -302,7 +304,7 @@ export function McpServerNewPage() {
           submitting={saving}
           cancel={{ to: paths.mcpServers }}
           testIdPrefix="mcp"
-          blocked={!validation.valid}
+          validation={validation}
           error={
             failure !== undefined ? (
               <SubmitError

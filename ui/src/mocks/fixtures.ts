@@ -772,7 +772,8 @@ export const mockAgentTemplates: AgentTemplate[] = [
       spec: {
         modelConfig: { name: "default-model-config" },
         description: "Answers questions about workloads in the cluster.",
-        systemPrompt: "You are a Kubernetes operations assistant.",
+        systemPrompt:
+          "You are a Kubernetes operations assistant. Answer questions about\nworkloads in the cluster, and check events before you guess.\n\nKeep answers short:\n- name the failing resource\n- say what to change",
         tools: [
           {
             mcp: {

@@ -3,6 +3,14 @@ import { useEffect, useRef, useState } from "react";
 /** The note beside a submit button that invalid fields hold back. */
 export const FIX_FIELDS_MESSAGE = "Fill in the required (*) fields.";
 
+/** The note for a held-back submit: the first problem, and how many fields still need a fix. */
+export function blockedMessage(issues: readonly FieldIssue[]): string {
+  if (issues.length === 0) return FIX_FIELDS_MESSAGE;
+  const more = new Set(issues.map((issue) => issue.field)).size - 1;
+  if (more === 0) return issues[0].message;
+  return `${issues[0].message} ${more} more ${more === 1 ? "field needs" : "fields need"} a fix.`;
+}
+
 /** One problem with a draft, tied to the field that shows it. */
 export interface FieldIssue<F extends string = string> {
   field: F;
@@ -67,6 +75,8 @@ export function useSubmitValidation<F extends string>(issues: readonly FieldIssu
     valid: issues.length === 0,
     /** The issues to display: those on touched fields, or all after a blocked submit. */
     issues: shown,
+    /** Every issue, shown or not. */
+    allIssues: issues,
     /** True when the draft can be sent; otherwise shows every issue. */
     attempt: () => {
       settle();

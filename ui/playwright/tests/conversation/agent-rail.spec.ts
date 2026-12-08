@@ -792,7 +792,7 @@ test("conversation agent rail: a conversation is renamed and deleted, without le
     // conversation is gone with its whole transcript and there is no undo.
     await expect(confirm).toContainText("cannot be recovered");
     // Once, for the reason the bulk delete above gives.
-    await pressOnce(confirm.getByRole("button", { name: "Keep" }));
+    await pressOnce(confirm.getByRole("button", { name: "Cancel" }));
     await expect(dialog(page)).toHaveCount(0);
     await expect(rows).toHaveCount(before);
   });

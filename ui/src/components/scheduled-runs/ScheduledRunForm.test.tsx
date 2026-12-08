@@ -8,7 +8,6 @@ import { ScheduledRunSchema } from "@/generated/kagent/api/v1/scheduled_runs_pb"
 import { themeFor } from "@/theme/theme";
 import { ScheduledRunNewPage } from "@/pages/ScheduledRunNewPage";
 import { ScheduledRunEditPage } from "@/pages/ScheduledRunEditPage";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), toastSaved: vi.fn() }));
 
@@ -79,8 +78,8 @@ describe("new schedule page", () => {
     expect(screen.getByLabelText(/^Schedule name/)).toHaveAccessibleName(/optional/);
     expect(screen.getByLabelText(/^Time zone/)).toHaveAccessibleName(/optional/);
     expect(screen.getByLabelText(/^Execution timeout/)).toHaveAccessibleName(/required/);
-    // Agent, repeat, at time, prompt, timeout are required; name, time zone, enabled are optional.
-    expect([screen.getAllByTestId("field-required").length, screen.getAllByTestId("field-optional").length]).toEqual([5, 3]);
+    // Agent, repeat, at time, prompt, timeout are required; name and time zone are optional. The switch has no mark.
+    expect([screen.getAllByTestId("field-required").length, screen.getAllByTestId("field-optional").length]).toEqual([5, 2]);
     expect(screen.queryByText("Schedule Name")).not.toBeInTheDocument();
   });
 
@@ -88,8 +87,7 @@ describe("new schedule page", () => {
     renderAt("/schedules/new");
     const submit = screen.getByTestId("schedule-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    expect(submit).toHaveAccessibleDescription(FIX_FIELDS_MESSAGE);
-    fireEvent.click(submit);
+    expect(submit).toHaveAccessibleDescription("Choose an agent. 1 more field needs a fix.");
     expect(screen.queryByText("Choose an agent.")).not.toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByLabelText(/^Schedule name/), { key: "Enter" });

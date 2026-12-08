@@ -8,7 +8,18 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
-import { byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
+import {
+  byText,
+  clampLines,
+  listTableChange,
+  matchesQuery,
+  minTableWidth,
+  oneLineCell,
+  paginationFor,
+  sortOrderFor,
+  useWideTable,
+  WIDE_ONLY,
+} from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
@@ -35,7 +46,8 @@ const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns"];
 const PAGE_SIZE = 25;
-
+// An icon link that shrinks to its cell, cutting the name with an ellipsis.
+const shrinkingLink = { maxWidth: "100%", "& > span:last-of-type": oneLineCell } as const;
 
 /**
  * The templates, as a tab of the agents page.
@@ -52,6 +64,7 @@ const PAGE_SIZE = 25;
 export function AgentTemplatesTab() {
   const theme = useTheme();
   const location = useLocation();
+  const wide = useWideTable();
   const namespaces = useNamespaces();
   const namespaceDenied = isPermissionDenied(namespaces.error);
 
@@ -107,7 +120,8 @@ export function AgentTemplatesTab() {
       {
         title: "Template",
         key: "name",
-        // Sortable like the Agents tab's columns.
+        // The flexible column once Description drops on narrow windows.
+        width: wide ? 240 : undefined,
         sorter: byText<AgentTemplate>((row) => row.name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
@@ -117,6 +131,8 @@ export function AgentTemplatesTab() {
               name: row.name,
             })}
             data-testid={`template-link-${row.name}`}
+            title={row.name}
+            css={oneLineCell}
           >
             {row.name}
           </RowLink>
@@ -125,9 +141,10 @@ export function AgentTemplatesTab() {
       {
         title: "Description",
         key: "description",
+        responsive: WIDE_ONLY,
         render: (_, row) =>
           row.description ? (
-            row.description
+            <span title={row.description} css={clampLines(2)}>{row.description}</span>
           ) : (
             <Text css={{ color: theme.color.textMuted }}>—</Text>
           ),
@@ -135,6 +152,7 @@ export function AgentTemplatesTab() {
       {
         title: "Model",
         key: "model",
+        width: 280,
         sorter: byText<AgentTemplate>((row) => row.modelConfigRef ?? ""),
         sortOrder: sortOrderFor(view, "model"),
         render: (_, row) => {
@@ -146,7 +164,8 @@ export function AgentTemplatesTab() {
               state={backLinkState(location, "Templates")}
               icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
-              css={{ fontSize: 12 }}
+              title={row.modelConfigRef}
+              css={{ ...shrinkingLink, fontSize: 12 }}
             >
               {row.modelConfigRef}
             </ResourceLink>
@@ -158,7 +177,7 @@ export function AgentTemplatesTab() {
       {
         title: "Tools",
         key: "tools",
-        width: 180,
+        width: 220,
         render: (_, row) => {
           const bindings = row.resource.spec.tools ?? [];
           if (bindings.length === 0) return 0;
@@ -188,8 +207,8 @@ export function AgentTemplatesTab() {
             ).values(),
           ];
           return (
-            <Space orientation="vertical" size={0}>
-              <span data-testid={`template-tool-count-${row.name}`}>{count}</span>
+            <div css={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, whiteSpace: "nowrap" }}>
+              <span data-testid={`template-tool-count-${row.name}`} css={{ flexShrink: 0 }}>{count}</span>
               {servers.map((server) => (
                 <ResourceLink
                   key={`${server.groupKind}|${server.namespace}/${server.name}`}
@@ -198,12 +217,13 @@ export function AgentTemplatesTab() {
                   state={backLinkState(location, "Templates")}
                   icon={resourceIcons.mcpServer}
                   data-testid={`template-tool-server-${row.name}-${server.name}`}
-                  css={{ fontSize: 12 }}
+                  title={server.name}
+                  css={{ ...shrinkingLink, fontSize: 12 }}
                 >
                   {server.name}
                 </ResourceLink>
               ))}
-            </Space>
+            </div>
           );
         },
       },
@@ -229,7 +249,7 @@ export function AgentTemplatesTab() {
         ),
       },
     ],
-    [invalidateTemplates, location, mcpServers.isLoading, serversByRef, theme.color.textMuted, theme.font.mono, view],
+    [invalidateTemplates, location, mcpServers.isLoading, serversByRef, theme.color.textMuted, theme.font.mono, view, wide],
   );
 
   // The tool counts come from the server list, so refreshing the tab reloads it too.
@@ -293,6 +313,8 @@ export function AgentTemplatesTab() {
           loading={templates.isLoading}
           onChange={listTableChange<AgentTemplate>(view)}
           pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+          tableLayout="fixed"
+          scroll={{ x: minTableWidth(columns, wide, wide ? 240 : 200) }}
           locale={{
             emptyText: loadFailure
               ? " "

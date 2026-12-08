@@ -75,10 +75,10 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await expectPageTitle(page, "New egress policy");
     // Create is held back beside a note; a field is flagged once it is left.
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("egress-form-blocked")).toContainText("Fill in the required (*) fields.");
+    await expect(page.getByTestId("egress-form-blocked")).toContainText("Enter a name.");
     await page.getByTestId("egress-form-name").focus();
     await page.getByTestId("egress-form-name").blur();
-    await expect(page.getByText("Enter a name.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("Enter a name.")).toBeVisible();
     await expect(page.getByTestId("egress-form-submit-error")).toHaveCount(0);
 
     // Leaving a dirty form asks first; Keep editing stays.
@@ -104,7 +104,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-destination-0-header").fill("Cookie");
     await page.getByTestId("egress-destination-0-secret-name").fill("example-credentials");
     await page.getByTestId("egress-destination-0-secret-key").fill("token");
-    await expect(page.getByText("The Cookie header can't carry a credential.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("The Cookie header can't carry a credential.")).toBeVisible();
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
     await expect(page).toHaveURL(/\/policies\/egress\/new$/);
 

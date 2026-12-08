@@ -381,7 +381,7 @@ export function AgentTemplateDetailsPage() {
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 900 }}>
+      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
         {missing ? (
           <Alert
             type="warning"
@@ -450,7 +450,7 @@ export function AgentTemplateDetailsPage() {
                           submitting={isSubmitting}
                           cancel={{ onClick: stopEditing }}
                           testIdPrefix="template"
-                          blocked={!validation.valid}
+                          validation={validation}
                           error={
                             failure !== undefined ? (
                               <SubmitError
