@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { Button, Tooltip, Typography } from "antd";
-import { Camera, Eraser, GitFork, Pencil } from "lucide-react";
+import { Eraser, GitFork, Pencil, Save } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { halfway } from "@/theme/theme";
 import { useThemeMode } from "@/theme/useThemeMode";
@@ -204,7 +204,7 @@ export function CheckpointDivider({
               : {}),
           }}
         >
-          <Camera size={12} aria-hidden />
+          <Save size={12} aria-hidden />
           {/* Clipped rather than wrapped so the rule stays a rule. A long name is read
               in full on the record, and through the row's aria-label. */}
           <Text

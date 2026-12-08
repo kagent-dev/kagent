@@ -2,7 +2,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type 
 import { Button, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
-import { Camera, Mic, Paperclip, Send, Square } from "lucide-react";
+import { Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
@@ -353,18 +353,18 @@ export function ConversationComposer({
         <Space size={8} css={{ marginInlineStart: "auto" }}>
           {onCheckpoint ? (
             <Tooltip title="Take a snapshot. You can fork the conversation from one later.">
-              {/* Labelled like Send, and icon only when narrow so the row still fits. */}
+              {/* Icon only: the box beside it is the point of this row, and a second
+                  labelled button took enough width from it to wrap the placeholder and
+                  grow the whole composer by a line. */}
               <Button
                 data-testid="conversation-checkpoint"
                 aria-label="Take a snapshot. You can fork the conversation from one later."
-                icon={<Camera size={14} />}
+                icon={<Save size={14} />}
                 loading={isCheckpointing}
                 disabled={disabled || isStreaming || !canCheckpoint}
                 onClick={onCheckpoint}
                 css={{ "&:disabled": { opacity: 1 } }}
-              >
-                {narrow ? null : "Snapshot"}
-              </Button>
+              />
             </Tooltip>
           ) : null}
           {dictation.supported ? (

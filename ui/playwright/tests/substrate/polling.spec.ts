@@ -87,14 +87,14 @@ test("substrate polling: it is off until asked for, and its rate is the reader's
   await test.step("2. the control sits beside Refresh, and says which it is", async () => {
     const toggle = page.getByTestId("substrate-poll-toggle");
     await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(page.getByText("Auto-refresh", { exact: true })).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toContainText("disabled");
   });
 
   await test.step("3. enabled, the inventory is re-read — and only the inventory", async () => {
     const before = await readCounts(page);
     await page.getByTestId("substrate-poll-toggle").click();
-    await expect(page.getByTestId("substrate-poll-toggle")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("substrate-poll-toggle")).toContainText("enabled");
 
     /*
      * Waited for, not counted inside a window.
@@ -125,7 +125,7 @@ test("substrate polling: it is off until asked for, and its rate is the reader's
 
   await test.step("4. disabled, it stops", async () => {
     await page.getByTestId("substrate-poll-toggle").click();
-    await expect(page.getByTestId("substrate-poll-toggle")).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByTestId("substrate-poll-toggle")).toContainText("disabled");
 
     // A tick already in flight may still land, so the count is taken after a beat and then
     // has to hold still.
@@ -207,7 +207,7 @@ test("substrate polling: it is off until asked for, and its rate is the reader's
     await interval.fill("0");
     await interval.blur();
     // The toggle still reads enabled: this is a pause, and the reader keeps their place.
-    await expect(page.getByTestId("substrate-poll-toggle")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("substrate-poll-toggle")).toContainText("enabled");
 
     const before = await readCounts(page);
     await page.waitForTimeout(2_200);

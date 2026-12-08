@@ -11,12 +11,12 @@ import {
 import { useSearchParams } from "react-router-dom";
 import {
   Alert,
+  Button,
   Card,
   Input,
   InputNumber,
   Select,
   Space,
-  Switch,
   Table,
   Tag,
   Tooltip,
@@ -25,9 +25,8 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useTheme, type CSSObject, type Theme } from "@emotion/react";
 import { useThemeMode } from "@/theme/useThemeMode";
-import { Boxes, ExternalLink, Search } from "lucide-react";
+import { Boxes, Radio, Search } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { inlineLink } from "@/components/common/linkStyles";
 import { StatTile } from "@/components/dashboard/StatTile";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { PageControls, usePageStack } from "@/components/table/PageControls";
@@ -44,8 +43,6 @@ import {
 } from "@/api";
 
 const { Text } = Typography;
-
-const SUBSTRATE_DOCS_URL = "https://ate.dev/docs/concepts/architecture/";
 
 /**
  * The interval polling starts at, in seconds.
@@ -1144,23 +1141,7 @@ export function SubstratePage() {
     <PageFrame
       title="Substrate"
       icon={Boxes}
-      description={
-        <>
-          Visible worker pools, actor templates, actors, and workers. Counts include only
-          resources you can view.{" "}
-          <a
-            href={SUBSTRATE_DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Substrate docs (opens in a new tab)"
-            data-testid="substrate-docs"
-            css={{ ...inlineLink(theme), display: "inline-flex", alignItems: "center", gap: 4 }}
-          >
-            Substrate docs
-            <ExternalLink size={12} aria-hidden />
-          </a>
-        </>
-      }
+      description="Visible worker pools, actor templates, actors, and workers. Counts include only resources you can view."
       actions={
         <Space size={8}>
           <Tooltip
@@ -1170,30 +1151,15 @@ export function SubstratePage() {
                 : "Re-read the inventory on a timer, so an actor moving between workers is visible as it happens."
             }
           >
-            {/* A label around the switch, so the whole control is one click target. */}
-            <label
-              css={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: theme.space(2),
-                height: 32,
-                paddingInline: theme.space(2),
-                borderRadius: theme.radius.md,
-                cursor: "pointer",
-                userSelect: "none",
-                transition: "none",
-                "&:hover": { background: `${theme.color.text}0a` },
-                "&:active": { background: `${theme.color.text}14` },
-              }}
+            <Button
+              type={isTicking ? "primary" : "default"}
+              aria-pressed={isPolling}
+              onClick={() => setPolling((on) => !on)}
+              data-testid="substrate-poll-toggle"
+              icon={<Radio size={14} aria-hidden />}
             >
-              <Switch
-                size="small"
-                checked={isPolling}
-                onChange={setPolling}
-                data-testid="substrate-poll-toggle"
-              />
-              Auto-refresh
-            </label>
+              Request polling: {isPolling ? "enabled" : "disabled"}
+            </Button>
           </Tooltip>
 
           {/* Only while polling is on: an interval with nothing to drive is a control
@@ -1389,6 +1355,14 @@ export function SubstratePage() {
             }
             isLoading={summary.isLoading}
             hint={unread}
+          />
+          <StatTile
+            label="Requested filters"
+            testId="substrate-stat-scope"
+            // Not read from the response — it is what this page asked for, which is
+            // known even when the read failed, and is the thing that explains an empty
+            // table.
+            value={!namespace && !atespace ? "none" : `K8s: ${namespace || "any"}; ATE: ${atespace || "any"}`}
           />
         </div>
 

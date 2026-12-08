@@ -48,5 +48,5 @@ it("keeps Next available after authorization filters an entire inventory page", 
   expect(actorTokens).toEqual(["", "actor-next"]);
   expect(workerTokens).toEqual(["", "worker-next"]);
   expect(screen.getByText(/Counts include only resources you can view/)).toBeInTheDocument();
-  expect(screen.getByTestId("substrate-docs")).toHaveAttribute("href", "https://ate.dev/docs/concepts/architecture/");
+  expect(screen.getByTestId("substrate-stat-scope")).toHaveTextContent("Requested filters");
 });
