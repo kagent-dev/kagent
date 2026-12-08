@@ -242,6 +242,19 @@ export class MockConversationClient implements ConversationClient {
         taskId: parked.taskId,
       };
       answered.push(reply);
+      // An approved tool runs, as on the controller, so its call settles with a result.
+      if (decisions && parked.kind === "tool_approval") {
+        for (const tool of parked.tools) {
+          if (!decisions.some((decision) => decision.id === tool.id && decision.approved)) continue;
+          answered.push(
+            dataMessage(`${parked.taskId}-${tool.id}-result`, parked.taskId, "tool_result", {
+              id: tool.callId ?? tool.id,
+              name: tool.name,
+              response: { output: `${tool.name} finished.` },
+            }),
+          );
+        }
+      }
       /*
        * What the agent understood, which is not the same as what it received.
        *
