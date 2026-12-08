@@ -16,7 +16,7 @@ from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 from opentelemetry.instrumentation.grpc import aio_server_interceptor, filters
 
 from kagent.core._runtime_config import RuntimeConfig, optional_field
-from kagent.core._runtime_env import idle_timeout_seconds
+from kagent.core._runtime_env import drain_timeout_seconds, idle_timeout_seconds
 from kagent.core.telemetry import current
 
 from ._config import get_a2a_max_content_length
@@ -71,6 +71,7 @@ class A2AServer:
         self._max_content_length = get_a2a_max_content_length(optional_field(runtime, "max_content_length"))
         # TODO(remove-legacy): see kagent/core/_runtime_env.py; removable in release v1.2.x.
         self._idle = _idle_monitor(handler, idle_timeout_seconds())
+        self._health: health.aio.HealthServicer | None = None
 
     def run(self) -> None:
         asyncio.run(self._serve())
@@ -82,8 +83,31 @@ class A2AServer:
         try:
             async with self.listen():
                 await stop.wait()
+                stop.clear()
+                await self._drain(stop)
         finally:
             loop.remove_signal_handler(signal.SIGTERM)
+
+    async def _drain(self, stop: asyncio.Event) -> None:
+        """Keep serving after SIGTERM until the session runtime is suspended.
+
+        Exiting before suspension would crash the Actor and lose its turn. Only a
+        session runtime is ever suspended, so other runtimes stop at once, as does
+        any runtime on a second SIGTERM.
+        """
+        store = getattr(self._handler, "task_store", None)
+        if not isinstance(store, KAgentTaskStore) or not await store.has_session():
+            return
+        if self._health is not None:
+            await self._health.enter_graceful_shutdown()
+        drain = asyncio.create_task(_drain_until_suspended(store, drain_timeout_seconds()))
+        second = asyncio.create_task(stop.wait())
+        try:
+            await asyncio.wait({drain, second}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (drain, second):
+                task.cancel()
+            await asyncio.gather(drain, second, return_exceptions=True)
 
     @asynccontextmanager
     async def listen(self) -> AsyncIterator[int]:
@@ -106,7 +130,7 @@ class A2AServer:
             a2a_pb2_grpc.add_A2AServiceServicer_to_server(
                 GrpcHandler(self._handler, context_builder=KAgentGrpcServerCallContextBuilder()), server
             )
-            health_service = health.aio.HealthServicer()
+            health_service = self._health = health.aio.HealthServicer()
             service_name = a2a_pb2.DESCRIPTOR.services_by_name["A2AService"].full_name
             await health_service.set(service_name, health_pb2.HealthCheckResponse.SERVING)
             health_pb2_grpc.add_HealthServicer_to_server(health_service, server)
@@ -124,6 +148,18 @@ class A2AServer:
             finally:
                 await health_service.enter_graceful_shutdown()
                 await server.stop(grace=5)
+
+
+async def _drain_until_suspended(store: KAgentTaskStore, timeout: float) -> None:
+    # If the control plane will not suspend this runtime, because the session is
+    # gone or the report failed for good, nothing will, so the process may exit now.
+    if not await store.drain(timeout):
+        return
+    # Otherwise keep serving: exiting before the suspension would crash the
+    # Actor. The suspension stops this process, and Substrate kills it at the
+    # end of the worker's drain budget if it never comes. A second SIGTERM
+    # cancels this wait.
+    await asyncio.Event().wait()
 
 
 def _idle_monitor(handler: DefaultRequestHandlerV2, timeout: float | None) -> IdleMonitor | None:

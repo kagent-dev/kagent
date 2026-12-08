@@ -168,7 +168,8 @@ export function GlobalStyles() {
           .ant-table-row.clickable-table-row:not(.link-table-row):active:not(:has(
             button:not(.ant-table-row-expand-icon):active,
             [role="button"]:active,
-            a:active
+            a:active,
+            .ant-table-selection-column:active
           ))
           > .ant-table-cell,
         .ant-table-wrapper
@@ -176,7 +177,8 @@ export function GlobalStyles() {
           .ant-table-row.link-table-row:active:not(:has(
             button:active,
             [role="button"]:active,
-            a:not([data-row-link]):active
+            a:not([data-row-link]):active,
+            .ant-table-selection-column:active
           ))
           > .ant-table-cell,
         .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):not(.ant-dropdown-menu-item-danger):active,

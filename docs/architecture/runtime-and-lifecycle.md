@@ -15,7 +15,8 @@ intended policy before execution. Lifecycle
 operations do not read or translate Kubernetes policy.
 
 Namespace reference policies constrain compilation. Failed resolution preserves
-the last successful revision for new sessions; existing sessions remain pinned.
+the last successful revision for new sessions; existing sessions remain pinned
+until a caller [upgrades them](#upgrading-a-session-to-a-newer-revision).
 
 The control plane creates a deterministic Actor initially suspended and marks the session
 ready after Substrate accepts it. Readiness of the image was already established
@@ -120,6 +121,103 @@ The unreleased schema requires a clean database. Do not overlap older binaries t
 can issue lifecycle calls without session-local execution claims. PostgreSQL tests with controlled
 Actor responses verify claim ordering, delayed callers, and lost responses; live
 Substrate settlement and the complete multi-replica rollout remain acceptance work.
+
+## Upgrading a Session to a newer revision
+
+Editing an Agent never moves an existing Session. A Session whose Agent has a
+newer successful revision reports it as `available_revision`, and
+`UpgradeSession` (`kagent session upgrade`) moves the Session there on request.
+The target is always the Agent's latest successful revision when the upgrade is
+admitted, so a Session cannot move to an older or unbuilt revision. A Session
+already on that revision is returned unchanged.
+
+The upgrade keeps the Session's Actor and repoints it at the target revision's
+ActorTemplate, so the Actor's volumes, and with them the conversation and
+workspace, carry over. Substrate only changes the template of a suspended Actor
+and rejects a target whose volumes differ from the source.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant W as Session workflow
+    participant DB as PostgreSQL
+    participant S as Substrate
+    C->>W: UpgradeSession
+    W->>DB: admit upgrade, pin target revision
+    W->>S: read Actor (read-only preparation)
+    W->>DB: claim execution
+    W->>S: suspend, update template, apply target egress policy
+    W->>S: resume, wait for the runtime to stay up, suspend
+    alt runtime started
+        W->>DB: commit target revision and new snapshot, release source pin
+    else template rejected or runtime crashed
+        W->>S: revert Actor, restore source template and policy
+        W->>DB: abort, release target pin
+    end
+```
+
+Admission requires a conversation with nothing in flight. A running turn, or a
+turn waiting for input or approval, returns `FAILED_PRECONDITION`: the waiting
+process holds state the new revision's process cannot answer, so the caller
+answers or cancels it first. Other lifecycle work or a checkpoint in progress
+returns `ABORTED`. Repeating the call while an upgrade is pending joins it and
+keeps its target, even if the Agent has published a newer revision since.
+
+An upgrade stays on one kind of harness, so the target reads the conversation in
+the format the source wrote it. An Agent's `harnessRef` and a Harness's type are
+immutable, but a Harness can be deleted and created again under the same name
+with another type. Each revision therefore records its harness type, and
+admission returns `FAILED_PRECONDITION` when the target's differs from the
+Session's. The type is not part of the revision's identity. A revision recorded
+before the type was stored has none until the controller next observes it, and
+an upgrade to or from such a revision is admitted. A Session follows one Agent
+identity: an Agent deleted and created again under the same name has no revision
+its earlier Sessions can upgrade to.
+
+The image may still differ between revisions, and a runtime loads the
+conversation when a turn runs, not when it starts, so the upgrade does not prove
+that the new image can continue the conversation.
+
+The upgrade starts the new runtime before committing, to show that the target
+revision boots on the Actor's existing volumes. A runtime that stays up for a
+short settle window is suspended again, and that suspension's snapshot
+replaces the snapshot of the latest settled task boundary, so checkpoints and
+crash recovery restore the upgraded state. A runtime that crashes, or a template
+Substrate rejects, rolls the Actor back to its previous template, policy and
+snapshot; the Session stays on its previous revision and the caller receives
+`FAILED_PRECONDITION`.
+
+Any other failure leaves the upgrade pending with both revisions pinned, like
+other lifecycle operations. Repeating the call continues it from whichever step
+the Actor reached. Deletion may supersede a pending upgrade; it verifies the
+recorded Actor UID rather than the template, because the Actor may already be
+on the target.
+
+An attempt that ends while the target runtime may be running, because the caller
+disconnected or the attempt timed out, says nothing about the target. The
+workflow suspends the Actor where it is and leaves the upgrade pending rather
+than rolling it back. If that suspension also fails and nobody repeats the call,
+the runtime's [idle report](#idle-wakeups) still reaches the Session: idle
+suspension may claim a Session whose upgrade is pending while no attempt is in
+flight, and suspends the Actor on whichever revision it reached without changing
+the upgrade or the latest task boundary's snapshot. An attempt and an idle
+suspension exclude each other, so a repeated call made during the suspension
+returns `ABORTED` and succeeds afterwards.
+
+The upgraded runtime finds the previous revision's bootstrap bundle on its
+volume, fetches the bundle of its new template, and replaces the saved one. A
+Session's egress mints only the runtime JWT audience, so the bootstrap service
+accepts that audience alongside the golden-initialization one. See
+[Configuration delivery](configuration-and-compilation.md#configuration-delivery).
+
+The continued conversation must also follow the new revision's instructions,
+which each native CLI would otherwise keep from the conversation's first turn.
+The Claude harness runs Claude Code with `--system-prompt-snapshot off`, so the
+system prompt is taken from each launch instead of the recorded transcript.
+Codex records developer instructions in the thread when it starts and ignores
+those passed on resume, so the Codex harness keeps a digest of the instructions
+the thread holds and, when a resumed turn's instructions differ, appends them
+to the thread as a developer message that supersedes the earlier ones.
 
 ## Idle expiration
 
@@ -384,7 +482,8 @@ post-turn suspension.
 
 On expiry with no local activity, the runtime calls Actor-authenticated
 `TaskStoreService.ReportIdle`. The controller requires a `READY` session with
-no lifecycle op, live dispatch, active turn, or creating checkpoint; it returns
+no lifecycle op other than an upgrade no attempt is executing, and no live
+dispatch, active turn, or creating checkpoint; it returns
 `OK` once requested (idempotently if already pending or claimed) and
 `ABORTED`/`FAILED_PRECONDITION` while busy. A turn whose result was saved but
 never settled (a failed `SettleTask`, or a runtime restart) is not busy: the
@@ -395,6 +494,29 @@ these and transient failures with jittered backoff (`1s` to `30s`) until `OK`, a
 terminal error such as `NOT_FOUND` or `PERMISSION_DENIED`, or new work. Unclaimed requests do not block sends: an
 accepted turn supersedes them, while a revoked dispatch leaves them for
 workers. Custom images may call the same RPC.
+
+### Worker shutdown drain
+
+When a worker pod is deleted, Substrate forwards SIGTERM to each runtime, still
+honors suspensions, and kills runtimes after `workloadGracePeriod` (30m). An
+Actor running when its worker exits crashes, so a session runtime drains:
+
+1. gRPC health reports `NOT_SERVING`; all listeners stay up, so the in-flight
+   turn's stream survives.
+2. New sends are refused before persistence with `UNSUPPORTED_OPERATION` and
+   the message `KAGENT_RUNTIME_DRAINING` (Python cannot attach `ErrorInfo`
+   metadata). The gateway answers `KAGENT_SEND_NOT_ACCEPTED` without crash
+   recovery. `CancelTask` is still admitted.
+3. The turn runs to its boundary. After `config.runtimeDefaults.drainTimeout`
+   (default `1200s`, `1s` to `1500s`, passed as `KAGENT_DRAIN_TIMEOUT`) it is
+   canceled and ends `FAILED`, not `CANCELED`, with a message to resend.
+4. The runtime calls `ReportIdle`, even with the idle timer disabled, and serves
+   until suspended once it is accepted. Otherwise nothing will suspend it, so it
+   exits at once: on `NOT_FOUND`, `PERMISSION_DENIED`, a changed session
+   identity, or any other error that is not retried.
+
+Runtimes without a session identity, and any runtime on a second SIGTERM, stop
+at once.
 
 ### Interrupted resumes
 
