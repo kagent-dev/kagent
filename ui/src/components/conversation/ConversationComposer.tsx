@@ -2,11 +2,12 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type 
 import { Button, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
-import { Mic, Paperclip, Save, Send, Square } from "lucide-react";
+import { ListPlus, Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
 import { AttachmentChip } from "./AttachmentChip";
+import { historyStep } from "./messageHistory";
 import { useDictation, withSpoken } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
 
@@ -18,12 +19,19 @@ function fileKey(file: File): string {
   return key;
 }
 
-/** What a page can ask of the box from outside it: put the caret back in it. */
-export type ConversationComposerHandle = { focus: () => void };
+/** What the page can ask of the box from outside it. */
+export type ConversationComposerHandle = {
+  focus: () => void;
+  restore: (text: string, files: readonly File[]) => void;
+};
 
 // Below this content width (28rem) the buttons get their own row under the text.
 const NARROW_WIDTH = 448;
 const SEND_TOOLTIP = "Send — press Enter, or Shift+Enter for a new line";
+const QUEUE_TOOLTIP = "Queue — press Enter, or Shift+Enter for a new line";
+// Fits "Send" and "Queue" with their icons.
+const SEND_SLOT_WIDTH = 96;
+const NO_HISTORY: readonly string[] = [];
 
 /** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -70,9 +78,16 @@ export function ConversationComposer({
   autoFocus = false,
   canAttach,
   keepDraftOnSend = false,
+  enqueue,
+  onRestoreQueuedMessages,
+  history = NO_HISTORY,
   ref,
 }: {
+  /** This conversation's sent messages, newest first, for ArrowUp/ArrowDown. */
+  history?: readonly string[];
   send: (text: string, files: File[]) => Promise<void>;
+  enqueue?: (text: string, files: File[]) => boolean;
+  onRestoreQueuedMessages?: () => { text: string; files: File[] } | undefined;
   isStreaming?: boolean;
   /** Absent before a conversation exists — there is no stream to stop. */
   onCancel?: ConversationController["cancel"];
@@ -127,6 +142,7 @@ export function ConversationComposer({
 }) {
   const theme = useTheme();
   const [draft, setDraft] = useState("");
+  const draftRef = useRef(draft);
   // One state so a staging pass sets the files and its error together.
   const [staged, setStaged] = useState<{ files: File[]; error?: string }>({ files: [] });
   const files = canAttach ? staged.files : [];
@@ -157,7 +173,11 @@ export function ConversationComposer({
   function toggleDictation() {
     if (dictation.listening) return dictation.stop();
     const typed = draft;
-    dictation.start((spoken, gap) => setDraft(withSpoken(typed, spoken, gap)));
+    dictation.start((spoken, gap) => {
+      const next = withSpoken(typed, spoken, gap);
+      draftRef.current = next;
+      setDraft(next);
+    });
     inputRef.current?.focus();
   }
 
@@ -166,20 +186,98 @@ export function ConversationComposer({
     setStaged((current) => stageFiles(current.files, incoming));
   }
 
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
+  // History browsing: the step shown (0 is the newest sent), the buffer from before the first step and the
+  // history as it was then, so a message sent mid-browse does not shift the steps.
+  // Editing keeps the buffer, so ArrowDown past the newest still brings it back; send or a restore ends browsing.
+  type Browse = { index: number; saved: { text: string; files: File[] }; entries: readonly string[] };
+  const browseRef = useRef<Browse | null>(null);
+  // Set when ArrowUp restored the queue, so the next ArrowUp steps into history.
+  const queueRestoredRef = useRef(false);
+  // Edits to history entries, shell-style, until a send or a restore. Keyed by position from the oldest,
+  // which new messages do not shift, so they carry over to the next browse.
+  const editsRef = useRef(new Map<number, string>());
+  const editKey = (browsing: Browse, index: number) => browsing.entries.length - 1 - index;
+  const entryAt = (browsing: Browse, index: number) => editsRef.current.get(editKey(browsing, index)) ?? browsing.entries[index];
+  function rememberEdit(browsing: Browse, text: string) {
+    const key = editKey(browsing, browsing.index);
+    if (text === browsing.entries[browsing.index]) editsRef.current.delete(key);
+    else editsRef.current.set(key, text);
+  }
+  function endBrowsing() {
+    browseRef.current = null;
+    queueRestoredRef.current = false;
+  }
+
+  // Replaces the box's text and files, caret at the end.
+  function setBox(text: string, nextFiles: File[]) {
+    draftRef.current = text;
+    setDraft(text);
+    setStaged({ files: nextFiles });
+    // Recomputed for the new text: `onResize` stacks it again if one line still wraps.
+    setStacked(text.includes("\n"));
+    requestAnimationFrame(() => inputRef.current?.resizableTextArea?.textArea?.setSelectionRange(text.length, text.length));
+  }
+
+  function restoreDraft(text: string, restoredFiles: readonly File[]) {
+    // While browsing, the box shows a history entry: it is kept only if edited, then the buffer saved before browsing.
+    const browsing = browseRef.current;
+    const saved = browsing?.saved;
+    const parts = browsing
+      ? [text, draftRef.current === browsing.entries[browsing.index] ? "" : draftRef.current, browsing.saved.text]
+      : [text, draftRef.current];
+    endBrowsing();
+    editsRef.current.clear();
+    const nextDraft = parts.filter(Boolean).join("\n");
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    setStacked(nextDraft.includes("\n"));
+    const attachments = restoredFiles.filter((file) => !(file instanceof LinkFile));
+    if (attachments.length || saved) {
+      // Checked as incoming, so the restored files are the ones refused over the limit; still shown first.
+      setStaged((current) => {
+        const kept = saved ? saved.files : current.files;
+        const next = stageFiles(kept, attachments);
+        return { ...next, files: [...next.files.slice(kept.length), ...kept] };
+      });
+    }
+    requestAnimationFrame(() => {
+      const input = inputRef.current?.resizableTextArea?.textArea;
+      input?.focus();
+      input?.setSelectionRange(nextDraft.length, nextDraft.length);
+    });
+  }
+
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    restore: restoreDraft,
+  }));
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || isStreaming || disabled || holdSend) return;
+    if ((!text && !files.length) || disabled) return;
+    const sendFiles = canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
+    endBrowsing();
+    editsRef.current.clear();
+    if (isStreaming) {
+      if (!enqueue?.(text, sendFiles)) return;
+      dictation.abort();
+      setDraft("");
+      draftRef.current = "";
+      setStacked(false);
+      setStaged({ files: [] });
+      return;
+    }
+    if (holdSend) return;
     dictation.abort();
     // Cleared before awaiting so the box is ready for the next message
     // immediately, rather than holding text that has already been sent.
     if (!keepDraftOnSend) {
       setDraft("");
+      draftRef.current = "";
       setStacked(false);
       setStaged({ files: [] });
     }
-    await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
+    await send(text, sendFiles);
   }
 
   const attach = canAttach ? (
@@ -285,6 +383,7 @@ export function ConversationComposer({
           data-testid="conversation-input"
           value={draft}
           onChange={(event) => {
+            draftRef.current = event.target.value;
             setDraft(event.target.value);
             if (!event.target.value) setStacked(false);
           }}
@@ -295,6 +394,46 @@ export function ConversationComposer({
             const oneLine = ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
               .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
             if (box.value && height > oneLine + 4) setStacked(true);
+          }}
+          onKeyDown={(event) => {
+            const box = event.currentTarget;
+            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+            const browsing = browseRef.current;
+            if (event.key === "ArrowUp") {
+              // Fresh: only from an empty box or the very start. Once stepping: from the first line.
+              const stepping = browsing || queueRestoredRef.current;
+              if (stepping ? box.value.slice(0, box.selectionStart).includes("\n") : box.value && box.selectionStart !== 0) return;
+              if (!stepping) {
+                const restored = onRestoreQueuedMessages?.();
+                if (restored) {
+                  event.preventDefault();
+                  restoreDraft(restored.text, restored.files);
+                  queueRestoredRef.current = true;
+                  return;
+                }
+              }
+              const current = browsing ?? { index: -1, saved: { text: draftRef.current, files: staged.files }, entries: history };
+              const index = historyStep(current.entries, current.index, "older");
+              if (index === undefined) return;
+              event.preventDefault();
+              if (browsing) rememberEdit(browsing, box.value);
+              browseRef.current = { ...current, index };
+              setBox(entryAt(current, index), []);
+            } else if (event.key === "ArrowDown") {
+              if (!browsing || box.value.slice(box.selectionEnd).includes("\n")) return;
+              const index = historyStep(browsing.entries, browsing.index, "newer");
+              if (index === undefined) return;
+              event.preventDefault();
+              rememberEdit(browsing, box.value);
+              if (index >= 0) {
+                browseRef.current = { ...browsing, index };
+                setBox(entryAt(browsing, index), []);
+              } else {
+                // Past the newest: the buffer saved before browsing, exactly.
+                browseRef.current = null;
+                setBox(browsing.saved.text, browsing.saved.files);
+              }
+            }
           }}
           onPaste={(event) => {
             // Office pastes carry text plus an image rendering of it; keep the text.
@@ -351,6 +490,22 @@ export function ConversationComposer({
         {layoutStacked ? attach : null}
 
         <Space size={8} css={{ marginInlineStart: "auto" }}>
+          {/* Its slot is always reserved, so a turn starting or ending never resizes the box.
+              No test id while idle, so "Stop is gone" still means the turn is over. */}
+          {onCancel ? (
+            <Tooltip title={isStreaming ? "Stop" : undefined}>
+              <Button
+                data-testid={isStreaming ? "conversation-cancel" : undefined}
+                aria-label="Stop"
+                aria-hidden={!isStreaming || undefined}
+                tabIndex={isStreaming ? undefined : -1}
+                icon={<Square size={14} />}
+                disabled={!isStreaming}
+                css={{ visibility: isStreaming ? undefined : "hidden" }}
+                onClick={() => void onCancel()}
+              />
+            </Tooltip>
+          ) : null}
           {onCheckpoint ? (
             <Tooltip title="Take a snapshot. You can fork the conversation from one later.">
               {/* Icon only: the box beside it is the point of this row, and a second
@@ -382,16 +537,23 @@ export function ConversationComposer({
               />
             </Tooltip>
           ) : null}
-          {/* Icon only when narrow, so every button fits on one row; the tooltip names it then. */}
-          {isStreaming && onCancel ? (
-            <Tooltip title={narrow ? "Stop" : undefined}>
+          {/* Icon only when narrow, so every button fits on one row; the tooltip names it then.
+              Send and Queue share one slot with a fixed minimum width, so neither shifts the row. */}
+          {isStreaming && enqueue ? (
+            <Tooltip title={narrow ? QUEUE_TOOLTIP : undefined}>
               <Button
-                data-testid="conversation-cancel"
-                aria-label="Stop"
-                icon={<Square size={14} />}
-                onClick={() => void onCancel()}
+                type="primary"
+                data-testid="conversation-queue"
+                aria-label="Queue"
+                icon={<ListPlus size={14} />}
+                disabled={disabled || (draft.trim() === "" && files.length === 0)}
+                css={{ minWidth: narrow ? undefined : SEND_SLOT_WIDTH, "&:disabled": { opacity: 1 } }}
+                onClick={() => {
+                  inputRef.current?.focus();
+                  void submit();
+                }}
               >
-                {narrow ? null : "Stop"}
+                {narrow ? null : "Queue"}
               </Button>
             </Tooltip>
           ) : (
@@ -401,11 +563,14 @@ export function ConversationComposer({
                 data-testid="conversation-send"
                 aria-label="Send"
                 icon={<Send size={14} />}
-                disabled={disabled || holdSend || (draft.trim() === "" && files.length === 0)}
+                disabled={disabled || holdSend || isStreaming || (draft.trim() === "" && files.length === 0)}
                 // Opaque for the same reason as the box: a faded primary button reads as a
                 // page still settling rather than a control waiting for input.
-                css={{ "&:disabled": { opacity: 1 } }}
-                onClick={() => void submit()}
+                css={{ minWidth: narrow ? undefined : SEND_SLOT_WIDTH, "&:disabled": { opacity: 1 } }}
+                onClick={() => {
+                  inputRef.current?.focus();
+                  void submit();
+                }}
               >
                 {narrow ? null : "Send"}
               </Button>
