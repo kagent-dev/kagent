@@ -145,7 +145,8 @@ export function ConversationTranscript({
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
     for (const message of groups.flatMap((group) => group.messages)) {
-      if (message.taskId) last.set(message.taskId, message.id);
+      // An agent message anchors the bell over the user's answer to it.
+      if (message.taskId && (message.role === "agent" || !last.has(message.taskId))) last.set(message.taskId, message.id);
     }
     return last;
   }, [groups]);
