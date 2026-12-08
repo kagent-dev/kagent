@@ -25,6 +25,7 @@ from a2a.client.errors import A2AClientError
 from a2a.helpers import new_text_message
 from a2a.types import (
     AgentCard,
+    CancelTaskRequest,
     Role,
     SendMessageRequest,
     StreamResponse,
@@ -322,7 +323,7 @@ class KAgentRemoteA2ATool(BaseTool):
         state = task.status.state if task.status else None
 
         if state in (TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_AUTH_REQUIRED):
-            return self._handle_input_required(task, tool_context, context_id)
+            return await self._handle_input_required(task, tool_context, context_id)
 
         if state == TaskState.TASK_STATE_FAILED:
             error_text = _extract_text_from_task(task)
@@ -336,8 +337,8 @@ class KAgentRemoteA2ATool(BaseTool):
             return {"result": result_text, "usage": usage, "subagent_session_id": context_id}
         return {"result": result_text or "", "subagent_session_id": context_id}
 
-    def _handle_input_required(
-        self, task: Task, tool_context: ToolContext, context_id: str | None = None, resumed: bool = False
+    async def _handle_input_required(
+        self, task: Task, tool_context: ToolContext, context_id: str | None = None, *, resumed: bool = False
     ) -> dict[str, Any]:
         """Handle a subagent that returned input_required (HITL).
 
@@ -350,8 +351,9 @@ class KAgentRemoteA2ATool(BaseTool):
         surfaced: this call is already confirmed, so another
         request_confirmation() raises no new prompt, and a pending result
         reads to the model as an invitation to call the subagent again. That
-        starts a separate run and leaves the paused task waiting for an
-        approval nobody is asked for, so it is reported instead.
+        starts a separate run and leaves the paused task waiting for input
+        nobody is asked for, so the child task is cancelled best-effort and the
+        failure is reported instead.
         """
         state = build_remote_hitl_state(task, self.name)
         if state is None:
@@ -363,18 +365,18 @@ class KAgentRemoteA2ATool(BaseTool):
             }
         if resumed:
             logger.error(
-                "Subagent %s needs another approval for task %s after its decision was forwarded, "
+                "Subagent %s needs more input for task %s after its decision was forwarded, "
                 "which cannot be surfaced on a confirmed call",
                 self.name,
                 task.id,
             )
+            await self._cancel_child_task(task.id, tool_context)
             return {
                 "status": "failed",
                 "error": (
-                    f"Remote agent '{self.name}' asked for another approval while continuing task {task.id}, "
+                    f"Remote agent '{self.name}' needs more input while continuing task {task.id}, "
                     f"which cannot be requested during this call. Do not call '{self.name}' again for this work: "
-                    "that would start a separate run and leave this task waiting. Report that the task needs an "
-                    "approval that could not be surfaced."
+                    "that would start a separate run. Report that the task needed additional input that could not be surfaced."
                 ),
                 "subagent_session_id": task.context_id or context_id,
             }
@@ -394,6 +396,22 @@ class KAgentRemoteA2ATool(BaseTool):
             "subagent": self.name,
             "subagent_session_id": task.context_id or context_id,
         }
+
+    async def _cancel_child_task(self, task_id: str, tool_context: ToolContext) -> None:
+        """Best-effort cancel of a child task that paused again on resume."""
+        if not task_id:
+            return
+        try:
+            client = await self._ensure_client()
+            call_context = self._build_call_context(tool_context)
+            await client.cancel_task(CancelTaskRequest(id=task_id), context=call_context)
+        except Exception as e:
+            logger.warning(
+                "Failed to cancel child task %s on subagent %s after second input_required: %s",
+                task_id,
+                self.name,
+                e,
+            )
 
     async def _handle_resume(self, tool_context: ToolContext) -> Any:
         """Phase 2: Forward the user's decision to the remote agent's pending task."""
@@ -455,7 +473,12 @@ class KAgentRemoteA2ATool(BaseTool):
         task_state = task.status.state if task.status else None
 
         if task_state in (TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_AUTH_REQUIRED):
-            return self._handle_input_required(task, tool_context, resumed=True)
+            return await self._handle_input_required(
+                task,
+                tool_context,
+                context_id=remote_state.context_id or self._last_context_id,
+                resumed=True,
+            )
 
         if task_state == TaskState.TASK_STATE_FAILED:
             error_text = _extract_text_from_task(task)
