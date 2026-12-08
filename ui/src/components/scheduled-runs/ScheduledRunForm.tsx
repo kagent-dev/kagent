@@ -213,7 +213,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         {["daily", "weekly", "monthly"].includes(draft.frequency) && <FormField htmlFor="schedule-time-input" label="At time"
           required {...validation.field("time")} extra={cadence}>
           <Input id="schedule-time-input" data-testid="schedule-time" type="time" step={60} status={status("time")}
-            value={draft.time} onChange={(event) => update({ time: event.target.value })} />
+            value={draft.time} onChange={(event) => update({ time: event.target.value })} css={{ width: 150, maxWidth: "100%" }} />
         </FormField>}
         {draft.frequency === "custom" && <FormField htmlFor="schedule-cron-input" label="Cron expression" required
           {...validation.field("cron")} help="Five fields: minute, hour, day of month, month, day of week.">

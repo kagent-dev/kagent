@@ -23,9 +23,12 @@ interface DurationInputProps {
 export function DurationInput({ value, onChange, status, placeholder, min = 0, max, "data-testid": testId, ...rest }: DurationInputProps) {
   const [unit, setUnit] = useState(() => unitFor(value ?? placeholder ?? null));
   const amount = value === null ? null : roundSeconds(value / unit);
+  // Wide enough for its digits, between 4 and 12 characters, so the field never fills the row.
+  const shown = amount ?? (placeholder === undefined ? null : placeholder / unit);
+  const chars = Math.min(Math.max(String(shown ?? "").length, 4), 12);
 
   return (
-    <Space.Compact block>
+    <Space.Compact css={{ maxWidth: "100%" }}>
       <InputNumber<number>
         {...rest}
         data-testid={testId}
@@ -35,7 +38,7 @@ export function DurationInput({ value, onChange, status, placeholder, min = 0, m
         status={status}
         value={amount}
         onChange={(next) => onChange(next === null ? null : roundSeconds(next * unit))}
-        css={{ "&&": { flex: 1, minWidth: 0 } }}
+        css={{ "&&": { width: `calc(${chars}ch + 48px)`, minWidth: 0 } }}
       />
       <Select
         aria-label="Unit"

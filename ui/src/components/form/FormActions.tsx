@@ -78,33 +78,38 @@ export function FormActions({
   return (
     <div ref={footer} css={{ display: "flex", flexDirection: "column", gap: theme.space(3) }}>
       {error}
-      <Space size={8} wrap>
-        <Button
-          data-testid={`${testIdPrefix}-cancel`}
-          disabled={submitting}
-          onClick={() => ("to" in cancel ? void navigate(cancel.to) : cancel.onClick())}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="primary"
-          data-testid={`${testIdPrefix}-submit`}
-          loading={submitting}
-          aria-disabled={blocked || undefined}
-          aria-describedby={blocked ? noteId : undefined}
-          onClick={blocked ? revealIssues : onSubmit}
-          css={blocked ? { "&&&, &&&:hover, &&&:active, &&&:focus-visible": disabledLook } : undefined}
-        >
-          {submitLabel}
-        </Button>
+      {/* Like a dialog footer: why it's blocked on the left, Cancel then the primary action on the right. */}
+      <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: theme.space(3) }}>
         {blocked ? (
-          <ValidationNotice
-            id={noteId}
-            data-testid={`${testIdPrefix}-blocked`}
-            message={validation ? blockedMessage(validation.allIssues) : undefined}
-          />
+          <span css={{ flex: "1 1 240px", minWidth: 0 }}>
+            <ValidationNotice
+              id={noteId}
+              data-testid={`${testIdPrefix}-blocked`}
+              message={validation ? blockedMessage(validation.allIssues) : undefined}
+            />
+          </span>
         ) : null}
-      </Space>
+        <Space size={8}>
+          <Button
+            data-testid={`${testIdPrefix}-cancel`}
+            disabled={submitting}
+            onClick={() => ("to" in cancel ? void navigate(cancel.to) : cancel.onClick())}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="primary"
+            data-testid={`${testIdPrefix}-submit`}
+            loading={submitting}
+            aria-disabled={blocked || undefined}
+            aria-describedby={blocked ? noteId : undefined}
+            onClick={blocked ? revealIssues : onSubmit}
+            css={blocked ? { "&&&, &&&:hover, &&&:active, &&&:focus-visible": disabledLook } : undefined}
+          >
+            {submitLabel}
+          </Button>
+        </Space>
+      </div>
     </div>
   );
 }
