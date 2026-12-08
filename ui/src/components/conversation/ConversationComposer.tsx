@@ -7,6 +7,7 @@ import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
 import { AttachmentChip } from "./AttachmentChip";
+import { formatBinding, matches, usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 import { useDictation, withSpoken, wordGap } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
 
@@ -23,7 +24,6 @@ export type ConversationComposerHandle = { focus: () => void };
 
 // Below this content width (28rem) the buttons get their own row under the text.
 const NARROW_WIDTH = 448;
-const SEND_TOOLTIP = "Send — press Enter, or Shift+Enter for a new line";
 
 /** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -151,6 +151,8 @@ export function ConversationComposer({
   };
   const pickerRef = useRef<HTMLInputElement>(null);
   const dictation = useDictation(!disabled);
+  const bindings = useShortcutBindings();
+  usePageShortcuts({ focusComposer: () => inputRef.current?.focus() });
 
   // Spoken words go after what was typed. The box is read-only while listening, so
   // each result can rewrite the whole tail; it is editable again once dictation ends.
@@ -308,7 +310,23 @@ export function ConversationComposer({
             // Only a lone character is typing; shortcuts, composition, Enter and arrows pass through.
             // Ctrl+Alt is AltGr on Windows, so it types.
             const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
-            if (!dictation.listening || nativeEvent.isComposing) return;
+            if (nativeEvent.isComposing) return;
+            if (matches(bindings.send, nativeEvent)) {
+              event.preventDefault();
+              void submit();
+              return;
+            }
+            if (dictation.supported && matches(bindings.dictate, nativeEvent)) {
+              event.preventDefault();
+              toggleDictation();
+              return;
+            }
+            if (!dictation.listening) return;
+            if (key === "Escape") {
+              event.preventDefault();
+              dictation.stop();
+              return;
+            }
             // An IME's first key ("Process") and an edit key act on the box: unlock it so they land, then stop.
             if (key === "Process" || key === "Backspace" || key === "Delete") {
               if (event.currentTarget instanceof HTMLTextAreaElement) event.currentTarget.readOnly = false;
@@ -336,7 +354,8 @@ export function ConversationComposer({
           onPressEnter={(event) => {
             // Enter sends, Shift+Enter breaks the line — the convention every
             // other messaging app uses, so doing otherwise is its own bug report.
-            if (event.shiftKey) return;
+            // Enter with ⌘, Ctrl or Alt is left to the configurable shortcuts.
+            if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
             event.preventDefault();
             void submit();
           }}
@@ -398,7 +417,7 @@ export function ConversationComposer({
             </Tooltip>
           ) : null}
           {dictation.supported ? (
-            <Tooltip title={dictation.listening ? "Stop dictation" : "Dictate"}>
+            <Tooltip title={dictation.listening ? "Stop dictation (Esc)" : withKeys("Dictate", bindings.dictate)}>
               <Button
                 data-testid="conversation-dictate"
                 aria-label="Dictate"
@@ -425,7 +444,9 @@ export function ConversationComposer({
               </Button>
             </Tooltip>
           ) : (
-            <Tooltip title={narrow ? SEND_TOOLTIP : undefined}>
+            <Tooltip
+              title={`Send with Enter${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. Shift+Enter adds a new line.`}
+            >
               <Button
                 type="primary"
                 data-testid="conversation-send"

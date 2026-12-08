@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Tooltip } from "antd";
 import { useTheme } from "@emotion/react";
+import { formatBinding, usePageShortcuts, useShortcutBindings, withKeys } from "@/components/conversation/shortcuts";
+import { ShortcutsDialog } from "@/components/conversation/ShortcutsDialog";
 import {
   BookOpen,
   ExternalLink,
+  Keyboard,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -34,6 +38,10 @@ export function SidebarFooter({
 }) {
   const theme = useTheme();
   const { mode, toggle, canToggle } = useThemeMode();
+  const bindings = useShortcutBindings();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Here because the sidebar is on every page, so ? opens the list from anywhere.
+  usePageShortcuts({ help: () => setShortcutsOpen(true), helpWhileTyping: () => setShortcutsOpen(true) });
 
   // Same height and icon column as the nav rows above, in the muted text role.
   const row = {
@@ -103,7 +111,7 @@ export function SidebarFooter({
           {/* The label and its mark as one run of text, so the icon reads as part of the
               word rather than as a control at the other end of the row.
               
-              It is here because this row leaves the product and the other two do not:
+              It is here because this row leaves the product and the others do not:
               without it the row is indistinguishable from navigation, and it opens a new
               tab — a reader who did not expect that has to work out where their console
               went. `aria-hidden` because the anchor's own name already carries it. */}
@@ -122,6 +130,43 @@ export function SidebarFooter({
           )}
         </a>
       </Tooltip>
+
+      <Tooltip title={collapsed ? withKeys("Keyboard shortcuts", bindings.help) : undefined} placement="right">
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen(true)}
+          data-testid="sidebar-shortcuts"
+          aria-label="Keyboard shortcuts"
+          aria-haspopup="dialog"
+          css={row}
+        >
+          <Keyboard size={16} aria-hidden />
+          {label("Keyboard shortcuts")}
+          {collapsed || !bindings.help ? null : (
+            <kbd
+              aria-hidden
+              css={{
+                marginInlineStart: "auto",
+                minWidth: 20,
+                height: 20,
+                padding: "0 5px",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 5,
+                border: `1px solid ${theme.color.border}`,
+                fontFamily: theme.font.body,
+                fontSize: 11,
+                fontWeight: 600,
+                color: "inherit",
+              }}
+            >
+              {formatBinding(bindings.help)}
+            </kbd>
+          )}
+        </button>
+      </Tooltip>
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose
           components can only be read on a dark page says so, and a toggle that

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkFile } from "@/api/conversation/attachments";
 import { themeFor } from "@/theme/theme";
 import { ConversationComposer } from "./ConversationComposer";
+import { setBinding } from "./shortcuts";
 import { joinResults, withSpoken, wordGap } from "./useDictation";
 
 const TEXT = "read https://files.example/a.pdf and https://example.com/docs";
@@ -309,5 +310,84 @@ describe("joinResults", () => {
     [["今日は", "いい天気"], "", "今日はいい天気"],
   ])("%j", (transcripts, gap, expected) => {
     expect(joinResults(transcripts, gap)).toBe(expected);
+  });
+});
+
+describe("ConversationComposer shortcuts", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+  });
+
+  it("sends on Ctrl+Enter off a Mac", async () => {
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  });
+
+  it("sends on Cmd+Enter on a Mac", async () => {
+    vi.resetModules();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    // Fresh modules so the platform is read again.
+    const { ConversationComposer: MacComposer } = await import("./ConversationComposer");
+    const emotion = await import("@emotion/react");
+    const { themeFor: macTheme } = await import("@/theme/theme");
+    vi.restoreAllMocks();
+    const send = vi.fn(async () => {});
+    render(
+      <emotion.ThemeProvider theme={macTheme("dark")}>
+        <MacComposer send={send} />
+      </emotion.ThemeProvider>,
+    );
+    const input = screen.getByTestId("conversation-input");
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", metaKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  });
+
+  it("ignores shortcuts inside an IME composition", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(input, { key: " ", code: "Space", ctrlKey: true, shiftKey: true, isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("starts and stops dictation with its shortcut, and Escape stops it", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    const toggle = () => fireEvent.keyDown(input, { key: " ", code: "Space", ctrlKey: true, shiftKey: true });
+
+    toggle();
+    expect(mic().getAttribute("aria-pressed")).toBe("true");
+    toggle();
+    expect(FakeRecognition.last.stop).toHaveBeenCalledOnce();
+    FakeRecognition.last.end();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+
+    toggle();
+    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
+    expect(FakeRecognition.last.stop).toHaveBeenCalledOnce();
+  });
+
+  it("follows a changed send shortcut, and sends on nothing but Enter once cleared", async () => {
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    act(() => setBinding("send", { key: "j", mod: true }));
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "j", code: "KeyJ", ctrlKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    fireEvent.change(input, { target: { value: "again" } });
+    act(() => setBinding("send", null));
+    fireEvent.keyDown(input, { key: "j", code: "KeyJ", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).toHaveBeenCalledOnce();
   });
 });

@@ -12,6 +12,7 @@ import { groupByCheckpoint } from "./messageCheckpoints";
 import { isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
 import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
+import { usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
 const EMPTY_CHECKPOINTS: ReadonlyMap<string, string> = new Map();
@@ -333,6 +334,36 @@ export function ConversationTranscript({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.messages, conversation.turnPhase]);
 
+  function scrollToLatest() {
+    const box = scrollRef.current;
+    if (!box) return;
+    /*
+     * Said before it is done, because the reader has already said it.
+     *
+     * Waiting for the scroll listener to notice leaves the button on screen
+     * for the length of a smooth scroll, over a conversation that is
+     * visibly travelling to where the button would take it — and if the
+     * animation lands a fraction short, it stays. The listener still has
+     * the last word: scroll away again and it comes straight back.
+     */
+    returningRef.current = true;
+    pinnedRef.current = true;
+    setAtBottom(true);
+    /*
+     * The foot is a moving target, so the pin is what actually arrives.
+     *
+     * `scrollHeight` is read once, here, and a message that lands while the
+     * animation is running puts the real foot further down than the target
+     * — measured at 45px short on both engines, which is more than the
+     * tolerance, so the button came back. The pin above is what closes that:
+     * the resize observer re-pins on every growth, so the journey ends at
+     * whatever the foot has become rather than where it was when asked.
+     */
+    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  }
+  usePageShortcuts({ latest: scrollToLatest });
+  const bindings = useShortcutBindings();
+
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
   if ((isLoading || conversation.isLoadingHistory) && !isStarting) {
     return (
@@ -596,39 +627,13 @@ export function ConversationTranscript({
             zIndex: 5,
           }}
         >
-          <Tooltip title="Scroll to bottom">
+          <Tooltip title={withKeys("Scroll to bottom", bindings.latest)}>
             <Button
               shape="circle"
               data-testid="conversation-scroll-bottom"
               aria-label="Scroll to bottom"
               icon={<ChevronDown size={15} />}
-              onClick={() => {
-                const box = scrollRef.current;
-                if (!box) return;
-                /*
-                 * Said before it is done, because the reader has already said it.
-                 *
-                 * Waiting for the scroll listener to notice leaves the button on screen
-                 * for the length of a smooth scroll, over a conversation that is
-                 * visibly travelling to where the button would take it — and if the
-                 * animation lands a fraction short, it stays. The listener still has
-                 * the last word: scroll away again and it comes straight back.
-                 */
-                returningRef.current = true;
-                pinnedRef.current = true;
-                setAtBottom(true);
-                /*
-                 * The foot is a moving target, so the pin is what actually arrives.
-                 *
-                 * `scrollHeight` is read once, here, and a message that lands while the
-                 * animation is running puts the real foot further down than the target
-                 * — measured at 45px short on both engines, which is more than the
-                 * tolerance, so the button came back. The pin above is what closes that:
-                 * the resize observer re-pins on every growth, so the journey ends at
-                 * whatever the foot has become rather than where it was when asked.
-                 */
-                box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
-              }}
+              onClick={scrollToLatest}
               css={{
                 transform: "translateY(-100%)",
                 boxShadow: `0 6px 18px -6px ${theme.color.bg}`,
