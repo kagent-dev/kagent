@@ -126,10 +126,19 @@ describe("ConversationMessageItem part renderers", () => {
     expect(screen.getByTestId("conversation-tool-call")).toBeInTheDocument();
   });
 
-  it("renders the core bubble when no extension replaces text", () => {
+  it("renders the core text part when no extension replaces text", () => {
     renderMessage(<ConversationMessageItem message={message} />);
 
     expect(screen.getByTestId("conversation-message-text")).toContainHTML("<strong>there</strong>");
+  });
+
+  it("draws the agent's reply straight on the page, with no card around it", () => {
+    renderMessage(<ConversationMessageItem message={message} />);
+
+    const reply = getComputedStyle(screen.getByTestId("conversation-message-text"));
+    expect(reply.padding).toBe("0px");
+    expect(reply.borderStyle).not.toBe("solid");
+    expect(reply.backgroundColor).toBe("rgba(0, 0, 0, 0)");
   });
 
   it("never hands an empty text part to an extension renderer", () => {

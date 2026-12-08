@@ -173,7 +173,7 @@ export function ConversationMessageItem({
   );
 }
 
-/** The prose bubble: the user's words verbatim, the agent's reply as markdown. */
+/** The user's words verbatim in a bubble; the agent's reply as markdown, straight on the page. */
 function TextPart({ part, role }: ConversationPartRendererProps<"text">) {
   const theme = useTheme();
   const isUser = role === "user";
@@ -182,13 +182,9 @@ function TextPart({ part, role }: ConversationPartRendererProps<"text">) {
       data-testid="conversation-message-text"
       css={{
         minWidth: 0,
-        // A rendered reply gets more room than a one-line user bubble.
-        padding: isUser ? `${theme.space(2)} ${theme.space(3)}` : "12px 14px",
-        // More room around a reply once the screen is wide enough to spare it.
-        ...(isUser ? {} : { "@media (min-width: 1280px)": { padding: "20px 24px" } }),
-        borderRadius: theme.radius.md,
-        background: isUser ? theme.color.primary : theme.color.bgElevated,
-        border: isUser ? "none" : `1px solid ${theme.color.border}`,
+        padding: isUser ? `${theme.space(2)} ${theme.space(3)}` : 0,
+        borderRadius: isUser ? theme.radius.md : undefined,
+        background: isUser ? theme.color.primary : undefined,
         // A primary surface takes the primary foreground; the page's text was unreadable on it.
         color: isUser ? theme.color.textOnPrimary : theme.color.text,
         // Only the user's words need pre-wrap; the agent's markdown brings its own breaks.

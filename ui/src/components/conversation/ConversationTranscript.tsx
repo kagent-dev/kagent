@@ -372,7 +372,8 @@ export function ConversationTranscript({
         display: "grid",
         // Not `auto`, which grows to the widest table and scrolls the whole transcript sideways.
         gridTemplateColumns: "minmax(0, 1fr)",
-        gap: theme.space(4),
+        // Replies have no card, so the space between messages is what separates turns.
+        gap: theme.space(6),
         /*
          * Messages sit at the *bottom* of the space, not the top.
          *

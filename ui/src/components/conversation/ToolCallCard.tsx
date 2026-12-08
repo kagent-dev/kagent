@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
-import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleDashed, Copy, LoaderCircle, Wrench, X } from "lucide-react";
+import toast from "react-hot-toast";
 import type { ConversationDataPart } from "@/api";
+import { copyText } from "@/components/common/copyText";
+import { visuallyHidden } from "@/theme/visuallyHidden";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
 import { pairToolParts, type ToolPairing, type ToolUse } from "./toolRuns";
@@ -18,6 +21,13 @@ type ToolSummary = {
   images: string[];
 };
 
+// region Styles
+
+/** Icon width plus its gap, so nested lines start under the tool name. */
+const INDENT = 22;
+
+// region Component
+
 /** One tool part on its own, for the part-renderer map. */
 export function ToolCallCard({ part }: { part: ConversationDataPart }) {
   return <ToolCallGroup parts={[part]} />;
@@ -25,7 +35,11 @@ export function ToolCallCard({ part }: { part: ConversationDataPart }) {
 
 /** A data part that is not a tool, such as a plain A2A JSON payload: its JSON, with no status. */
 export function DataPartCard({ part }: { part: ConversationDataPart }) {
-  return <Payload testId="conversation-data-payload" body={stableJson(part.data)} />;
+  return (
+    <Panel>
+      <Payload label="Data" testId="conversation-data-payload" body={stableJson(part.data)} />
+    </Panel>
+  );
 }
 
 /**
@@ -46,7 +60,7 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
   const isGroup = tools.length > 1;
   const failed = tools.filter((tool) => tool.status === "failed").length;
   const isRunning = tools.some((tool) => tool.status === "running");
-  // Collapsed rows stay mounted, so an open "Show details" survives the group growing or toggling.
+  // Collapsed rows stay mounted, so an open row survives the group growing or toggling.
   const isShown = (tool: ToolSummary) => !isGroup || isOpen || tool.status === "failed" || tool.images.length > 0;
   return (
     <div data-testid="conversation-tool-group" css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
@@ -66,7 +80,7 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
         css={{
           display: tools.some(isShown) ? "grid" : "none",
           gap: theme.space(1),
-          paddingInlineStart: isGroup ? theme.space(4) : 0,
+          paddingInlineStart: isGroup ? INDENT : 0,
           minWidth: 0,
         }}
       >
@@ -97,33 +111,38 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
         label={isOpen ? "Hide details" : "Show details"}
       >
         <StatusIcon status={tool.status} />
-        <span css={{ color: theme.color.text, fontFamily: theme.font.mono, overflowWrap: "anywhere" }}>
+        <span css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}>
           {tool.name}
         </span>
-        <span>{tool.status}</span>
+        <span css={{ color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted, fontSize: 12 }}>
+          {tool.status}
+        </span>
       </ToggleLine>
       {tool.note ? (
         <div
           data-testid="conversation-tool-error"
-          title={tool.note}
           css={{
             color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted,
             fontSize: 12,
-            paddingInlineStart: theme.space(6),
+            lineHeight: 1.5,
+            paddingInlineStart: INDENT,
+            // Two lines at most; the whole error is in the details.
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
             overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            overflowWrap: "anywhere",
           }}
         >
           {tool.note}
         </div>
       ) : null}
       {isOpen ? (
-        <div css={{ display: "grid", gap: theme.space(2), paddingInlineStart: theme.space(6), minWidth: 0 }}>
-          {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
-          {tool.result !== undefined ? (
-            <Payload label="Result" testId="conversation-tool-result" body={tool.result} />
-          ) : null}
+        <div css={{ paddingInlineStart: INDENT, minWidth: 0 }}>
+          <Panel>
+            {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
+            {tool.result !== undefined ? <Payload label="Result" testId="conversation-tool-result" body={tool.result} /> : null}
+          </Panel>
         </div>
       ) : null}
       {/* Not through markdown: react-markdown strips `data:` URIs. */}
@@ -135,9 +154,9 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
           alt={`${tool.name} result image ${index + 1}`}
           css={{
             display: "block",
-            maxWidth: "100%",
-            maxHeight: 480,
-            marginInlineStart: theme.space(6),
+            maxWidth: `calc(100% - ${INDENT}px)`,
+            maxHeight: 360,
+            marginInlineStart: INDENT,
             borderRadius: theme.radius.sm,
             border: `1px solid ${theme.color.border}`,
           }}
@@ -147,7 +166,7 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
   );
 }
 
-/** A one-line button that opens a section below it; plain text when there is nothing to open. */
+/** The whole line is the button; the chevron says it opens. Plain text when there is nothing to open. */
 function ToggleLine({
   testId,
   isOpen,
@@ -163,6 +182,7 @@ function ToggleLine({
 }) {
   const theme = useTheme();
   const line = {
+    position: "relative",
     display: "inline-flex",
     alignItems: "center",
     gap: theme.space(2),
@@ -176,6 +196,7 @@ function ToggleLine({
     background: "transparent",
     color: theme.color.textMuted,
     fontSize: 13,
+    lineHeight: "20px",
     fontFamily: "inherit",
     textAlign: "start",
   } as const;
@@ -196,10 +217,12 @@ function ToggleLine({
       }}
     >
       {children}
-      <span css={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 12, whiteSpace: "nowrap" }}>
-        {label}
-        <ChevronRight size={14} aria-hidden css={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
-      </span>
+      <span css={visuallyHidden}>{label}</span>
+      <ChevronRight
+        size={14}
+        aria-hidden
+        css={{ flexShrink: 0, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined }}
+      />
     </button>
   );
 }
@@ -223,26 +246,65 @@ function iconColor(theme: Theme, status: ToolStatus): string {
   return theme.color.textMuted;
 }
 
-function Payload({ label, testId, body }: { label?: string; testId: string; body: string }) {
+/** A recessed box holding one or more payloads, split by hairlines. */
+function Panel({ children }: { children: ReactNode }) {
   const theme = useTheme();
   return (
-    <div css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
-      {label ? <span css={{ color: theme.color.textMuted, fontSize: 12 }}>{label}</span> : null}
+    <div
+      css={{
+        display: "grid",
+        minWidth: 0,
+        border: `1px solid ${theme.color.border}`,
+        borderRadius: theme.radius.sm,
+        background: theme.color.surfaceRecessed,
+        "& > * + *": { borderTop: `1px solid ${theme.color.border}` },
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
+  const theme = useTheme();
+  async function copy() {
+    if (await copyText(body)) toast.success(`${label} copied`);
+    else toast.error(`Could not copy ${label.toLowerCase()}`);
+  }
+  return (
+    <div css={{ display: "grid", minWidth: 0 }}>
+      <div
+        css={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: `${theme.space(1)} ${theme.space(1)} 0 ${theme.space(3)}`,
+          color: theme.color.textMuted,
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        {label}
+        <IconButton label={`Copy ${label.toLowerCase()}`} onClick={() => void copy()}>
+          <Copy size={14} aria-hidden />
+        </IconButton>
+      </div>
       <pre
         data-testid={testId}
+        tabIndex={0}
         css={{
           margin: 0,
-          padding: theme.space(2),
-          border: `1px solid ${theme.color.border}`,
-          borderRadius: theme.radius.sm,
-          background: theme.color.bgElevated,
+          padding: `${theme.space(1)} ${theme.space(3)} ${theme.space(3)}`,
           fontFamily: theme.font.mono,
           fontSize: 12,
+          lineHeight: 1.5,
           color: theme.color.text,
           // Not wrapped: wrapping JSON breaks indentation and splits tokens, so it scrolls instead.
           whiteSpace: "pre",
-          overflowX: "auto",
+          overflow: "auto",
+          maxHeight: 320,
           maxWidth: "100%",
+          "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
         }}
       >
         {body}
@@ -250,6 +312,36 @@ function Payload({ label, testId, body }: { label?: string; testId: string; body
     </div>
   );
 }
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      css={{
+        display: "inline-grid",
+        placeItems: "center",
+        width: 28,
+        height: 28,
+        border: "none",
+        borderRadius: theme.radius.sm,
+        background: "transparent",
+        color: theme.color.textMuted,
+        cursor: "pointer",
+        transition: "none",
+        "&:hover": { background: theme.color.rowHoverBg, color: theme.color.text },
+        "&:active": { background: theme.color.rowPressBg, color: theme.color.text },
+        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+// region Helpers
 
 const NOT_RUN_NOTE = "Permission was denied, so this tool was not run.";
 
