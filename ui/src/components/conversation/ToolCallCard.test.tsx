@@ -89,6 +89,8 @@ describe("ToolCallGroup", () => {
     expect(pods).toHaveAttribute("data-status", "done");
     fireEvent.click(within(pods).getByRole("button", { name: /Show details/ }));
     expect(within(pods).getByTestId("conversation-tool-result")).toHaveTextContent("3 pods");
+    // Plain text stays one run, with nothing coloured.
+    expect(within(pods).getByTestId("conversation-tool-result").querySelector("span")).toBeNull();
 
     // Collapsing and reopening keeps the same tool's details open.
     fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
@@ -117,7 +119,11 @@ describe("DataPartCard", () => {
         <DataPartCard part={{ kind: "data", dataKind: "unknown", data: { answer: 42 } }} />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId("conversation-data-payload")).toHaveTextContent('"answer": 42');
+    const payload = screen.getByTestId("conversation-data-payload");
+    expect(payload).toHaveTextContent('"answer": 42');
+    // JSON is coloured by token: the key and the number are separate spans.
+    expect(within(payload).getByText('"answer"').tagName).toBe("SPAN");
+    expect(within(payload).getByText("42").tagName).toBe("SPAN");
     expect(screen.queryByTestId("conversation-tool-call")).toBeNull();
   });
 });

@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, Copy, LoaderCircle, Wrench, X } from "lucide-react";
 import toast from "react-hot-toast";
 import type { ConversationDataPart } from "@/api";
 import { copyText } from "@/components/common/copyText";
+import { useThemeMode } from "@/theme/useThemeMode";
 import { visuallyHidden } from "@/theme/visuallyHidden";
+import { markdownPalette, type SyntaxColors } from "./markdownPalette";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
 import { pairToolParts, type ToolPairing, type ToolUse } from "./toolRuns";
@@ -23,8 +25,8 @@ type ToolSummary = {
 
 // region Styles
 
-/** Icon width plus its gap, so nested lines start under the tool name. */
-const INDENT = 22;
+/** Row padding plus icon and gap, so nested lines start under the tool name. */
+const INDENT = 34;
 
 // region Component
 
@@ -63,7 +65,17 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
   // Collapsed rows stay mounted, so an open row survives the group growing or toggling.
   const isShown = (tool: ToolSummary) => !isGroup || isOpen || tool.status === "failed" || tool.images.length > 0;
   return (
-    <div data-testid="conversation-tool-group" css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
+    <div
+      data-testid="conversation-tool-group"
+      css={{
+        display: "grid",
+        minWidth: 0,
+        border: `1px solid ${theme.color.border}`,
+        borderRadius: theme.radius.md,
+        background: theme.color.bgElevated,
+        overflow: "hidden",
+      }}
+    >
       {isGroup ? (
         <ToggleLine
           testId="conversation-tool-group-toggle"
@@ -76,23 +88,41 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
           {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
         </ToggleLine>
       ) : null}
+      {/* A group's rows sit a step below its header: page-coloured, under a 3:1 divider. */}
       <div
         css={{
           display: tools.some(isShown) ? "grid" : "none",
-          gap: theme.space(1),
-          paddingInlineStart: isGroup ? INDENT : 0,
+          padding: isGroup ? theme.space(1) : 0,
+          borderTop: isGroup ? `1px solid ${theme.color.borderStrong}` : undefined,
+          background: isGroup ? theme.color.bg : undefined,
           minWidth: 0,
         }}
       >
         {tools.map((tool, index) => (
-          <ToolRow key={index} tool={tool} hidden={!isShown(tool)} />
+          <ToolRow
+            key={index}
+            tool={tool}
+            hidden={!isShown(tool)}
+            nested={isGroup}
+            divided={tools.slice(0, index).some(isShown)}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
+function ToolRow({
+  tool,
+  hidden,
+  nested,
+  divided,
+}: {
+  tool: ToolSummary;
+  hidden: boolean;
+  nested: boolean;
+  divided: boolean;
+}) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
   const hasDetails = tool.args !== undefined || tool.result !== undefined;
@@ -102,20 +132,29 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
       data-tool-name={tool.name}
       data-status={tool.status}
       hidden={hidden}
-      css={{ display: hidden ? "none" : "grid", gap: theme.space(1), minWidth: 0 }}
+      css={{
+        display: hidden ? "none" : "grid",
+        minWidth: 0,
+        paddingBottom: tool.note || isOpen || tool.images.length > 0 ? theme.space(3) : 0,
+        gap: theme.space(2),
+        borderTop: divided ? `1px solid ${theme.color.border}` : undefined,
+      }}
     >
       <ToggleLine
         testId="conversation-tool-toggle"
         isOpen={isOpen}
         onToggle={hasDetails ? () => setOpen(!isOpen) : undefined}
         label={isOpen ? "Hide details" : "Show details"}
+        nested={nested}
+        aside={
+          <span css={{ color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted, fontSize: 12 }}>
+            {tool.status}
+          </span>
+        }
       >
         <StatusIcon status={tool.status} />
         <span css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}>
           {tool.name}
-        </span>
-        <span css={{ color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted, fontSize: 12 }}>
-          {tool.status}
         </span>
       </ToggleLine>
       {tool.note ? (
@@ -125,7 +164,7 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
             color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted,
             fontSize: 12,
             lineHeight: 1.5,
-            paddingInlineStart: INDENT,
+            paddingInline: `${INDENT}px 12px`,
             // Two lines at most; the whole error is in the details.
             display: "-webkit-box",
             WebkitLineClamp: 2,
@@ -138,7 +177,7 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
         </div>
       ) : null}
       {isOpen ? (
-        <div css={{ paddingInlineStart: INDENT, minWidth: 0 }}>
+        <div css={{ paddingInline: `${INDENT}px 12px`, minWidth: 0 }}>
           <Panel>
             {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
             {tool.result !== undefined ? <Payload label="Result" testId="conversation-tool-result" body={tool.result} /> : null}
@@ -154,7 +193,7 @@ function ToolRow({ tool, hidden }: { tool: ToolSummary; hidden: boolean }) {
           alt={`${tool.name} result image ${index + 1}`}
           css={{
             display: "block",
-            maxWidth: `calc(100% - ${INDENT}px)`,
+            maxWidth: `calc(100% - ${INDENT + 12}px)`,
             maxHeight: 360,
             marginInlineStart: INDENT,
             borderRadius: theme.radius.sm,
@@ -172,27 +211,31 @@ function ToggleLine({
   isOpen,
   onToggle,
   label,
+  nested = false,
+  aside,
   children,
 }: {
   testId: string;
   isOpen: boolean;
   onToggle?: () => void;
   label: string;
+  /** A row inside a group: rounded, with a 3:1 ring on hover and press so it stands off the nested surface. */
+  nested?: boolean;
+  /** Right-aligned, before the chevron. */
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   const theme = useTheme();
   const line = {
     position: "relative",
-    display: "inline-flex",
+    display: "flex",
     alignItems: "center",
     gap: theme.space(2),
-    justifySelf: "start",
-    maxWidth: "100%",
-    minHeight: 28,
-    paddingInline: theme.space(2),
-    marginInlineStart: `calc(-1 * ${theme.space(2)})`,
+    width: "100%",
+    minHeight: 36,
+    padding: `${theme.space(2)} ${theme.space(3)}`,
     border: "none",
-    borderRadius: theme.radius.sm,
+    borderRadius: nested ? theme.radius.sm : 0,
     background: "transparent",
     color: theme.color.textMuted,
     fontSize: 13,
@@ -200,7 +243,16 @@ function ToggleLine({
     fontFamily: "inherit",
     textAlign: "start",
   } as const;
-  if (!onToggle) return <div css={line}>{children}</div>;
+  const end = aside ? <span css={{ marginInlineStart: "auto", whiteSpace: "nowrap" }}>{aside}</span> : null;
+  if (!onToggle)
+    return (
+      <div css={line}>
+        {children}
+        {end}
+        <span css={{ width: 14, flexShrink: 0 }} />
+      </div>
+    );
+  const ring = nested ? `inset 0 0 0 1px ${theme.color.borderStrong}` : undefined;
   return (
     <button
       type="button"
@@ -211,12 +263,13 @@ function ToggleLine({
         ...line,
         cursor: "pointer",
         transition: "none",
-        "&:hover": { background: theme.color.rowHoverBg },
-        "&:active": { background: theme.color.rowPressBg },
-        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
+        "&:hover": { background: theme.color.rowHoverBg, boxShadow: ring },
+        "&:active": { background: theme.color.rowPressBg, boxShadow: ring },
+        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
       }}
     >
       {children}
+      {end ?? <span css={{ marginInlineStart: "auto" }} />}
       <span css={visuallyHidden}>{label}</span>
       <ChevronRight
         size={14}
@@ -246,42 +299,33 @@ function iconColor(theme: Theme, status: ToolStatus): string {
   return theme.color.textMuted;
 }
 
-/** A recessed box holding one or more payloads, split by hairlines. */
+/** One or more payload sections, stacked with a gap. */
 function Panel({ children }: { children: ReactNode }) {
   const theme = useTheme();
-  return (
-    <div
-      css={{
-        display: "grid",
-        minWidth: 0,
-        border: `1px solid ${theme.color.border}`,
-        borderRadius: theme.radius.sm,
-        background: theme.color.surfaceRecessed,
-        "& > * + *": { borderTop: `1px solid ${theme.color.border}` },
-      }}
-    >
-      {children}
-    </div>
-  );
+  return <div css={{ display: "grid", gap: theme.space(3), minWidth: 0 }}>{children}</div>;
 }
 
 function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
   const theme = useTheme();
+  const { mode } = useThemeMode();
+  const syntax = useMemo(() => markdownPalette(theme, mode).syntax, [theme, mode]);
+  const tokens = useMemo(() => jsonTokens(body), [body]);
   async function copy() {
     if (await copyText(body)) toast.success(`${label} copied`);
     else toast.error(`Could not copy ${label.toLowerCase()}`);
   }
   return (
-    <div css={{ display: "grid", minWidth: 0 }}>
+    <section aria-label={label} css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
       <div
         css={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: `${theme.space(1)} ${theme.space(1)} 0 ${theme.space(3)}`,
           color: theme.color.textMuted,
-          fontSize: 12,
-          fontWeight: 600,
+          fontSize: 11,
+          fontWeight: 700,
+          letterSpacing: "0.06em",
+          textTransform: "uppercase",
         }}
       >
         {label}
@@ -294,7 +338,10 @@ function Payload({ label, testId, body }: { label: string; testId: string; body:
         tabIndex={0}
         css={{
           margin: 0,
-          padding: `${theme.space(1)} ${theme.space(3)} ${theme.space(3)}`,
+          padding: `${theme.space(2)} ${theme.space(3)}`,
+          border: `1px solid ${theme.color.border}`,
+          borderRadius: theme.radius.sm,
+          background: theme.color.surfaceRecessed,
           fontFamily: theme.font.mono,
           fontSize: 12,
           lineHeight: 1.5,
@@ -307,9 +354,19 @@ function Payload({ label, testId, body }: { label: string; testId: string; body:
           "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
         }}
       >
-        {body}
+        {tokens
+          ? tokens.map(([text, kind], index) =>
+              kind ? (
+                <span key={index} style={{ color: syntax[kind] }}>
+                  {text}
+                </span>
+              ) : (
+                text
+              ),
+            )
+          : body}
       </pre>
-    </div>
+    </section>
   );
 }
 
@@ -390,6 +447,35 @@ function summarizeResult(result: ConversationDataPart): ResultSummary {
     note: failed ? errorLine(error, payload, content) : undefined,
     images: sources,
   };
+}
+
+// A string with an optional trailing colon (a key), a number, a literal, or punctuation.
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|-?\d[\d.eE+-]*|true|false|null|[{}[\],]/g;
+// Past this, the spans cost more than the colour is worth.
+const MAX_HIGHLIGHT = 200_000;
+
+/** A JSON object or array as runs of text and their syntax colour; undefined for anything else. */
+function jsonTokens(body: string): [string, (keyof SyntaxColors)?][] | undefined {
+  if (body.length > MAX_HIGHLIGHT || !/^\s*[[{]/.test(body)) return undefined;
+  try {
+    JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const tokens: [string, (keyof SyntaxColors)?][] = [];
+  let last = 0;
+  for (const match of body.matchAll(JSON_TOKEN)) {
+    if (match.index > last) tokens.push([body.slice(last, match.index)]);
+    const [text, string, colon] = match;
+    if (string && colon) tokens.push([string, "key"], [colon, "punctuation"]);
+    else if (string) tokens.push([text, "string"]);
+    else if (/[\d-]/.test(text[0]!)) tokens.push([text, "number"]);
+    else if (/[a-z]/.test(text[0]!)) tokens.push([text, "keyword"]);
+    else tokens.push([text, "punctuation"]);
+    last = match.index + text.length;
+  }
+  if (last < body.length) tokens.push([body.slice(last)]);
+  return tokens;
 }
 
 /** The first line of an error's text, from a string or the first `{type: "text"}` block of a structured failure. */
