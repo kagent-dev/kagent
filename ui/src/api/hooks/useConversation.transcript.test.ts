@@ -110,6 +110,21 @@ describe("useConversation and the reader's own message", () => {
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
+  it("takes an unaccepted queued message off the transcript even when it was not refused", async () => {
+    // A stream that ends before naming a task, as an abort or timeout does.
+    setConversationClientFactory(() => client({ reply: () => [] }));
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    let accepted = true;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], undefined, "queued-1");
+    });
+
+    expect(accepted).toBe(false);
+    expect(result.current.messages.map(textOf)).not.toContain(QUESTION);
+  });
+
   it("puts it in the transcript on send, without waiting for the server", async () => {
     // The exact shape of the cluster's turn: two status frames and no content.
     setConversationClientFactory(() =>

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ThemeProvider } from "@emotion/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRouterTransport } from "@connectrpc/connect";
@@ -10,6 +11,7 @@ import { RuntimeOperation, RuntimeState } from "@/generated/kagent/api/v1/runtim
 import { setApiTransport } from "@/api/transport";
 import { ApiError, SEND_NOT_ACCEPTED, TURN_ACTIVE, type ConversationController } from "@/api";
 import { themeFor } from "@/theme/theme";
+import { queuedMessageStore } from "@/components/conversation/queuedMessageStore";
 import { AgentConversationPage } from "./AgentConversationPage";
 
 /*
@@ -34,6 +36,7 @@ const conversation = {
   answerQuestion: vi.fn(),
   answerToolApproval: vi.fn(),
   retry: vi.fn(),
+  dismissFailure: vi.fn(),
 } as unknown as ConversationController;
 
 vi.mock("@/api", async (importOriginal) => ({
@@ -80,6 +83,13 @@ function session() {
   };
 }
 
+let navigateTo: (path: string) => void;
+function CaptureNavigate() {
+  const navigate = useNavigate();
+  useEffect(() => { navigateTo = navigate; }, [navigate]);
+  return null;
+}
+
 function renderPage() {
   setApiTransport(createRouterTransport(({ service }) => {
     service(SessionService, {
@@ -102,6 +112,7 @@ function renderPage() {
     <ThemeProvider theme={themeFor("dark")}>
       <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, revalidateOnFocus: false }}>
         <MemoryRouter initialEntries={[`/agents/${ID}/conversation`]}>
+          <CaptureNavigate />
           <Routes>
             <Route path="/agents/:id/conversation" element={<AgentConversationPage />} />
           </Routes>
@@ -136,6 +147,9 @@ beforeEach(() => {
   vi.mocked(conversation.sendQueued).mockResolvedValue(true);
   vi.mocked(conversation.cancel).mockReset();
   vi.mocked(conversation.retry).mockReset();
+  vi.mocked(conversation.dismissFailure).mockReset();
+  queuedMessageStore.queues = new Map();
+  queuedMessageStore.pendingRestores.clear();
 });
 
 afterEach(() => {
@@ -194,7 +208,7 @@ describe("queued messages", () => {
     (conversation as { phase: string }).phase = "idle";
     page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
-    expect(conversation.sendQueued).toHaveBeenLastCalledWith("one", [firstFile], expect.any(Function));
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("one", [firstFile], expect.any(Function), expect.any(String));
     expect(screen.getAllByTestId("queued-message")).toHaveLength(1);
     expect(screen.getByText("two")).toBeInTheDocument();
     await act(async () => { finishFirst(true); });
@@ -202,7 +216,7 @@ describe("queued messages", () => {
     (conversation as { phase: string }).phase = "idle";
     page.refresh();
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(2));
-    expect(conversation.sendQueued).toHaveBeenLastCalledWith("two", [], expect.any(Function));
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("two", [], expect.any(Function), expect.any(String));
     expect(screen.queryByTestId("queued-messages")).toBeNull();
     await act(async () => { finishSecond(true); });
   });
@@ -232,6 +246,29 @@ describe("queued messages", () => {
     await act(async () => { finishCancellation(); });
     expect(conversation.sendQueued).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("queued message\ndraft below");
+  });
+
+  it("moves a clicked queued message and every later one above the draft, leaving earlier ones queued", async () => {
+    lifecycle = READY;
+    const queuedFile = new File(["queued"], "queued.txt", { type: "text/plain" });
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    for (const text of ["one", "two", "three"]) {
+      if (text === "three") fireEvent.change(screen.getByTestId("conversation-file-input"), { target: { files: [queuedFile] } });
+      fireEvent.change(composer(), { target: { value: text } });
+      fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    }
+    fireEvent.change(composer(), { target: { value: "draft" } });
+    expect(screen.getByRole("button", { name: "Edit this and 2 later queued messages: one" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit this and 1 later queued message: two" }));
+
+    expect(composer()).toHaveValue("two\nthree\ndraft");
+    expect(screen.getAllByTestId("attachment-name").map((node) => node.textContent)).toEqual(["queued.txt"]);
+    expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual(["one"]);
+    expect(screen.getByRole("button", { name: "Edit queued message: one" })).toBeInTheDocument();
   });
 
   it.each([
@@ -270,7 +307,7 @@ describe("queued messages", () => {
     expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
   });
 
-  it("hands a refused queued message to Retry and holds later messages until Retry finishes", async () => {
+  it("keeps a refused queued message at the head of the queue and sends it once on Retry", async () => {
     lifecycle = READY;
     const page = renderPage();
     (conversation as { phase: string }).phase = "streaming";
@@ -280,8 +317,6 @@ describe("queued messages", () => {
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
     fireEvent.change(composer(), { target: { value: "send after retry" } });
     fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
-    vi.mocked(conversation.sendQueued).mockResolvedValue(false);
-    vi.mocked(conversation.retry).mockResolvedValue(undefined);
     (conversation as { phase: string }).phase = "idle";
     vi.mocked(conversation.sendQueued).mockImplementationOnce(async () => {
       (conversation as { turnPhase: string }).turnPhase = "failed";
@@ -289,20 +324,182 @@ describe("queued messages", () => {
       return false;
     });
     page.refresh();
-    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("retry me", [], expect.any(Function)));
-    await waitFor(() => expect(screen.getByText("send after retry")).toBeInTheDocument());
-    expect(screen.getAllByTestId("queued-message")).toHaveLength(1);
-    expect(screen.queryByText("retry me")).toBeNull();
-    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(await screen.findByTestId("conversation-turn-error")).getByRole("button", { name: "Retry" }));
-    expect(conversation.retry).toHaveBeenCalledOnce();
-    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
+    const [, , , messageId] = vi.mocked(conversation.sendQueued).mock.calls[0];
+    await waitFor(() => expect(screen.getAllByTestId("queued-message")).toHaveLength(2));
+    expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual(["retry me", "send after retry"]);
 
-    (conversation as { turnPhase: string }).turnPhase = "idle";
-    (conversation as { turnError?: Error }).turnError = undefined;
+    let finishRetry!: (accepted: boolean) => void;
+    vi.mocked(conversation.sendQueued).mockImplementationOnce((_text, _files, onAccepted) => {
+      (conversation as { turnPhase: string }).turnPhase = "idle";
+      (conversation as { turnError?: Error }).turnError = undefined;
+      (conversation as { phase: string }).phase = "streaming";
+      onAccepted?.();
+      return new Promise<boolean>((resolve) => { finishRetry = resolve; });
+    });
+    fireEvent.click(within(await screen.findByTestId("conversation-turn-error")).getByRole("button", { name: "Retry" }));
+    expect(conversation.retry).not.toHaveBeenCalled();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(2);
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("retry me", [], expect.any(Function), messageId);
     page.refresh();
+    expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual(["send after retry"]);
+
+    (conversation as { phase: string }).phase = "idle";
+    await act(async () => { finishRetry(true); });
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(3));
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("send after retry", [], expect.any(Function), expect.any(String));
+  });
+
+  it("offers Dismiss instead of Retry once the reader took a refused queued message back", async () => {
+    lifecycle = READY;
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "take me back" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(async () => {
+      (conversation as { turnPhase: string }).turnPhase = "failed";
+      (conversation as { turnError?: Error }).turnError = new Error("runtime refused the message");
+      return false;
+    });
+    page.refresh();
+    await waitFor(() => expect(screen.getAllByTestId("queued-message")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: take me back" }));
+    expect(composer()).toHaveValue("take me back");
+
+    const alert = await screen.findByTestId("conversation-turn-error");
+    expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    expect(conversation.retry).not.toHaveBeenCalled();
+    expect(conversation.dismissFailure).toHaveBeenCalledOnce();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues a composer send behind a refused queued message instead of sending ahead of it", async () => {
+    lifecycle = READY;
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "first" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(async () => {
+      (conversation as { turnPhase: string }).turnPhase = "failed";
+      (conversation as { turnError?: Error }).turnError = new Error("runtime refused the message");
+      return false;
+    });
+    page.refresh();
+    await waitFor(() => expect(screen.getAllByTestId("queued-message")).toHaveLength(1));
+
+    fireEvent.change(composer(), { target: { value: "direct" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(conversation.send).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual(["first", "direct"]);
+  });
+
+  it("keeps queued messages when the page unmounts and sends them once it is back", async () => {
+    lifecycle = READY;
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "keep me" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    page.unmount();
+    (conversation as { phase: string }).phase = "idle";
+    expect(conversation.sendQueued).not.toHaveBeenCalled();
+
+    renderPage();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("keep me", [], expect.any(Function), expect.any(String)));
+  });
+
+  it("hands a stopped queued message to the composer on return when it was refused after the reader left", async () => {
+    lifecycle = READY;
+    let finishSend!: (accepted: boolean) => void;
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(() => {
+      (conversation as { phase: string }).phase = "streaming";
+      return new Promise<boolean>((resolve) => { finishSend = resolve; });
+    });
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "stopped one" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
+    page.refresh();
+    fireEvent.click(screen.getByTestId("conversation-cancel"));
+
+    act(() => navigateTo("/agents/other/conversation"));
+    (conversation as { phase: string }).phase = "idle";
+    (conversation as { turnPhase: string }).turnPhase = "canceled";
+    await act(async () => { finishSend(false); });
+    act(() => navigateTo(`/agents/${ID}/conversation`));
+    page.refresh();
+
+    await waitFor(() => expect(composer()).toHaveValue("stopped one"));
+    expect(screen.queryByTestId("queued-messages")).toBeNull();
+    expect(conversation.sendQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts an unaccepted queued message back when the reader leaves mid-send, and resends it under the same id", async () => {
+    lifecycle = READY;
+    let finishSend!: (accepted: boolean) => void;
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(() => {
+      (conversation as { phase: string }).phase = "streaming";
+      return new Promise<boolean>((resolve) => { finishSend = resolve; });
+    });
+    const page = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    page.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "carry me" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    page.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
+    const [, , , messageId] = vi.mocked(conversation.sendQueued).mock.calls[0];
+
+    act(() => navigateTo("/agents/other/conversation"));
+    // Switching conversations aborts the send before any task is named.
+    (conversation as { phase: string }).phase = "idle";
+    await act(async () => { finishSend(false); });
+    act(() => navigateTo(`/agents/${ID}/conversation`));
+    page.refresh();
+
     await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(2));
-    expect(conversation.sendQueued).toHaveBeenLastCalledWith("send after retry", [], expect.any(Function));
+    expect(conversation.sendQueued).toHaveBeenLastCalledWith("carry me", [], expect.any(Function), messageId);
+  });
+
+  it("keeps a message queued on a new page when an old page's refused send comes back late", async () => {
+    lifecycle = READY;
+    let finishSend!: (accepted: boolean) => void;
+    vi.mocked(conversation.sendQueued).mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishSend = resolve; }));
+    const old = renderPage();
+    (conversation as { phase: string }).phase = "streaming";
+    old.refresh();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "carry me" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    (conversation as { phase: string }).phase = "idle";
+    old.refresh();
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledTimes(1));
+    old.unmount();
+
+    (conversation as { phase: string }).phase = "streaming";
+    renderPage();
+    await waitFor(() => expect(composer()).toBeEnabled());
+    fireEvent.change(composer(), { target: { value: "new one" } });
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    await act(async () => { finishSend(false); });
+
+    await waitFor(() => expect(screen.getAllByTestId("queued-message").map((node) => node.textContent)).toEqual(["carry me", "new one"]));
   });
 
   it("does not drain queued messages while an agent question is awaiting an answer", async () => {
@@ -324,7 +521,7 @@ describe("queued messages", () => {
     expect(conversation.sendQueued).not.toHaveBeenCalled();
     (conversation as { pendingQuestion?: unknown }).pendingQuestion = undefined;
     page.refresh();
-    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("ordinary message", [], expect.any(Function)));
+    await waitFor(() => expect(conversation.sendQueued).toHaveBeenCalledWith("ordinary message", [], expect.any(Function), expect.any(String)));
   });
 });
 
