@@ -80,9 +80,10 @@ func (d *ProcessDriver) applyInstructionUpdate(ctx context.Context, client *rpcC
 	if err != nil || held {
 		return err
 	}
-	// TODO(remove-legacy): remove currentInstruction and the unrecorded case,
-	// which only threads started before instructions were recorded reach, and
-	// treat a missing record as an error; removable in release v1.2.x.
+	// TODO(remove-legacy): remove currentInstruction and send instructionUpdate
+	// for a thread with no record. Only threads started before instructions were
+	// recorded, or interrupted before their first record, have none; removable
+	// in release v1.2.x.
 	text := currentInstruction(d.config.DeveloperInstruction)
 	if recorded {
 		text = instructionUpdate(d.config.DeveloperInstruction)
