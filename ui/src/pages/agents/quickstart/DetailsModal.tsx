@@ -3,7 +3,7 @@ import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplat
 import { useTheme } from "@emotion/react";
 import { Alert, Button, Modal } from "antd";
 import { AgentForm } from "../AgentFormPage";
-import { QUICKSTART_NAMESPACE } from "../quickstartExamples";
+import { quickstartNamespace } from "../quickstartExamples";
 import type { ItemDetails } from "./QuickstartItems";
 
 /** What the template has that this view leaves out, said plainly; undefined when it leaves nothing out. */
@@ -95,7 +95,7 @@ export function DetailsModal({
                 draft={details.draft}
                 onChange={() => {}}
                 isCreate={false}
-                namespace={QUICKSTART_NAMESPACE}
+                namespace={quickstartNamespace()}
               />
             </>
           ) : (

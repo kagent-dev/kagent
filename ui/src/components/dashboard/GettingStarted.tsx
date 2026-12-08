@@ -24,8 +24,9 @@ const LINKS = [
   { label: "Community", href: "https://kagent.dev/community", testId: "dashboard-community" },
 ];
 
-/** The narrowest a card may get before the grid drops to fewer columns. */
+/** The narrowest a card may get before the grid drops to fewer columns, and the widest on a wide screen. */
 const CARD_MIN = 220;
+const CARD_MAX = 360;
 const CARD_GAP = 12;
 
 /** A link that opens in a new tab and says so to screen readers. */
@@ -63,7 +64,7 @@ export function GettingStarted() {
   const columnQueries = Object.fromEntries(
     columns.map((count) => [
       `@container (min-width: ${count * CARD_MIN + (count - 1) * CARD_GAP}px)`,
-      { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` },
+      { gridTemplateColumns: `repeat(${count}, minmax(0, ${CARD_MAX}px))` },
     ]),
   );
 
@@ -123,7 +124,9 @@ export function GettingStarted() {
         <ul
           css={{
             display: "grid",
-            gridTemplateColumns: "minmax(0, 1fr)",
+            gridTemplateColumns: `minmax(0, ${CARD_MAX}px)`,
+            // The banner stays full width; the cards keep one size and sit centred in it.
+            justifyContent: "center",
             gap: CARD_GAP,
             listStyle: "none",
             margin: 0,

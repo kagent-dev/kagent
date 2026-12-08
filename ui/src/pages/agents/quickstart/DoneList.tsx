@@ -6,6 +6,7 @@ import { Button, Skeleton, Tooltip, Typography } from "antd";
 import { Eye, MessageSquarePlus } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { backLinkState } from "@/router/backLink";
 
 const { Text } = Typography;
@@ -48,7 +49,7 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
       }}
     >
       <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3), minWidth: 0 }}>
-        <ResourceLink to={agentPath} state={back} mono data-testid={`${testId}-link`} css={{ fontSize: 13, fontWeight: 600 }}>
+        <ResourceLink to={agentPath} state={back} mono icon={resourceIcons.agent} data-testid={`${testId}-link`} css={{ fontSize: 13, fontWeight: 600 }}>
           {name}
         </ResourceLink>
         {/* A fixed-size placeholder, so the row keeps its height while the first read runs. */}
@@ -65,9 +66,8 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
       {/* New conversation is the likely next step, so it is the primary and sits last. */}
       <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2) }}>
         <Button
-          icon={<Eye size={16} aria-hidden />}
+          icon={<Eye size={14} aria-hidden />}
           data-testid={`${testId}-open`}
-          size="large"
           onClick={() => void navigate(agentPath, { state: back })}
         >
           Details
@@ -75,10 +75,9 @@ function DoneRow({ namespace, name }: { namespace: string; name: string }) {
         <Tooltip title={blocked}>
           <Button
             type="primary"
-            icon={<MessageSquarePlus size={16} aria-hidden />}
+            icon={<MessageSquarePlus size={14} aria-hidden />}
             data-testid={`${testId}-chat`}
             disabled={!agent.data || !isAgentRunnable(agent.data)}
-            size="large"
             onClick={() => void navigate(buildPath(paths.agentNewConversation, { namespace, name }), { state: back })}
           >
             New conversation

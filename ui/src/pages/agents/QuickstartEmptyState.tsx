@@ -51,7 +51,7 @@ export function QuickstartButton({
   from = "Agents",
 }: {
   primary?: boolean;
-  /** The page's main action: taller, wider and bolder than antd's large button. */
+  /** The page's main action, in antd's large size. */
   large?: boolean;
   label?: string;
   /** Shown before the label; a large button shows a rocket instead. */
@@ -62,35 +62,12 @@ export function QuickstartButton({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { color } = useTheme();
-  // The large button: a purple gradient (white text 5.4:1 at its lightest) and a rocket that lifts.
-  const largeStyles = {
-    height: 52,
-    paddingInline: 31,
-    fontSize: 17,
-    fontWeight: 600,
-    // The same invisible border in every state: antd adds one on hover, which would widen the button.
-    "&&": { background: `linear-gradient(135deg, ${color.primary}, #7c3aed)`, border: "1px solid transparent !important", color: color.textOnPrimary },
-    "& .lucide": { transition: "transform 80ms ease-out" },
-    "&&:hover": {
-      border: "1px solid transparent !important",
-      background: `linear-gradient(135deg, ${color.primaryHover}, #7c3aed)`,
-    },
-    "&&:hover .lucide": { transform: "translate(1px, -1px)" },
-    "&&:active": {
-      border: "1px solid transparent !important",
-      background: `linear-gradient(135deg, ${color.primaryHover}, ${color.primaryHover})`,
-    },
-    "&&:active .lucide": { transform: "translate(2px, -2px)" },
-    "&&:focus-visible": { outline: `2px solid ${color.primaryText}`, outlineOffset: 3 },
-  };
   return (
     <InstantButtons>
       <Button
         type={primary ? "primary" : "default"}
         size={large ? "large" : undefined}
-        icon={large ? <Rocket size={18} aria-hidden /> : icon}
-        css={large ? largeStyles : undefined}
+        icon={large ? <Rocket size={16} aria-hidden /> : icon}
         data-testid={testId}
         onClick={() => void navigate(paths.quickstart, { state: backLinkState(location, from) })}
       >

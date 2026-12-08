@@ -174,7 +174,7 @@ export function DashboardPage() {
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+      <Space orientation="vertical" size={32} css={{ display: "flex" }}>
         {denied.length > 0 ? (
           <ReadError
             resource={listNames(denied.map((entry) => entry.label))}
@@ -203,7 +203,8 @@ export function DashboardPage() {
               data-testid="dashboard-summary-grid"
               css={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                // One card size on any screen, as on the getting-started view.
+                gridTemplateColumns: "repeat(auto-fill, minmax(240px, 360px))",
                 gap: theme.space(4),
               }}
             >

@@ -42,23 +42,9 @@ export function CreateIcon({ items }: { items: Item[] }) {
 
 /** The list's toolbar: a button that opens the step's create form. */
 export function FormBar({ label, testId, onOpen }: { label: string; testId: string; onOpen: () => void }) {
-  const theme = useTheme();
-  const { color } = theme;
-  const accentPress = `color-mix(in srgb, ${color.accentBg} 64%, ${color.accentBorder})`;
   return (
-    <div data-testid="quickstart-toolbar" css={{ display: "flex", justifyContent: "flex-end", minHeight: 24 }}>
-      <Button
-        size="small"
-        icon={<Plus size={14} aria-hidden />}
-        data-testid={testId}
-        onClick={onOpen}
-        css={{
-          // Accent-tinted, so it reads as the bar's action without competing with the solid create buttons.
-          "&&": { background: color.accentBg, borderColor: color.accentBorder, color: color.accentText },
-          "&&:hover": { background: halfway(color.accentBg, accentPress), color: color.accentText },
-          "&&:active": { background: accentPress, color: color.accentText },
-        }}
-      >
+    <div data-testid="quickstart-toolbar" css={{ display: "flex", justifyContent: "flex-end" }}>
+      <Button type="primary" icon={<Plus size={14} aria-hidden />} data-testid={testId} onClick={onOpen}>
         {label}
       </Button>
     </div>
@@ -77,11 +63,10 @@ function groupItems(items: Item[], first?: string) {
   };
 }
 
-/** An item list in two labelled groups, Available then Not available. The labels show only when both groups do. */
+/** An item list in two labelled groups, Available then Not available. An empty group is left out. */
 export function GroupedItemList({ first, ...props }: ListProps & { first?: string }) {
   const theme = useTheme();
   const { available, unavailable } = groupItems(props.items, first);
-  const labelled = available.length > 0 && unavailable.length > 0;
   const groups = [
     { key: "available", label: "Available", items: available },
     { key: "unavailable", label: "Not available", items: unavailable },
@@ -90,11 +75,9 @@ export function GroupedItemList({ first, ...props }: ListProps & { first?: strin
     <div css={{ display: "grid", gap: theme.space(4) }}>
       {groups.map((group) => (
         <section key={group.key} data-testid={`quickstart-group-${group.key}`} css={{ display: "grid", gap: theme.space(2) }}>
-          {labelled ? (
-            <Text strong css={{ color: theme.color.textMuted, fontSize: 12 }}>
-              {group.label}
-            </Text>
-          ) : null}
+          <Text strong css={{ color: theme.color.textMuted, fontSize: 12 }}>
+            {group.label}
+          </Text>
           <ItemList {...props} items={group.items} />
         </section>
       ))}
@@ -163,7 +146,6 @@ function ItemRow({
   const slot = pending && action ? (creating ? <StatusBadge status={item.status} creating testId={`${testId}-status`} /> : action) : pending && onCreate ? (
     <Button
       type="primary"
-      size="small"
       icon={item.status.kind === "done" ? <RotateCw size={14} aria-hidden /> : <Plus size={14} aria-hidden />}
       loading={creating}
       aria-label={creating ? `Creating ${item.title}` : `Create ${item.title}`}
@@ -239,7 +221,6 @@ function ItemRow({
         {slot}
         {onDetails ? (
           <Button
-            size="small"
             icon={<Eye size={14} aria-hidden />}
             aria-label={`Details of ${item.title}`}
             data-testid={`${testId}-details`}
@@ -269,7 +250,7 @@ function StatusBadge({ status, creating, testId }: { status: ItemStatus; creatin
           justifyContent: "center",
           gap: 6,
           width: SLOT_WIDTH,
-          height: 24,
+          height: 32,
           boxSizing: "border-box",
           borderRadius: theme.radius.sm - 2,
           border: `1px solid ${tone.border}`,
@@ -298,11 +279,12 @@ function StatusBadge({ status, creating, testId }: { status: ItemStatus; creatin
   const warning = { ink: color.warningText, bg: color.warningBg, border: color.warningBorder };
   const danger = { ink: color.dangerText, bg: color.dangerBg, border: color.dangerBorder };
   if (creating) return pill(LoaderCircle, "Creating…", muted);
-  if (status.kind === "exists") return pill(CircleCheck, "Already exists", muted);
+  // Created and Already exists share one look: either way it is ready to use.
+  if (status.kind === "exists") return pill(CircleCheck, "Already exists", success);
   if (status.kind === "unavailable") return pill(Ban, "Not available", warning, unavailableReason(status));
   if (status.kind === "done") {
     if (status.outcome.state === "created") return pill(CircleCheck, "Created", success);
-    if (status.outcome.state === "exists") return pill(CircleCheck, "Already exists", muted);
+    if (status.outcome.state === "exists") return pill(CircleCheck, "Already exists", success);
     return pill(CircleX, "Could not create", danger);
   }
   return <span data-testid={testId} css={{ width: SLOT_WIDTH }} />;

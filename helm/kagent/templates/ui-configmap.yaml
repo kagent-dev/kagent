@@ -23,4 +23,10 @@ data:
   {{- with include "kagent.builtinSkillsCatalog" . }}
   KAGENT_UI_BUILTIN_SKILLS: {{ . | quote }}
   {{- end }}
+  {{- /* Where this release put its resources, and how to upgrade it, for the Quickstart. */}}
+  KAGENT_UI_INSTALL_NAMESPACE: {{ include "kagent.namespace" . | quote }}
+  KAGENT_UI_TOOL_SERVER: {{ printf "%s-tool-server" (include "kagent.fullname" .) | quote }}
+  KAGENT_UI_RELEASE_NAME: {{ .Release.Name | quote }}
+  KAGENT_UI_RELEASE_NAMESPACE: {{ .Release.Namespace | quote }}
+  KAGENT_UI_CHART_VERSION: {{ .Chart.Version | quote }}
 {{- end }}

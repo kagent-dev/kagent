@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "@/api/ApiError";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import {
   createEach,
+  enableExamplesCommand,
   isPending,
   isPresent,
   itemStatus,
@@ -93,6 +94,36 @@ describe("quickstart resources", () => {
       harnessRef: { name: "kagent-default" },
     });
     expect(quickstartAgent("helm-agent", "platform-helm", "codex-default").spec.harnessRef).toEqual({ name: "codex-default" });
+  });
+});
+
+describe("quickstart install settings", () => {
+  afterEach(() => {
+    delete window.environmentVariables;
+  });
+
+  it("upgrades the default release, without --version, when the chart passes nothing", () => {
+    expect(enableExamplesCommand()).toBe(
+      "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+    );
+  });
+
+  it("uses the release, namespaces, chart version and tool server the chart passes", () => {
+    window.environmentVariables = {
+      INSTALL_NAMESPACE: "agents",
+      TOOL_SERVER: "my-rel-tool-server",
+      RELEASE_NAME: "my-rel",
+      RELEASE_NAMESPACE: "other-ns",
+      CHART_VERSION: "1.2.3",
+    };
+    expect(enableExamplesCommand()).toBe(
+      "helm upgrade my-rel oci://ghcr.io/kagent-dev/kagent/helm/kagent -n other-ns --version 1.2.3 --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+    );
+    const helm = specialistTemplate(byKey("helm"), catalog, MODEL)!;
+    expect(helm.metadata.namespace).toBe("agents");
+    expect(helm.spec.tools?.[0].mcp?.server).toEqual({ kind: "RemoteMCPServer", name: "my-rel-tool-server" });
+    expect(quickstartHarness().metadata.namespace).toBe("agents");
+    expect(quickstartAgent("helm-agent", "platform-helm").metadata.namespace).toBe("agents");
   });
 });
 

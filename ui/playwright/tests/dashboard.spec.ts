@@ -107,6 +107,22 @@ test("dashboard: an empty install leads to the Quickstart, and a failed one does
     expect(new Set(tops).size).toBe(2);
   });
 
+  await test.step("1b. on a wide screen the banner stays full width and the cards keep one capped size, centred", async () => {
+    const original = page.viewportSize()!;
+    await page.setViewportSize({ width: 2400, height: 1200 });
+    const box = (await gettingStarted.boundingBox())!;
+    const cards = await gettingStarted
+      .locator("[data-testid^='dashboard-card-']")
+      .evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map(({ left, right, width }) => ({ left, right, width })));
+    expect(new Set(cards.map((card) => Math.round(card.width))).size).toBe(1);
+    expect(cards[0].width).toBeLessThanOrEqual(360);
+    expect(box.width).toBeGreaterThan(1600);
+    const left = Math.min(...cards.map((card) => card.left)) - box.x;
+    const right = box.x + box.width - Math.max(...cards.map((card) => card.right));
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(2);
+    await page.setViewportSize(original);
+  });
+
   await test.step("2. Get started opens the Quickstart", async () => {
     await page.getByTestId("dashboard-quickstart").click();
     await expect(page).toHaveURL(/\/agents\/quickstart$/);
@@ -145,6 +161,15 @@ test("dashboard: the Agents tile matches the Agents page", async ({ page }) => {
   await loadPage(page, routes.dashboard);
   await expectSettled(page);
   await expect(page.getByTestId("stat-agents-value")).toHaveText(total!);
+  // On a wide screen the tiles keep one capped size rather than stretch.
+  await page.setViewportSize({ width: 2400, height: 1200 });
+  const widths = await page
+    .getByTestId("dashboard-summary-grid")
+    .locator(":scope > [data-testid^='stat-']")
+    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+  expect(widths.length).toBeGreaterThan(0);
+  expect(new Set(widths).size).toBe(1);
+  expect(widths[0]).toBeLessThanOrEqual(360);
   // The tile is also the way to the Agents page.
   await page.getByTestId("stat-agents").click();
   await expect(page).toHaveURL(/\/agents$/);

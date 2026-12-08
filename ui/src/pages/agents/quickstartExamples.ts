@@ -7,15 +7,27 @@ import type { AgentTemplateResource, ToolBinding } from "@/api/domain/agentTempl
 import { DEFAULT_HARNESS_WORKER_POOL, type HarnessResource } from "@/api/domain/harnesses";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
+import { env } from "@/env";
+
+/** The chart's install namespace and tool server, as the chart passes them to the UI. */
+export const quickstartNamespace = () => env("INSTALL_NAMESPACE");
+export const toolServer = () => env("TOOL_SERVER");
+/** The chart's default model (the Model step's preselection) and kagent harness. */
+export const DEFAULT_MODEL_CONFIG = "default-model-config";
+export const QUICKSTART_HARNESS = "kagent-default";
 
 /**
- * The chart's install namespace, default model (the Model step's preselection), tool server and kagent harness.
- * These assume the documented release name `kagent` in namespace `kagent`; the UI has no setting for either.
+ * Turns on the chart's examples for this release, at its installed chart version when known.
+ * The example platform agent needs harnesses, which are off by default, so the command turns it off.
  */
-export const QUICKSTART_NAMESPACE = "kagent";
-export const DEFAULT_MODEL_CONFIG = "default-model-config";
-export const TOOL_SERVER = "kagent-tool-server";
-export const QUICKSTART_HARNESS = "kagent-default";
+export function enableExamplesCommand(): string {
+  const version = env("CHART_VERSION");
+  return [
+    `helm upgrade ${env("RELEASE_NAME")} oci://ghcr.io/kagent-dev/kagent/helm/kagent -n ${env("RELEASE_NAMESPACE")}`,
+    ...(version ? [`--version ${version}`] : []),
+    "--reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+  ].join(" ");
+}
 export const PLATFORM_AGENT = "platform-agent";
 
 export interface Specialist {
@@ -139,7 +151,7 @@ export const templateName = (specialist: Specialist) => `platform-${specialist.k
 export const agentName = (specialist: Specialist) => `${specialist.key}-agent`;
 
 /** The Harness the chart ships when `harnesses.kagent.enabled`, built by the Harness form's own code. */
-export function quickstartHarness(namespace = QUICKSTART_NAMESPACE): HarnessResource {
+export function quickstartHarness(namespace = quickstartNamespace()): HarnessResource {
   return {
     metadata: { name: QUICKSTART_HARNESS, namespace },
     spec: harnessSpecFromDraft({ ...emptyHarnessDraft(), workerPool: DEFAULT_HARNESS_WORKER_POOL }),
@@ -148,7 +160,7 @@ export function quickstartHarness(namespace = QUICKSTART_NAMESPACE): HarnessReso
 
 /** Read-only tools run freely; tools that change things wait for approval. */
 function toolBindings(read: string[], write: string[]): ToolBinding[] {
-  const server = { kind: "RemoteMCPServer", name: TOOL_SERVER };
+  const server = { kind: "RemoteMCPServer", name: toolServer() };
   return [
     { mcp: { server, tools: read } },
     ...(write.length > 0 ? [{ mcp: { server, requireApproval: true, tools: write } }] : []),
@@ -160,7 +172,7 @@ export function specialistTemplate(
   specialist: Specialist,
   catalog: BuiltinSkillsCatalog | undefined,
   model: string,
-  namespace = QUICKSTART_NAMESPACE,
+  namespace = quickstartNamespace(),
 ): AgentTemplateResource | undefined {
   const skill = catalog?.skills.find((entry) => entry.name === specialist.skill);
   if (!catalog || !skill) return undefined;
@@ -187,7 +199,7 @@ function listTopics(topics: string[]): string {
 export function platformTemplate(
   specialists: readonly Specialist[],
   model: string,
-  namespace = QUICKSTART_NAMESPACE,
+  namespace = quickstartNamespace(),
 ): AgentTemplateResource {
   return {
     metadata: { name: PLATFORM_AGENT, namespace },
@@ -208,7 +220,7 @@ export function quickstartAgent(
   name: string,
   template: string,
   harness = QUICKSTART_HARNESS,
-  namespace = QUICKSTART_NAMESPACE,
+  namespace = quickstartNamespace(),
 ): AgentResource {
   return {
     metadata: { name, namespace },
