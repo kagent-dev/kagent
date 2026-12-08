@@ -136,7 +136,11 @@ type HarnessWorkload struct {
 // Workload fields that only some adapters support are enforced here, one rule
 // per adapter constraint, each written as "if adapter, then workload constraint".
 //
+// The adapter is immutable. Each adapter keeps a conversation in its own format,
+// so a Session written under one cannot continue under another.
+//
 // +kubebuilder:validation:ExactlyOneOf=kagent;codex;claude;byo
+// +kubebuilder:validation:XValidation:rule="has(self.kagent) == has(oldSelf.kagent) && has(self.codex) == has(oldSelf.codex) && has(self.claude) == has(oldSelf.claude) && has(self.byo) == has(oldSelf.byo)",message="the harness type (kagent, codex, claude, or byo) is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.byo) || (has(self.workload) && has(self.workload.image))",message="BYO harnesses must specify workload.image"
 // +kubebuilder:validation:XValidation:rule="!has(self.byo) || (has(self.workload) && has(self.workload.command))",message="BYO harnesses must specify workload.command"
 // +kubebuilder:validation:XValidation:rule="!has(self.claude) || !has(self.workload) || (!has(self.workload.command) && !has(self.workload.args))",message="Claude harnesses do not support workload.command or workload.args"

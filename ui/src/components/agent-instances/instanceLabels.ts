@@ -110,6 +110,7 @@ const OPERATIONS: Record<AgentInstanceOperation, OperationAppearance> = {
   resume: { label: "Resuming", tone: "processing", inProgress: true },
   delete: { label: "Deleting", tone: "warning", inProgress: true },
   revert: { label: "Reverting", tone: "warning", inProgress: true },
+  upgrade: { label: "Upgrading", tone: "processing", inProgress: true },
   unknown: { label: "Unrecognised operation", tone: "warning", inProgress: true },
 };
 

@@ -34,19 +34,31 @@ def _is_digest(value) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def _verify(bundle, descriptor) -> None:
-    if bundle.format_version != FORMAT_VERSION or bundle.revision != descriptor["revision"]:
-        raise ValueError("bootstrap bundle version or revision mismatch")
+def _validate(bundle) -> None:
+    if bundle.format_version != FORMAT_VERSION or not _is_digest(bundle.revision):
+        raise ValueError("invalid bootstrap bundle version or revision")
     if len(bundle.config_json) + len(bundle.agent_card_json) > MAX_PAYLOAD_BYTES:
         raise ValueError("bootstrap configuration and Agent Card exceed size limit")
     json.loads(bundle.config_json)
     json.loads(bundle.agent_card_json)
-    if bundle.sha256 != descriptor["sha256"] or _digest(bundle) != bundle.sha256:
+    if _digest(bundle) != bundle.sha256:
+        raise ValueError("bootstrap bundle digest mismatch")
+
+
+def _verify(bundle, descriptor) -> None:
+    _validate(bundle)
+    if bundle.revision != descriptor["revision"]:
+        raise ValueError("bootstrap bundle version or revision mismatch")
+    if bundle.sha256 != descriptor["sha256"]:
         raise ValueError("bootstrap bundle digest mismatch")
 
 
 def load_bundle(raw_descriptor: str, directory: Path = BOOTSTRAP_DIRECTORY):
-    """Use the pinned local bundle, or fetch and atomically save it before readiness."""
+    """Use the pinned local bundle, or fetch and atomically save it before readiness.
+
+    A valid local bundle of another revision is replaced the same way, which is
+    how an upgraded Session adopts its new revision.
+    """
     descriptor = json.loads(raw_descriptor)
     if (
         descriptor.get("format_version") != FORMAT_VERSION
@@ -69,8 +81,12 @@ def load_bundle(raw_descriptor: str, directory: Path = BOOTSTRAP_DIRECTORY):
         if len(raw) > MAX_BUNDLE_BYTES:
             raise ValueError("durable bootstrap bundle exceeds size limit")
         bundle = bootstrap_pb2.BootstrapBundle.FromString(raw)
-        _verify(bundle, descriptor)
-        return bundle
+        # A corrupt bundle stays fatal: only an intact bundle of another revision
+        # shows that the Session moved to a newer revision of its Agent.
+        _validate(bundle)
+        if bundle.revision == descriptor["revision"]:
+            _verify(bundle, descriptor)
+            return bundle
     except FileNotFoundError:
         pass
 
