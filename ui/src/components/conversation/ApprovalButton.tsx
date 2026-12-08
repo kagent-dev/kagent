@@ -7,18 +7,18 @@ export type ApprovalButtonKind = "primary" | "danger" | "default" | "allow" | "d
 // region Styles
 
 /** Rest and pressed looks per kind; hover is halfway between them. */
-function looks(theme: Theme, kind: ApprovalButtonKind, isOn: boolean) {
+function looks(theme: Theme, kind: ApprovalButtonKind, isOn: boolean, isOff: boolean) {
   const c = theme.color;
   if (kind === "primary") return { bg: c.primary, press: c.primaryHover, border: c.primary, color: c.textOnPrimary };
   if (kind === "danger") {
     return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
   }
-  if (isOn && kind === "allow") {
-    return { bg: c.successBg, press: `color-mix(in srgb, ${c.successBorder} 25%, ${c.successBg})`, border: c.successBorder, color: c.successText };
+  // A chosen toggle is solid: the status text colour as fill, the page colour as ink.
+  if (isOn && (kind === "allow" || kind === "deny")) {
+    const fill = kind === "allow" ? c.successText : c.dangerText;
+    return { bg: fill, press: `color-mix(in srgb, ${fill} 80%, ${c.text})`, border: fill, color: c.bg };
   }
-  if (isOn && kind === "deny") {
-    return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
-  }
+  if (isOff) return { bg: "transparent", press: c.rowPressBg, border: c.border, color: c.textMuted };
   return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
 }
 
@@ -28,6 +28,7 @@ function looks(theme: Theme, kind: ApprovalButtonKind, isOn: boolean) {
 export function ApprovalButton({
   kind = "default",
   isOn = false,
+  isOff = false,
   icon,
   children,
   ...rest
@@ -35,11 +36,13 @@ export function ApprovalButton({
   kind?: ApprovalButtonKind;
   /** A toggle that is currently chosen. */
   isOn?: boolean;
+  /** A toggle whose other option is chosen: muted, but still clickable unless disabled. */
+  isOff?: boolean;
   icon?: ReactNode;
   children: ReactNode;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
   const theme = useTheme();
-  const look = looks(theme, kind, isOn);
+  const look = looks(theme, kind, isOn, isOff);
   const pressed = look.press;
   return (
     <button
@@ -67,7 +70,8 @@ export function ApprovalButton({
         "&:hover:not(:disabled)": { background: halfway(look.bg, pressed) },
         "&:active:not(:disabled)": { background: pressed },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
-        "&:disabled": { opacity: 0.5, cursor: "not-allowed" },
+        // A decided choice keeps its look; the option not taken and other buttons fade.
+        "&:disabled": { opacity: isOn ? 1 : 0.4, cursor: "not-allowed" },
       }}
     >
       {icon}

@@ -1,15 +1,19 @@
 import { useState, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
-import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import type { HitlTool, ToolApprovalDecision } from "@/api";
 import { visuallyHidden } from "@/theme/visuallyHidden";
+import { ApprovalButton } from "./ApprovalButton";
+import { Payload } from "./ToolCallCard";
 import { stableJson } from "./stableJson";
 
 export type ApprovalRow = { tool: HitlTool; decision?: ToolApprovalDecision };
 
 /** The prompt's controls. Without them the card is the read-only record. */
 export type ApprovalControls = {
-  rowControl?: (tool: HitlTool) => ReactNode;
+  /** Chooses one row's outcome; rows show Allow and Deny when there are several. */
+  decide: (toolId: string, approved: boolean) => void;
+  isLocked: boolean;
   rowExtra?: (tool: HitlTool) => ReactNode;
   reasonField: (tool: HitlTool) => ReactNode;
   secondary: ReactNode;
@@ -18,9 +22,10 @@ export type ApprovalControls = {
 
 // region Styles
 
-/** Row inset plus the name button's padding, icon and gap: nested lines start under the name. */
-const NAME_INDENT = 34;
+/** Every icon sits PAD from its edge and PAD from its text; nested lines start under the name. */
 const PAD = 12;
+const ICON = 14;
+const NAME_INDENT = PAD + ICON + PAD;
 
 const reasonBoxCss = (theme: Theme) =>
   ({
@@ -100,7 +105,7 @@ export function ToolApprovalCard({
         css={{
           display: "flex",
           alignItems: "center",
-          gap: theme.space(2),
+          gap: PAD,
           minHeight: 24,
           padding: `${PAD}px ${PAD}px ${theme.space(1)}`,
           color: theme.color.text,
@@ -108,12 +113,12 @@ export function ToolApprovalCard({
           fontWeight: 600,
         }}
       >
-        <HeaderIcon size={16} aria-hidden css={{ flexShrink: 0, color: headerColor }} />
+        <HeaderIcon size={ICON} aria-hidden css={{ flexShrink: 0, color: headerColor }} />
         {titleOf(rows.length, askedBy, isDecided)}
       </div>
       <div css={{ display: "grid", paddingBlock: theme.space(1), minWidth: 0 }}>
         {rows.map((row) => (
-          <Row key={row.tool.id} row={row} controls={controls} />
+          <Row key={row.tool.id} row={row} controls={controls} hasChoices={rows.length > 1} />
         ))}
       </div>
       <div
@@ -146,7 +151,8 @@ export function ToolApprovalCard({
   );
 }
 
-function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls }) {
+/** One tool, laid out like a tool-call row: icon and name, then its status or Allow/Deny at the right end. */
+function Row({ row, controls, hasChoices }: { row: ApprovalRow; controls?: ApprovalControls; hasChoices: boolean }) {
   const theme = useTheme();
   const { tool, decision } = row;
   const [isOpen, setOpen] = useState(() => openArgs.has(tool.id));
@@ -167,20 +173,29 @@ function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls 
       >
         {tool.name || "Tool"}
       </span>
-      <span css={{ color: state === "rejected" ? theme.color.dangerText : state === "approved" ? theme.color.successText : theme.color.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>
-        {state === "pending" ? "needs approval" : state}
+      {/* Allow and Deny say the status themselves where they show. */}
+      <span
+        css={{
+          marginInlineStart: "auto",
+          color: state === "rejected" ? theme.color.dangerText : state === "approved" ? theme.color.successText : theme.color.textMuted,
+          fontSize: 12,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {hasChoices ? null : state === "pending" ? "needs approval" : state}
       </span>
     </>
   );
   const lineCss = {
     position: "relative",
-    display: "inline-flex",
+    display: "flex",
+    flex: 1,
     alignItems: "flex-start",
-    gap: theme.space(2),
+    gap: PAD,
     minWidth: 0,
     minHeight: 28,
     paddingBlock: theme.space(1),
-    paddingInline: theme.space(2),
+    paddingInline: PAD - 4,
     border: "none",
     borderRadius: theme.radius.sm,
     background: "transparent",
@@ -189,6 +204,7 @@ function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls 
     lineHeight: "20px",
     textAlign: "start",
   } as const;
+  const chevronCss = { flexShrink: 0, marginTop: 3, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined };
 
   return (
     <div
@@ -197,7 +213,7 @@ function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls 
       data-decision={state}
       css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}
     >
-      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2), minHeight: 36, paddingInline: `${theme.space(1)} ${PAD}px`, minWidth: 0 }}>
+      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2), minHeight: 36, paddingInline: 4, minWidth: 0 }}>
         {hasArgs ? (
           <button
             type="button"
@@ -214,42 +230,42 @@ function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls 
           >
             {line}
             <span css={visuallyHidden}>{isOpen ? "Hide arguments" : "Show arguments"}</span>
-            <ChevronRight
-              size={14}
-              aria-hidden
-              css={{ flexShrink: 0, marginTop: 3, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined }}
-            />
+            <ChevronRight size={ICON} aria-hidden css={chevronCss} />
           </button>
         ) : (
-          <div css={lineCss}>{line}</div>
+          <div css={lineCss}>
+            {line}
+            <span css={{ width: ICON, flexShrink: 0 }} />
+          </div>
         )}
-        {controls?.rowControl ? (
-          <div css={{ display: "flex", gap: theme.space(1), marginInlineStart: "auto", flexShrink: 0 }}>{controls.rowControl(tool)}</div>
+        {hasChoices ? (
+          <div css={{ display: "flex", gap: theme.space(1), marginInlineEnd: PAD - 4, flexShrink: 0 }}>
+            <ApprovalButton
+              kind="allow"
+              isOn={state === "approved"}
+              isOff={state === "rejected"}
+              icon={<Check size={ICON} aria-hidden />}
+              disabled={!controls || controls.isLocked}
+              onClick={() => controls?.decide(tool.id, true)}
+            >
+              {tool.urlElicitation ? "Done" : "Allow"}
+            </ApprovalButton>
+            <ApprovalButton
+              kind="deny"
+              isOn={state === "rejected"}
+              isOff={state === "approved"}
+              icon={<X size={ICON} aria-hidden />}
+              disabled={!controls || controls.isLocked}
+              onClick={() => controls?.decide(tool.id, false)}
+            >
+              Deny
+            </ApprovalButton>
+          </div>
         ) : null}
       </div>
       {isOpen ? (
         <div css={{ padding: `0 ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
-          <pre
-            data-testid="conversation-approval-args"
-            tabIndex={0}
-            css={{
-              margin: 0,
-              padding: `${theme.space(2)} ${theme.space(3)}`,
-              border: `1px solid ${theme.color.border}`,
-              borderRadius: theme.radius.sm,
-              background: theme.color.surfaceRecessed,
-              color: theme.color.text,
-              fontFamily: theme.font.mono,
-              fontSize: 12,
-              lineHeight: 1.5,
-              whiteSpace: "pre",
-              overflow: "auto",
-              maxHeight: 240,
-              "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
-            }}
-          >
-            {stableJson(tool.args)}
-          </pre>
+          <Payload label="Arguments" testId="conversation-approval-args" body={stableJson(tool.args)} />
         </div>
       ) : null}
       {controls?.rowExtra ? controls.rowExtra(tool) : null}
@@ -274,7 +290,7 @@ function Row({ row, controls }: { row: ApprovalRow; controls?: ApprovalControls 
 function StatusIcon({ state }: { state: "pending" | "approved" | "rejected" }) {
   const theme = useTheme();
   // Centred on the 20px first line.
-  const props = { size: 14, "aria-hidden": true } as const;
+  const props = { size: ICON, "aria-hidden": true } as const;
   const at = { flexShrink: 0, marginTop: 3 };
   if (state === "approved") return <Check {...props} css={{ ...at, color: theme.color.successText }} />;
   if (state === "rejected") return <Ban {...props} css={{ ...at, color: theme.color.dangerText }} />;

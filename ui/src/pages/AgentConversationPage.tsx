@@ -369,6 +369,8 @@ export function AgentConversationPage() {
 
   /** The message box, so the caret can be handed back to it after a question. */
   const composerRef = useRef<ConversationComposerHandle>(null);
+  // Counts composer sends, so the transcript jumps to its foot on each one.
+  const [sentCount, setSentCount] = useState(0);
 
   /*
    * Opening a conversation puts the caret in its box.
@@ -710,6 +712,7 @@ export function AgentConversationPage() {
             }}
             checkpointsById={checkpointsById}
             checkpointByMessage={checkpointByMessage}
+            sentCount={sentCount}
             // The question is answered in a field inside the transcript, and once it
             // has been, the next thing typed is an ordinary message. The transcript
             // has no business knowing the composer exists, so the page it belongs to
@@ -739,7 +742,10 @@ export function AgentConversationPage() {
           >
             <ConversationComposer
               ref={composerRef}
-              send={conversation.send}
+              send={(text, files) => {
+                setSentCount((count) => count + 1);
+                return conversation.send(text, files);
+              }}
               isStreaming={conversation.phase === "streaming"}
               onCancel={conversation.cancel}
               canAttach={canAttach}

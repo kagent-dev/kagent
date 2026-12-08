@@ -70,7 +70,10 @@ export function ConversationTranscript({
   isRecovering = false,
   checkpointsById,
   checkpointByMessage,
+  sentCount = 0,
 }: {
+  /** Bumped each time the reader sends from the composer, which jumps the transcript to its foot. */
+  sentCount?: number;
   conversation: ConversationController;
   /** Suppresses replies, approvals, cancellation, and retry controls. */
   readOnly?: boolean;
@@ -301,6 +304,22 @@ export function ConversationTranscript({
     setAtBottom(true);
   }, [conversation.messages.length]);
 
+  // The reader's own send, retry or answer jumps to the foot and re-pins, wherever they were.
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const jumps = sentCount + answeredCount;
+  const act = <T,>(run: (value: T) => Promise<void>) => (value: T) => {
+    setAnsweredCount((count) => count + 1);
+    void run(value);
+  };
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box || !jumps) return;
+    box.scrollTop = box.scrollHeight;
+    returningRef.current = false;
+    pinnedRef.current = true;
+    setAtBottom(true);
+  }, [jumps]);
+
   useEffect(() => {
     // Scrolling the box itself rather than asking a sentinel to bring itself into
     // view: `scrollIntoView` walks up to whichever ancestor it decides is scrollable
@@ -479,9 +498,9 @@ export function ConversationTranscript({
           <AskUserPrompt
             request={conversation.pendingQuestion}
             isBusy={conversation.phase === "streaming"}
-            onAnswer={(answers) => void conversation.answerQuestion(answers)}
-            onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
-            onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
+            onAnswer={act(conversation.answerQuestion)}
+            onToolApproval={act(conversation.answerToolApproval)}
+            onUrlElicitation={act(conversation.answerUrlElicitation)}
             onDismiss={() => void conversation.dismissQuestion()}
             onAnswered={onAnswered}
           />
@@ -515,7 +534,7 @@ export function ConversationTranscript({
                 <Button size="small" type="primary" loading={isRecovering} onClick={onRecover}>
                   Recover
                 </Button>
-                <Button size="small" disabled={isRecovering} onClick={() => void conversation.retry()}>
+                <Button size="small" disabled={isRecovering} onClick={act(conversation.retry)}>
                   Retry
                 </Button>
               </span>
@@ -529,7 +548,7 @@ export function ConversationTranscript({
             title="The agent could not finish this turn"
             description={conversation.turnError.message}
             action={!readOnly && (
-              <Button size="small" onClick={() => void conversation.retry()}>
+              <Button size="small" onClick={act(conversation.retry)}>
                 Retry
               </Button>
             )}

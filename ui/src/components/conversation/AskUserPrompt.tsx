@@ -265,30 +265,8 @@ export function AskUserPrompt({
         rows={rows}
         askedBy={request.askedBy}
         controls={{
-          rowControl: isSingle
-            ? undefined
-            : (tool) => (
-                <>
-                  <ApprovalButton
-                    kind="allow"
-                    isOn={toolDecisions.get(tool.id) === true}
-                    icon={<Check size={14} aria-hidden />}
-                    disabled={isLocked}
-                    onClick={() => setToolDecision(tool.id, true)}
-                  >
-                    {tool.urlElicitation ? "Done" : "Allow"}
-                  </ApprovalButton>
-                  <ApprovalButton
-                    kind="deny"
-                    isOn={toolDecisions.get(tool.id) === false}
-                    icon={<X size={14} aria-hidden />}
-                    disabled={isLocked}
-                    onClick={() => setToolDecision(tool.id, false)}
-                  >
-                    Deny
-                  </ApprovalButton>
-                </>
-              ),
+          decide: setToolDecision,
+          isLocked,
           rowExtra: (tool) =>
             tool.urlElicitation ? (
               <div css={{ display: "grid", gap: theme.space(1), padding: APPROVAL_NESTED_PADDING, fontSize: 13 }}>

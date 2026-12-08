@@ -25,8 +25,8 @@ type ToolSummary = {
 
 // region Styles
 
-/** Row padding plus icon and gap, so nested lines start under the tool name. */
-const INDENT = 34;
+/** Row padding, icon and an equal gap after it, so nested lines start under the tool name. */
+const INDENT = 38;
 
 // region Component
 
@@ -215,7 +215,7 @@ function ToggleLine({
   isOpen: boolean;
   onToggle?: () => void;
   label: string;
-  /** A row inside a group: a raised tile on the card, the code surface's colour under a 3:1 ring. */
+  /** A row inside a group: a raised tile on the card, the code surface's colour under a subtle ring. */
   nested?: boolean;
   /** Right-aligned, before the chevron. */
   aside?: ReactNode;
@@ -224,12 +224,13 @@ function ToggleLine({
   const theme = useTheme();
   const { mode } = useThemeMode();
   const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
-  const tile = { background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${palette.codeBorder}` };
+  const tile = { background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${theme.color.border}` };
   const line = {
     position: "relative",
     display: "flex",
     alignItems: "center",
-    gap: theme.space(2),
+    // The same as the inline padding, so the icon has equal space either side.
+    gap: theme.space(3),
     width: "100%",
     minHeight: 36,
     padding: `${theme.space(2)} ${theme.space(3)}`,
@@ -304,7 +305,8 @@ function Panel({ children }: { children: ReactNode }) {
   return <div css={{ display: "grid", gap: theme.space(3), minWidth: 0 }}>{children}</div>;
 }
 
-function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
+/** A titled JSON payload with syntax colour and a copy button. */
+export function Payload({ label, testId, body }: { label: string; testId: string; body: string }) {
   const theme = useTheme();
   const { mode } = useThemeMode();
   const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
