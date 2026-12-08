@@ -14,6 +14,7 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
@@ -204,10 +205,24 @@ func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, me
 	revoked, err := g.interactions.RevokeSend(ctx, agent, message, id, deliveryFailed)
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "release runtime dispatch", "session_id", message.ContextID, "error", err)
-	} else if revoked && sendErr != nil && a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError) {
-		return g.interactions.RecoverRejectedSend(ctx, agent, message)
+	} else if revoked && sendErr != nil {
+		switch {
+		case runtimeDraining(sendErr):
+			// The runtime is healthy and will be suspended, so the retry resumes
+			// it on another worker. Recovery would revert a healthy session.
+			return sessionsvc.ErrSendNotAccepted
+		case a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError):
+			return g.interactions.RecoverRejectedSend(ctx, agent, message)
+		}
 	}
 	return sendErr
+}
+
+// runtimeDraining reports whether err is a runtime's refusal of a send that
+// arrived while it drained for shutdown.
+func runtimeDraining(err error) bool {
+	refusal, ok := errors.AsType[*a2atype.Error](err)
+	return ok && errors.Is(err, a2atype.ErrUnsupportedOperation) && refusal.Message == apia2a.RuntimeDrainingReason
 }
 
 // observe owns only this observer's actor connection. Disconnecting cannot

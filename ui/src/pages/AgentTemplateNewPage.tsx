@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Skeleton, Space } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import {
   draftFromTemplate,
@@ -43,7 +44,7 @@ export function AgentTemplateNewPage() {
   const mountedBlank = useMountedBlank(from && `${from.namespace}/${from.name}`, !from || loaded || copyFailed, loaded);
   if (from && !source.data && !copyFailed)
     return (
-      <PageFrame title="New agent template">
+      <PageFrame title="New agent template" icon={resourceIcons.template}>
         <Skeleton active paragraph={{ rows: 8 }} />
       </PageFrame>
     );
@@ -120,7 +121,7 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
   return (
     <>
       <BackLink to={agentTemplatesTab} resource="Templates" />
-      <PageFrame title="New agent template">
+      <PageFrame title="New agent template" icon={resourceIcons.template}>
         <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 860 }}>
           {copyNotice}
           <AgentTemplateForm

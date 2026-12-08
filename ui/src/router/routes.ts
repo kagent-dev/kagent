@@ -81,6 +81,7 @@ export const paths = {
 
   models: "/models",
   modelNew: "/models/new",
+  modelDetail: "/models/:namespace/:name",
   modelEdit: "/models/:namespace/:name/edit",
 
   mcpServers: "/mcp-servers",
@@ -148,6 +149,12 @@ export function mcpServerTo(server: { namespace: string; name: string; groupKind
     pathname: buildPath(paths.mcpServer, server),
     search: `?${tool ? writeToolSearch(search, { terms: [tool], exact: true }) : search}`,
   };
+}
+
+/** A tool server's details page, open on its Referenced by tab and searched to `template` when given. */
+export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }, template?: string) {
+  const to = mcpServerTo(server, template);
+  return { ...to, search: `${to.search}&tab=referenced-by` };
 }
 
 export function buildPath(

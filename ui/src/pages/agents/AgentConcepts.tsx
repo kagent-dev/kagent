@@ -195,8 +195,8 @@ function Box({
           />
           <Link
             to={create.to}
-            aria-label={`Create ${create.kind}`}
-            title={`Create ${create.kind}`}
+            aria-label={`New ${create.kind}`}
+            title={`New ${create.kind}`}
             data-testid={`concept-create-${kind}`}
             css={{
               display: "flex",

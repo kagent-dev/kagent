@@ -49,18 +49,20 @@ export function PageFrame({
         <div
           css={{
             display: "flex",
+            // Actions drop below the title when both no longer fit, rather than squeezing it.
+            flexWrap: "wrap",
             alignItems: "flex-start",
             justifyContent: "space-between",
             gap: theme.space(4),
             marginBottom: theme.space(6),
           }}
         >
-          <div>
+          <div css={{ flex: "1 1 320px", minWidth: 0 }}>
             {title ? (
               // `&&` outranks antd's typography margins, which would add space under the header.
               <Title
                 level={2}
-                css={{ "&&": { margin: 0 }, ...(Icon ? { display: "flex", alignItems: "center", gap: theme.space(2) } : {}) }}
+                css={{ "&&": { margin: 0 }, ...(Icon ? { display: "flex", alignItems: "center", gap: theme.space(3) } : {}) }}
                 data-testid="page-title"
               >
                 {Icon ? <Icon size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} /> : null}
@@ -75,7 +77,7 @@ export function PageFrame({
               </Paragraph>
             ) : null}
           </div>
-          {actions ? <div css={{ flexShrink: 0 }}>{actions}</div> : null}
+          {actions ? <div css={{ flexShrink: 0, maxWidth: "100%" }}>{actions}</div> : null}
         </div>
       ) : null}
       {children}

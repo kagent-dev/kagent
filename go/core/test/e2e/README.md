@@ -38,6 +38,13 @@ runtime and sandbox tools.
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
 
+`TestExclusiveSessionTurnDrainsOnWorkerShutdown` deletes a worker with its normal grace
+period during a turn whose model call never returns. The runtime must drain:
+the turn fails with the drain message once `config.runtimeDefaults.drainTimeout`
+passes, and the Actor is suspended rather than crashed. CI sets
+`drainTimeout: 5s`; for local runs, install with the same value, or the test
+waits for the 1200s default and times out.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
@@ -214,7 +221,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-alpha1 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-alpha2 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.

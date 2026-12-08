@@ -2,16 +2,28 @@ import type { ReactNode } from "react";
 import { Alert, Button, Card, Descriptions, Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import { useTheme } from "@emotion/react";
-import { Pencil } from "lucide-react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Copy, Pencil } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
+import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
 import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { agentPageUrl } from "@/components/agent/agentUrl";
-import { templateRefName, useAgentsAcrossNamespaces, useHarnesses, type Agent, type HarnessSpec } from "@/api";
+import {
+  apiClient,
+  templateRefName,
+  useAgentsAcrossNamespaces,
+  useHarnesses,
+  useInvalidateAgentTemplates,
+  useInvalidateHarnesses,
+  type Agent,
+  type HarnessSpec,
+} from "@/api";
 import { backLinkState } from "@/router/backLink";
 import { buildPath, harnessesTab, paths } from "@/router/routes";
 
@@ -28,6 +40,8 @@ export function HarnessDetailsPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const back = useGoBack({ to: harnessesTab, label: "Harnesses" });
   const harnesses = useHarnesses(namespace);
+  const invalidateHarnesses = useInvalidateHarnesses();
+  const invalidateTemplates = useInvalidateAgentTemplates();
   const harness = harnesses.data?.find((row) => row.namespace === namespace && row.name === name);
   const missing = Boolean(harnesses.data) && !harness;
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
@@ -42,7 +56,7 @@ export function HarnessDetailsPage() {
       <ResourceLink
         mono
         css={{ fontSize: 12 }}
-        to={buildPath(paths.modelEdit, { namespace: ref.namespace || namespace || "", name: ref.name })}
+        to={buildPath(paths.modelDetail, { namespace: ref.namespace || namespace || "", name: ref.name })}
         state={here}
         icon={resourceIcons.model}
         data-testid={testId}
@@ -85,21 +99,41 @@ export function HarnessDetailsPage() {
 
   return (
     <PageFrame
-      title={name ? `Harness ${name}` : "Harness"}
+      title={name ? `Harness: ${name}` : "Harness"}
       icon={resourceIcons.harness}
       description={namespace && !missing ? `The runtime agents run on, in the ${namespace} namespace.` : undefined}
       actions={
         <Space size={8} wrap>
-          {harness && namespace && name ? (
-            <Button
-              icon={<Pencil size={14} />}
-              data-testid="harness-edit"
-              onClick={() => navigate(buildPath(paths.harnessEdit, { namespace, name }), { state: here })}
-            >
-              Edit
-            </Button>
-          ) : null}
           <BackButton back={back} testId="harness-back" />
+          {harness && namespace && name ? (
+            <>
+              <DeleteResourceButton
+                kind="harness"
+                name={name}
+                outlined
+                label="Delete"
+                description={harnessDeleteWarning(agents.error || !agents.data ? undefined : users.length)}
+                onDelete={() => apiClient.agentBuildingBlocks.removeHarness(namespace, name)}
+                onDeleted={async () => {
+                  await Promise.allSettled([invalidateHarnesses(), invalidateTemplates()]);
+                  await navigate(harnessesTab);
+                }}
+              />
+              <Link to={copyPath(paths.harnessNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="harness-copy">
+                  New harness from this
+                </Button>
+              </Link>
+              <Button
+                type="primary"
+                icon={<Pencil size={14} />}
+                data-testid="harness-edit"
+                onClick={() => navigate(buildPath(paths.harnessEdit, { namespace, name }), { state: here })}
+              >
+                Edit
+              </Button>
+            </>
+          ) : null}
           <RefreshButton onRefresh={harnesses.refresh} what="Harness" loading={harnesses.isLoading} disabled={missing} iconOnly />
         </Space>
       }

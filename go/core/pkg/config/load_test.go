@@ -35,6 +35,11 @@ func TestControllerConfig(t *testing.T) {
 		{"runtime idle timeout", "runtimeDefaults: {idleTimeout: 1s}", false},
 		{"negative runtime idle timeout", "runtimeDefaults: {idleTimeout: -1s}", true},
 		{"subsecond runtime idle timeout", "runtimeDefaults: {idleTimeout: 500ms}", true},
+		{"minimum runtime drain timeout", "runtimeDefaults: {drainTimeout: 1s}", false},
+		{"maximum runtime drain timeout", "runtimeDefaults: {drainTimeout: 1500s}", false},
+		{"zero runtime drain timeout", "runtimeDefaults: {drainTimeout: 0s}", true},
+		{"subsecond runtime drain timeout", "runtimeDefaults: {drainTimeout: 500ms}", true},
+		{"runtime drain timeout past the worker drain budget", "runtimeDefaults: {drainTimeout: 1501s}", true},
 		{"null", "logging: null", false},
 		{"type", "kubernetes: {leaderElection: 'false'}", true},
 		{"alias", "logging: &log {level: info}\nruntimeDefaults: {logging: *log}", false},
@@ -232,6 +237,7 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 			require.Equal(t, tc.idleTTL, cfg.GetSessions().GetIdleTtl().AsDuration())
 			require.Equal(t, tc.limit, cfg.GetRuntimeDefaults().MaxContentLength)
 			require.Equal(t, tc.runtimeIdle, cfg.GetRuntimeDefaults().GetIdleTimeout().AsDuration())
+			require.Equal(t, 20*time.Minute, cfg.GetRuntimeDefaults().GetDrainTimeout().AsDuration())
 			require.Zero(t, cfg.GetDatabase().GetPool().GetMinConns())
 			require.Zero(t, cfg.GetSessions().GetShareMaxTtl().AsDuration())
 		})

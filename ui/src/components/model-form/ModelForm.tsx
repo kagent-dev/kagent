@@ -155,7 +155,8 @@ export function ModelForm({
   onCancel,
 }: ModelFormProps) {
   const theme = useTheme();
-  const isEdit = initial !== undefined;
+  // A copy also starts from `initial`, so only a save of an existing model is an edit.
+  const isEdit = outcome === "saved";
 
   const providers = useProviders();
   const providerModels = useProviderModels();

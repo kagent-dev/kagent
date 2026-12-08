@@ -25,7 +25,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useTheme, type CSSObject, type Theme } from "@emotion/react";
 import { useThemeMode } from "@/theme/useThemeMode";
-import { Radio, Search } from "lucide-react";
+import { Boxes, Radio, Search } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { StatTile } from "@/components/dashboard/StatTile";
 import { RefreshButton } from "@/components/table/RefreshButton";
@@ -1140,6 +1140,7 @@ export function SubstratePage() {
   return (
     <PageFrame
       title="Substrate"
+      icon={Boxes}
       description="Visible worker pools, actor templates, actors, and workers. Counts include only resources you can view."
       actions={
         <Space size={8}>
