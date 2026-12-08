@@ -75,7 +75,7 @@ export function StatTile({
           transition: "opacity 120ms ease-out",
         }}
       >
-        {known ? value : "—"}
+        {typeof value === "number" ? value.toLocaleString() : known ? value : "—"}
       </div>
       {hint ? (
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>

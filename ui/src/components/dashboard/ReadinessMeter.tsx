@@ -45,7 +45,7 @@ export function ReadinessMeter({ ready, total }: ReadinessMeterProps) {
       >
         <Text css={{ color: theme.color.textMuted }}>Conversations ready</Text>
         <Text data-testid="agent-readiness-count">
-          {ready} of {total}
+          {ready.toLocaleString()} of {total.toLocaleString()}
         </Text>
       </div>
       <div

@@ -102,7 +102,7 @@ export function DashboardPage() {
     ? UNREADABLE
     : readyAgents === undefined
       ? undefined
-      : `${readyAgents} ready`;
+      : `${readyAgents.toLocaleString()} ready`;
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.
@@ -210,7 +210,13 @@ export function DashboardPage() {
             css={{
               display: "flex",
               flexDirection: "column",
-              ".ant-card-body": { flex: 1, display: "flex", flexDirection: "column" },
+              // The chart keeps its own height; spare space when the card beside it is taller sits evenly around it.
+              ".ant-card-body": {
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+              },
             }}
           >
             <ToolsPerServerChart
@@ -283,6 +289,10 @@ function RecentAgent({
   isTitleLoading: boolean;
 }) {
   const theme = useTheme();
+  const title = isTitleLoading ? undefined : conversationTitle(row, autoTitle);
+  const agentName = row.agent ?? "template not reported";
+  // One line each, so every row is the same height; hover shows the full text.
+  const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
   return (
     <li
@@ -297,10 +307,11 @@ function RecentAgent({
         "&:last-of-type": { borderBottom: "none" },
       }}
     >
-      <div css={{ minWidth: 0 }}>
+      <div css={{ flex: 1, minWidth: 0 }}>
         <Link
           to={buildPath(paths.agentConversation, { id: row.id })}
-          css={{ fontWeight: 500 }}
+          title={title}
+          css={{ ...oneLine, fontWeight: 500 }}
         >
           {/* The name the reader gave it, the title derived from its first message, or
               "Untitled" and the short id — the same three answers in the same order as
@@ -309,11 +320,11 @@ function RecentAgent({
           {isTitleLoading ? (
             <ConversationTitlePlaceholder instanceId={row.id} />
           ) : (
-            conversationTitle(row, autoTitle)
+            title
           )}
         </Link>
-        <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-          {row.agent ?? "template not reported"}
+        <Text title={agentName} css={{ ...oneLine, color: theme.color.textMuted, fontSize: 12 }}>
+          {agentName}
         </Text>
       </div>
       <div css={{ flexShrink: 0, textAlign: "right" }}>
