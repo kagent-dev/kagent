@@ -7,7 +7,7 @@ import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
 import { AttachmentChip } from "./AttachmentChip";
-import { useDictation, withSpoken } from "./useDictation";
+import { useDictation, withSpoken, wordGap } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
 
 // Stable React keys for staged files, which have no id of their own.
@@ -161,6 +161,14 @@ export function ConversationComposer({
     inputRef.current?.focus();
   }
 
+  // The box is read-only while listening, so typing or pasting stops dictation (dropping
+  // late results) and goes in after the dictated text, a word apart unless it is punctuation.
+  function takeOverFromDictation(text: string) {
+    dictation.abort();
+    const gap = /^[\p{L}\p{N}]/u.test(text) ? wordGap(navigator.language) : "";
+    setDraft((current) => withSpoken(current, text, gap));
+  }
+
   function addFiles(incoming: readonly File[]) {
     if (!incoming.length || disabled || !canAttach) return;
     setStaged((current) => stageFiles(current.files, incoming));
@@ -296,7 +304,20 @@ export function ConversationComposer({
               .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
             if (box.value && height > oneLine + 4) setStacked(true);
           }}
+          onKeyDown={(event) => {
+            // Only a lone character is typing; shortcuts, IME composition, Enter and arrows pass through.
+            const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
+            if (!dictation.listening || key.length !== 1 || ctrlKey || metaKey || altKey || nativeEvent.isComposing) return;
+            event.preventDefault();
+            takeOverFromDictation(key);
+          }}
           onPaste={(event) => {
+            const text = event.clipboardData.getData("text/plain");
+            if (dictation.listening && text) {
+              event.preventDefault();
+              takeOverFromDictation(text);
+              return;
+            }
             // Office pastes carry text plus an image rendering of it; keep the text.
             const { files: pasted, types } = event.clipboardData;
             if (!canAttach || !pasted.length || types.includes("text/plain")) return;

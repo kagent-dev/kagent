@@ -125,6 +125,55 @@ describe("ConversationComposer dictation", () => {
     expect(input.readOnly).toBe(false);
   });
 
+  it("stops on the first typed key and keeps it after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "x" });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+    FakeRecognition.last.hear("hello there");
+    expect(input.value).toBe("hello x");
+    expect(input.readOnly).toBe(false);
+  });
+
+  it("adds punctuation straight after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "." });
+    expect(input.value).toBe("hello.");
+  });
+
+  it("keeps listening for shortcuts, composition and Enter", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "c", metaKey: true });
+    fireEvent.keyDown(input, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "a", isComposing: true });
+    fireEvent.keyDown(input, { key: "ArrowLeft" });
+    expect(FakeRecognition.last.abort).not.toHaveBeenCalled();
+    expect(input.value).toBe("hello");
+  });
+
+  it("stops on paste and adds the pasted text after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.paste(input, { clipboardData: { getData: () => " world", files: [], types: ["text/plain"] } });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.value).toBe("hello world");
+  });
+
   it("drops late words on send and clears a dictation error", async () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const { input, send } = renderComposer();
