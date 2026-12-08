@@ -8,7 +8,6 @@ import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import { themeFor } from "@/theme/theme";
 import { AgentTemplateNewPage } from "./AgentTemplateNewPage";
 import { AgentTemplateDetailsPage } from "./AgentTemplateDetailsPage";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const api = vi.hoisted(() => ({
   createAgentTemplate: vi.fn(),
@@ -158,7 +157,7 @@ describe("new agent template page", () => {
 
     const submit = screen.getByTestId("template-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByTestId("template-blocked")).toHaveTextContent(FIX_FIELDS_MESSAGE);
+    expect(screen.getByTestId("template-blocked")).toHaveTextContent("A name is required. 3 more fields need a fix.");
     expect(screen.queryByText("Enter a tool name.")).not.toBeInTheDocument();
 
     fireEvent.blur(screen.getByTestId("template-form-name"));
@@ -329,7 +328,7 @@ describe("agent template details page, edit mode", () => {
 
     fireEvent.blur(within(screen.getByTestId("template-form-sub-agent-template-0")).getByRole("combobox"));
     expect(screen.getByText("Choose an agent template.")).toBeInTheDocument();
-    expect(screen.getByTestId("template-blocked")).toHaveTextContent(FIX_FIELDS_MESSAGE);
+    expect(screen.getByTestId("template-blocked")).toHaveTextContent("Choose an agent template. 2 more fields need a fix.");
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(api.updateAgentTemplate).not.toHaveBeenCalled();
   });

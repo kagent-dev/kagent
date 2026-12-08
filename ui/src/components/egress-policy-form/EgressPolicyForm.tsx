@@ -4,6 +4,7 @@ import { useTheme } from "@emotion/react";
 import { EGRESS_LIMITS, isApiError, type EgressPolicy, type EgressPolicyResource } from "@/api";
 import { SubmitError } from "@/components/common/SubmitError";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { NameInput } from "@/components/form/NameInput";
 import { FormRow, FormRowList } from "@/components/form/FormRowList";
@@ -106,7 +107,7 @@ export function EgressPolicyForm({
   }, [draft.destinations]);
 
   return (
-    <div ref={container} css={{ display: "flex", flexDirection: "column", gap: theme.space(4), maxWidth: 860 }}>
+    <FormColumn ref={container}>
       <Form
         layout="vertical"
         component="div"
@@ -199,7 +200,7 @@ export function EgressPolicyForm({
 
       <FormActions
         testIdPrefix="egress-form"
-        blocked={!validation.valid}
+        validation={validation}
         submitLabel={editing ? egressCopy.form.save : egressCopy.form.create}
         onSubmit={() => void submit()}
         submitting={saving}
@@ -233,6 +234,6 @@ export function EgressPolicyForm({
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="egress-form" />
-    </div>
+    </FormColumn>
   );
 }

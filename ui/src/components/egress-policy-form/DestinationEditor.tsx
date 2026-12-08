@@ -2,6 +2,8 @@ import type { Ref } from "react";
 import { Form, Input, Radio, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
 import { isWildcardOrigin } from "@/api";
+import { DurationInput } from "@/components/form/DurationInput";
+import { secondsFromText, secondsText } from "@/components/form/duration";
 import { FormField } from "@/components/form/FormField";
 import { ListInput } from "@/components/form/ListInput";
 import { FieldRow } from "@/components/form/FieldRow";
@@ -186,15 +188,14 @@ export function DestinationEditor({
                 {...field("lifetime")}
                 help={egressCopy.form.lifetimeHelp}
               >
-                <Input
+                <DurationInput
                   id={fieldId("lifetime")}
                   data-testid={testId("lifetime")}
-                  value={row.expirationSeconds}
-                  inputMode="numeric"
-                  placeholder="900"
+                  value={secondsFromText(row.expirationSeconds)}
+                  placeholder={900}
                   disabled={disabled}
                   status={error("lifetime") ? "error" : undefined}
-                  onChange={(event) => update({ expirationSeconds: event.target.value })}
+                  onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
                 />
               </FormField>
               </FieldRow>

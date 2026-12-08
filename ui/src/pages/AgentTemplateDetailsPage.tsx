@@ -14,7 +14,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, type Blocker } from "react-router-dom";
 import { useTheme } from "@emotion/react";
-import { Copy, Pencil, X } from "lucide-react";
+import { Copy, FileText, Pencil, X } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
@@ -32,6 +32,7 @@ import { SubmitError } from "@/components/common/SubmitError";
 import { BackLink } from "@/components/form/BackLink";
 import { useBackLink } from "@/router/backLink";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { toastSaved } from "@/components/form/saveToast";
 import { UnsavedChangesModal } from "@/components/form/UnsavedChangesModal";
 import { useSubmitValidation } from "@/components/form/useSubmitValidation";
@@ -336,7 +337,8 @@ export function AgentTemplateDetailsPage() {
       }}
     />
     <PageFrame
-      title={name ? `Agent Template: ${name}` : "Agent Template"}
+      title={name || "Agent Template"}
+      kind={name ? "Agent Template" : undefined}
       icon={resourceIcons.template}
       description={
         namespace && !missing
@@ -381,7 +383,7 @@ export function AgentTemplateDetailsPage() {
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 900 }}>
+      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
         {missing ? (
           <Alert
             type="warning"
@@ -421,12 +423,9 @@ export function AgentTemplateDetailsPage() {
                 {
                   key: "details",
                   label: "Details",
+                  icon: <FileText size={14} aria-hidden />,
                   children: (
-                    <Space
-                      orientation="vertical"
-                      size="middle"
-                      css={{ display: "flex" }}
-                    >
+                    <FormColumn>
                       <div data-testid="template-details">
                         {/* The same component in both modes. See this page's note on
                             why a separate read-only view is the wrong shape. */}
@@ -450,7 +449,7 @@ export function AgentTemplateDetailsPage() {
                           submitting={isSubmitting}
                           cancel={{ onClick: stopEditing }}
                           testIdPrefix="template"
-                          blocked={!validation.valid}
+                          validation={validation}
                           error={
                             failure !== undefined ? (
                               <SubmitError
@@ -464,12 +463,13 @@ export function AgentTemplateDetailsPage() {
                           }
                         />
                       ) : null}
-                    </Space>
+                    </FormColumn>
                   ),
                 },
                 {
                   key: "agents",
                   label: `Agents (${templateAgents.length})`,
+                  icon: <resourceIcons.agent size={14} aria-hidden />,
                   children: (
                     <Space
                       orientation="vertical"

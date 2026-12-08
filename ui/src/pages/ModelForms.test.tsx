@@ -104,13 +104,16 @@ describe("model create form", () => {
     renderAt("/models/new");
     const submit = screen.getByTestId("model-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
     expect(screen.queryByText("Choose a provider.")).not.toBeInTheDocument();
 
     fireEvent.blur(within(screen.getByTestId("model-provider")).getByRole("combobox"));
     expect(screen.getByText("Choose a provider.")).toBeInTheDocument();
     expect(screen.queryByText("A name is required.")).not.toBeInTheDocument();
+
+    // A press shows every problem instead of sending.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("Choose a model.")).toBeInTheDocument();
   });
 
   it("names the secret when the credential is an existing one", () => {
@@ -120,7 +123,7 @@ describe("model create form", () => {
     fireEvent.click(screen.getByText("Existing secret"));
     expect(screen.getByTestId("model-submit")).toHaveAttribute("aria-disabled", "true");
     fireEvent.blur(screen.getByTestId("model-api-key-secret"));
-    expect(screen.getByText("Enter the name of the secret.")).toBeInTheDocument();
+    expect(screen.getByTestId("model-api-key-secret")).toHaveAccessibleDescription(/Enter the name of the secret\.$/);
   });
 
   it("keeps the optional parameters open while one shows an error", () => {

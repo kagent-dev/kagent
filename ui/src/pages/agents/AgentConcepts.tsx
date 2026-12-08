@@ -1,4 +1,5 @@
-import { Card, Typography } from "antd";
+import { Typography } from "antd";
+import { OverviewCard } from "@/components/common/OverviewCard";
 import { useTheme, type Theme } from "@emotion/react";
 import { Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -24,12 +25,7 @@ export function AgentConcepts() {
     );
 
   return (
-    <Card
-      size="small"
-      title="Overview"
-      data-testid="agent-concepts"
-      css={{ marginBottom: theme.space(4) }}
-    >
+    <OverviewCard storageKey="agents" testId="agent-concepts">
       {/* One sentence per line: each is a separate fact. */}
       <Line theme={theme} testId="concepts-pairing">
         An agent consists of one template (describing what it does), plus one harness (describing where and how it runs).
@@ -105,7 +101,7 @@ export function AgentConcepts() {
         <Box kind="Session" detail="One conversation with an agent, run as a Substrate Actor." />
       </div>
 
-    </Card>
+    </OverviewCard>
   );
 }
 

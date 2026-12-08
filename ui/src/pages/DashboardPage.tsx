@@ -102,7 +102,7 @@ export function DashboardPage() {
     ? UNREADABLE
     : readyAgents === undefined
       ? undefined
-      : `${readyAgents} ready`;
+      : `${readyAgents.toLocaleString()} ready`;
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.
@@ -145,46 +145,56 @@ export function DashboardPage() {
           />
         ) : null}
 
-        <div
-          data-testid="dashboard-summary-grid"
-          css={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-            gap: theme.space(4),
-          }}
-        >
-          {/* Ahead of the application's own figures, so a distribution can lead
-              with something of its own without displacing any of them. */}
-          <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
+        {/* Fixed column counts (4, 2, 1) for the four built-in tiles. */}
+        <div css={{ containerType: "inline-size" }}>
+          <div
+            data-testid="dashboard-summary-grid"
+            css={{
+              display: "grid",
+              gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+              gap: theme.space(4),
+              "@container (max-width: 860px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+              "@container (max-width: 420px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+            }}
+          >
+            {/* Ahead of the application's own figures, so a distribution can lead
+                with something of its own without displacing any of them. */}
+            <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
 
-          <StatTile
-            label="Agents"
-            testId="stat-agents"
-            value={agentList?.length}
-            isLoading={namespaces.isLoading || definitions.isLoading}
-            hint={agentsHint}
-          />
-          <StatTile
-            label="Model configurations"
-            testId="stat-models"
-            value={models.error ? undefined : models.data?.length}
-            isLoading={models.isLoading}
-            hint={models.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="MCP servers"
-            testId="stat-mcp-servers"
-            value={servers.error ? undefined : servers.data?.length}
-            isLoading={servers.isLoading}
-            hint={servers.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="Tools discovered"
-            testId="stat-tools"
-            value={tools.error ? undefined : tools.data?.length}
-            isLoading={tools.isLoading}
-            hint={tools.error ? UNREADABLE : undefined}
-          />
+            <StatTile
+              label="Agents"
+              testId="stat-agents"
+              value={agentList?.length}
+              isLoading={namespaces.isLoading || definitions.isLoading}
+              hint={agentsHint}
+              to={paths.agents}
+            />
+            <StatTile
+              label="Model configurations"
+              testId="stat-models"
+              value={models.error ? undefined : models.data?.length}
+              isLoading={models.isLoading}
+              hint={models.error ? UNREADABLE : undefined}
+              to={paths.models}
+            />
+            <StatTile
+              label="MCP servers"
+              testId="stat-mcp-servers"
+              value={servers.error ? undefined : servers.data?.length}
+              isLoading={servers.isLoading}
+              hint={servers.error ? UNREADABLE : undefined}
+              to={paths.mcpServers}
+            />
+            {/* Tools have no list of their own; each MCP server lists its tools. */}
+            <StatTile
+              label="Tools discovered"
+              testId="stat-tools"
+              value={tools.error ? undefined : tools.data?.length}
+              isLoading={tools.isLoading}
+              hint={tools.error ? UNREADABLE : undefined}
+              to={paths.mcpServers}
+            />
+          </div>
         </div>
 
         <div
@@ -192,12 +202,22 @@ export function DashboardPage() {
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
             gap: theme.space(4),
-            alignItems: "start",
           }}
         >
           <Card
             title="Discovered tools per MCP server"
             data-testid="dashboard-tools-card"
+            css={{
+              display: "flex",
+              flexDirection: "column",
+              // The chart keeps its own height; spare space when the card beside it is taller sits evenly around it.
+              ".ant-card-body": {
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+              },
+            }}
           >
             <ToolsPerServerChart
               servers={servers.error ? [] : (servers.data ?? [])}
@@ -225,7 +245,10 @@ export function DashboardPage() {
                 )
               ) : (
                 <>
-                  <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                  {/* Shown only when something is not ready; a full bar says nothing. */}
+                  {readyCount < agentRows.length ? (
+                    <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                  ) : null}
                   <ul
                     data-testid="recent-agents"
                     css={{ listStyle: "none", margin: 0, padding: 0 }}
@@ -266,6 +289,10 @@ function RecentAgent({
   isTitleLoading: boolean;
 }) {
   const theme = useTheme();
+  const title = isTitleLoading ? undefined : conversationTitle(row, autoTitle);
+  const agentName = row.agent ?? "template not reported";
+  // One line each, so every row is the same height; hover shows the full text.
+  const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
   return (
     <li
@@ -280,10 +307,11 @@ function RecentAgent({
         "&:last-of-type": { borderBottom: "none" },
       }}
     >
-      <div css={{ minWidth: 0 }}>
+      <div css={{ flex: 1, minWidth: 0 }}>
         <Link
           to={buildPath(paths.agentConversation, { id: row.id })}
-          css={{ fontWeight: 500 }}
+          title={title}
+          css={{ ...oneLine, fontWeight: 500 }}
         >
           {/* The name the reader gave it, the title derived from its first message, or
               "Untitled" and the short id — the same three answers in the same order as
@@ -292,21 +320,16 @@ function RecentAgent({
           {isTitleLoading ? (
             <ConversationTitlePlaceholder instanceId={row.id} />
           ) : (
-            conversationTitle(row, autoTitle)
+            title
           )}
         </Link>
-        <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-          {row.agent ?? "template not reported"}
+        <Text title={agentName} css={{ ...oneLine, color: theme.color.textMuted, fontSize: 12 }}>
+          {agentName}
         </Text>
       </div>
       <div css={{ flexShrink: 0, textAlign: "right" }}>
-        {/* The word carries the state and the colour only reinforces it: red and
-            green are hard to tell apart for a good share of readers. */}
-        {row.state === "ready" ? (
-          <Tag color="success">Ready</Tag>
-        ) : (
-          <Tag color="warning">Not ready</Tag>
-        )}
+        {/* Ready is the norm, so only the exception gets a badge. */}
+        {row.state === "ready" ? null : <Tag color="warning">Not ready</Tag>}
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
           {relativeAge(row.createdAt)}
         </Text>

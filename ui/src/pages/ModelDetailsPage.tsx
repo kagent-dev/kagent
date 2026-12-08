@@ -122,7 +122,8 @@ export function ModelDetailsPage() {
     <>
       <ReturnBackLink back={back} />
       <PageFrame
-        title={name ? `Model: ${name}` : "Model"}
+        title={name || "Model"}
+        kind={name ? "Model" : undefined}
         icon={resourceIcons.model}
         actions={
           <Space size={8} wrap>
@@ -155,7 +156,7 @@ export function ModelDetailsPage() {
           </Space>
         }
       >
-        <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 900 }}>
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
           {missing ? (
             <Alert
               type="warning"

@@ -67,13 +67,16 @@ describe("prompt library create form", () => {
     renderAt("/prompts/new");
     const submit = screen.getByTestId("prompt-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
-    expect(screen.queryByText("A library name is required.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("prompt-name")).not.toHaveAccessibleDescription(/A library name is required/);
 
     fireEvent.blur(screen.getByTestId("prompt-name"));
-    expect(screen.getByText("A library name is required.")).toBeInTheDocument();
+    expect(screen.getByTestId("prompt-name")).toHaveAccessibleDescription(/A library name is required\.$/);
     expect(screen.queryByText("Add at least one fragment key.")).not.toBeInTheDocument();
+
+    // A press shows every problem instead of sending.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("Add at least one fragment key.")).toBeInTheDocument();
 
     type("prompt-name", "team-prompts");
     type("fragment-key", "tone");

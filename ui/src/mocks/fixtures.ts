@@ -772,7 +772,8 @@ export const mockAgentTemplates: AgentTemplate[] = [
       spec: {
         modelConfig: { name: "default-model-config" },
         description: "Answers questions about workloads in the cluster.",
-        systemPrompt: "You are a Kubernetes operations assistant.",
+        systemPrompt:
+          "You are a Kubernetes operations assistant. Answer questions about\nworkloads in the cluster, and check events before you guess.\n\nKeep answers short:\n- name the failing resource\n- say what to change",
         tools: [
           {
             mcp: {
@@ -829,6 +830,11 @@ export const mockAgentTemplates: AgentTemplate[] = [
         // The other prompt source: read from a ConfigMap rather than inline. The two
         // are mutually exclusive on the CRD, so a form has to know which is in use.
         systemPromptFrom: { name: "support-prompts", key: "triage" },
+        // Tools from two servers in other namespaces; the second has none on record.
+        tools: [
+          { mcp: { server: { kind: "RemoteMCPServer", name: "grafana-mcp", namespace: "platform" } } },
+          { mcp: { server: { kind: "RemoteMCPServer", name: "warehouse-mcp", namespace: "analytics" } } },
+        ],
       },
     },
   },

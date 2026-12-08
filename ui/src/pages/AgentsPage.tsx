@@ -2,7 +2,7 @@ import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Alert, Button, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { RefreshButton } from "@/components/table/RefreshButton";
@@ -12,6 +12,8 @@ import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import type { LucideIcon } from "lucide-react";
 import {
   agentDescription,
   agentRevisionState,
@@ -35,6 +37,9 @@ import {
   byNumber,
   byText,
   listTableChange,
+  minTableWidth,
+  oneLineCell,
+  shrinkingLink,
   matchesQuery,
   paginationFor,
   sortOrderFor,
@@ -134,35 +139,37 @@ export function AgentsTab() {
         sorter: byText<Agent>((row) => row.name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <Space orientation="vertical" size={0}>
+          <div>
             <RowLink
               to={agentNewConversationUrl(row) ?? paths.agents}
               data-testid={`agent-link-${row.namespace}-${row.name}`}
+              title={row.name}
+              css={oneLineCell}
             >
               {row.name}
             </RowLink>
-            {descriptions.get(row.ref) ? (
-              <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>
-                {descriptions.get(row.ref)}
-              </Text>
-            ) : null}
-          </Space>
+            <DescriptionText text={descriptions.get(row.ref)} />
+          </div>
         ),
       },
       {
         title: "Namespace",
         key: "namespace",
-        width: 140,
+        width: "14%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => row.namespace),
         sortOrder: sortOrderFor(view, "namespace"),
         render: (_, row) => (
-          <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>{row.namespace}</Text>
+          <Text title={row.namespace} css={{ ...oneLineCell, fontFamily: theme.font.mono, fontSize: 12 }}>
+            {row.namespace}
+          </Text>
         ),
       },
       {
         title: "Template",
         key: "template",
-        width: 190,
+        width: "15%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => templateRefName(row) ?? ""),
         sortOrder: sortOrderFor(view, "template"),
         render: (_, row) => (
@@ -170,6 +177,7 @@ export function AgentsTab() {
             refName={templateRefName(row)}
             testId={`agent-template-${row.ref}`}
             path={paths.agentTemplateDetail}
+            icon={resourceIcons.template}
             namespace={row.namespace}
           />
         ),
@@ -177,7 +185,8 @@ export function AgentsTab() {
       {
         title: "Harness",
         key: "harness",
-        width: 170,
+        width: "13%",
+        ellipsis: true,
         sorter: byText<Agent>((row) => harnessRefName(row) ?? ""),
         sortOrder: sortOrderFor(view, "harness"),
         render: (_, row) => (
@@ -185,6 +194,7 @@ export function AgentsTab() {
             refName={harnessRefName(row)}
             testId={`agent-harness-${row.ref}`}
             path={paths.harness}
+            icon={resourceIcons.harness}
             namespace={row.namespace}
           />
         ),
@@ -192,7 +202,7 @@ export function AgentsTab() {
       {
         title: "Status",
         key: "status",
-        width: 130,
+        width: 100,
         sorter: byText<Agent>((row) => agentRevisionState(row)),
         sortOrder: sortOrderFor(view, "status"),
         render: (_, row) => <AgentStatusTag agent={row} testId={`agent-revision-${row.ref}`} />,
@@ -200,13 +210,20 @@ export function AgentsTab() {
       {
         title: conversations.widerReadRefused !== undefined ? "Your conversations" : "Visible conversations",
         key: "conversations",
-        width: 190,
+        width: 200,
         onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byNumber<Agent>((row) => conversationCounts.get(row.ref) ?? 0),
         sortOrder: sortOrderFor(view, "conversations"),
         render: (_, row) => {
           // No count until the read lands: a confident 0 would claim nobody talked to it.
-          if (conversations.error || !conversations.data) {
+          if (!conversations.error && !conversations.data) {
+            return (
+              <span data-testid={`agent-conversations-loading-${row.ref}`} aria-label="Counting conversations">
+                <Skeleton.Input active size="small" style={{ width: 96, minWidth: 0, height: 14, verticalAlign: "middle" }} />
+              </span>
+            );
+          }
+          if (!conversations.data) {
             return (
               <Text css={{ color: theme.color.textMuted, fontSize: 12 }} data-not-reported="true">
                 Not counted
@@ -243,6 +260,7 @@ export function AgentsTab() {
     ],
     [conversationCounts, conversations.data, conversations.error, conversations.widerReadRefused, descriptions, invalidateAgents, theme, view],
   );
+
 
   return (
     <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
@@ -334,7 +352,8 @@ export function AgentsTab() {
         loading={definitions.isLoading || templates.isLoading}
         onChange={listTableChange<Agent>(view)}
         pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-        scroll={{ x: 960 }}
+        tableLayout="fixed"
+        scroll={{ x: minTableWidth(columns, 200) }}
         locale={{
           emptyText: loadFailure
             ? " "
@@ -350,16 +369,37 @@ export function AgentsTab() {
   );
 }
 
+/** A description cut to two lines, with the full text in a tooltip only when cut. */
+export function DescriptionText({ text, muted = true }: { text?: string; muted?: boolean }) {
+  const theme = useTheme();
+  if (!text) return null;
+  return (
+    <Typography.Paragraph
+      ellipsis={{ rows: 2, tooltip: { title: text, placement: "topLeft" } }}
+      css={{
+        "&&": {
+          margin: 0,
+          ...(muted ? { color: theme.color.textMuted, fontSize: 12, lineHeight: "18px" } : {}),
+        },
+      }}
+    >
+      {text}
+    </Typography.Paragraph>
+  );
+}
+
 /** A shared resource's name, or an Inline tag when the Agent carries the spec itself. */
 function SourceCell({
   refName,
   testId,
   path,
+  icon,
   namespace,
 }: {
   refName?: string;
   testId: string;
   path: string;
+  icon: LucideIcon;
   namespace: string;
 }) {
   const location = useLocation();
@@ -371,7 +411,9 @@ function SourceCell({
       state={backLinkState(location, "Agents")}
       data-testid={testId}
       data-source="reference"
-      css={{ fontSize: 12 }}
+      icon={icon}
+      title={refName}
+      css={{ ...shrinkingLink, fontSize: 12 }}
     >
       {refName}
     </ResourceLink>

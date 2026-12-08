@@ -520,9 +520,21 @@ test("conversation agent rail: several conversations can be picked and deleted t
       .locator('a[data-testid^="rail-conversation-"]')
       .first()
       .evaluate((node) => node.getBoundingClientRect().top);
+    // At rest a row shows its icon; hovering swaps it for the checkbox in the same slot.
+    // The test id sits on antd's hidden input, so the opacity is read from its label.
+    const icons = rail.locator('[data-testid^="rail-conversation-icon-"]');
+    const boxLabels = boxes.locator("xpath=ancestor::label[1]");
+    await expect(icons.first()).toHaveCSS("opacity", "1");
+    await expect(boxLabels.first()).toHaveCSS("opacity", "0");
     await rows.first().hover();
+    await expect(icons.first()).toHaveCSS("opacity", "0");
+    await expect(boxLabels.first()).toHaveCSS("opacity", "1");
     await boxes.first().click();
     await expect(page.getByTestId("conversation-bulk-menu")).toBeVisible();
+    // While anything is selected, every row shows its checkbox.
+    await page.mouse.move(0, 0);
+    await expect(boxLabels.last()).toHaveCSS("opacity", "1");
+    await expect(icons.last()).toHaveCSS("opacity", "0");
     const listTopAfter = await rail
       .locator('a[data-testid^="rail-conversation-"]')
       .first()
@@ -792,7 +804,7 @@ test("conversation agent rail: a conversation is renamed and deleted, without le
     // conversation is gone with its whole transcript and there is no undo.
     await expect(confirm).toContainText("cannot be recovered");
     // Once, for the reason the bulk delete above gives.
-    await pressOnce(confirm.getByRole("button", { name: "Keep" }));
+    await pressOnce(confirm.getByRole("button", { name: "Cancel" }));
     await expect(dialog(page)).toHaveCount(0);
     await expect(rows).toHaveCount(before);
   });

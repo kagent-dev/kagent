@@ -6,6 +6,7 @@ import { DEFAULT_HARNESS_WORKER_POOL } from "@/api/domain/harnesses";
 import { SubmitError } from "@/components/common/SubmitError";
 import { isValidNamespace, isValidObjectName, OBJECT_NAME_HINT } from "@/components/common/resourceName";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
 import { NameInput } from "@/components/form/NameInput";
@@ -135,59 +136,61 @@ export function HarnessForm({
   }
 
   return (
-    <Form layout="vertical" component="div">
-      <FieldRow>
-        <FormField
-          label="Name"
-          required
-          htmlFor="harness-name"
-          {...validation.field("name")}
-          help={harness ? "You can't change the name." : "Pick a name to refer to this harness."}
-        >
-          <NameInput
-            dots
-            id="harness-name"
-            data-testid="harness-name"
-            value={name}
-            disabled={Boolean(harness)}
-            onChange={setName}
-            placeholder="my-harness"
-          />
-        </FormField>
+    <FormColumn>
+      <Form layout="vertical" component="div">
+        <FieldRow>
+          <FormField
+            label="Name"
+            required
+            htmlFor="harness-name"
+            {...validation.field("name")}
+            help={harness ? "You can't change the name." : "Pick a name to refer to this harness."}
+          >
+            <NameInput
+              dots
+              id="harness-name"
+              data-testid="harness-name"
+              value={name}
+              disabled={Boolean(harness)}
+              onChange={setName}
+              placeholder="my-harness"
+            />
+          </FormField>
 
-        <FormField
-          label="Namespace"
-          required
-          htmlFor="harness-namespace"
-          {...validation.field("namespace")}
-          extra={
-            harness
-              ? "Fixed once the harness exists."
-              : fixedNamespace
-                ? "The agent's namespace: an agent can only use a harness in its own."
-                : "Pick the namespace to create the harness in."
-          }
-        >
-          <NamespaceSelect
-            id="harness-namespace"
-            data-testid="harness-namespace"
-            value={namespace}
-            disabled={Boolean(harness || fixedNamespace)}
-            onChange={setNamespace}
-          />
-        </FormField>
-      </FieldRow>
+          <FormField
+            label="Namespace"
+            required
+            htmlFor="harness-namespace"
+            {...validation.field("namespace")}
+            extra={
+              harness
+                ? "Fixed once the harness exists."
+                : fixedNamespace
+                  ? "The agent's namespace: an agent can only use a harness in its own."
+                  : "Pick the namespace to create the harness in."
+            }
+          >
+            <NamespaceSelect
+              id="harness-namespace"
+              data-testid="harness-namespace"
+              value={namespace}
+              disabled={Boolean(harness || fixedNamespace)}
+              onChange={setNamespace}
+            />
+          </FormField>
+        </FieldRow>
 
-      <HarnessFields
-        draft={draft}
-        onChange={(next) => {
-          if (next.workerPool !== draft.workerPool) setPoolTouched(true);
-          setDraft(next);
-          setFailure(undefined);
-        }}
-        pools={{ names: poolNames, loading: pools.isLoading, error: pools.error?.message }}
-        fieldFor={validation.field}
-      />
+        <HarnessFields
+          draft={draft}
+          onChange={(next) => {
+            if (next.workerPool !== draft.workerPool) setPoolTouched(true);
+            setDraft(next);
+            setFailure(undefined);
+          }}
+          pools={{ names: poolNames, loading: pools.isLoading, error: pools.error?.message }}
+          fieldFor={validation.field}
+        />
+      </Form>
 
       <FormActions
         submitLabel={harness ? "Save" : "Create"}
@@ -195,7 +198,7 @@ export function HarnessForm({
         submitting={saving}
         cancel={cancel}
         testIdPrefix="harness"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError
@@ -210,7 +213,7 @@ export function HarnessForm({
       />
 
       {inDialog ? null : <HarnessUnsavedGuard isDirty={isDirty} />}
-    </Form>
+    </FormColumn>
   );
 }
 

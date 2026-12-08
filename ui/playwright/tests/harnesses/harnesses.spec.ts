@@ -93,9 +93,9 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
   await test.step("5. an image that is not pinned is flagged as typed, and Create is held back", async () => {
     await page.getByTestId("harness-image").fill("ghcr.io/example/runtime:latest");
     // A tag can move under a running agent, and the CRD refuses one.
-    await expect(page.getByText("The workload image must be pinned by sha256 digest.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("The workload image must be pinned by sha256 digest.")).toBeVisible();
     await expect(page.getByTestId("harness-submit")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("harness-blocked")).toHaveText("Fill in the required (*) fields.");
+    await expect(page.getByTestId("harness-blocked")).toHaveText("The workload image must be pinned by sha256 digest.");
     await expect(page).toHaveURL(/\/harnesses\/new(\?|$)/);
     await page.getByTestId("harness-image").fill("");
   });
@@ -105,7 +105,7 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
     // Harness" — naming neither the field nor what was wrong with it.
     await page.getByTestId("harness-snapshot").fill("");
     await page.getByTestId("harness-snapshot").blur();
-    await expect(page.getByText("A snapshot location is required.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("A snapshot location is required.")).toBeVisible();
   });
 
   await test.step("6b. leaving with edits asks first", async () => {
@@ -218,7 +218,7 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
 
     // A failed delete leaves the confirmation open so it can be retried; close it, or the
     // next step finds it still on screen.
-    await dialog(page).getByRole("button", { name: "Keep" }).click();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
     await expect(dialog(page)).toHaveCount(0);
 
     await page.evaluate(() => {

@@ -8,7 +8,6 @@ import {
   Collapse,
   Form,
   Input,
-  InputNumber,
   Radio,
   Row,
   Select,
@@ -19,7 +18,10 @@ import {
 import { keyframes, useTheme } from "@emotion/react";
 import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
 import { SubmitError } from "@/components/common/SubmitError";
+import { DurationInput } from "@/components/form/DurationInput";
+import { secondsFromText, secondsText } from "@/components/form/duration";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
 import { NameInput } from "@/components/form/NameInput";
@@ -397,6 +399,13 @@ export function ModelForm({
             options={ENUM_PARAMS[key].values.map((option) => ({ label: option, value: option }))}
             onChange={(next?: string) => setParam(key, next ?? "")}
           />
+        ) : /timeout$/i.test(key) ? (
+          <DurationInput
+            data-testid={`model-param-${key}`}
+            min={1}
+            value={secondsFromText(value)}
+            onChange={(seconds) => setParam(key, secondsText(seconds === null ? null : Math.round(seconds)))}
+          />
         ) : (
           <Input
             data-testid={`model-param-${key}`}
@@ -410,7 +419,7 @@ export function ModelForm({
   };
 
   return (
-    <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 720 }}>
+    <FormColumn>
       {providers.error || providerModels.error ? (
         <Alert
           type="warning"
@@ -684,16 +693,14 @@ export function ModelForm({
               />
             </FormField>
             <FormField
-              label="Token lifetime (seconds)"
+              label="Token lifetime"
               required
+              help="5 to 60 minutes."
               {...fieldFor("actorExpirationSeconds")}
             >
-              <InputNumber
-                min={300}
-                max={3600}
-                precision={0}
+              <DurationInput
                 value={draft.actorExpirationSeconds}
-                onChange={(value) => set("actorExpirationSeconds", value ?? 900)}
+                onChange={(value) => set("actorExpirationSeconds", value === null ? 900 : Math.round(value))}
               />
             </FormField>
           </OptionPanel>
@@ -795,7 +802,7 @@ export function ModelForm({
         submitting={saving}
         cancel={onCancel ? { onClick: onCancel } : { to: paths.models }}
         testIdPrefix="model"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError
@@ -810,6 +817,6 @@ export function ModelForm({
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="model" />
-    </Space>
+    </FormColumn>
   );
 }

@@ -4,8 +4,11 @@ import { useInvalidateScheduledRuns } from "@/api/hooks/useInvalidateScheduledRu
 import { invoke } from "@/api/operations";
 import { randomId } from "@/api/randomId";
 import { SubmitError } from "@/components/common/SubmitError";
+import { DurationInput } from "@/components/form/DurationInput";
+import { durationFromSeconds } from "@/components/form/duration";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { toastSaved } from "@/components/form/saveToast";
 import { UnsavedChangesModal } from "@/components/form/UnsavedChangesModal";
@@ -14,10 +17,9 @@ import { useUnsavedChangesGuard } from "@/components/form/useUnsavedChangesGuard
 import type { ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 import { fromJson } from "@bufbuild/protobuf";
 import { DurationSchema } from "@bufbuild/protobuf/wkt";
-import { useTheme } from "@emotion/react";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { draftFromSchedule, NAME_MAX, scheduleIssues, TIMEOUT_MAX_SECONDS, type ScheduleDraft } from "./scheduleDraft";
+import { DEFAULT_TIMEOUT_SECONDS, TIMEOUT_MAX_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
 import { minuteIntervals, scheduleCron, scheduleDescription, weekdays, type ScheduleTiming } from "./scheduleTiming";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone")].map((value) => ({ value }));
@@ -55,7 +57,6 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
   cancelTo: string;
   onSaved: (schedule: ScheduledRun) => void;
 }) {
-  const theme = useTheme();
   const invalidateSchedules = useInvalidateScheduledRuns();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<unknown>();
@@ -98,7 +99,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         prompt: draft.prompt,
         paused: !draft.enabled,
         executionTimeout: config?.executionTimeout && draft.timeoutSeconds === initial.timeoutSeconds
-          ? config.executionTimeout : fromJson(DurationSchema, `${draft.timeoutSeconds}s`),
+          ? config.executionTimeout : fromJson(DurationSchema, durationFromSeconds(draft.timeoutSeconds)),
       };
       let result: ScheduledRun | undefined;
       if (schedule) {
@@ -145,7 +146,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
     {scheduleDescription(scheduleCron(timing))} ({draft.timeZone.trim() || "UTC"})
   </span> : undefined;
 
-  return <div css={{ display: "flex", flexDirection: "column", gap: theme.space(4), maxWidth: 720 }}>
+  return <FormColumn>
     <Form layout="vertical" component="div" disabled={saving} onKeyDown={submitOnEnter}>
       {!schedule && <>
         {loadError && <Alert type="error" showIcon title="Could not load agents" description={loadError.message} />}
@@ -211,7 +212,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         {["daily", "weekly", "monthly"].includes(draft.frequency) && <FormField htmlFor="schedule-time-input" label="At time"
           required {...validation.field("time")} extra={cadence}>
           <Input id="schedule-time-input" data-testid="schedule-time" type="time" step={60} status={status("time")}
-            value={draft.time} onChange={(event) => update({ time: event.target.value })} />
+            value={draft.time} onChange={(event) => update({ time: event.target.value })} css={{ width: 150, maxWidth: "100%" }} />
         </FormField>}
         {draft.frequency === "custom" && <FormField htmlFor="schedule-cron-input" label="Cron expression" required
           {...validation.field("cron")} help="Five fields: minute, hour, day of month, month, day of week.">
@@ -227,12 +228,10 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
       <FieldRow>
         <FormField htmlFor="schedule-timeout-input" label="Execution timeout" required {...validation.field("timeoutSeconds")}
           help="Time limit for queueing and agent startup.">
-          <div css={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <InputNumber id="schedule-timeout-input" data-testid="schedule-timeout" placeholder="e.g. 900" min={0.000001} max={TIMEOUT_MAX_SECONDS}
-              css={{ width: 96 }} status={status("timeoutSeconds")} value={draft.timeoutSeconds}
-              onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
-            <span>Seconds</span>
-          </div>
+          <DurationInput id="schedule-timeout-input" data-testid="schedule-timeout" placeholder={DEFAULT_TIMEOUT_SECONDS}
+            max={TIMEOUT_MAX_SECONDS}
+            status={status("timeoutSeconds")} value={draft.timeoutSeconds}
+            onChange={(timeoutSeconds) => update({ timeoutSeconds })} />
         </FormField>
         <FormField htmlFor="schedule-enabled" label="Enabled" required={false}
           /* The one thing on screen that says whether creating or saving starts it
@@ -247,7 +246,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
     </Form>
     <FormActions
       testIdPrefix="schedule"
-      blocked={!validation.valid}
+      validation={validation}
       submitLabel={schedule ? "Save" : "Create"}
       onSubmit={() => void submit()}
       submitting={saving}
@@ -260,5 +259,5 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         data-testid="schedule-form-error" /> : undefined}
     />
     <UnsavedChangesModal blocker={blocker} testIdPrefix="schedule" />
-  </div>;
+  </FormColumn>;
 }

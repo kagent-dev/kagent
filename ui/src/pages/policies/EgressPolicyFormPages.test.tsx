@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { themeFor } from "@/theme/theme";
 import { EgressPolicyEditPage, EgressPolicyNewPage } from "./EgressPolicyFormPages";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -79,15 +78,18 @@ describe("new egress policy page", () => {
     const submit = screen.getByTestId("egress-form-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
     const note = screen.getByTestId("egress-form-blocked");
-    expect(note).toHaveTextContent(FIX_FIELDS_MESSAGE);
-    expect(submit).toHaveAccessibleDescription(FIX_FIELDS_MESSAGE);
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(note).toHaveTextContent(/^Enter a name\. \d+ more fields? needs? a fix\.$/);
+    expect(submit).toHaveAccessibleDescription(note.textContent ?? "");
     expect(screen.queryByText("Enter a name.")).not.toBeInTheDocument();
 
     fireEvent.blur(screen.getByTestId("egress-destination-0-origin"));
     expect(screen.getByText("Enter an origin.")).toBeInTheDocument();
     expect(screen.queryByText("Enter a name.")).not.toBeInTheDocument();
+
+    // A press shows every problem instead of sending.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("Enter a name.")).toBeInTheDocument();
   });
 
   it("files credential problems under their own fields", () => {

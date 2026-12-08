@@ -2,13 +2,23 @@ import { isPermissionDenied } from "@/api/ApiError";
 import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { Space, Table, Tooltip, Typography } from "antd";
+import { Popover, Space, Table, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
-import { byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
+import {
+  byText,
+  listTableChange,
+  matchesQuery,
+  minTableWidth,
+  oneLineCell,
+  shrinkingLink,
+  paginationFor,
+  sortOrderFor,
+} from "@/components/table/listTable";
+import { DescriptionText } from "./AgentsPage";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
@@ -22,20 +32,21 @@ import {
   apiClient,
   parseRef,
   useAgentTemplatesAcrossNamespaces,
-  bindingGroupKind,
   countTemplateTools,
+  groupToolsByServer,
   indexToolServers,
   useInvalidateAgentTemplates,
   useMcpServers,
   useNamespaces,
   type AgentTemplate,
+  type ServerToolGroup,
+  type ToolServerResponse,
 } from "@/api";
 
 const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns"];
 const PAGE_SIZE = 25;
-
 
 /**
  * The templates, as a tab of the agents page.
@@ -107,7 +118,7 @@ export function AgentTemplatesTab() {
       {
         title: "Template",
         key: "name",
-        // Sortable like the Agents tab's columns.
+        width: "22%",
         sorter: byText<AgentTemplate>((row) => row.name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
@@ -117,6 +128,8 @@ export function AgentTemplatesTab() {
               name: row.name,
             })}
             data-testid={`template-link-${row.name}`}
+            title={row.name}
+            css={oneLineCell}
           >
             {row.name}
           </RowLink>
@@ -127,7 +140,7 @@ export function AgentTemplatesTab() {
         key: "description",
         render: (_, row) =>
           row.description ? (
-            row.description
+            <DescriptionText text={row.description} muted={false} />
           ) : (
             <Text css={{ color: theme.color.textMuted }}>—</Text>
           ),
@@ -135,6 +148,7 @@ export function AgentTemplatesTab() {
       {
         title: "Model",
         key: "model",
+        width: "20%",
         sorter: byText<AgentTemplate>((row) => row.modelConfigRef ?? ""),
         sortOrder: sortOrderFor(view, "model"),
         render: (_, row) => {
@@ -146,7 +160,8 @@ export function AgentTemplatesTab() {
               state={backLinkState(location, "Templates")}
               icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
-              css={{ fontSize: 12 }}
+              title={row.modelConfigRef}
+              css={{ ...shrinkingLink, fontSize: 12 }}
             >
               {row.modelConfigRef}
             </ResourceLink>
@@ -158,54 +173,10 @@ export function AgentTemplatesTab() {
       {
         title: "Tools",
         key: "tools",
-        width: 180,
-        render: (_, row) => {
-          const bindings = row.resource.spec.tools ?? [];
-          if (bindings.length === 0) return 0;
-          const { total, unknownServers } = countTemplateTools(bindings, serversByRef, row.namespace);
-          // Until the servers load, or when one has no discovered tools on record, a total would be a guess.
-          const count =
-            unknownServers.length > 0 && mcpServers.isLoading ? (
-              <Text css={{ color: theme.color.textMuted }}>…</Text>
-            ) : unknownServers.length === 0 ? (
-              total
-            ) : (
-              <Tooltip title={`Plus all tools of ${unknownServers.join(", ")}, which could not be counted.`}>
-                <span>{total}+</span>
-              </Tooltip>
-            );
-          const servers = [
-            ...new Map(
-              bindings.flatMap(({ mcp }) => {
-                if (!mcp?.server.name) return [];
-                const server = {
-                  namespace: mcp.server.namespace || row.namespace,
-                  name: mcp.server.name,
-                  groupKind: bindingGroupKind(mcp.server),
-                };
-                return [[`${server.groupKind}|${server.namespace}/${server.name}`, server] as const];
-              }),
-            ).values(),
-          ];
-          return (
-            <Space orientation="vertical" size={0}>
-              <span data-testid={`template-tool-count-${row.name}`}>{count}</span>
-              {servers.map((server) => (
-                <ResourceLink
-                  key={`${server.groupKind}|${server.namespace}/${server.name}`}
-                  mono
-                  to={mcpServerReferencesTo(server, server.namespace === row.namespace ? row.name : undefined)}
-                  state={backLinkState(location, "Templates")}
-                  icon={resourceIcons.mcpServer}
-                  data-testid={`template-tool-server-${row.name}-${server.name}`}
-                  css={{ fontSize: 12 }}
-                >
-                  {server.name}
-                </ResourceLink>
-              ))}
-            </Space>
-          );
-        },
+        width: 230,
+        render: (_, row) => (
+          <ToolsCell row={row} serversByRef={serversByRef} serversLoading={mcpServers.isLoading} />
+        ),
       },
       {
         title: actionsColumnTitle,
@@ -293,6 +264,8 @@ export function AgentTemplatesTab() {
           loading={templates.isLoading}
           onChange={listTableChange<AgentTemplate>(view)}
           pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+          tableLayout="fixed"
+          scroll={{ x: minTableWidth(columns, 180) }}
           locale={{
             emptyText: loadFailure
               ? " "
@@ -305,5 +278,122 @@ export function AgentTemplatesTab() {
           onRow={() => linkRow()}
         />
     </Space>
+  );
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** How many tools a template takes from one server. */
+function serverToolsLabel(group: ServerToolGroup) {
+  if (!group.allTools) return plural(group.selected.length, "tool");
+  return group.discovered?.length ? `All ${group.discovered.length} tools` : "All tools";
+}
+
+/** A template's tool total over its first server, with the rest behind "+N more". */
+function ToolsCell({
+  row,
+  serversByRef,
+  serversLoading,
+}: {
+  row: AgentTemplate;
+  serversByRef: ReadonlyMap<string, ToolServerResponse>;
+  serversLoading: boolean;
+}) {
+  const theme = useTheme();
+  const location = useLocation();
+  const bindings = row.resource.spec.tools ?? [];
+  const muted = { color: theme.color.textMuted, fontSize: 12 };
+  if (bindings.length === 0) {
+    return <Text data-testid={`template-tool-count-${row.name}`} css={muted}>No tools</Text>;
+  }
+
+  const { total, unknownServers } = countTemplateTools(bindings, serversByRef, row.namespace);
+  const groups = groupToolsByServer(bindings, serversByRef, row.namespace);
+  const subAgents = bindings.filter((binding) => binding.subAgent).length;
+  const serverLink = (group: ServerToolGroup, testId: string) => {
+    const server = { namespace: group.server.namespace || row.namespace, name: group.server.name, groupKind: group.groupKind };
+    return (
+      <ResourceLink
+        mono
+        to={mcpServerReferencesTo(server, server.namespace === row.namespace ? row.name : undefined)}
+        state={backLinkState(location, "Templates")}
+        icon={resourceIcons.mcpServer}
+        data-testid={testId}
+        title={group.ref}
+        css={{ ...shrinkingLink, fontSize: 12 }}
+      >
+        {server.name}
+      </ResourceLink>
+    );
+  };
+
+  // Until the servers load, or when one has no discovered tools on record, a total would be a guess.
+  const count =
+    unknownServers.length > 0 && serversLoading ? (
+      "…"
+    ) : unknownServers.length === 0 ? (
+      total
+    ) : (
+      <Tooltip title={`Plus all tools of ${unknownServers.join(", ")}, which could not be counted.`}>
+        <span>{total}+</span>
+      </Tooltip>
+    );
+  const [first, ...rest] = groups;
+
+  return (
+    <div css={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: "20px" }}>
+      <span>
+        <span data-testid={`template-tool-count-${row.name}`}>{count}</span>{" "}
+        {total === 1 && unknownServers.length === 0 ? "tool" : "tools"}
+      </span>
+      <div css={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, whiteSpace: "nowrap" }}>
+        {first ? (
+          serverLink(first, `template-tool-server-${row.name}-${first.server.name}`)
+        ) : (
+          <Text css={muted}>{plural(subAgents, "sub-agent")}</Text>
+        )}
+        {rest.length > 0 ? (
+          <Popover
+            trigger={["hover", "focus"]}
+            placement="bottomLeft"
+            title={`${plural(groups.length, "server")}${subAgents ? `, ${plural(subAgents, "sub-agent")}` : ""}`}
+            content={
+              <ul css={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, maxWidth: 360 }}>
+                {groups.map((group) => (
+                  <li key={`${group.groupKind}|${group.ref}`} css={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                    {serverLink(group, `template-tool-popover-server-${row.name}-${group.server.name}`)}
+                    <Text css={{ ...muted, marginInlineStart: "auto", flexShrink: 0 }}>{serverToolsLabel(group)}</Text>
+                  </li>
+                ))}
+              </ul>
+            }
+          >
+            <button
+              type="button"
+              data-testid={`template-tool-servers-more-${row.name}`}
+              aria-label={`Show all ${plural(groups.length, "server")}`}
+              css={{
+                flexShrink: 0,
+                font: "inherit",
+                fontSize: 12,
+                lineHeight: "18px",
+                padding: "0 6px",
+                borderRadius: 4,
+                border: `1px solid ${theme.color.border}`,
+                background: "transparent",
+                color: theme.color.textMuted,
+                cursor: "pointer",
+                transition: "none",
+                "&:hover": { background: theme.color.navHoverBg, color: theme.color.text },
+                "&:active": { background: theme.color.navPressBg, color: theme.color.text },
+                "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 1 },
+              }}
+            >
+              +{rest.length} more
+            </button>
+          </Popover>
+        ) : null}
+      </div>
+    </div>
   );
 }

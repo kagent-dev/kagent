@@ -1597,8 +1597,12 @@ const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   etag: `d686bd1d-9124-4e96-8df7-00000000000${n}`,
   creator: MOCK_INSTANCE_CREATOR,
   agent: { namespace: "kagent", name: "k8s-agent-7f3a91c" },
-  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
+  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: n === 2 ? "0 6 1 1 *" : "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
   createdAt: stamp("2026-09-01T09:00:00Z"),
+  // Ahead of now, as the controller reports for an active schedule.
+  nextExecutionTime: timestampFromDate(n === 2
+    ? new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1, 6))
+    : new Date(Date.now() + n * 9 * 3600_000)),
 }));
 /*
  * One already deleted, because a delete now leaves the detail page and a reload resets

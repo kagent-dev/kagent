@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { PromptsOverview } from "@/components/prompts/PromptsOverview";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
@@ -161,22 +162,7 @@ export function PromptsPage() {
     <PageFrame
       title="Prompts"
       icon={resourceIcons.prompt}
-      description={
-        /*
-         * What to do, in the order you have to do it.
-         *
-         * The old wording gave the template call and stopped there, which left out the
-         * step that makes it work: a library is only reachable from an agent that lists
-         * it. Anyone following the sentence as written got the controller's own error —
-         * "prompt template not found in promptSources".
-         *
-         * The name in the path is the source's alias, or its resource name when it has no
-         * alias, and the key is an entry inside the library. Both come from the
-         * controller's own resolution — see `resolvePromptSources` — rather than from a
-         * guess about the syntax.
-         */
-        'Reusable prompt fragments. List a library under an agent\'s promptSources, then include one of its fragments in that agent\'s instructions with {{include "library/key"}} — where "library" is the alias you gave the source (or its name) and "key" is the fragment.'
-      }
+      description="Reusable prompt fragments that agents can include in their instructions."
       actions={
         <Space size={8}>
           <Link to={paths.promptNew}>
@@ -188,6 +174,7 @@ export function PromptsPage() {
         </Space>
       }
     >
+      <PromptsOverview />
       <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
         {error ? (
           <ReadError

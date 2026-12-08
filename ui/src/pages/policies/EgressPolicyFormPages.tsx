@@ -44,7 +44,7 @@ export function EgressPolicyNewPage() {
       <PageFrame title={egressCopy.form.newTitle} icon={resourceIcons.egressPolicy} description={egressCopy.form.newDescription}>
         {from && <CopyNotice kind={egressCopy.kind} from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="egress-copy" />}
         {waiting ? (
-          <Card css={{ maxWidth: 860 }}>
+          <Card css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
             <Skeleton active paragraph={{ rows: 8 }} />
           </Card>
         ) : (
@@ -119,7 +119,7 @@ export function EgressPolicyEditPage() {
           onReload={() => void reload()}
         />
       ) : (
-        <Card css={{ maxWidth: 860 }}>
+        <Card css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
           <Skeleton active paragraph={{ rows: 8 }} data-testid="egress-edit-loading" />
         </Card>
       )}

@@ -9,7 +9,7 @@ import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
 import { ResourceLink } from "@/components/common/ResourceLink";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
@@ -59,7 +59,7 @@ export function EgressPolicyDetailsPage() {
   const navigate = useNavigate();
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const policy = useEgressPolicy(namespace, name);
-  const back = useGoBack({ to: egressPoliciesTab, label: egressCopy.details.back });
+  const back = useGoBack({ to: egressPoliciesTab, label: egressCopy.page.title });
   const invalidate = useInvalidateEgressPolicies();
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
   const sandboxTemplates = useSandboxTemplates(namespace);
@@ -123,7 +123,7 @@ export function EgressPolicyDetailsPage() {
       render: (_, user) => {
         const href = user.kind === "Agent" ? agentPageUrl(user) : undefined;
         return href ? (
-          <ResourceLink to={href} mono data-testid={`egress-user-link-${user.name}`}>
+          <ResourceLink to={href} mono icon={resourceIcons.agent} data-testid={`egress-user-link-${user.name}`}>
             {user.name}
           </ResourceLink>
         ) : (
@@ -136,13 +136,15 @@ export function EgressPolicyDetailsPage() {
   ];
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="egress-policy-back" />
     <PageFrame
-      title={name ? `Egress Policy: ${name}` : egressCopy.list.title}
+      title={name || egressCopy.list.title}
+      kind={name ? "Egress Policy" : undefined}
       icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={
         <Space size={8} wrap>
-          <BackButton back={back} testId="egress-policy-back" />
           {policy.data && namespace && name ? (
             <>
               <DeleteResourceButton
@@ -238,5 +240,6 @@ export function EgressPolicyDetailsPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

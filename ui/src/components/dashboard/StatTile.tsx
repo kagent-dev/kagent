@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Card, Typography } from "antd";
 import { useTheme } from "@emotion/react";
+import { Link } from "react-router-dom";
+import { cardStateStyles } from "@/components/agent/controlStyles";
 
 const { Text } = Typography;
 
@@ -21,6 +23,8 @@ interface StatTileProps {
   /** Dims the value while the first load is still in flight. */
   isLoading?: boolean;
   testId?: string;
+  /** The list page the count comes from; makes the whole tile a link to it. */
+  to?: string;
 }
 
 /**
@@ -40,12 +44,17 @@ export function StatTile({
   hint,
   isLoading = false,
   testId,
+  to,
 }: StatTileProps) {
   const theme = useTheme();
   const known = value !== undefined;
 
-  return (
-    <Card size="small" data-testid={testId} css={{ height: "100%" }}>
+  const card = (
+    <Card
+      size="small"
+      data-testid={to ? undefined : testId}
+      css={{ height: "100%", ...(to ? cardStateStyles(theme, theme.color.bgElevated) : {}) }}
+    >
       <Text css={{ color: theme.color.textMuted }}>{label}</Text>
       <div
         data-testid={testId ? `${testId}-value` : undefined}
@@ -66,7 +75,7 @@ export function StatTile({
           transition: "opacity 120ms ease-out",
         }}
       >
-        {known ? value : "—"}
+        {typeof value === "number" ? value.toLocaleString() : known ? value : "—"}
       </div>
       {hint ? (
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
@@ -74,5 +83,23 @@ export function StatTile({
         </Text>
       ) : null}
     </Card>
+  );
+
+  if (!to) return card;
+  return (
+    <Link
+      to={to}
+      data-testid={testId}
+      css={{
+        display: "block",
+        height: "100%",
+        color: "inherit",
+        borderRadius: theme.radius.lg,
+        "&:hover": { color: "inherit" },
+        "&:focus-visible": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 2 },
+      }}
+    >
+      {card}
+    </Link>
   );
 }
