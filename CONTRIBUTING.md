@@ -9,6 +9,7 @@
   - [Stale Assignment Policy](#stale-assignment-policy)
   - [Best Practices for Assignees](#best-practices-for-assignees)
 - [Contributing code](#contributing-code)
+  - [Issues come before PRs](#issues-come-before-prs)
   - [Small changes (bug fixes)](#small-changes-bug-fixes)
   - [Large changes (features, refactors)](#large-changes-features-refactors)
   - [Tips to get started](#tips-to-get-started)
@@ -37,6 +38,8 @@ To file a bug or feature request in the [kagent GitHub repo](https://github.com/
 2. If no existing issue addresses your case, create a new one.
 3. Use [issue templates](https://github.com/kagent-dev/kagent/tree/main/.github/ISSUE_TEMPLATE) when available
 4. Add information or react to existing issues, such as a thumbs-up 👍 to indicate agreement.
+
+New issues are labeled `needs_design` until a maintainer has reviewed them. See [Issues come before PRs](#issues-come-before-prs) for what that means if you want to work on one.
 
 ### Find something to work on
 
@@ -74,9 +77,32 @@ We welcome community contributions and encourage members to work on issues. To m
 
 Contributing features to kagent is a great way to get involved with the project. We welcome contributions of all sizes, from small bug fixes to large new features. Kagent uses a "fork and pull request" approach. This means that as a contributor, you create your own personal fork of a code repository in GitHub and push your contributions to a branch in your own fork first. When you are ready to contribute, open a pull request (PR) against the project's repository. For more details, see the [GitHub docs about working with forks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks).
 
+### Issues come before PRs
+
+We only review PRs that point to an issue labeled `ready_for_pr`.
+
+Agents have made it very cheap to open a PR, but reviewing one costs the same as it always did. We get a lot of PRs where nobody has decided how the problem should be solved, or whether it should be solved at all. That discussion then happens in code review, after the code is already written, and a lot of that code gets thrown away. We would much rather have it on the issue first.
+
+There are two labels:
+
+- `needs_design`: added to every new issue. We haven't agreed on an approach yet, or on whether we want the change. Please don't open a PR for an issue with this label.
+- `ready_for_pr`: replaces `needs_design` once a maintainer has reviewed the issue and agrees with the approach. PRs are welcome at this point.
+
+"Design" doesn't mean you need to write a design doc. For most issues, a few sentences on the issue explaining what you want to change and how is plenty. For bigger changes we may ask for more, see [Large changes](#large-changes-features-refactors). If you already have an approach in mind, put it in the issue when you open it, since that's what we need in order to move it to `ready_for_pr`.
+
+When you open the PR, link the issue in the description (for example, `Fixes #1234`).
+
+This doesn't apply to:
+
+- CVE fixes.
+- [Backports](#release-branches-and-backports). The fix on `main` already went through this.
+- Very simple bug fixes. This one is subjective, and we know it. Think typos, or a fix where there is really only one way to do it. If you're not sure whether yours counts, open an issue and ask. We may also ask you to open one if we think the fix needs more discussion.
+
+This policy takes effect on January 1, 2027. One week later, on January 8, we will close any open PRs that don't follow it, including ones opened before the policy was announced. A closed PR isn't a rejection of the idea. Once the issue is `ready_for_pr`, reopen it or open a new one.
+
 ### Small changes (bug fixes)
 
-For small changes (less than 100 lines of code):
+For very simple bug fixes that don't need an issue (see [above](#issues-come-before-prs)):
 
 1. Open a pull request.
 2. Ensure tests verify the fix.
@@ -92,9 +118,9 @@ Large features often touch many files, extend many lines of code, and often cove
 
 For large changes:
 
-1. **Open an issue first**: Open an issue about your bug or feature in the [kagent](https://github.com/kagent-dev/kagent) repo.
+1. **Open an issue first**: Open an issue about your bug or feature in the [kagent](https://github.com/kagent-dev/kagent) repo. It will be labeled `needs_design`.
 2. **Message us on Slack or Discord**: Reach out to us to discuss your proposed changes in our [CNCF Slack channel, `#kagent-dev`](https://cloud-native.slack.com/archives/C08ETST0076) or [Discord server](https://discord.gg/Fu3k65f2k3).
-3. **Agree on implementation plan**: Write a plan for how this feature or bug fix should be implemented. Should this be one pull request or multiple incremental improvements? Who is going to do each part? Discuss it with us on Slack/Discord or join our [community meeting](https://calendar.google.com/calendar/u/0?cid=Y183OTI0OTdhNGU1N2NiNzVhNzE0Mjg0NWFkMzVkNTVmMTkxYTAwOWVhN2ZiN2E3ZTc5NDA5Yjk5NGJhOTRhMmVhQGdyb3VwLmNhbGVuZGFyLmdvb2dsZS5jb20).
+3. **Agree on implementation plan**: Write a plan for how this feature or bug fix should be implemented. Should this be one pull request or multiple incremental improvements? Who is going to do each part? Discuss it with us on Slack/Discord or join our [community meeting](https://calendar.google.com/calendar/u/0?cid=Y183OTI0OTdhNGU1N2NiNzVhNzE0Mjg0NWFkMzVkNTVmMTkxYTAwOWVhN2ZiN2E3ZTc5NDA5Yjk5NGJhOTRhMmVhQGdyb3VwLmNhbGVuZGFyLmdvb2dsZS5jb20). Once we agree, a maintainer moves the issue to `ready_for_pr`.
 4. **Submit a draft PR**: It's important to get feedback as early as possible to ensure that any big improvements end up being merged. Open a draft pull request from your fork, label it `work in progress`, and start getting feedback.
 5. **Review**: At least one maintainer should sign off on the change before it's merged. Look at the following [Code review](#code-review-guidelines) section to learn about what we're looking for.
 6. **Close out**: A maintainer will merge the PR and let you know about the next release plan.
