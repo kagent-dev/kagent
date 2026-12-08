@@ -66,7 +66,7 @@ export function ConversationDetailsModal({
       onCancel={onClose}
       footer={
         // Not on the page it leads to: there it would only reopen what is showing.
-        detailsHref && detailsHref !== location.pathname ? (
+        detailsHref && detailsHref !== location.pathname + location.search ? (
           // A real `href`, so it reads as a link and opens in a new tab on a modified
           // click; a plain click stays in the app.
           <Button
