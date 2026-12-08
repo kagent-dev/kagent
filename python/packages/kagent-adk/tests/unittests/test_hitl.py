@@ -188,6 +188,45 @@ def test_direct_ask_user_response():
     assert confirmation.payload == {"answers": [{"answer": ["default"]}]}
 
 
+@pytest.mark.parametrize(
+    ("answers", "error"),
+    [
+        ([{"answer": []}], "question 1 has no answer"),
+        ([{"answer": ["PostgreSQL", "MySQL"]}], "question 1 takes one answer, not 2"),
+    ],
+)
+def test_direct_ask_user_rejects_invalid_selection(answers, error):
+    request = AskUserRequest(
+        id="ask-confirm",
+        questions=[{"question": "Which database?", "choices": ["PostgreSQL", "MySQL"], "multiple": False}],
+    )
+    with pytest.raises(ValueError, match=error):
+        build_resume_hitl_message(_stored_task(request), _incoming(AskUserResponse(id="ask-confirm", answers=answers)))
+
+
+def test_nested_ask_user_rejects_invalid_selection():
+    child = _tool("child-confirm", "ask_user")
+    request = AskUserRequest(
+        id="parent-confirm",
+        questions=[{"question": "Which database?", "choices": ["PostgreSQL", "MySQL"], "multiple": False}],
+        nested=NestedHitlRequest(
+            subagent_name="child_agent",
+            task_id="child-task",
+            context_id="child-context",
+            tools=[child],
+        ),
+    )
+    for answers, error in [
+        ([{"answer": []}], "question 1 has no answer"),
+        ([{"answer": ["PostgreSQL", "MySQL"]}], "question 1 takes one answer, not 2"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            build_resume_hitl_message(
+                _stored_task(request),
+                _incoming(AskUserResponse(id="child-confirm", answers=answers)),
+            )
+
+
 def test_executor_hitl_translation_preserves_the_admitted_public_input():
     incoming = _incoming(AskUserResponse(id="ask-confirm", answers=[{"answer": ["default"]}]))
     task = _stored_task(AskUserRequest(id="ask-confirm", questions=[{"question": "Which namespace?"}]))

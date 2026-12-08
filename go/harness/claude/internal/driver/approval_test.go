@@ -359,13 +359,27 @@ func TestDeferredInvalidAnswerIsRefusedWithoutEndingTheSession(t *testing.T) {
 			r.Tool.Name = "AskUserQuestion"
 			r.Tool.Input = map[string]any{"questions": []any{map[string]any{"question": "Which database?", "multiSelect": false}}}
 			require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
-			d := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20, Executable: "must-not-run"})
+
+			directory := t.TempDir()
+			captured := filepath.Join(directory, "captured-pending.json")
+			executable := filepath.Join(directory, "claude")
+			require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\ncp \"$JOURNAL\" \"$CAPTURED\"\nexit 17\n"), 0o700))
+			d := NewProcessDriver(ProcessConfig{
+				Executable:     executable,
+				Workspace:      directory,
+				Environment:    append(os.Environ(), "JOURNAL="+filepath.Join(b.directory, "claude-pending.json"), "CAPTURED="+captured),
+				ApprovalBroker: b,
+				MaxEventBytes:  1 << 20,
+				MaxStderrBytes: 1024,
+				InterruptGrace: time.Second,
+			})
 			_, _, pending, err := d.RestorePending()
 			require.NoError(t, err)
 
 			_, err = pending.Resume(t.Context(), &runtime.AskUserResponse{ID: r.RequestID, Answers: answers}, &recordingSink{})
 			require.ErrorIs(t, err, runtime.ErrInvalidInputResponse)
 			require.NotErrorIs(t, err, runtime.ErrSessionAbandoned)
+			require.NoFileExists(t, captured)
 
 			saved, err := loadDeferred(b.directory, 1<<20)
 			require.NoError(t, err)
@@ -373,14 +387,22 @@ func TestDeferredInvalidAnswerIsRefusedWithoutEndingTheSession(t *testing.T) {
 			require.Nil(t, saved.Answer)
 
 			// The question is still the one Claude asked, and a well-formed
-			// answer is still accepted: only the missing executable stops it.
+			// answer is committed and handed to the replay process.
 			fresh := NewProcessDriver(d.config)
 			taskID, _, restored, err := fresh.RestorePending()
 			require.NoError(t, err)
 			require.Equal(t, r.TaskID, taskID)
 			require.NotNil(t, restored)
 			_, err = restored.Resume(t.Context(), &runtime.AskUserResponse{ID: r.RequestID, Answers: [][]string{{"PostgreSQL"}}}, &recordingSink{})
+			require.ErrorContains(t, err, "claude process exited without a terminal result event")
 			require.NotErrorIs(t, err, runtime.ErrInvalidInputResponse)
+
+			raw, err := os.ReadFile(captured)
+			require.NoError(t, err)
+			var replayed deferredRecord
+			require.NoError(t, json.Unmarshal(raw, &replayed))
+			require.Equal(t, phaseResuming, replayed.Phase)
+			require.Equal(t, &runtime.AskUserResponse{ID: r.RequestID, Answers: [][]string{{"PostgreSQL"}}}, replayed.Answer)
 		})
 	}
 }

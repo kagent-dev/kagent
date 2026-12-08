@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -147,6 +148,18 @@ func TestDeferredTurnRejectsUncertainAndChangedResponses(t *testing.T) {
 // than the agent asked for. The Claude harness has always refused both; this
 // one accepted them and passed them to the model.
 func TestResumeRefusesAnAnswerTheQuestionDidNotAskFor(t *testing.T) {
+	script := `#!/bin/sh
+read initialize
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"codex-app-server","version":"0.148.0"}}}'
+read initialized
+read thread
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread-1"}}}'
+read -r turn
+printf '%s\n' "$turn" > "$CAPTURE"
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-2","status":"completed"}}}'
+sleep 5
+`
 	for _, test := range []struct {
 		name    string
 		answers [][]string
@@ -156,18 +169,37 @@ func TestResumeRefusesAnAnswerTheQuestionDidNotAskFor(t *testing.T) {
 		{name: "two answers to a single choice", answers: [][]string{{"PostgreSQL", "MySQL"}}, wantErr: "takes one answer"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			executable := filepath.Join(directory, "codex")
+			capture := filepath.Join(directory, "turn.json")
+			require.NoError(t, os.WriteFile(executable, []byte(script), 0o700))
+
 			r := waitingRecord()
 			r.Server, r.Tool, r.Approval = "", "", nil
 			r.Question = &runtime.AskUserRequest{ID: "question", Questions: []runtime.AskUserQuestion{
 				{ID: "database", Question: "Which database?", Choices: []string{"PostgreSQL", "MySQL"}},
 			}}
-			d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), Workspace: t.TempDir(), Executable: "must-not-run", MaxFrameBytes: 4096})
+			d := NewProcessDriver(ProcessConfig{
+				PendingDir:     t.TempDir(),
+				Workspace:      directory,
+				Executable:     executable,
+				Model:          "model",
+				Provider:       "provider",
+				Environment:    append(os.Environ(), "CAPTURE="+capture),
+				MaxFrameBytes:  4096,
+				MaxStderrBytes: 1024,
+				InterruptGrace: 100 * time.Millisecond,
+			})
 			require.NoError(t, d.savePending(&r))
+			require.NoError(t, d.recordThreadInstruction())
 			_, _, pending, err := d.RestorePending()
 			require.NoError(t, err)
 
 			_, err = pending.Resume(t.Context(), &runtime.AskUserResponse{ID: "question", Answers: test.answers}, &recordingSink{})
+			require.ErrorIs(t, err, runtime.ErrInvalidInputResponse)
+			require.NotErrorIs(t, err, runtime.ErrSessionAbandoned)
 			require.ErrorContains(t, err, test.wantErr)
+			require.NoFileExists(t, capture)
 
 			// Refused before anything was committed, so the question is still
 			// the one the agent asked and a correct answer still resumes it.
@@ -175,6 +207,35 @@ func TestResumeRefusesAnAnswerTheQuestionDidNotAskFor(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, phaseWaiting, saved.Phase)
 			require.Nil(t, saved.Answer)
+
+			fresh := NewProcessDriver(d.config)
+			taskID, _, restored, err := fresh.RestorePending()
+			require.NoError(t, err)
+			require.Equal(t, r.TaskID, taskID)
+			require.NotNil(t, restored)
+
+			outcome, err := restored.Resume(t.Context(), &runtime.AskUserResponse{ID: "question", Answers: [][]string{{"PostgreSQL"}}}, &recordingSink{})
+			require.NoError(t, err)
+			require.Nil(t, outcome.Pending)
+			require.Nil(t, outcome.Failure)
+
+			turnPayload, err := os.ReadFile(capture)
+			require.NoError(t, err)
+			var continued struct {
+				Method string `json:"method"`
+				Params struct {
+					ThreadID string      `json:"threadId"`
+					Input    []textInput `json:"input"`
+				} `json:"params"`
+			}
+			require.NoError(t, json.Unmarshal(turnPayload, &continued))
+			require.Equal(t, "turn/start", continued.Method)
+			require.Len(t, continued.Params.Input, 1)
+			require.Contains(t, continued.Params.Input[0].Text, `"answers":[["PostgreSQL"]]`)
+
+			completed, err := d.loadPending()
+			require.NoError(t, err)
+			require.Equal(t, phaseComplete, completed.Phase)
 		})
 	}
 }
