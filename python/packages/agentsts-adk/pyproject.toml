@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
   "agentsts-core>=0.1.0",
   "google-adk[a2a]>=2.15.1,<3",
-  "google-genai>=2.34.0,<3",
+  "google-genai>=3.7.0,<4",
   "google-auth>=2.63.3",
   "httpx>=0.29.0",
   "pydantic>=2.14.3",
