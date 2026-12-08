@@ -32,8 +32,7 @@ type RuntimeSnapshotPolicy struct {
 // +kubebuilder:validation:XValidation:rule="self.workerPoolRef.name.size() > 0",message="workerPoolRef name must not be empty"
 type RuntimeSubstratePolicy struct {
 	// WorkerPoolRef references a WorkerPool. An omitted namespace means the
-	// resource's namespace. Another namespace must be listed in the
-	// controller's substrate.workerPoolNamespaces setting.
+	// resource's namespace.
 	// +required
 	WorkerPoolRef WorkerPoolReference `json:"workerPoolRef"`
 

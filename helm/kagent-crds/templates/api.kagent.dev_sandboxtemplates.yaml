@@ -132,8 +132,7 @@ spec:
                   workerPoolRef:
                     description: |-
                       WorkerPoolRef references a WorkerPool. An omitted namespace means the
-                      resource's namespace. Another namespace must be listed in the
-                      controller's substrate.workerPoolNamespaces setting.
+                      resource's namespace.
                     properties:
                       name:
                         maxLength: 253
