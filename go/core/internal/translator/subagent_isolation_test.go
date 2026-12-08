@@ -93,6 +93,21 @@ func TestCompileAgentRejectsSessionSubAgent(t *testing.T) {
 	}
 }
 
+func TestSessionSubAgentConflictsWithParentMCPTool(t *testing.T) {
+	harness := isolationHarness("kagent")
+	root, reviewer, drafter := isolationTemplates(v1alpha3.SubAgentIsolationSession, false)
+	root.Spec.Tools = append(root.Spec.Tools, v1alpha3.ToolBinding{MCP: &v1alpha3.MCPToolBinding{
+		Server: v1alpha3.MCPServerReference{Name: "search"}, Tools: []string{"reviewer"},
+	}})
+	server := remoteMCPServer("search", "https://search.example.com/mcp")
+
+	_, err := compiler(t, modelConfig(), reviewer, drafter, harness, server).CompileAgent(t.Context(), inlineAgent(harness, root))
+
+	var validation *translator.ValidationError
+	require.ErrorAs(t, err, &validation)
+	require.ErrorContains(t, err, `subagent "reviewer" conflicts with tool "reviewer" selected from MCP server "search" on the parent`)
+}
+
 func TestCompileAgentSessionSubAgentWithTokenPropagation(t *testing.T) {
 	servers := remoteMCPServer("search", "https://search.example.com/mcp")
 	harness := isolationHarness("kagent")

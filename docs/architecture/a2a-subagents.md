@@ -67,9 +67,18 @@ starts from, so do not keep values there that it should not see.
 The Go ADK runs each call in an in-memory ADK session inside the parent Actor.
 BYO images must implement the binding themselves. The Python ADK does not implement it.
 
+If your Harness pins a Go ADK image, use a build that supports `isolation: Session`.
+Older builds ignore the field and use `Shared` behavior, so the specialist can
+see the parent’s conversation history and take over the conversation.
+
+Give each `Session` binding a name unique among the parent’s tools. When an MCP
+binding exposes all tools, their names are discovered at runtime and a collision
+fails the model request.
+
 The controller reports `Compatible=False` for these configurations:
 
 - A Codex or Claude Harness with a `Session` binding.
+- A `Session` binding whose name matches an explicitly selected MCP tool on the parent.
 - The subagent's MCP bindings cannot set `requireApproval`, and it is not offered
   `ask_user`: its session ends with the tool call, so a request for a person
   would never be answered.

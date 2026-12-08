@@ -1,6 +1,8 @@
 package translator
 
 import (
+	"slices"
+
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 )
 
@@ -12,12 +14,17 @@ import (
 // configuration can do that. The subagent also has no way to reach a person:
 // its session ends with the tool call, so a tool that waits for human approval
 // would hang the call.
-func validateSubAgentIsolation(runtime HarnessType, name string, isolation v1alpha3.SubAgentIsolation, child *AgentInput) error {
+func validateSubAgentIsolation(runtime HarnessType, name string, isolation v1alpha3.SubAgentIsolation, parent, child *AgentInput) error {
 	if isolation != v1alpha3.SubAgentIsolationSession {
 		return nil
 	}
 	if runtime != HarnessTypeKagent && runtime != HarnessTypeBYO {
 		return NewValidationError("subagent %q runs in its own Session, which Harness runtime %q does not support", name, runtime)
+	}
+	for _, tool := range parent.MCPTools {
+		if slices.Contains(tool.Binding.Tools, name) {
+			return NewValidationError("subagent %q conflicts with tool %q selected from MCP server %q on the parent", name, name, tool.Server.Name)
+		}
 	}
 	for _, tool := range child.MCPTools {
 		if tool.Binding.RequireApproval {

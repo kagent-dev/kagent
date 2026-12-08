@@ -330,7 +330,7 @@ func (c *Compiler) buildInputs(ctx context.Context, tree *resolvedTemplateTree) 
 			if err != nil {
 				return nil, err
 			}
-			if err := validateSubAgentIsolation(harnessType(tree.Harness), binding.Name, binding.Isolation, child); err != nil {
+			if err := validateSubAgentIsolation(harnessType(tree.Harness), binding.Name, binding.Isolation, input, child); err != nil {
 				return nil, err
 			}
 			input.Shared = append(input.Shared, AgentInputBinding{Name: binding.Name, Description: binding.Description, Isolation: binding.Isolation, Agent: child})
