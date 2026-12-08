@@ -214,6 +214,7 @@ export function AgentNewConversationPage() {
               send={startWith}
               variant="inviting"
               canAttach={canAttach}
+              loading={canAttach === undefined && Boolean(namespace && name)}
               // Disabled while creating, with the text left in place until the conversation page takes it.
               disabled={!namespace || !name || isCreating}
               keepDraftOnSend

@@ -749,6 +749,7 @@ export function AgentConversationPage() {
               isStreaming={conversation.phase === "streaming"}
               onCancel={conversation.cancel}
               canAttach={canAttach}
+              loading={canAttach === undefined && !instance.error}
               key={id}
               onCheckpoint={checkpointConversation}
               canCheckpoint={canCheckpoint}

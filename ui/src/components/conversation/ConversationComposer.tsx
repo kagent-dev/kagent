@@ -6,7 +6,9 @@ import { Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
+import { visuallyHidden } from "@/theme/visuallyHidden";
 import { AttachmentChip } from "./AttachmentChip";
+import { ButtonSkeleton } from "./ButtonSkeleton";
 import { formatBinding, matches, usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 import { useDictation, withSpoken, wordGap } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
@@ -69,6 +71,7 @@ export function ConversationComposer({
   variant = "docked",
   autoFocus = false,
   canAttach,
+  loading = false,
   keepDraftOnSend = false,
   ref,
 }: {
@@ -113,6 +116,8 @@ export function ConversationComposer({
   autoFocus?: boolean;
   /** Whether the harness takes files; undefined while unknown. Only kagent does. */
   canAttach?: boolean;
+  /** The agent is still loading: every button shows as a skeleton in its final box, Attach included. */
+  loading?: boolean;
   /** Leave the text in the box after Send, for a page that navigates away once sent. */
   keepDraftOnSend?: boolean;
   /**
@@ -192,7 +197,9 @@ export function ConversationComposer({
     await send(text, canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files);
   }
 
-  const attach = canAttach ? (
+  const attach = loading ? (
+    <ButtonSkeleton testId="conversation-attach-skeleton" button={<Button icon={<Paperclip size={14} />} />} />
+  ) : canAttach ? (
     <>
       <input
         ref={pickerRef}
@@ -225,8 +232,10 @@ export function ConversationComposer({
     <div
       data-testid="conversation-composer"
       data-can-attach={canAttach}
+      aria-busy={loading || undefined}
       css={{ display: "grid", gap: theme.space(2) }}
     >
+      {loading ? <span css={visuallyHidden}>Loading</span> : null}
       <WindowFileDrop enabled={!!canAttach && !disabled} onFiles={addFiles} />
       {files.length ? (
         <div
@@ -400,67 +409,84 @@ export function ConversationComposer({
         {layoutStacked ? attach : null}
 
         <Space size={8} css={{ marginInlineStart: "auto" }}>
-          {onCheckpoint ? (
-            <Tooltip title="Take a snapshot. You can fork the conversation from one later.">
-              {/* Icon only: the box beside it is the point of this row, and a second
-                  labelled button took enough width from it to wrap the placeholder and
-                  grow the whole composer by a line. */}
-              <Button
-                data-testid="conversation-checkpoint"
-                aria-label="Take a snapshot. You can fork the conversation from one later."
-                icon={<Save size={14} />}
-                loading={isCheckpointing}
-                disabled={disabled || isStreaming || !canCheckpoint}
-                onClick={onCheckpoint}
-                css={{ "&:disabled": { opacity: 1 } }}
+          {loading ? (
+            <>
+              {onCheckpoint ? (
+                <ButtonSkeleton testId="conversation-checkpoint-skeleton" button={<Button icon={<Save size={14} />} />} />
+              ) : null}
+              {dictation.supported ? (
+                <ButtonSkeleton testId="conversation-dictate-skeleton" button={<Button icon={<Mic size={14} />} />} />
+              ) : null}
+              <ButtonSkeleton
+                testId="conversation-send-skeleton"
+                button={<Button type="primary" icon={<Send size={14} />}>{narrow ? null : "Send"}</Button>}
               />
-            </Tooltip>
-          ) : null}
-          {dictation.supported ? (
-            <Tooltip title={dictation.listening ? "Stop dictation (Esc)" : withKeys("Dictate", bindings.dictate)}>
-              <Button
-                data-testid="conversation-dictate"
-                aria-label="Dictate"
-                aria-pressed={dictation.listening}
-                icon={<Mic size={14} />}
-                danger={dictation.listening}
-                type={dictation.listening ? "primary" : "default"}
-                disabled={disabled}
-                onClick={toggleDictation}
-                css={{ "&:disabled": { opacity: 1 } }}
-              />
-            </Tooltip>
-          ) : null}
-          {/* Icon only when narrow, so every button fits on one row; the tooltip names it then. */}
-          {isStreaming && onCancel ? (
-            <Tooltip title={narrow ? "Stop" : undefined}>
-              <Button
-                data-testid="conversation-cancel"
-                aria-label="Stop"
-                icon={<Square size={14} />}
-                onClick={() => void onCancel()}
-              >
-                {narrow ? null : "Stop"}
-              </Button>
-            </Tooltip>
+            </>
           ) : (
-            <Tooltip
-              title={`Send with ${formatBinding({ key: "Enter" })}${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. ${formatBinding({ key: "Enter", shift: true })} adds a new line.`}
-            >
-              <Button
-                type="primary"
-                data-testid="conversation-send"
-                aria-label="Send"
-                icon={<Send size={14} />}
-                disabled={disabled || holdSend || (draft.trim() === "" && files.length === 0)}
-                // Opaque for the same reason as the box: a faded primary button reads as a
-                // page still settling rather than a control waiting for input.
-                css={{ "&:disabled": { opacity: 1 } }}
-                onClick={() => void submit()}
-              >
-                {narrow ? null : "Send"}
-              </Button>
-            </Tooltip>
+            <>
+              {onCheckpoint ? (
+                <Tooltip title="Take a snapshot. You can fork the conversation from one later.">
+                  {/* Icon only: the box beside it is the point of this row, and a second
+                      labelled button took enough width from it to wrap the placeholder and
+                      grow the whole composer by a line. */}
+                  <Button
+                    data-testid="conversation-checkpoint"
+                    aria-label="Take a snapshot. You can fork the conversation from one later."
+                    icon={<Save size={14} />}
+                    loading={isCheckpointing}
+                    disabled={disabled || isStreaming || !canCheckpoint}
+                    onClick={onCheckpoint}
+                    css={{ "&:disabled": { opacity: 1 } }}
+                  />
+                </Tooltip>
+              ) : null}
+              {dictation.supported ? (
+                <Tooltip title={dictation.listening ? "Stop dictation (Esc)" : withKeys("Dictate", bindings.dictate)}>
+                  <Button
+                    data-testid="conversation-dictate"
+                    aria-label="Dictate"
+                    aria-pressed={dictation.listening}
+                    icon={<Mic size={14} />}
+                    danger={dictation.listening}
+                    type={dictation.listening ? "primary" : "default"}
+                    disabled={disabled}
+                    onClick={toggleDictation}
+                    css={{ "&:disabled": { opacity: 1 } }}
+                  />
+                </Tooltip>
+              ) : null}
+              {/* Icon only when narrow, so every button fits on one row; the tooltip names it then. */}
+              {isStreaming && onCancel ? (
+                <Tooltip title={narrow ? "Stop" : undefined}>
+                  <Button
+                    data-testid="conversation-cancel"
+                    aria-label="Stop"
+                    icon={<Square size={14} />}
+                    onClick={() => void onCancel()}
+                  >
+                    {narrow ? null : "Stop"}
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Tooltip
+                  title={`Send with ${formatBinding({ key: "Enter" })}${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. ${formatBinding({ key: "Enter", shift: true })} adds a new line.`}
+                >
+                  <Button
+                    type="primary"
+                    data-testid="conversation-send"
+                    aria-label="Send"
+                    icon={<Send size={14} />}
+                    disabled={disabled || holdSend || (draft.trim() === "" && files.length === 0)}
+                    // Opaque for the same reason as the box: a faded primary button reads as a
+                    // page still settling rather than a control waiting for input.
+                    css={{ "&:disabled": { opacity: 1 } }}
+                    onClick={() => void submit()}
+                  >
+                    {narrow ? null : "Send"}
+                  </Button>
+                </Tooltip>
+              )}
+            </>
           )}
         </Space>
       </div>
