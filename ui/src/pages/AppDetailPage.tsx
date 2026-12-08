@@ -185,6 +185,7 @@ export function AppDetailPage() {
                       <ResourceLink
                         mono
                         to={mcpServerTo({ ...parseRef(match.server.ref), groupKind: match.server.groupKind })}
+                        icon={resourceIcons.mcpServer}
                         data-testid="app-server-link"
                       >
                         {match.server.ref}

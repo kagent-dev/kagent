@@ -123,7 +123,7 @@ export function EgressPolicyDetailsPage() {
       render: (_, user) => {
         const href = user.kind === "Agent" ? agentPageUrl(user) : undefined;
         return href ? (
-          <ResourceLink to={href} mono data-testid={`egress-user-link-${user.name}`}>
+          <ResourceLink to={href} mono icon={resourceIcons.agent} data-testid={`egress-user-link-${user.name}`}>
             {user.name}
           </ResourceLink>
         ) : (

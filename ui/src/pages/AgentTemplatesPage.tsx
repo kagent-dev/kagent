@@ -15,6 +15,7 @@ import {
   matchesQuery,
   minTableWidth,
   oneLineCell,
+  shrinkingLink,
   paginationFor,
   sortOrderFor,
   useWideTable,
@@ -47,7 +48,6 @@ const { Text } = Typography;
 const FILTER_IDS: readonly string[] = ["ns"];
 const PAGE_SIZE = 25;
 // An icon link that shrinks to its cell, cutting the name with an ellipsis.
-const shrinkingLink = { maxWidth: "100%", "& > span:last-of-type": oneLineCell } as const;
 
 /**
  * The templates, as a tab of the agents page.

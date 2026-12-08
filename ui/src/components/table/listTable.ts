@@ -116,7 +116,9 @@ export const oneLineCell = {
 } as const;
 
 /** Text cut after `lines` lines, for descriptions under a name. */
-export const clampLines = (lines: number) =>
+/** A `ResourceLink` with an icon that ends in an ellipsis instead of wrapping. */
+export const shrinkingLink = { maxWidth: "100%", "& > span:last-of-type": oneLineCell } as const;
+export const clampLines =(lines: number) =>
   ({ display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }) as const;
 
 /**

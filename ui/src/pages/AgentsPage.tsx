@@ -12,6 +12,8 @@ import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import type { LucideIcon } from "lucide-react";
 import {
   agentDescription,
   agentRevisionState,
@@ -38,6 +40,7 @@ import {
   listTableChange,
   minTableWidth,
   oneLineCell,
+  shrinkingLink,
   useWideTable,
   WIDE_ONLY,
   matchesQuery,
@@ -182,6 +185,7 @@ export function AgentsTab() {
             refName={templateRefName(row)}
             testId={`agent-template-${row.ref}`}
             path={paths.agentTemplateDetail}
+            icon={resourceIcons.template}
             namespace={row.namespace}
           />
         ),
@@ -198,6 +202,7 @@ export function AgentsTab() {
             refName={harnessRefName(row)}
             testId={`agent-harness-${row.ref}`}
             path={paths.harness}
+            icon={resourceIcons.harness}
             namespace={row.namespace}
           />
         ),
@@ -377,11 +382,13 @@ function SourceCell({
   refName,
   testId,
   path,
+  icon,
   namespace,
 }: {
   refName?: string;
   testId: string;
   path: string;
+  icon: LucideIcon;
   namespace: string;
 }) {
   const location = useLocation();
@@ -393,8 +400,9 @@ function SourceCell({
       state={backLinkState(location, "Agents")}
       data-testid={testId}
       data-source="reference"
+      icon={icon}
       title={refName}
-      css={{ ...oneLineCell, fontSize: 12 }}
+      css={{ ...shrinkingLink, fontSize: 12 }}
     >
       {refName}
     </ResourceLink>
