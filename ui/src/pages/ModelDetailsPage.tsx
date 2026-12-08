@@ -122,7 +122,8 @@ export function ModelDetailsPage() {
     <>
       <ReturnBackLink back={back} />
       <PageFrame
-        title={name ? `Model: ${name}` : "Model"}
+        title={name || "Model"}
+        kind={name ? "Model" : undefined}
         icon={resourceIcons.model}
         actions={
           <Space size={8} wrap>

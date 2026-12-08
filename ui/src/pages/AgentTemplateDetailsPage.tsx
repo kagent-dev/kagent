@@ -336,7 +336,8 @@ export function AgentTemplateDetailsPage() {
       }}
     />
     <PageFrame
-      title={name ? `Agent Template: ${name}` : "Agent Template"}
+      title={name || "Agent Template"}
+      kind={name ? "Agent Template" : undefined}
       icon={resourceIcons.template}
       description={
         namespace && !missing

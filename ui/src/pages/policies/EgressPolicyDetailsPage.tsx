@@ -139,7 +139,8 @@ export function EgressPolicyDetailsPage() {
     <>
     <ReturnBackLink back={back} testId="egress-policy-back" />
     <PageFrame
-      title={name ? `Egress Policy: ${name}` : egressCopy.list.title}
+      title={name || egressCopy.list.title}
+      kind={name ? "Egress Policy" : undefined}
       icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={

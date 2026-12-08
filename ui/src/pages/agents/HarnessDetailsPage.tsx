@@ -101,7 +101,8 @@ export function HarnessDetailsPage() {
     <>
     <ReturnBackLink back={back} testId="harness-back" />
     <PageFrame
-      title={name ? `Harness: ${name}` : "Harness"}
+      title={name || "Harness"}
+      kind={name ? "Harness" : undefined}
       icon={resourceIcons.harness}
       description={namespace && !missing ? `The runtime agents run on, in the ${namespace} namespace.` : undefined}
       actions={

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import type { LucideIcon } from "lucide-react";
+import { visuallyHidden } from "@/theme/visuallyHidden";
 
 const { Title, Paragraph } = Typography;
 
@@ -16,6 +17,8 @@ interface PageFrameProps {
   title?: string;
   /** The resource kind's icon, shown before the title (see `resourceIcons`). */
   icon?: LucideIcon;
+  /** The resource kind, read before the title by screen readers but not shown. */
+  kind?: string;
   description?: ReactNode;
   /** Rendered at the top right of the frame — page-level actions. */
   actions?: ReactNode;
@@ -26,6 +29,7 @@ interface PageFrameProps {
 export function PageFrame({
   title,
   icon: Icon,
+  kind,
   description,
   actions,
   children,
@@ -66,6 +70,7 @@ export function PageFrame({
                 data-testid="page-title"
               >
                 {Icon ? <Icon size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} /> : null}
+                {kind ? <span css={visuallyHidden}>{kind}: </span> : null}
                 {title}
               </Title>
             ) : null}

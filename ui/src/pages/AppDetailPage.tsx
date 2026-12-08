@@ -81,7 +81,8 @@ export function AppDetailPage() {
     <>
     <ReturnBackLink back={back} testId="app-back" />
     <PageFrame
-      title={appName ? `App: ${appName}` : "App"}
+      title={appName || "App"}
+      kind={appName ? "App" : undefined}
       icon={resourceIcons.mcpServer}
       description={match ? `Tool on ${match.server.ref}` : "MCP app detail."}
       actions={

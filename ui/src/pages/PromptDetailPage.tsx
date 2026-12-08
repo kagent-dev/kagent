@@ -52,7 +52,8 @@ export function PromptDetailPage() {
     <>
     <ReturnBackLink back={back} testId="prompt-back" />
     <PageFrame
-      title={name ? `Prompt Library: ${name}` : "Prompt Library"}
+      title={name || "Prompt Library"}
+      kind={name ? "Prompt Library" : undefined}
       icon={resourceIcons.prompt}
       // Describing the contents of a library the cluster says does not exist
       // would contradict the alert directly below it.

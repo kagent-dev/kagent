@@ -29,6 +29,7 @@ import { RowLink } from "@/components/table/RowLink";
 import { copyIdPath } from "@/components/table/copyFrom";
 import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { linkStyles } from "@/components/common/linkStyles";
+import { visuallyHidden } from "@/theme/visuallyHidden";
 import { buildPath, paths } from "@/router/routes";
 import { useUrlStateWriter } from "@/router/useUrlState";
 import { ScheduledRunExecutionState, type ScheduledRun, type ScheduledRunExecution } from "@/generated/kagent/api/v1/scheduled_runs_pb";
@@ -52,12 +53,15 @@ function RelativeTime({ value }: { value: Timestamp | undefined }) {
 }
 
 /** The cadence in words, with the cron it came from on hover. */
-function ScheduleText({ cron }: { cron: string }) {
+function ScheduleText({ cron, truncate }: { cron: string; truncate?: boolean }) {
   const theme = useTheme();
   const description = scheduleDescription(cron);
   const raw = description === `Custom: ${cron}`;
-  return <Tooltip title={raw ? undefined : <code>{cron}</code>}>
-    <span>{raw ? <>Custom: <code css={{ fontFamily: theme.font.mono }}>{cron}</code></> : description}</span>
+  const code = <code css={{ fontFamily: theme.font.mono }}>{cron}</code>;
+  return <Tooltip title={raw ? code : <>{description}<br />{code}</>}>
+    <span css={truncate ? { display: "block", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : undefined}>
+      {raw ? <>Custom: {code}</> : description}
+    </span>
   </Tooltip>;
 }
 
@@ -133,7 +137,7 @@ export function ScheduledRunsPage() {
             render: (_, row) => row.agent?.name || "—" },
           { title: "Namespace", key: "namespace", ...sortBy("namespace", byText<ScheduledRun>((row) => row.agent?.namespace ?? "")),
             render: (_, row) => row.agent?.namespace || "—" },
-          { title: "Schedule", key: "schedule", render: (_, row) => row.config ? <ScheduleText cron={row.config.schedule} /> : "—" },
+          { title: "Schedule", key: "schedule", render: (_, row) => row.config ? <ScheduleText cron={row.config.schedule} truncate /> : "—" },
           { title: "Time zone", key: "zone", ...sortBy("zone", byText<ScheduledRun>((row) => row.config?.timeZone || "UTC")),
             render: (_, row) => row.config?.timeZone || "UTC" },
           { title: "Status", key: "status", ...sortBy("status", byText<ScheduledRun>(statusLabel)),
@@ -257,7 +261,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
         <ReturnBackLink back={back} testId="schedule-back" />
         <Typography.Title level={2} css={{ margin: 0, display: "flex", alignItems: "center", gap: theme.space(3) }} data-testid="page-title">
           <CalendarClock size={24} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
-          {config?.name ? `Schedule: ${config.name}` : "Schedule"}
+          {config?.name ? <><span css={visuallyHidden}>Schedule: </span>{config.name}</> : "Schedule"}
         </Typography.Title>
         {/* What the schedule is, in one line under its name: whether it is running,
             how often, and in whose clock. The rest is in the list below. */}

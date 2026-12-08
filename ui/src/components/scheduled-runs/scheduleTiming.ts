@@ -58,12 +58,12 @@ export function scheduleDescription(cron: string): string {
     case "hourly": return `Every hour at :${String(timing.minute).padStart(2, "0")}`;
     case "daily": return `Every day at ${timing.time}`;
     case "weekly": return `${timing.days.join(",") === "1,2,3,4,5" ? "Weekdays" : `Weekly on ${timing.days.map((day) => weekdays[day]).join(", ")}`} at ${timing.time}`;
-    case "monthly": return `Monthly on day ${timing.monthDay} at ${timing.time}`;
+    case "monthly": return `Monthly on the ${ordinal(timing.monthDay)} at ${timing.time}`;
     case "custom": return describeCron(cron) ?? `Custom: ${cron}`;
   }
 }
 
-const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthNames = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const dayNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
@@ -91,6 +91,11 @@ function joinWords(words: string[]) {
 
 const clock = (hour: number, minute: number) => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 
+function ordinal(n: number) {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
 /** Plain words for the common cron shapes the editor has no control for, else undefined. */
 export function describeCron(cron: string): string | undefined {
   const fields = cron.trim().split(/\s+/);
@@ -106,20 +111,25 @@ export function describeCron(cron: string): string | undefined {
 
   const monthList = monthField === "*" ? undefined : cronValues(monthField, 1, 12, monthNames, 1);
   if (monthField !== "*" && !monthList) return undefined;
-  const inMonths = monthList ? joinWords(monthList.map((month) => months[month - 1])) : undefined;
+  const everyMonth = !monthList || monthList.length === 12;
+  const inMonths = everyMonth ? undefined : monthList.map((month) => months[month - 1]).join(", ");
 
   if (dayField !== "*" && weekdayField !== "*") return undefined;
   if (dayField !== "*") {
     const days = cronValues(dayField, 1, 31);
     if (!days) return undefined;
-    return `On day ${joinWords(days.map(String))} of ${inMonths ?? "every month"}${at}`;
+    const onDays = `the ${joinWords(days.map(ordinal))}`;
+    if (everyMonth) return `Monthly on ${onDays}${at}`;
+    if (monthList.length === 1) return `Yearly on ${months[monthList[0] - 1]} ${joinWords(days.map(String))}${at}`;
+    if (monthList.join(",") === "1,4,7,10") return `Quarterly on ${onDays}${at}`;
+    return `${inMonths} on ${onDays}${at}`;
   }
   let when = "Every day";
   if (weekdayField !== "*") {
     const days = cronValues(weekdayField, 0, 7, dayNames)?.map((day) => day % 7);
     if (!days) return undefined;
     const unique = [...new Set(days)].sort((a, b) => a - b);
-    when = unique.join(",") === "1,2,3,4,5" ? "Weekdays" : `Every ${joinWords(unique.map((day) => weekdays[day]))}`;
+    when = unique.join(",") === "1,2,3,4,5" ? "Weekdays" : `Weekly on ${unique.map((day) => weekdays[day]).join(", ")}`;
   }
   return `${when}${inMonths ? ` in ${inMonths}` : ""}${at}`;
 }

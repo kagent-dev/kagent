@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { IncludeHelp } from "@/components/prompts/IncludeHelp";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
@@ -161,7 +162,7 @@ export function PromptsPage() {
     <PageFrame
       title="Prompts"
       icon={resourceIcons.prompt}
-      description="Reusable prompt fragments that agents can include in their instructions."
+      description={<>Reusable prompt fragments that agents can include in their instructions. <IncludeHelp /></>}
       actions={
         <Space size={8}>
           <Link to={paths.promptNew}>

@@ -348,7 +348,8 @@ export function McpServerDetailsPage() {
     <>
     <ReturnBackLink back={back} testId="mcp-server-back" />
     <PageFrame
-      title={name ? `MCP Server: ${name}` : "MCP Server"}
+      title={name || "MCP Server"}
+      kind={name ? "MCP Server" : undefined}
       icon={resourceIcons.mcpServer}
       actions={
         <Space size={8} wrap>
