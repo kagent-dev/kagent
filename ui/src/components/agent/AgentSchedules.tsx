@@ -10,7 +10,7 @@ import { RowLink } from "@/components/table/RowLink";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyIdPath } from "@/components/table/copyFrom";
-import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
+import { localZoneName, scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { buildPath, paths } from "@/router/routes";
 import type { ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 import type { ScheduledAgentRef } from "./scheduleTargets";
@@ -111,7 +111,7 @@ export function AgentSchedules({ agent }: { agent: ScheduledAgentRef }) {
               row.config?.paused ? <Tag color="warning">Paused</Tag> : <Tag color="success">Active</Tag>,
           },
           {
-            title: "Next run (local)",
+            title: `Next run (${localZoneName()})`,
             key: "next",
             onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
             render: (_, row) => <span css={{ whiteSpace: "nowrap" }}>{time(row.nextExecutionTime)}</span>,

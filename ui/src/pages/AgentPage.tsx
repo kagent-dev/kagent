@@ -49,7 +49,8 @@ import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView, type SortState } from "@/components/table/useListView";
-import { clickableRow } from "@/components/table/rowClick";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import {
   byText,
   listTableChange,
@@ -265,14 +266,13 @@ export function AgentPage() {
           return (
             <Space size={8}>
               {openable ? (
-                <Link
+                <RowLink
                   to={conversationPath(row)}
                   aria-label={`Open conversation ${title}`}
                   data-testid={`conversation-link-${row.id}`}
-                  css={{ color: theme.color.primaryText }}
                 >
                   {shown}
-                </Link>
+                </RowLink>
               ) : (
                 /* No link, deliberately. `GetAgentInstance` is scoped to its
                    creator and the A2A gateway reads through the same call, so this
@@ -798,11 +798,7 @@ export function AgentPage() {
                           ? "No conversations with this agent yet. Start one with “New conversation”."
                           : " ",
                   }}
-                  onRow={(row) =>
-                    clickableRow(() => void navigate(conversationPath(row)), {
-                      enabled: openableIds === undefined || openableIds.has(row.id),
-                    })
-                  }
+                  onRow={(row) => (openableIds === undefined || openableIds.has(row.id) ? linkRow() : {})}
                 />
 
                 {renaming ? (

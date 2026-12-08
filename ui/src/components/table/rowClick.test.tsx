@@ -15,13 +15,13 @@ describe("clickableRow", () => {
     expect(activate).not.toHaveBeenCalled();
   });
 
-  it("ignores a click on a control in the row", () => {
+  it.each([
+    ["a button", <button data-testid="control">go</button>],
+    ["a checkbox's label", <label data-testid="control">tick</label>],
+    ["the selection cell", <span className="ant-table-selection-column" data-testid="control" />],
+  ])("ignores a click on %s in the row", (_, control) => {
     const activate = vi.fn();
-    render(
-      <div onClick={clickableRow(activate).onClick}>
-        <button data-testid="control">go</button>
-      </div>,
-    );
+    render(<div onClick={clickableRow(activate).onClick}>{control}</div>);
     fireEvent.click(screen.getByTestId("control"));
     expect(activate).not.toHaveBeenCalled();
   });

@@ -11,7 +11,6 @@ import {
   pageTitle,
   rowNamed,
 } from "../../helpers/app";
-import { tick } from "../../helpers/controls";
 import { dialog, expectRequired, pressOnce, pressUntil, selectOption } from "../../helpers/resource";
 
 /** The agent's page opened on its conversations; the default tab is the overview. */
@@ -314,6 +313,8 @@ test("agents: somebody else's conversation is listed, and plainly cannot be open
     await expect(
       page.getByTestId(`conversation-unopenable-${instances.someoneElses}`),
     ).toHaveText("Search relevance spike");
+    // Nor does the row: no pointer, hover or press promising an open that cannot happen.
+    await expect(rowNamed(page, "Search relevance spike")).not.toHaveClass(/clickable-table-row/);
   });
 
   await test.step("4. the page says why, once, so the missing link reads as a rule", async () => {
@@ -368,9 +369,10 @@ test("agents: an agent links to its template, and a conversation links up to its
     );
   });
 
-  await test.step("2. a conversation opens its conversation", async () => {
+  await test.step("2. a conversation's row opens its conversation", async () => {
     await page.getByRole("tab", { name: /Conversations/ }).click();
-    await page.getByTestId(`conversation-link-${instances.ready}`).click();
+    // The state tag, away from the name's link: the whole row opens it, as on the schedules tab.
+    await page.getByTestId(`state-${instances.ready}`).click();
     await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation$`));
     // Arrived somewhere a message can be typed, which is what opening a conversation
     // is for. A route that resolved but rendered no composer would pass a URL check.
@@ -569,8 +571,12 @@ test("agents: conversations can be picked and deleted together from the table to
     await expect(count).toHaveText("Select all");
   });
 
-  await test.step("2. picking one offers the bulk action, counted", async () => {
-    await tick(ownBoxes.first());
+  await test.step("2. picking one offers the bulk action, counted, and stays on the page", async () => {
+    // The corner of the box's padded label, not the box: a near miss ticks it rather than opening the row.
+    const label = page.locator("tbody tr td.ant-table-selection-column label:not(.ant-checkbox-wrapper-disabled)").first();
+    await label.click({ position: { x: 2, y: 2 } });
+    await expect(ownBoxes.first()).toBeChecked();
+    await expect(page).toHaveURL(/[?&]tab=conversations/);
     await expect(count).toHaveText("1 selected");
     await expect(page.locator(".ant-checkbox-indeterminate")).toHaveCount(1);
   });
@@ -623,84 +629,93 @@ test("agents: conversations can be picked and deleted together from the table to
  * - **A failed read is not an empty list.** The section must not offer "nothing runs
  *   this agent yet" when the truth is that it could not find out.
  */
-test("agents: an agent lists the schedules that run it, and offers one when it has none", async ({
-  page,
-}) => {
-  await test.step("1. the schedules targeting this agent are listed", async () => {
-    // The tab is in the address, so it opens straight onto the schedules.
-    await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`);
-    await expect(page.getByRole("tab", { name: "Schedules (3)" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByTestId("agent-schedules")).toBeVisible();
-    await expectSettled(page);
+test.describe(() => {
+  // A zone without daylight saving, so the fixtures' 09:00 UTC always reads 6:00 PM.
+  test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
 
-    const list = page.getByTestId("agent-schedules-list");
-    await expect(list.locator("tbody tr.ant-table-row")).toHaveCount(3);
-    // Named and dated, not a bare UUID: a row saying only "Daily cluster report" does
-    // not say when, and the id says nothing at all.
-    await expect(list).toContainText("Daily cluster report");
-    await expect(list).toContainText("Every day at 09:00");
-    // The same columns the schedules page carries, so a row says more than its name.
-    for (const column of ["Name", "Schedule", "Time zone", "Status", "Next run (local)", "Prompt"]) {
-      await expect(list.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
-    }
-  });
+  test("agents: an agent lists the schedules that run it, and offers one when it has none", async ({
+    page,
+  }) => {
+    await test.step("1. the schedules targeting this agent are listed", async () => {
+      // The tab is in the address, so it opens straight onto the schedules.
+      await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`);
+      await expect(page.getByRole("tab", { name: "Schedules (3)" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("agent-schedules")).toBeVisible();
+      await expectSettled(page);
 
-  await test.step("2. each row leads to that schedule's page", async () => {
-    const first = page
-      .getByTestId("agent-schedules-list")
-      .locator('[data-testid^="agent-schedule-link-"]')
-      .first();
-    const id = (await first.getAttribute("data-testid"))?.replace(
-      "agent-schedule-link-",
-      "",
-    );
-    await expect(first).toHaveAttribute("href", `/schedules/${id ?? ""}`);
+      const list = page.getByTestId("agent-schedules-list");
+      await expect(list.locator("tbody tr.ant-table-row")).toHaveCount(3);
+      // Named and dated, not a bare UUID: a row saying only "Daily cluster report" does
+      // not say when, and the id says nothing at all.
+      await expect(list).toContainText("Daily cluster report");
+      await expect(list).toContainText("Every day at 09:00");
+      // The same columns the schedules page carries; the next run names the reader's zone.
+      for (const column of ["Name", "Schedule", "Time zone", "Status", "Next run (GMT+9)", "Prompt"]) {
+        await expect(list.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
+      }
+      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(5)");
+      for (let row = 0; row < 3; row++) {
+        await expect(nextRuns.nth(row)).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, 6:00:00\sPM$/);
+      }
+    });
 
-    await first.click();
-    await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
-    // The schedule's own page, so the link is navigation rather than a URL that
-    // happens to parse.
-    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
-  });
+    await test.step("2. each row leads to that schedule's page", async () => {
+      const first = page
+        .getByTestId("agent-schedules-list")
+        .locator('[data-testid^="agent-schedule-link-"]')
+        .first();
+      const id = (await first.getAttribute("data-testid"))?.replace(
+        "agent-schedule-link-",
+        "",
+      );
+      await expect(first).toHaveAttribute("href", `/schedules/${id ?? ""}`);
 
-  await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
-    await loadPage(page, agentPage(agents.k8s));
-    await page.getByRole("tab", { name: /Schedules/ }).click();
-    const row = page
-      .getByTestId("agent-schedules-list")
-      .locator("tbody tr.ant-table-row")
-      .filter({ hasText: "Daily cluster report" })
-      .first();
-    // The cadence text, which is as far from the link as the row gets.
-    await row.getByText("Every day at 09:00").click();
-    await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
-    await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
-  });
+      await first.click();
+      await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
+      // The schedule's own page, so the link is navigation rather than a URL that
+      // happens to parse.
+      await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
+    });
 
-  await test.step("3. an agent nothing schedules offers to create one", async () => {
-    // The same template's twin on another harness has none, which is also the
-    // assertion the client-side filter exists for: keyed on the template alone, the
-    // three above would appear here too.
-    await loadPage(page, `${agentPage(agents.sharedOnK8s)}?tab=schedules`);
-    await expect(page.getByTestId("agent-schedules-empty")).toBeVisible();
-    await expect(page.getByTestId("agent-schedules-list")).toHaveCount(0);
+    await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
+      await loadPage(page, agentPage(agents.k8s));
+      await page.getByRole("tab", { name: /Schedules/ }).click();
+      const row = page
+        .getByTestId("agent-schedules-list")
+        .locator("tbody tr.ant-table-row")
+        .filter({ hasText: "Daily cluster report" })
+        .first();
+      // The cadence text, which is as far from the link as the row gets.
+      await row.getByText("Every day at 09:00").click();
+      await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
+      await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
+    });
 
-    const create = page.getByTestId("agent-schedules-create");
-    await expect(create).toHaveAttribute("href", "/schedules/new");
-    await expect(create).toContainText("New schedule");
-  });
+    await test.step("3. an agent nothing schedules offers to create one", async () => {
+      // The same template's twin on another harness has none, which is also the
+      // assertion the client-side filter exists for: keyed on the template alone, the
+      // three above would appear here too.
+      await loadPage(page, `${agentPage(agents.sharedOnK8s)}?tab=schedules`);
+      await expect(page.getByTestId("agent-schedules-empty")).toBeVisible();
+      await expect(page.getByTestId("agent-schedules-list")).toHaveCount(0);
 
-  await test.step("4. a failed read says so, and does not claim there are none", async () => {
-    await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`, { scenario: "error" });
+      const create = page.getByTestId("agent-schedules-create");
+      await expect(create).toHaveAttribute("href", "/schedules/new");
+      await expect(create).toContainText("New schedule");
+    });
 
-    const alert = page.getByTestId("agent-schedules-error");
-    await expect(alert).toBeVisible();
-    await expect(alert).toContainText("Could not load this agent's schedules");
-    // The backend's own account of it, so the reader knows which call broke.
-    await expect(alert).toContainText("asked to fail");
-    // The specific bug this step exists for: a failure reported as an empty state.
-    await expect(page.getByTestId("agent-schedules-empty")).toHaveCount(0);
-    await expect(page.getByTestId("agent-schedules-create")).toHaveCount(0);
+    await test.step("4. a failed read says so, and does not claim there are none", async () => {
+      await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`, { scenario: "error" });
+
+      const alert = page.getByTestId("agent-schedules-error");
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText("Could not load this agent's schedules");
+      // The backend's own account of it, so the reader knows which call broke.
+      await expect(alert).toContainText("asked to fail");
+      // The specific bug this step exists for: a failure reported as an empty state.
+      await expect(page.getByTestId("agent-schedules-empty")).toHaveCount(0);
+      await expect(page.getByTestId("agent-schedules-create")).toHaveCount(0);
+    });
   });
 });
 
