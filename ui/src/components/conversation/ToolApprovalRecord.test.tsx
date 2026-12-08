@@ -30,6 +30,37 @@ describe("ToolApprovalRecord", () => {
     expect(screen.getByTestId("conversation-approval-args")).toHaveTextContent('"name": "old"');
   });
 
+  it("locks each decided choice with a description, and opens every row's arguments with Expand all", () => {
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ToolApprovalRecord
+          part={{
+            kind: "tool_approval",
+            approval: {
+              tools: [
+                { id: "lock-1", name: "delete_pod", args: { name: "old" } },
+                { id: "lock-2", name: "scale", args: { replicas: 0 } },
+              ],
+              decisions: [
+                { id: "lock-1", approved: true },
+                { id: "lock-2", approved: false },
+              ],
+            },
+          }}
+        />
+      </ThemeProvider>,
+    );
+
+    const allow = screen.getAllByRole("button", { name: "Allow" })[0]!;
+    expect(allow).toHaveAttribute("aria-disabled", "true");
+    expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getAllByRole("button", { name: /hide arguments/i })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.getAllByRole("button", { name: /show arguments/i })).toHaveLength(2);
+  });
+
   it("keeps a rejection reason with the completed decision", () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>

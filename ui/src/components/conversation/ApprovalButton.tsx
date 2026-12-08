@@ -1,25 +1,33 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
-import { halfway } from "@/theme/theme";
+import { halfway, type ThemeMode } from "@/theme/theme";
+import { useThemeMode } from "@/theme/useThemeMode";
+import { mix } from "./markdownPalette";
 
 export type ApprovalButtonKind = "primary" | "danger" | "default" | "allow" | "deny";
 
 // region Styles
 
 /** Rest and pressed looks per kind; hover is halfway between them. */
-function looks(theme: Theme, kind: ApprovalButtonKind, isOn: boolean, isOff: boolean) {
+function looks(theme: Theme, mode: ThemeMode, kind: ApprovalButtonKind, isOn: boolean, isOff: boolean) {
   const c = theme.color;
   if (kind === "primary") return { bg: c.primary, press: c.primaryHover, border: c.primary, color: c.textOnPrimary };
   if (kind === "danger") {
     return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
   }
-  // A chosen toggle is solid: the status text colour as fill, the page colour as ink.
-  if (isOn && (kind === "allow" || kind === "deny")) {
-    const fill = kind === "allow" ? c.successText : c.dangerText;
-    return { bg: fill, press: `color-mix(in srgb, ${fill} 80%, ${c.text})`, border: fill, color: c.bg };
+  if (kind === "default") return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
+  // Not chosen: dashed and muted, both over 4.5:1 on a row tile.
+  if (isOff) return { bg: "transparent", press: c.rowPressBg, border: c.textMuted, borderStyle: "dashed", color: c.textMuted };
+  // The status tag's border colour, nudged toward its text for 3:1 on a row tile.
+  const [tagBorder, tagText] = kind === "allow" ? [c.successBorder, c.successText] : [c.dangerBorder, c.dangerText];
+  const outline = mix(tagBorder, tagText, 0.4);
+  // Chosen: a muted solid fill with light ink, over 4.5:1; darkened on the light theme.
+  if (isOn) {
+    const fill = mode === "light" ? mix(tagBorder, "#000000", 0.25) : tagBorder;
+    return { bg: fill, press: `color-mix(in srgb, ${fill} 80%, ${c.text})`, border: outline, color: c.textOnPrimary };
   }
-  if (isOff) return { bg: "transparent", press: c.rowPressBg, border: c.border, color: c.textMuted };
-  return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
+  // Pending: an outline in its own colour; it tints on hover and press, so only a choice is solid.
+  return { bg: "transparent", press: `color-mix(in srgb, ${outline} 25%, transparent)`, border: outline, color: tagText };
 }
 
 // region Component
@@ -42,12 +50,14 @@ export function ApprovalButton({
   children: ReactNode;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
   const theme = useTheme();
-  const look = looks(theme, kind, isOn, isOff);
+  const { mode } = useThemeMode();
+  const look = looks(theme, mode, kind, isOn, isOff);
   const pressed = look.press;
+  const isToggle = kind === "allow" || kind === "deny";
   return (
     <button
       type="button"
-      aria-pressed={kind === "allow" || kind === "deny" ? isOn : undefined}
+      aria-pressed={isToggle ? isOn : undefined}
       {...rest}
       css={{
         display: "inline-flex",
@@ -55,7 +65,7 @@ export function ApprovalButton({
         gap: theme.space(1.5),
         height: 28,
         paddingInline: theme.space(2.5),
-        border: `1px solid ${look.border}`,
+        border: `1px ${"borderStyle" in look ? look.borderStyle : "solid"} ${look.border}`,
         borderRadius: theme.radius.sm,
         background: look.bg,
         color: look.color,
@@ -67,11 +77,11 @@ export function ApprovalButton({
         cursor: "pointer",
         transition: "none",
         "& > svg": { flexShrink: 0 },
-        "&:hover:not(:disabled)": { background: halfway(look.bg, pressed) },
-        "&:active:not(:disabled)": { background: pressed },
+        "&:hover:not(:disabled, [aria-disabled='true'])": { background: halfway(look.bg, pressed) },
+        "&:active:not(:disabled, [aria-disabled='true'])": { background: pressed },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
-        // A decided choice keeps its look; the option not taken and other buttons fade.
-        "&:disabled": { opacity: isOn ? 1 : 0.4, cursor: "not-allowed" },
+        // A toggle keeps its look when locked; other kinds fade while disabled.
+        "&:disabled, &[aria-disabled='true']": { opacity: isToggle ? 1 : 0.4, cursor: "not-allowed" },
       }}
     >
       {icon}

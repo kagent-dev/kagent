@@ -98,6 +98,43 @@ describe("ToolCallGroup", () => {
     expect(within(screen.getAllByTestId("conversation-tool-call")[0]!).getByTestId("conversation-tool-result")).toBeTruthy();
   });
 
+  it("opens the group and every row's details with Expand all, and closes them with Collapse all", () => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ToolCallGroup parts={parts} />
+      </ThemeProvider>,
+    );
+    const groupToggle = screen.getByTestId("conversation-tool-group-toggle");
+    const rowToggles = () => screen.getAllByTestId("conversation-tool-toggle");
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
+    expect(visibleRows()).toHaveLength(3);
+    expect(rowToggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["true", "true", "true"]);
+    expect(screen.getAllByTestId("conversation-tool-result").filter((el) => !el.closest("[inert]"))).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+    expect(rowToggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
+    expect(screen.getAllByTestId("conversation-tool-result").filter((el) => !el.closest("[inert]"))).toHaveLength(0);
+    expect(visibleRows().map((row) => row.dataset.toolName)).toEqual(["get_logs", "screenshot"]);
+
+    // The header still toggles on its own, leaving each row's details as they were.
+    fireEvent.click(groupToggle);
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Expand all" })).toBeTruthy();
+    expect(rowToggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
+  });
+
+  it("shows no Expand all for a single tool", () => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ToolCallGroup parts={parts.slice(0, 1)} />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("conversation-tool-group-expand-all")).toBeNull();
+  });
+
   it.each([
     ["Claude and Codex", { result: [{ type: "text", text: "file not found\nat line 3" }], isError: true }, "file not found"],
     ["MCP", { content: [{ type: "text", text: "permission denied" }], isError: true }, "permission denied"],
@@ -128,4 +165,5 @@ describe("DataPartCard", () => {
   });
 });
 
-const visibleRows = () => screen.getAllByTestId("conversation-tool-call").filter((row) => !row.hidden);
+// Closed sections stay mounted but inert.
+const visibleRows = () => screen.getAllByTestId("conversation-tool-call").filter((row) => !row.closest("[inert]"));

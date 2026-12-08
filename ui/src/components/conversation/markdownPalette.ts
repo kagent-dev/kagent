@@ -1,5 +1,7 @@
-import type { Theme } from "@emotion/react";
+import { useMemo } from "react";
+import { useTheme, type Theme } from "@emotion/react";
 import type { ThemeMode } from "@/theme/theme";
+import { useThemeMode } from "@/theme/useThemeMode";
 
 const RGB_HEX = /^#[0-9a-f]{6}$/i;
 
@@ -26,9 +28,15 @@ export interface MarkdownPalette {
   quoteText: string;
   tableHeadBg: string;
   tableRule: string;
-  /** A raised surface for code and nested tool rows: a clear step off both the page and a card. */
+  /** A raised surface for nested tool rows and their payloads: a clear step off both the page and a card. */
   codeBg: string;
+  /** A code frame's hairline edge and header divider. */
   codeBorder: string;
+  /** A code frame's body. */
+  codeBlockBg: string;
+  /** A code frame's header strip and its label. */
+  codeHeadBg: string;
+  codeLabel: string;
   /** A pressable row on `codeBg`; hover is halfway. Kept close so muted and status text stay 4.5:1. */
   codeHoverBg: string;
   codePressBg: string;
@@ -46,14 +54,20 @@ export interface SyntaxColors {
   punctuation: string;
 }
 
-/** Lavender: brand-tinted quotes and tables; code sits a step toward the text colour, under a 3:1 border. */
+/** Lavender: brand-tinted quotes and tables; code frames sit under a quiet hairline. */
 export function markdownPalette(theme: Theme, mode: ThemeMode): MarkdownPalette {
   const { color } = theme;
   const surface = color.bgElevated;
-  // About 1.36:1 (dark) and 1.18:1 (light) against the page.
-  const codeBg = mix(surface, color.text, mode === "dark" ? 0.08 : 0.12);
+  // Light tiles take the page's lavender tint rather than a flat grey.
+  const codeBg = mode === "dark" ? mix(surface, color.text, 0.08) : color.bg;
   const codePressBg = mix(codeBg, color.text, mode === "dark" ? 0.05 : 0.08);
-  const code = { codeBg, codeBorder: color.borderStrong, codeHoverBg: mix(codeBg, codePressBg, 0.5), codePressBg };
+  // A code frame: white (light) or near-black (dark) body under a quiet hairline and a header a step off it.
+  const toText = (amount: number) => mix(color.bg, color.text, amount);
+  const frame =
+    mode === "dark"
+      ? { codeBlockBg: mix(color.bg, "#000000", 0.5), codeHeadBg: toText(0.035), codeBorder: toText(0.15), codeLabel: toText(0.62) }
+      : { codeBlockBg: "#ffffff", codeHeadBg: mix("#ffffff", color.bg, 0.6), codeBorder: mix(color.border, color.bg, 0.35), codeLabel: color.textMuted };
+  const code = { codeBg, ...frame, codeHoverBg: mix(codeBg, codePressBg, 0.5), codePressBg };
   if (mode === "dark") {
     return {
       heading: color.text,
@@ -102,4 +116,18 @@ export function markdownPalette(theme: Theme, mode: ThemeMode): MarkdownPalette 
       punctuation: "#57536a",
     },
   };
+}
+
+/** A nested row's raised tile: the code surface's colour under a subtle ring, with its hover and press fills. */
+export function useNestedTile() {
+  const theme = useTheme();
+  const { mode } = useThemeMode();
+  return useMemo(() => {
+    const palette = markdownPalette(theme, mode);
+    return {
+      rest: { borderRadius: theme.radius.sm, background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${theme.color.border}` },
+      hoverBg: palette.codeHoverBg,
+      pressBg: palette.codePressBg,
+    };
+  }, [theme, mode]);
 }

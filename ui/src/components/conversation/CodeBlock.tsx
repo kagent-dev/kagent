@@ -5,6 +5,7 @@ import { useThemeMode } from "@/theme/useThemeMode";
 import { resolveCodeLanguage } from "./codeLanguage";
 import { markdownPalette, type MarkdownPalette } from "./markdownPalette";
 import { CODE_METRICS } from "./codeMetrics";
+import { CodeFrame } from "./CodeFrame";
 
 // Monaco is large: the first code block on the page pays the import, prose-only answers never do.
 const MonacoCodeView = lazy(() => import("./MonacoCodeView"));
@@ -30,8 +31,7 @@ export function CodeBlock({ code, fence }: { code: string; fence?: string }) {
   );
 
   return (
-    <div data-md-code="" data-language={language.id}>
-      <div data-md-code-head="">{language.label}</div>
+    <CodeFrame data-md-code="" data-language={language.id} label={language.label} copyName="Code" text={text}>
       <div data-md-code-body="" style={{ height }}>
         <Suspense fallback={fallback}>
           <MonacoCodeView
@@ -45,7 +45,7 @@ export function CodeBlock({ code, fence }: { code: string; fence?: string }) {
           />
         </Suspense>
       </div>
-    </div>
+    </CodeFrame>
   );
 }
 
@@ -63,6 +63,6 @@ function fallbackStyles(theme: Theme, palette: MarkdownPalette) {
     font: ${CODE_METRICS.fontSize}px / ${CODE_METRICS.lineHeight}px ${theme.font.mono};
     white-space: pre;
     color: ${palette.body};
-    background: ${palette.codeBg};
+    background: ${palette.codeBlockBg};
   `;
 }

@@ -2,7 +2,7 @@
 export const CODE_METRICS = {
   fontSize: 13,
   lineHeight: 20,
-  padding: 12,
+  padding: 16,
   // Monaco's left gap before the text, with line numbers off.
   gutter: 16,
   lineNumbers: false,

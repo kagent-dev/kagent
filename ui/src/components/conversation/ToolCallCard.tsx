@@ -1,12 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
-import { Ban, Check, ChevronRight, CircleDashed, Copy, LoaderCircle, Wrench, X } from "lucide-react";
-import toast from "react-hot-toast";
+import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
 import type { ConversationDataPart } from "@/api";
-import { copyText } from "@/components/common/copyText";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { visuallyHidden } from "@/theme/visuallyHidden";
-import { markdownPalette, type SyntaxColors } from "./markdownPalette";
+import { markdownPalette, useNestedTile, type SyntaxColors } from "./markdownPalette";
+import { Collapse, EXPAND_ALL_WIDTH, ExpandAllButton } from "./Collapse";
+import { CodeFrame } from "./CodeFrame";
+import { CODE_METRICS } from "./codeMetrics";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
 import { pairToolParts, type ToolPairing, type ToolUse } from "./toolRuns";
@@ -51,6 +52,8 @@ export function DataPartCard({ part }: { part: ConversationDataPart }) {
 export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[]; pairing?: ToolPairing }) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
+  // Indexes of the rows whose details are open; rows are keyed by index too.
+  const [openRows, setOpenRows] = useState<ReadonlySet<number>>(() => new Set());
   const uses = pairing ?? pairToolParts(parts, true);
   // A result missing from the pairing is drawn with its call, which may sit in an earlier message.
   const tools = parts.flatMap((part) => {
@@ -62,8 +65,19 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
   const isGroup = tools.length > 1;
   const failed = tools.filter((tool) => tool.status === "failed").length;
   const isRunning = tools.some((tool) => tool.status === "running");
-  // Collapsed rows stay mounted, so an open row survives the group growing or toggling.
-  const isShown = (tool: ToolSummary) => !isGroup || isOpen || tool.status === "failed" || tool.images.length > 0;
+  // Failed and image rows stay visible while the group is collapsed.
+  const isShown = (tool: ToolSummary) => isOpen || tool.status === "failed" || tool.images.length > 0;
+  const withDetails = tools.flatMap((tool, index) => (hasDetails(tool) ? [index] : []));
+  const isAllOpen = isOpen && withDetails.every((index) => openRows.has(index));
+  const toggleRow = (index: number) =>
+    setOpenRows((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(index)) next.add(index);
+      return next;
+    });
+  const row = (tool: ToolSummary, index: number) => (
+    <ToolRow tool={tool} nested={isGroup} isOpen={openRows.has(index)} onToggle={() => toggleRow(index)} />
+  );
   return (
     <div
       data-testid="conversation-tool-group"
@@ -77,69 +91,80 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
       }}
     >
       {isGroup ? (
-        <ToggleLine
-          testId="conversation-tool-group-toggle"
-          isOpen={isOpen}
-          onToggle={() => setOpen(!isOpen)}
-          label={isOpen ? "Hide tools" : "Show tools"}
-        >
-          <StatusIcon status={isRunning ? "running" : "done"} neutral />
-          <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
-          {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
-        </ToggleLine>
+        // Expand all sits over the header's spacer, beside the toggle rather than inside it.
+        <div css={{ position: "relative" }}>
+          <ToggleLine
+            testId="conversation-tool-group-toggle"
+            isOpen={isOpen}
+            onToggle={() => setOpen(!isOpen)}
+            label={isOpen ? "Hide tools" : "Show tools"}
+            aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH }} />}
+          >
+            <StatusIcon status={isRunning ? "running" : "done"} neutral />
+            <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
+            {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
+          </ToggleLine>
+          <ExpandAllButton
+            testId="conversation-tool-group-expand-all"
+            isAllOpen={isAllOpen}
+            onClick={() => {
+              setOpen(!isAllOpen);
+              setOpenRows(new Set(isAllOpen ? [] : withDetails));
+            }}
+            // Centred on the 36px line, past the 12px padding, chevron and gap.
+            css={{ position: "absolute", top: 6, insetInlineEnd: 38 }}
+          />
+        </div>
       ) : null}
       {/* A group's rows are raised tiles on the card, under a 3:1 divider. */}
-      <div
-        css={{
-          display: tools.some(isShown) ? "grid" : "none",
-          gap: theme.space(1),
-          padding: isGroup ? theme.space(2) : 0,
-          borderTop: isGroup ? `1px solid ${theme.color.borderStrong}` : undefined,
-          minWidth: 0,
-        }}
-      >
-        {tools.map((tool, index) => (
-          <ToolRow
-            key={index}
-            tool={tool}
-            hidden={!isShown(tool)}
-            nested={isGroup}
-          />
-        ))}
-      </div>
+      {isGroup ? (
+        <Collapse open={tools.some(isShown)}>
+          <div
+            css={{
+              display: "grid",
+              padding: `${theme.space(1)} ${theme.space(2)} ${theme.space(2)}`,
+              borderTop: `1px solid ${theme.color.borderStrong}`,
+              minWidth: 0,
+            }}
+          >
+            {tools.map((tool, index) => (
+              <Collapse key={index} open={isShown(tool)}>
+                <div css={{ paddingTop: theme.space(1) }}>{row(tool, index)}</div>
+              </Collapse>
+            ))}
+          </div>
+        </Collapse>
+      ) : (
+        row(tools[0]!, 0)
+      )}
     </div>
   );
 }
 
 function ToolRow({
   tool,
-  hidden,
   nested,
+  isOpen,
+  onToggle,
 }: {
   tool: ToolSummary;
-  hidden: boolean;
   nested: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
 }) {
   const theme = useTheme();
-  const [isOpen, setOpen] = useState(false);
-  const hasDetails = tool.args !== undefined || tool.result !== undefined;
+  const hasExtras = Boolean(tool.note) || tool.images.length > 0;
   return (
     <div
       data-testid="conversation-tool-call"
       data-tool-name={tool.name}
       data-status={tool.status}
-      hidden={hidden}
-      css={{
-        display: hidden ? "none" : "grid",
-        minWidth: 0,
-        paddingBottom: tool.note || isOpen || tool.images.length > 0 ? theme.space(3) : 0,
-        gap: theme.space(2),
-      }}
+      css={{ display: "grid", minWidth: 0, paddingBottom: hasExtras ? theme.space(3) : 0 }}
     >
       <ToggleLine
         testId="conversation-tool-toggle"
         isOpen={isOpen}
-        onToggle={hasDetails ? () => setOpen(!isOpen) : undefined}
+        onToggle={hasDetails(tool) ? onToggle : undefined}
         label={isOpen ? "Hide details" : "Show details"}
         nested={nested}
         aside={
@@ -157,6 +182,7 @@ function ToolRow({
         <div
           data-testid="conversation-tool-error"
           css={{
+            marginTop: theme.space(2),
             color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted,
             fontSize: 12,
             lineHeight: 1.5,
@@ -172,14 +198,15 @@ function ToolRow({
           {tool.note}
         </div>
       ) : null}
-      {isOpen ? (
-        <div css={{ paddingInline: `${INDENT}px 12px`, minWidth: 0 }}>
+      <Collapse open={isOpen} lazy>
+        {/* The row's own bottom padding, when nothing below the details already gives it. */}
+        <div css={{ padding: `${theme.space(2)} 12px ${hasExtras ? 0 : theme.space(3)} ${INDENT}px`, minWidth: 0 }}>
           <Panel>
             {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
             {tool.result !== undefined ? <Payload label="Result" testId="conversation-tool-result" body={tool.result} /> : null}
           </Panel>
         </div>
-      ) : null}
+      </Collapse>
       {/* Not through markdown: react-markdown strips `data:` URIs. */}
       {tool.images.map((src, index) => (
         <img
@@ -191,6 +218,7 @@ function ToolRow({
             display: "block",
             maxWidth: `calc(100% - ${INDENT + 12}px)`,
             maxHeight: 360,
+            marginTop: theme.space(2),
             marginInlineStart: INDENT,
             borderRadius: theme.radius.sm,
             border: `1px solid ${theme.color.border}`,
@@ -222,9 +250,7 @@ function ToggleLine({
   children: ReactNode;
 }) {
   const theme = useTheme();
-  const { mode } = useThemeMode();
-  const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
-  const tile = { background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${theme.color.border}` };
+  const tile = useNestedTile();
   const line = {
     position: "relative",
     display: "flex",
@@ -235,9 +261,9 @@ function ToggleLine({
     minHeight: 36,
     padding: `${theme.space(2)} ${theme.space(3)}`,
     border: "none",
-    borderRadius: nested ? theme.radius.sm : 0,
+    borderRadius: 0,
     background: "transparent",
-    ...(nested ? tile : null),
+    ...(nested ? tile.rest : null),
     color: theme.color.textMuted,
     fontSize: 13,
     lineHeight: "20px",
@@ -263,8 +289,8 @@ function ToggleLine({
         ...line,
         cursor: "pointer",
         transition: "none",
-        "&:hover": { background: nested ? palette.codeHoverBg : theme.color.rowHoverBg },
-        "&:active": { background: nested ? palette.codePressBg : theme.color.rowPressBg },
+        "&:hover": { background: nested ? tile.hoverBg : theme.color.rowHoverBg },
+        "&:active": { background: nested ? tile.pressBg : theme.color.rowPressBg },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
       }}
     >
@@ -312,42 +338,18 @@ export function Payload({ label, testId, body }: { label: string; testId: string
   const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
   const { syntax } = palette;
   const tokens = useMemo(() => jsonTokens(body), [body]);
-  async function copy() {
-    if (await copyText(body)) toast.success(`${label} copied`);
-    else toast.error(`Could not copy ${label.toLowerCase()}`);
-  }
   return (
-    <section aria-label={label} css={{ display: "grid", gap: theme.space(1), minWidth: 0 }}>
-      <div
-        css={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          color: theme.color.textMuted,
-          fontSize: 11,
-          fontWeight: 700,
-          letterSpacing: "0.06em",
-          textTransform: "uppercase",
-        }}
-      >
-        {label}
-        <IconButton label={`Copy ${label.toLowerCase()}`} onClick={() => void copy()}>
-          <Copy size={14} aria-hidden />
-        </IconButton>
-      </div>
+    <CodeFrame aria-label={label} label={label} copyName={label} text={body}>
       <pre
         data-testid={testId}
         tabIndex={0}
         css={{
           margin: 0,
-          padding: `${theme.space(2)} ${theme.space(3)}`,
-          border: `1px solid ${palette.codeBorder}`,
-          borderRadius: theme.radius.sm,
-          background: palette.codeBg,
+          padding: `${CODE_METRICS.padding}px ${CODE_METRICS.gutter}px`,
           fontFamily: theme.font.mono,
-          fontSize: 12,
-          lineHeight: 1.5,
-          color: theme.color.text,
+          fontSize: CODE_METRICS.fontSize,
+          lineHeight: `${CODE_METRICS.lineHeight}px`,
+          color: palette.body,
           // Not wrapped: wrapping JSON breaks indentation and splits tokens, so it scrolls instead.
           whiteSpace: "pre",
           overflow: "auto",
@@ -368,41 +370,15 @@ export function Payload({ label, testId, body }: { label: string; testId: string
             )
           : body}
       </pre>
-    </section>
-  );
-}
-
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  const theme = useTheme();
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      css={{
-        display: "inline-grid",
-        placeItems: "center",
-        width: 28,
-        height: 28,
-        border: "none",
-        borderRadius: theme.radius.sm,
-        background: "transparent",
-        color: theme.color.textMuted,
-        cursor: "pointer",
-        transition: "none",
-        "&:hover": { background: theme.color.rowHoverBg, color: theme.color.text },
-        "&:active": { background: theme.color.rowPressBg, color: theme.color.text },
-        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
-      }}
-    >
-      {children}
-    </button>
+    </CodeFrame>
   );
 }
 
 // region Helpers
 
 const NOT_RUN_NOTE = "Permission was denied, so this tool was not run.";
+
+const hasDetails = (tool: ToolSummary) => tool.args !== undefined || tool.result !== undefined;
 
 // Keyed by part object, so a re-render with a new parts array does not rebuild megabytes of image data URIs.
 const argsCache = new WeakMap<ConversationDataPart, string>();
