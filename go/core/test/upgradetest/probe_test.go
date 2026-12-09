@@ -19,7 +19,9 @@ func TestProbe(t *testing.T) {
 			}
 			return nil
 		})
-		require.Eventually(t, func() bool { return calls.Load() >= 9 }, 5*time.Second, time.Millisecond)
+		// Requests run one at a time, so the tenth call starts only after the
+		// probe records the ninth. Stopping drops only the request in flight.
+		require.Eventually(t, func() bool { return calls.Load() >= 10 }, 5*time.Second, time.Millisecond)
 		sent, failures := p.finish()
 		require.GreaterOrEqual(t, sent, 9)
 		require.Len(t, failures, sent/3)

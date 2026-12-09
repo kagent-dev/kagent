@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // HelmChart is a chart reference for `helm upgrade`: an OCI or repository
@@ -94,6 +96,9 @@ func (h *HelmUpgrade) Upgrade(t *testing.T) {
 		kubectl(t, "rollout", "status", "daemonset/atelet", "-n", substrateNS, "--timeout=10m")
 		// Workers must run the new image before the Substrate control plane moves.
 		upgradeRelease(t, kagentRelease, h.previousKagent, "--reuse-values", "--set", "substrateWorkerPool.workerImage="+h.WorkerImage)
+		// Helm treats the WorkerPool as ready once it is applied, and Substrate
+		// replaces the worker pods afterwards.
+		waitForWorkers(t, e2efixture.KubeClient(t), workerPool, h.WorkerImage)
 		upgradeRelease(t, substrateCRDsRelease, h.SubstrateCRDs)
 		upgradeRelease(t, substrateRelease, h.Substrate, "-f", values[substrateRelease])
 	}

@@ -16,7 +16,7 @@ import (
 	kagentsetup "github.com/kagent-dev/kagent/go/core/pkg/postgressetup"
 )
 
-// The scenario runs its own PostgreSQL, as a customer with an external
+// The scenario runs its own PostgreSQL, as a user with an external
 // database does, so `kagent db migrate` can log in with a password.
 const (
 	databaseNamespace = "kagent-upgrade-db"

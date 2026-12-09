@@ -39,14 +39,17 @@ func TestUpgrade(t *testing.T) {
 	workerImage := "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v" + substrateVersion
 	// The previous release is a published one, or a local build of a release
 	// branch for the nightly upgrade from the branch tip.
+	// In ref mode, from is a git ref, not an image tag.
 	previousChart := kagentChartRepository + "kagent"
-	previousKagent := map[string]any{}
-	previousValues := map[string]any{"config": sandboxGuest(pinnedImage(t, "ghcr.io/kagent-dev/kagent/sandbox-guest:"+strings.TrimPrefix(from, "v")))}
+	var previousKagent, previousValues map[string]any
 	if previousRoot := kagentenv.E2EPreviousRepoRoot.Get(); previousRoot != "" {
 		previousTag := requireEnv(t, kagentenv.E2EPreviousImageTag)
 		previousChart = filepath.Join(previousRoot, "helm", "kagent")
 		previousKagent = map[string]any{"repository": filepath.Join(previousRoot, "helm") + "/", "version": previousTag}
 		previousValues = localImages(t, registry, previousTag)
+	} else {
+		previousKagent = map[string]any{}
+		previousValues = map[string]any{"config": sandboxGuest(pinnedImage(t, "ghcr.io/kagent-dev/kagent/sandbox-guest:"+strings.TrimPrefix(from, "v")))}
 	}
 	config := previousInstallConfig(t, previousKagent, previousValues)
 	substrate := func(chart string) upgradetest.HelmChart {

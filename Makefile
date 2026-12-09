@@ -554,13 +554,15 @@ helm-uninstall: ## Uninstall kagent and kagent-crds Helm releases from the kind 
 # release; CI passes it, so the resolver runs only when it is unset.
 # KAGENT_E2E_LOCAL_HOST lets agents reach the mock LLM and MCP servers.
 UPGRADE_FROM_VERSION ?= $(shell ./scripts/upgrade-from-version.sh)
-UPGRADE_FROM_CLI = /tmp/kagent-$(UPGRADE_FROM_VERSION)-$(LOCALOS)-$(LOCALARCH)
+# A leading v is optional.
+upgrade_from = $(patsubst v%,%,$(UPGRADE_FROM_VERSION))
+UPGRADE_FROM_CLI = /tmp/kagent-$(upgrade_from)-$(LOCALOS)-$(LOCALARCH)
 
 .PHONY: announce-upgrade-from
 announce-upgrade-from: ## Print the upgrade-from -> to versions (runs before the build so it is clear up front)
-	@[ -n "$(UPGRADE_FROM_VERSION)" ] || { echo "UPGRADE_FROM_VERSION is empty; set it explicitly or ensure git tags are fetched." >&2; exit 1; }
-	@case "$(UPGRADE_FROM_VERSION)" in 0.*|1.0.0-*) echo "$(UPGRADE_FROM_VERSION) predates v1.0.0, and v1 supports only fresh installs; set UPGRADE_FROM_VERSION to v1.0.0 or later." >&2; exit 1;; esac
-	@echo "=== Upgrade test: FROM $(UPGRADE_FROM_VERSION) TO $(VERSION). Building current images next. ==="
+	@[ -n "$(upgrade_from)" ] || { echo "UPGRADE_FROM_VERSION is empty; set it explicitly or ensure git tags are fetched." >&2; exit 1; }
+	@case "$(upgrade_from)" in 0.*|1.0.0-*) echo "$(upgrade_from) predates 1.0.0, and v1 supports only fresh installs; set UPGRADE_FROM_VERSION to 1.0.0 or later, for example UPGRADE_FROM_VERSION=1.0.1." >&2; exit 1;; esac
+	@echo "=== Upgrade test: FROM $(upgrade_from) TO $(VERSION). Building current images next. ==="
 
 # run-upgrade-test runs the scenario; $(1) adds the previous release's inputs.
 define run-upgrade-test
@@ -583,9 +585,9 @@ endef
 
 .PHONY: run-upgrade-tests
 run-upgrade-tests: announce-upgrade-from use-kind-cluster build build-cli-local helm-dev ## Test an upgrade from UPGRADE_FROM_VERSION to this build, and its rollback
-	curl -fsSL -o $(UPGRADE_FROM_CLI) https://github.com/kagent-dev/kagent/releases/download/v$(UPGRADE_FROM_VERSION)/kagent-$(LOCALOS)-$(LOCALARCH)
+	curl -fsSL -o $(UPGRADE_FROM_CLI) https://github.com/kagent-dev/kagent/releases/download/v$(upgrade_from)/kagent-$(LOCALOS)-$(LOCALARCH)
 	chmod +x $(UPGRADE_FROM_CLI)
-	$(call run-upgrade-test,KAGENT_E2E_UPGRADE_FROM_VERSION=$(UPGRADE_FROM_VERSION) KAGENT_E2E_PREVIOUS_CLI=$(UPGRADE_FROM_CLI))
+	$(call run-upgrade-test,KAGENT_E2E_UPGRADE_FROM_VERSION=$(upgrade_from) KAGENT_E2E_PREVIOUS_CLI=$(UPGRADE_FROM_CLI))
 
 # run-upgrade-tests-from-ref builds the previous release from UPGRADE_FROM_REF,
 # such as origin/release/v1.0.x, in a git worktree instead of downloading it.

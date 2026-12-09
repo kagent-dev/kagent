@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: List release branches
         id: list
+        # An explicit bash sets pipefail, so a failed git ls-remote fails the job.
+        shell: bash
         run: |
           # v1 supports only fresh installs, so earlier lines have no upgrade path.
           branches="$(git ls-remote --heads "https://github.com/${GITHUB_REPOSITORY}" 'refs/heads/release/v*' \

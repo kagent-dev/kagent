@@ -106,7 +106,11 @@ func recordControllerRestarts(ctx context.Context, kube ctrlclient.Client, label
 // watchControllerRestarts records the restart count of every controller pod,
 // including pods that a rollout deletes later, until the returned function
 // runs. That function returns each pod's restarts during the watch: restarts
-// before it, such as during the install, do not count.
+// before it, such as during the install, do not count. It fails if a pod list
+// failed, because pods deleted during a failed list are not recorded.
+//
+// ponytail: it polls every 2 seconds, so it misses a pod that restarts and is
+// deleted between two polls. Watch pods if that gap matters.
 func watchControllerRestarts(t *testing.T, kube ctrlclient.Client, labels map[string]string) func() map[string]int32 {
 	t.Helper()
 	before := map[string]int32{}
@@ -117,7 +121,8 @@ func watchControllerRestarts(t *testing.T, kube ctrlclient.Client, labels map[st
 		return recordControllerRestarts(ctx, kube, labels, seen)
 	})
 	return func() map[string]int32 {
-		watch.finish()
+		_, failures := watch.finish()
+		require.Empty(t, failures, "the restart watch could not list controller pods:\n%s", strings.Join(failures, "\n"))
 		require.NoError(t, recordControllerRestarts(t.Context(), kube, labels, seen))
 		return restartsSince(before, seen)
 	}
@@ -142,16 +147,35 @@ func waitForWorkers(t *testing.T, kube ctrlclient.Client, pool, image string) {
 			return false, err
 		}
 		images = nil
-		done := len(pods.Items) > 0
 		for _, pod := range pods.Items {
 			for _, status := range pod.Status.ContainerStatuses {
 				images = append(images, pod.Name+"="+status.Image)
-				done = done && pod.DeletionTimestamp == nil && status.Ready && status.Image == image
 			}
 		}
-		return done, nil
+		return workersReady(pods.Items, image), nil
 	})
 	require.NoError(t, err, "WorkerPool %s pods do not all run %s; last images: %v", pool, image, images)
+}
+
+// workersReady reports whether there is a pod and every pod is not being
+// deleted and has a ready status on image for each container in its spec. A
+// Pending pod has no container statuses, so it is not ready.
+func workersReady(pods []corev1.Pod, image string) bool {
+	if len(pods) == 0 {
+		return false
+	}
+	for _, pod := range pods {
+		if pod.DeletionTimestamp != nil {
+			return false
+		}
+		for _, container := range pod.Spec.Containers {
+			i := slices.IndexFunc(pod.Status.ContainerStatuses, func(status corev1.ContainerStatus) bool { return status.Name == container.Name })
+			if i < 0 || !pod.Status.ContainerStatuses[i].Ready || pod.Status.ContainerStatuses[i].Image != image {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // controllerTarget returns the gRPC target of the controller LoadBalancer

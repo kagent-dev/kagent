@@ -330,8 +330,10 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 // sessionProbe alternates a read and a write of one Session. Each request
 // opens a new connection to target without waiting for readiness, so it
 // reaches the Service as a new client does. A connection that cannot be opened
-// is retried once after a second, as a gRPC client reconnects for a request
-// that reached no server, and the retry is added to retries. Any other error fails the request.
+// is retried once after a second and added to retries, because clients must
+// retry: for a second or two after a controller pod starts terminating, new
+// connections to it fail (https://github.com/kagent-dev/kagent/issues/3928).
+// Any other error fails the request.
 func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
 	requests := 0
 	return func(ctx context.Context) error {
@@ -339,7 +341,6 @@ func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retri
 		tcp, err := dialTCP(ctx, target)
 		if err != nil {
 			*retries = append(*retries, fmt.Sprintf("%s: %v", time.Now().UTC().Format(time.RFC3339Nano), err))
-			// gRPC waits a second before its first reconnection, too.
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
