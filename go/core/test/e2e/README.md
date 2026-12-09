@@ -221,7 +221,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-alpha2 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.1 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
