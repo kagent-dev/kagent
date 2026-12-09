@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useHref, useLocation, useNavigate } from "react-router-dom";
 import { Alert, Button, Descriptions, Modal, Skeleton } from "antd";
 import { ArrowUpRight } from "lucide-react";
 import { useTheme } from "@emotion/react";
@@ -51,6 +51,8 @@ export function ConversationDetailsModal({
   const links = useExtensionAgentLinks();
   // Through `agentLinks.details` like the rail, so a product serving this page itself gets it.
   const detailsHref = data ? links?.details?.({ id: data.id }) ?? agentUrl.details({ id: data.id }) : undefined;
+  // With the router's basename, for a new-tab or copied link; `navigate` adds it itself.
+  const detailsLinkHref = useHref(detailsHref ?? "");
 
   const agentHref = data?.agent
     ? agentPageUrl({
@@ -70,7 +72,7 @@ export function ConversationDetailsModal({
           // A real `href`, so it reads as a link and opens in a new tab on a modified
           // click; a plain click stays in the app.
           <Button
-            href={detailsHref}
+            href={detailsLinkHref}
             icon={<ArrowUpRight size={14} aria-hidden />}
             data-testid="conversation-details-open-page"
             onClick={(event) => {

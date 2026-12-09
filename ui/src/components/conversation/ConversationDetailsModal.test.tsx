@@ -9,11 +9,11 @@ import { ConversationDetailsModal } from "./ConversationDetailsModal";
 
 const instance = mockAgentInstances[0];
 
-function renderAt(path: string, extensions: AppExtensionConfig[] = []) {
+function renderAt(path: string, extensions: AppExtensionConfig[] = [], basename?: string) {
   render(
     <ThemeProvider theme={themeFor("light")}>
       <AppExtensionsProvider extensions={extensions}>
-        <MemoryRouter initialEntries={[path]}>
+        <MemoryRouter initialEntries={[path]} basename={basename}>
           <ConversationDetailsModal instance={{ data: instance }} open onClose={() => {}} />
         </MemoryRouter>
       </AppExtensionsProvider>
@@ -34,6 +34,20 @@ describe("ConversationDetailsModal", () => {
       "href",
       `/agents/${instance.id}`,
     );
+  });
+
+  it("prefixes the link with the router's base path", () => {
+    renderAt(`/ui/agents/${instance.id}/conversation`, [], "/ui");
+    expect(screen.getByTestId("conversation-details-open-page")).toHaveAttribute(
+      "href",
+      `/ui/agents/${instance.id}`,
+    );
+  });
+
+  it("does not offer the details page while already on it, under a base path too", () => {
+    renderAt(`/ui/agents/${instance.id}`, [], "/ui");
+    expect(screen.getByTestId("conversation-details-fields")).toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-details-open-page")).toBeNull();
   });
 
   it("does not offer the details page while already on it", () => {
