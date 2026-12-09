@@ -74,7 +74,7 @@ func startTestServer(t *testing.T) (*httptest.Server, *grpc.ClientConn) {
 		t.Fatalf("NewA2AServer: %v", err)
 	}
 
-	testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+	testServer := httptest.NewUnstartedServer(srv.Handler())
 	testServer.Config.Protocols = srv.httpServer.Protocols
 	testServer.Start()
 	conn, err := grpc.NewClient(testServer.Listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -242,7 +242,7 @@ func runA2ARequest(t *testing.T, flush bool) tracetest.SpanStubs {
 	req.Header.Set(a2atype.SvcParamVersion, string(a2atype.Version))
 	rec := httptest.NewRecorder()
 
-	srv.httpServer.Handler.ServeHTTP(rec, req)
+	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unexpected status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -332,7 +332,7 @@ func TestA2ARequestSizeLimit(t *testing.T) {
 			req.ContentLength = tt.contentLength
 			rec := httptest.NewRecorder()
 
-			srv.httpServer.Handler.ServeHTTP(rec, req)
+			srv.Handler().ServeHTTP(rec, req)
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("unexpected status %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
@@ -353,7 +353,7 @@ func TestA2ARequestSizeLimitDisabled(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("123456"))
 	rec := httptest.NewRecorder()
 
-	srv.httpServer.Handler.ServeHTTP(rec, req)
+	srv.Handler().ServeHTTP(rec, req)
 
 	if rec.Code == http.StatusRequestEntityTooLarge {
 		t.Errorf("request size limit was not disabled: %s", rec.Body.String())
@@ -413,7 +413,7 @@ func TestAuthRequiredTurnEnds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+		testServer := httptest.NewUnstartedServer(srv.Handler())
 		testServer.Config.Protocols = srv.httpServer.Protocols
 		testServer.Start()
 		t.Cleanup(func() { srv.grpcServer.Stop(); testServer.Close() })
@@ -476,7 +476,7 @@ func TestRequestSpanExportedBeforeQuiescentEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+			testServer := httptest.NewUnstartedServer(srv.Handler())
 			testServer.Config.Protocols = srv.httpServer.Protocols
 			testServer.Start()
 			defer testServer.Close()
@@ -538,7 +538,7 @@ func TestConfiguredHealthPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewA2AServer: %v", err)
 	}
-	testServer := httptest.NewServer(srv.httpServer.Handler)
+	testServer := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() { srv.grpcServer.Stop(); testServer.Close() })
 	// The JSON-RPC handler owns "/", so an unregistered probe path never returns the probe body.
 	for path, want := range map[string]bool{"/ping": true, "/ping/child": false, "/healthz": false} {
@@ -600,7 +600,7 @@ func TestUnreachableCollectorCostsOneFlushBudgetPerRequest(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	start := time.Now()
-	srv.httpServer.Handler.ServeHTTP(rec, req)
+	srv.Handler().ServeHTTP(rec, req)
 	elapsed := time.Since(start)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
@@ -628,7 +628,7 @@ func TestGRPCServerSpanExportedBeforeStreamEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+	testServer := httptest.NewUnstartedServer(srv.Handler())
 	testServer.Config.Protocols = srv.httpServer.Protocols
 	testServer.Start()
 	conn, err := grpc.NewClient(testServer.Listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))

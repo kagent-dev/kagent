@@ -111,7 +111,7 @@ func sendMessage(t *testing.T, server *A2AServer, request *a2atype.SendMessageRe
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set(a2atype.SvcParamVersion, string(a2atype.Version))
 	recorder := httptest.NewRecorder()
-	server.httpServer.Handler.ServeHTTP(recorder, httpRequest)
+	server.Handler().ServeHTTP(recorder, httpRequest)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("unexpected status %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -332,7 +332,7 @@ func TestRequestSpanCompletesWhenAStreamingClientDisconnects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testServer := httptest.NewUnstartedServer(server.httpServer.Handler)
+	testServer := httptest.NewUnstartedServer(server.Handler())
 	testServer.Config.Protocols = server.httpServer.Protocols
 	testServer.Start()
 	defer testServer.Close()
@@ -470,7 +470,7 @@ func TestRequestSpanCompletesOnAStreamingMessageResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testServer := httptest.NewUnstartedServer(server.httpServer.Handler)
+	testServer := httptest.NewUnstartedServer(server.Handler())
 	testServer.Config.Protocols = server.httpServer.Protocols
 	testServer.Start()
 	defer testServer.Close()
@@ -500,4 +500,90 @@ func TestRequestSpanCompletesOnAStreamingMessageResult(t *testing.T) {
 	}
 
 	requestSpan(t, exporter)
+}
+
+// identityExecutor records the request identity on the invocation, as the ADK
+// executor does, then runs a substrateExecutor turn.
+type identityExecutor struct{ substrateExecutor }
+
+func (e identityExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
+	tracing.InvocationFromContext(ctx).SetAttributes(tracing.RequestIdentity(reqCtx.ContextID, string(reqCtx.TaskID), false)...)
+	return e.substrateExecutor.Execute(ctx, reqCtx)
+}
+
+func TestHandlerServesTheTracedA2AServer(t *testing.T) {
+	t.Run("Given a server with telemetry behind httptest, when health and agent card requests go through Handler, assert that no span is exported", func(t *testing.T) {
+		exporter, testServer := newHandlerFixture(t)
+
+		for _, path := range []string{"/healthz", a2asrv.WellKnownAgentCardPath} {
+			response, err := testServer.Client().Get(testServer.URL + path)
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want %d", path, response.StatusCode, http.StatusOK)
+			}
+		}
+
+		if spans := exporter.GetSpans(); len(spans) != 0 {
+			t.Errorf("exported %d spans for health and agent card requests, want none", len(spans))
+		}
+	})
+
+	t.Run("Given a server with telemetry behind httptest, when a JSON-RPC SendMessage goes through Handler, assert that the a2a.request span carries the segment", func(t *testing.T) {
+		exporter, testServer := newHandlerFixture(t)
+
+		body, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": "1", "method": "SendMessage",
+			"params": &a2atype.SendMessageRequest{Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi"))},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, testServer.URL, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(a2atype.SvcParamVersion, string(a2atype.Version))
+		response, err := testServer.Client().Do(request)
+		if err != nil {
+			t.Fatalf("JSON-RPC SendMessage: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("JSON-RPC SendMessage status = %d, want %d", response.StatusCode, http.StatusOK)
+		}
+
+		span := requestSpan(t, exporter)
+		if span.Name != tracing.TransportSpanName {
+			t.Errorf("span name = %q, want %q", span.Name, tracing.TransportSpanName)
+		}
+		if got := spanAttribute(span, tracing.AttributeSegment); got != tracing.SegmentInitial {
+			t.Errorf("%s = %q, want %q", tracing.AttributeSegment, got, tracing.SegmentInitial)
+		}
+		if got := spanAttribute(span, tracing.AttributeTaskID); got == "" {
+			t.Errorf("%s is empty", tracing.AttributeTaskID)
+		}
+		if got := spanAttribute(span, tracing.AttributeTaskState); got != string(a2atype.TaskStateCompleted) {
+			t.Errorf("%s = %q, want %q", tracing.AttributeTaskState, got, a2atype.TaskStateCompleted)
+		}
+	})
+}
+
+func newHandlerFixture(t *testing.T) (*tracetest.InMemoryExporter, *httptest.Server) {
+	t.Helper()
+	exporter := syncExporter(t)
+	server, err := NewA2AServer(a2atype.AgentCard{}, identityExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{
+		Port:      "0",
+		Telemetry: tracing.RuntimeTelemetry{Runtime: tracing.RuntimeADKGo, AgentName: "reporter", AgentNamespace: "team"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testServer := httptest.NewServer(server.Handler())
+	t.Cleanup(testServer.Close)
+	return exporter, testServer
 }
