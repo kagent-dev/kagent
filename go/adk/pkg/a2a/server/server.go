@@ -248,6 +248,14 @@ func withRequestSizeLimit(next http.Handler, maxContentLength int64) http.Handle
 	})
 }
 
+// Handler returns the handler Start serves on the A2A port: JSON-RPC with the
+// request size limit, gRPC over h2c, the health and agent card routes, tracing
+// and flushing. It does not start the readiness listener. To serve gRPC, the
+// caller's server must allow unencrypted HTTP/2.
+func (s *A2AServer) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
 // Start initializes and starts the HTTP server.
 func (s *A2AServer) Start() error {
 	s.logger.Info("starting Go ADK server!", "addr", s.httpServer.Addr)
