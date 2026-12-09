@@ -70,3 +70,65 @@ func TestOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestAccessAllows(t *testing.T) {
+	access, err := CanonicalAccess([]string{"https://api.example.com", "https://*.wild.example.com", "http://plain.example.com"}, nil, nil)
+	require.NoError(t, err)
+	scenarios := []struct {
+		name   string
+		origin string
+		want   bool
+	}{
+		{"an exact origin", "https://api.example.com", true},
+		{"a different port", "https://api.example.com:8443", false},
+		{"a different scheme", "http://api.example.com", false},
+		{"one label under a wildcard", "https://a.wild.example.com", true},
+		{"two labels under a wildcard", "https://a.b.wild.example.com", false},
+		{"the wildcard's own domain", "https://wild.example.com", false},
+		{"an HTTP origin on its default port", "http://plain.example.com:80", true},
+	}
+	for _, s := range scenarios {
+		t.Run("Given grants with an exact and a wildcard origin, when checking "+s.name+", assert that Allows is "+fmt.Sprint(s.want), func(t *testing.T) {
+			origin, err := ParseOrigin(s.origin)
+			require.NoError(t, err)
+			require.Equal(t, s.want, access.Allows(origin))
+		})
+	}
+}
+
+func TestOriginOf(t *testing.T) {
+	const ungrantable = "ungrantable"
+	scenarios := []struct {
+		name   string
+		target string
+		want   string // the origin, ungrantable, or empty when the target names no host
+	}{
+		{"a full URL with a path", "https://api.github.com/repos/x?page=2", "https://api.github.com:443"},
+		{"a bare host", "api.github.com", "https://api.github.com:443"},
+		{"a host and port", "api.github.com:8443/v1", "https://api.github.com:8443"},
+		{"an HTTP URL", "http://Plain.Example.com/x", "http://plain.example.com:80"},
+		{"an IP address", "10.0.0.1:8080", ungrantable},
+		{"an IP URL", "http://169.254.169.254/latest", ungrantable},
+		{"a non-HTTP scheme", "ftp://files.example.com/a", ungrantable},
+		{"an unparseable URL", "https://exa mple.com/%zz", ungrantable},
+		{"a wildcard", "https://*.github.com", ungrantable},
+		{"a single-label host", "http://localhost:8080", "http://localhost:8080"},
+		{"an internal DNS name", "http://metadata.google.internal/computeMetadata/v1", "http://metadata.google.internal:80"},
+		{"a bare word", "kubectl", ""},
+		{"a Kubernetes resource", "pods/team-a", ""},
+		{"an SSH remote", "git@github.com:org/repo.git", ""},
+	}
+	for _, s := range scenarios {
+		t.Run(fmt.Sprintf("Given %s, when reducing it, assert that OriginOf returns %q", s.name, s.want), func(t *testing.T) {
+			origin, isHost := OriginOf(s.target)
+			got := ""
+			switch {
+			case origin != nil:
+				got = origin.String()
+			case isHost:
+				got = ungrantable
+			}
+			require.Equal(t, s.want, got)
+		})
+	}
+}

@@ -39,6 +39,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	adkconfig.AddActorMCP(compiled.Config, c.settings.GetControlPlaneUrl())
 	template, harness := input.Root.Template, input.Harness
 	configJSON, err := runtimeconfig.Marshal(&configv1.ADKConfig{
 		Runtime:   translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),

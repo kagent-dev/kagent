@@ -70,6 +70,53 @@ type Access struct {
 	TokenPassthroughTargets []egresspolicy.GatewayTarget `json:"tokenPassthroughTargets,omitempty" db:"-"`
 }
 
+// Allows reports whether a destination covers origin; scheme and port must match.
+// "*." covers one leftmost label, like Substrate's HostnamePattern.Matches.
+func (a Access) Allows(origin *url.URL) bool {
+	host := origin.Hostname()
+	for _, raw := range a.Destinations {
+		d, err := ParseOrigin(raw)
+		if err != nil || d.Scheme != origin.Scheme || d.Port() != origin.Port() {
+			continue
+		}
+		pattern := d.Hostname()
+		if pattern == host {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(pattern, "*"); ok {
+			label, matched := strings.CutSuffix(host, suffix)
+			if matched && label != "" && !strings.Contains(label, ".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// OriginOf reduces a target to an origin. isHost is false when it names no host
+// (schemeless needs a dot); origin is nil when it is not one EgressPolicy origin.
+func OriginOf(target string) (origin *url.URL, isHost bool) {
+	schemeless := !strings.Contains(target, "://")
+	if schemeless {
+		target = "https://" + target
+	}
+	u, err := url.Parse(target)
+	if schemeless && (err != nil || !strings.Contains(u.Hostname(), ".")) {
+		return nil, false
+	}
+	if err != nil {
+		return nil, true
+	}
+	origin, err = ParseOrigin(Origin(u))
+	if err != nil {
+		return nil, true
+	}
+	if strings.HasPrefix(origin.Hostname(), "*.") {
+		return nil, true
+	}
+	return origin, true
+}
+
 // CanonicalAccess merges equivalent origins and validates destinations,
 // credentials and tokenPassthrough targets. Credentials cannot use a target's origin.
 func CanonicalAccess(destinations []string, credentials []Credential, targets []egresspolicy.GatewayTarget) (Access, error) {

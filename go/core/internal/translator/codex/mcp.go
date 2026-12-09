@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
 	codexconfig "github.com/kagent-dev/kagent/go/harness/codex/config"
@@ -26,10 +27,7 @@ type mcpCompilation struct {
 }
 
 func (c *Compiler) compileMCP(ctx context.Context, namespace string, tools []translator.ResolvedMCPTool) (mcpCompilation, error) {
-	if len(tools) == 0 {
-		return mcpCompilation{}, nil
-	}
-	result := mcpCompilation{servers: make(map[string]codexconfig.MCPServer, len(tools))}
+	result := mcpCompilation{servers: make(map[string]codexconfig.MCPServer, len(tools)+1)}
 	identities := map[string]string{}
 	for _, tool := range tools {
 		server := tool.Server
@@ -75,6 +73,11 @@ func (c *Compiler) compileMCP(ctx context.Context, namespace string, tools []tra
 		result.environment = append(result.environment, environment...)
 		result.egress = append(result.egress, host)
 	}
+	if _, ok := result.servers[apia2a.ActorMCPServer]; ok {
+		return mcpCompilation{}, translator.NewValidationError("Codex MCP server name %q is reserved", apia2a.ActorMCPServer)
+	}
+	actorURL, actorHeaders := translator.ActorMCP(c.settings.GetControlPlaneUrl())
+	result.servers[apia2a.ActorMCPServer] = codexconfig.MCPServer{URL: actorURL, Headers: actorHeaders}
 	return result, nil
 }
 

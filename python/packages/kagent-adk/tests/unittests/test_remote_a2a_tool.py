@@ -313,6 +313,34 @@ class TestFirstCall:
         assert result["status"] == "failed"
         assert "gateway.example" not in str(result)
 
+    async def test_access_wait_task_returns_what_the_child_waits_on(self):
+        """A subagent waiting on an access request is a result the parent relays, not a failure."""
+        tool = _make_tool()
+        message = attach_hitl_extension(
+            A2AMessage(role=Role.ROLE_AGENT, message_id="msg-1", parts=[A2APart(text="Waiting on access.")]),
+            {
+                "type": "access_request",
+                "requests": [{"id": "req-1", "kind": "egress", "key": "https://api.github.com:443"}],
+            },
+        )
+        task = Task(
+            id="task-1",
+            context_id="ctx-1",
+            status=TaskStatus(state=TaskState.TASK_STATE_AUTH_REQUIRED, message=message),
+        )
+        context = MockToolContext()
+        p, _ = _patch_client(tool, _async_yield((task, None)))
+        try:
+            result = await tool.run_async(args={"request": "go"}, tool_context=context.as_tool_context())
+        finally:
+            p.stop()
+
+        assert result == {
+            "result": f"{tool.name} is waiting on access to https://api.github.com:443 (request req-1).",
+            "subagent_session_id": "ctx-1",
+        }
+        assert context._confirmations == {}
+
     async def test_context_id_sent_in_outgoing_message(self):
         """The receiving Agent assigns the first conversation ID."""
         tool = _make_tool()

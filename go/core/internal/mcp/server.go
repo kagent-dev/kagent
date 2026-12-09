@@ -185,15 +185,7 @@ func (h *Handler) invokeAgent(ctx context.Context, _ *mcp.CallToolRequest, input
 	if err != nil {
 		return sessionToolError(err), InvokeAgentOutput{}, nil
 	}
-	var text string
-	if task.Status.State == a2atype.TaskStateAuthRequired {
-		// The task-aware path delivers a URL as an input request. Never copy
-		// its fallback prose into the result of a synchronous tool call.
-		text = "The agent requires authentication. This tool call cannot complete the sign-in."
-	} else {
-		text = taskText(task)
-	}
-	result, output := invocationResult(task, text)
+	result, output := invocationResult(task)
 	return result, output, nil
 }
 
@@ -249,7 +241,18 @@ func interactionContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-func invocationResult(task *a2atype.Task, text string) (*mcp.CallToolResult, InvokeAgentOutput) {
+func invocationResult(task *a2atype.Task) (*mcp.CallToolResult, InvokeAgentOutput) {
+	text, isError := taskText(task), task.Status.State == a2atype.TaskStateFailed || task.Status.State == a2atype.TaskStateRejected
+	if task.Status.State == a2atype.TaskStateAuthRequired {
+		if wait := apia2a.ParseAccessRequestWait(task.Status.Message); wait != nil {
+			// A wait on access requests is an answer: the person grants access, then continues the task.
+			text = wait.Summary("The agent")
+		} else {
+			// The task-aware path delivers a URL as an input request. Never copy
+			// its fallback prose into the result of a synchronous tool call.
+			text, isError = "The agent requires authentication. This tool call cannot complete the sign-in.", true
+		}
+	}
 	output := InvokeAgentOutput{
 		SessionID: task.ContextID,
 		TaskID:    string(task.ID), ContextID: task.ContextID,
@@ -260,9 +263,7 @@ func invocationResult(task *a2atype.Task, text string) (*mcp.CallToolResult, Inv
 		// The SDK omits a handler's output from an error result, so attach it
 		// here: a caller needs the task and session of a failed invocation.
 		StructuredContent: output,
-		IsError: task.Status.State == a2atype.TaskStateFailed ||
-			task.Status.State == a2atype.TaskStateRejected ||
-			task.Status.State == a2atype.TaskStateAuthRequired,
+		IsError:           isError,
 	}, output
 }
 
