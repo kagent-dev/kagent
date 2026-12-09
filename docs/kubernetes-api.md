@@ -33,8 +33,9 @@ Own reference types instead of reusing `corev1` ones such as
 `LocalObjectReference` and `TypedObjectReference`. kagent can't add fields,
 defaults, or validation to a type it doesn't own, and native semantics can
 differ: `TypedObjectReference` treats an omitted `apiGroup` as the core group.
-Model and MCP server references own `group` and `kind` fields that default to the
-kagent kind, and the controller rejects other kinds with reason `InvalidKind`.
+Model, MCP server, and egress policy references own `group` and `kind` fields
+that default to the kagent kind, and the controller rejects other kinds with
+reason `InvalidKind`.
 Existing `corev1` reference fields keep their type until they need to change.
 Start with same-namespace references; crossing namespaces requires an explicit
 authorization policy.

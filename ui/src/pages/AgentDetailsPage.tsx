@@ -16,7 +16,7 @@ import {
 import { paths } from "@/router/routes";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { agentPageUrl } from "@/components/agent/agentUrl";
-import { bareName, isNotFound, useAgent, useAgentInstance, useAgentInstances } from "@/api";
+import { bareName, isEgressPolicyRef, isNotFound, useAgent, useAgentInstance, useAgentInstances } from "@/api";
 import { buildPath } from "@/router/routes";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { backLinkState } from "@/router/backLink";
@@ -175,16 +175,22 @@ export function AgentDetailsPage() {
                   <Text css={{ color: theme.color.textMuted }}>{egressCopy.agent.none}</Text>
                 ) : (
                   <Space size={[12, 4]} wrap data-testid="instance-egress-policies">
-                    {egressRefs.map((ref) => (
-                      <ResourceLink
-                        key={ref.name}
-                        mono
-                        to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace ?? "", name: ref.name })}
-                        state={back}
-                      >
-                        {ref.name}
-                      </ResourceLink>
-                    ))}
+                    {egressRefs.map((ref) =>
+                      isEgressPolicyRef(ref) ? (
+                        <ResourceLink
+                          key={ref.name}
+                          mono
+                          to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace ?? "", name: ref.name })}
+                          state={back}
+                        >
+                          {ref.name}
+                        </ResourceLink>
+                      ) : (
+                        <Text key={ref.name} css={{ fontFamily: theme.font.mono }}>
+                          {ref.kind}/{ref.name}
+                        </Text>
+                      ),
+                    )}
                   </Space>
                 ),
               },

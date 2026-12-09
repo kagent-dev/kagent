@@ -420,6 +420,23 @@ describe("the fixture backend", () => {
   });
 });
 
+describe("agent egress conditions follow the controller", () => {
+  it("reports a reference to another kind as InvalidKind, even beside a same-named EgressPolicy", async () => {
+    const name = "egress-other-kind";
+    const spec = {
+      template: { ref: { name: "note-taker" } },
+      harnessRef: { name: "k8s-agent" },
+      egressPolicyRefs: [{ group: "example.com", kind: "Grant", name: "github-api" }],
+    };
+    const created = await invoke("agents.create", { namespace: "kagent", name, resource: { metadata: { name, namespace: "kagent" }, spec } });
+    expect(created.resource.status?.conditions?.find((condition) => condition.type === "EgressPoliciesApplied")).toMatchObject({
+      status: "False",
+      reason: "InvalidKind",
+      message: "kagent/github-api: unsupported kind Grant.example.com",
+    });
+  });
+});
+
 describe("harness writes follow the CRD", () => {
   const substrate = {
     workerPoolRef: { name: "kagent-default" },

@@ -806,7 +806,7 @@ func TestCompileAgentSharedADKConfig(t *testing.T) {
 			}
 			policy, secret := egressPolicy()
 			agent := inlineAgent(runtimeHarness, root)
-			agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+			agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 			revision, err := compiler(t, modelConfig(), child, runtimeHarness, policy, secret, remoteMCPServer("search", "https://search.example.com/mcp")).CompileAgent(context.Background(), agent)
 			require.NoError(t, err)
 			var config configv1.ADKConfig

@@ -1,6 +1,7 @@
 import { RuntimeState, RuntimeOperation } from "@/generated/kagent/api/v1/runtime_pb";
 import { AgentService } from "@/generated/kagent/api/v1/agents_pb";
 import type { Agent } from "@/api/domain/agents";
+import { isEgressPolicyRef } from "@/api/domain/egressPolicies";
 import { randomId } from "@/api/randomId";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { ActorState, SnapshotStorageState, type WorkerSchema, type ActorSchema } from "@/generated/api/ateapi/v1/ateapi_pb";
@@ -1764,11 +1765,18 @@ function reconciledStatus(namespace: string, spec: Agent["resource"]["spec"], pr
 function egressCondition(namespace: string, spec: Agent["resource"]["spec"], observedGeneration: number) {
   const refs = spec.egressPolicyRefs ?? [];
   if (refs.length === 0) return [];
-  const missing = refs.filter((ref) => !allEgressPolicies().some((row) => row.namespace === namespace && row.name === ref.name));
-  // Matches the controller: one issue per missing policy, each prefixed with its namespace/name.
-  const message = missing.map((ref) => `${namespace}/${ref.name}: egresspolicies.api.kagent.dev "${ref.name}" not found`).join("; ");
-  return [missing.length
-    ? { type: "EgressPoliciesApplied", status: "False", reason: "EgressPolicyNotFound", message, observedGeneration }
+  // Matches the controller: one issue per unresolved ref, sorted by namespace/name; the first sets the reason.
+  const issues = refs
+    .map((ref) => !isEgressPolicyRef(ref)
+      ? { ref, reason: "InvalidKind", message: `unsupported kind ${ref.kind}${ref.group ? `.${ref.group}` : ""}` }
+      : allEgressPolicies().some((row) => row.namespace === namespace && row.name === ref.name)
+        ? undefined
+        : { ref, reason: "EgressPolicyNotFound", message: `egresspolicies.api.kagent.dev "${ref.name}" not found` })
+    .filter((issue) => issue !== undefined)
+    .sort((a, b) => (a.ref.name < b.ref.name ? -1 : 1));
+  const message = issues.map((issue) => `${namespace}/${issue.ref.name}: ${issue.message}`).join("; ");
+  return [issues.length
+    ? { type: "EgressPoliciesApplied", status: "False", reason: issues[0].reason, message, observedGeneration }
     : { type: "EgressPoliciesApplied", status: "True", reason: "Applied", message: "All egress grants are admitted", observedGeneration }];
 }
 function stableHash(text: string): string {

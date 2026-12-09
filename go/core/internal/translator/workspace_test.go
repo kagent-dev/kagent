@@ -140,7 +140,7 @@ func TestWorkspaceRevisionIdentity(t *testing.T) {
 	secret.Data["authorization"] = []byte("Bearer rotated")
 	require.Equal(t, original, compile(), "Secret values are resolved only at the gateway")
 	agent.Generation++
-	agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "live"}}
+	agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "live"}}
 	require.Equal(t, original, compile(), "live policy edits and incidental generations do not change the prepared revision")
 	agent.Spec.Workspace.Repositories[0].Ref = "0123456789abcdef0123456789abcdef01234567"
 	pinned := compile()

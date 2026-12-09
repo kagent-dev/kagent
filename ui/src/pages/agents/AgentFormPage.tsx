@@ -1,5 +1,6 @@
 import {
   apiClient,
+  isEgressPolicyRef,
   useAgent,
   useAgentTemplates,
   useHarnesses,
@@ -142,8 +143,12 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
 
   const [chosenHarness, setHarnessRef] = useState(spec?.harnessRef.name);
   const [creatingHarness, setCreatingHarness] = useState(false);
+  // The picker manages EgressPolicy refs only; refs to other kinds are saved unchanged.
   const [egressRefs, setEgressRefs] = useState<string[]>(
-    () => (spec?.egressPolicyRefs ?? []).map((ref) => ref.name),
+    () => (spec?.egressPolicyRefs ?? []).filter(isEgressPolicyRef).map((ref) => ref.name),
+  );
+  const [otherEgressRefs, setOtherEgressRefs] = useState(
+    () => (spec?.egressPolicyRefs ?? []).filter((ref) => !isEgressPolicyRef(ref)),
   );
 
   const templates = useAgentTemplates(namespace || undefined);
@@ -204,7 +209,9 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
     if (!validation.attempt()) return;
     setSaving(true);
     const agentSpec = {
-      ...(egressRefs.length > 0 ? { egressPolicyRefs: egressRefs.map((ref) => ({ name: ref })) } : {}),
+      ...(egressRefs.length + otherEgressRefs.length > 0
+        ? { egressPolicyRefs: [...egressRefs.map((name) => ({ name })), ...otherEgressRefs] }
+        : {}),
       template: templateSource === "reference"
         ? { ref: { name: templateRef! } }
         : { inline: specFromDraft(inlineTemplate, spec?.template.inline) },
@@ -298,6 +305,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
                 setTemplateRef(undefined);
                 setHarnessRef(undefined);
                 setEgressRefs([]);
+                setOtherEgressRefs([]);
                 setTemplateDraft({ ...templateDraft, modelConfig: undefined, subAgentTools: [] });
               }}
             />
@@ -446,7 +454,12 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
               onChange={setEgressRefs}
               loading={egressPolicies.isLoading}
               maxCount={16}
-              options={(egressPolicies.data ?? []).map((policy) => ({ value: policy.name, label: policy.name }))}
+              // Names are unique across kinds, so a name held by another kind cannot be picked.
+              options={(egressPolicies.data ?? []).map((policy) => ({
+                value: policy.name,
+                label: policy.name,
+                disabled: otherEgressRefs.some((ref) => ref.name === policy.name),
+              }))}
               notFoundContent={egressPolicies.isLoading ? undefined : egressCopy.agent.empty}
             />
           </FormField>
