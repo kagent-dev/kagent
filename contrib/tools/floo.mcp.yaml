@@ -1,0 +1,30 @@
+## Floo MCP Server (remote)
+## https://getfloo.com/docs/guides/mcp
+## Floo lets agents build and run production web apps: hosting, Postgres,
+## auth, scheduled jobs and storage, managed through MCP (40 tools).
+##
+## Create the secret referenced below before applying this file. The secret
+## value must be the full Authorization header value, including the prefix:
+##
+##   kubectl create secret generic floo \
+##     --from-literal=FLOO_KEY='Bearer <your Floo API key>'
+##
+## Your Floo API key is the value of the FLOO_KEY environment variable in
+## Floo's own configuration. OAuth is also supported by the Floo server,
+## but this manifest uses the bearer-key flow the ToolServer config supports.
+apiVersion: kagent.dev/v1alpha1
+kind: ToolServer
+metadata:
+  name: floo
+spec:
+  config:
+    streamableHttp:
+      headersFrom:
+        - name: "Authorization"
+          valueFrom:
+            type: Secret
+            key: FLOO_KEY
+            valueRef: floo
+      timeout: 30s
+      url: https://api.getfloo.com/mcp
+  description: 'Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP.'
