@@ -1,4 +1,5 @@
 import { expect, test } from "../../fixtures/test";
+import { clickRefresh } from "../../helpers/resource";
 
 /**
  * The three authentication states, each driven end to end.
@@ -54,6 +55,48 @@ test.describe("auth", () => {
     await expect(page.getByTestId("header-user")).toContainText("alice");
     // Nothing asks them to sign in, because they are signed in.
     await expect(page.getByTestId("header-reauth")).toHaveCount(0);
+  });
+
+  test("an open dashboard restarts SSO once per expired session", async ({ page }) => {
+    const dashboard = "/?auth=authenticated#recent";
+    const signIns: string[] = [];
+    await page.route("**/oauth2/start?**", async (route) => {
+      const destination = new URL(route.request().url()).searchParams.get("rd");
+      signIns.push(destination ?? "");
+      await route.fulfill({ contentType: "text/html", body: "Sign in" });
+    });
+
+    async function expireOnRefresh() {
+      await page.evaluate(() => localStorage.setItem("kagent.mockScenario", "unauthenticated"));
+      await clickRefresh(page);
+      await page.waitForURL((url) => url.pathname === START);
+    }
+
+    await page.goto(dashboard);
+    await expect(page.getByTestId("header-user")).toContainText("alice");
+    await expect(page.getByTestId("recent-agent").first()).toBeVisible();
+    await expireOnRefresh();
+    expect(signIns).toEqual([dashboard]);
+
+    // The proxy returns the reader with the same unusable token.
+    await page.goto(dashboard);
+    await expect(page.getByTestId("dashboard-error")).toBeVisible();
+    await expect(page.getByTestId("header-reauth")).toBeVisible();
+    expect(signIns).toEqual([dashboard]);
+
+    await page.evaluate(() => localStorage.removeItem("kagent.mockScenario"));
+    await clickRefresh(page);
+    await expect(page.getByTestId("header-user")).toContainText("alice");
+    await expect(page.getByTestId("recent-agent").first()).toBeVisible();
+
+    await expireOnRefresh();
+    expect(signIns).toEqual([dashboard, dashboard]);
+  });
+
+  test("a permission denial keeps the user on the dashboard", async ({ page }) => {
+    await page.goto("/?auth=authenticated&mock=denied");
+    await expect(page.getByTestId("dashboard-access-denied")).toBeVisible();
+    await expect(page.getByTestId("header-user")).toContainText("alice");
   });
 
   test.describe("with a lapsed session", () => {

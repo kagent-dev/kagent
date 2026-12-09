@@ -70,6 +70,7 @@ import {
   hasApiTransforms,
 } from "./extensionPoints";
 import type { OperationId } from "./operations";
+import { sessionAuthenticationInterceptor } from "./sessionAuthentication";
 
 /**
  * Which operation a call belongs to, carried alongside it.
@@ -233,7 +234,12 @@ const a2aVersionInterceptor: Interceptor = (next) => (request) => {
  * array read the way the request travels: the token is attached, and then a
  * deployment's own transforms see it already there and can replace it.
  */
-const API_INTERCEPTORS: Interceptor[] = [authInterceptor, transformInterceptor, a2aVersionInterceptor];
+const API_INTERCEPTORS: Interceptor[] = [
+  authInterceptor,
+  transformInterceptor,
+  a2aVersionInterceptor,
+  sessionAuthenticationInterceptor,
+];
 
 /** What an interceptor wraps: one call, in and out. Connect's `AnyFn` is internal. */
 type CallFn = (

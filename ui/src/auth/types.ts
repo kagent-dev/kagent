@@ -55,3 +55,5 @@ export interface AuthSource {
 
 /** The `unsecured` result, which is also the safe answer to anything unclear. */
 export const UNSECURED: AuthResult = { status: "unsecured", user: null };
+
+export const EXPIRED: AuthResult = { status: "expired", user: null };

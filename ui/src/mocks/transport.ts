@@ -248,6 +248,9 @@ export const mockTransport: Transport = {
     const headers = headerRecord(header);
 
     const scenario = await settle(signal, timeoutMs);
+    if (scenario === "unauthenticated") {
+      throw new ConnectError("Token expired", Code.Unauthenticated);
+    }
     if (scenario === "error") {
       throw new ConnectError(
         `The mock backend was asked to fail: ${rpc} answered Internal.`,
