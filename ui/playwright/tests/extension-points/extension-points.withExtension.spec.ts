@@ -234,7 +234,7 @@ test("extension points: a contributed agent page tab renders with its Agent", as
   await loadPage(page, agentPage(agents.k8s));
   const tabs = page.getByTestId("agent-activity-tabs");
   await tabs.getByRole("tab", { name: "Example" }).click();
-  await expect(page).toHaveURL(/[?&]tab=example\b/);
+  await expect(page).toHaveURL(/[?&]tab=example(&|$)/);
   await expect(page.getByTestId("example-agent-page-tab")).toContainText(agents.k8s.name);
 });
 

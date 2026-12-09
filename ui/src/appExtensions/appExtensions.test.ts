@@ -594,12 +594,6 @@ describe("validateAppExtensions", () => {
     ).toThrow(/installed more than once/);
   });
 
-  /*
-   * Two individually valid configs that cannot be installed together. React Router
-   * takes the first match and React warns about the duplicate key and carries on, so
-   * without this the second extension's page is simply unreachable and nothing says
-   * so — which is the whole class of failure the array introduces.
-   */
   it("rejects two extensions contributing the same agent page tab key", () => {
     const tab = { key: "diagram", order: 150, label: "Diagram", Component: () => null };
     expect(() =>
@@ -610,6 +604,12 @@ describe("validateAppExtensions", () => {
     ).toThrow(/agent page tab key "diagram" is contributed by more than one extension/);
   });
 
+  /*
+   * Two individually valid configs that cannot be installed together. React Router
+   * takes the first match and React warns about the duplicate key and carries on, so
+   * without this the second extension's page is simply unreachable and nothing says
+   * so — which is the whole class of failure the array introduces.
+   */
   it("rejects two extensions claiming the same route path", () => {
     expect(() =>
       validateAppExtensions([
