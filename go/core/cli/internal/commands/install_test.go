@@ -52,13 +52,13 @@ func TestInstallProfileCleansTemporaryValuesOnFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`install:
   defaultModelProvider: OpenAI
   kagent:
-    inlineValues: {controller: {replicas: 2}}
+    values: {controller: {replicas: 2}}
   substrate:
-    inlineValues: {rustfs: {enabled: false}}
+    values: {rustfs: {enabled: false}}
   podCertificate:
-    inlineValues: {global: {imageRegistry: mirror.example}}
+    values: {global: {imageRegistry: mirror.example}}
   atelet:
-    inlineValues: {atelet: {resources: {limits: {memory: 2Gi}}}}
+    values: {atelet: {resources: {limits: {memory: 2Gi}}}}
 `), 0o600))
 	t.Setenv("TMPDIR", temporary)
 	t.Setenv("PATH", tools)

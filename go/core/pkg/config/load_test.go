@@ -190,7 +190,7 @@ func TestInlineChartValues(t *testing.T) {
 		t.Run(component, func(t *testing.T) {
 			for _, values := range []string{"{}", "{enabled: false, replicas: 0, args: [], nested: {key: value}}", "[]", "'replicas: 2'"} {
 				cfg := &configv1.CLIConfig{}
-				err := config.Decode([]byte("install: {"+component+": {inlineValues: "+values+"}}"), cfg)
+				err := config.Decode([]byte("install: {"+component+": {values: "+values+"}}"), cfg)
 				if values == "[]" || values == "'replicas: 2'" {
 					require.Error(t, err)
 					continue

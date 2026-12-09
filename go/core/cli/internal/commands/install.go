@@ -72,10 +72,10 @@ func runInstall(cmd *cobra.Command, options connection.Options, cfg *InstallCfg)
 	}
 	settings := proto.Clone(cliconfig.FromContext(cmd.Context()).GetInstall()).(*configv1.InstallConfig)
 	for _, chart := range []*configv1.ChartConfig{settings.GetKagent(), settings.GetSubstrate(), settings.GetPodCertificate(), settings.GetAtelet()} {
-		if chart.GetInlineValues() == nil {
+		if chart.GetValues() == nil {
 			continue
 		}
-		path, err := createInlineHelmValuesFile(chart.GetInlineValues())
+		path, err := createInlineHelmValuesFile(chart.GetValues())
 		if err != nil {
 			return err
 		}

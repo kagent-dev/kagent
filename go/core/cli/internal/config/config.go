@@ -152,8 +152,8 @@ func newCommand() *cobra.Command {
 			if component == "cli" {
 				cfg := proto.Clone(message).(*configv1.CLIConfig)
 				for _, chart := range []*configv1.ChartConfig{cfg.GetInstall().GetKagent(), cfg.GetInstall().GetSubstrate(), cfg.GetInstall().GetPodCertificate(), cfg.GetInstall().GetAtelet()} {
-					if chart.GetInlineValues() != nil {
-						chart.InlineValues = &structpb.Struct{Fields: map[string]*structpb.Value{"[redacted]": structpb.NewBoolValue(true)}}
+					if chart.GetValues() != nil {
+						chart.Values = &structpb.Struct{Fields: map[string]*structpb.Value{"[redacted]": structpb.NewBoolValue(true)}}
 					}
 				}
 				message = cfg

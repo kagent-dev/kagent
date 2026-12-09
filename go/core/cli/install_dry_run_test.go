@@ -132,7 +132,7 @@ func TestInstallDryRunInlineValues(t *testing.T) {
 		"kagent": cfg.Install.Kagent, "substrate": cfg.Install.Substrate,
 		"podCertificate": cfg.Install.PodCertificate, "atelet": cfg.Install.Atelet,
 	} {
-		chart.InlineValues, err = structpb.NewStruct(map[string]any{
+		chart.Values, err = structpb.NewStruct(map[string]any{
 			"inlineMarker": component,
 			"controller": map[string]any{
 				"replicas":       3,

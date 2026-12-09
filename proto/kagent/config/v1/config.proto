@@ -100,7 +100,7 @@ message ChartConfig {
   repeated string values_files = 3 [(buf.validate.field).repeated.items.string.min_len = 1];
   // Inline chart values override values_files, but not installer-generated --set
   // values.
-  google.protobuf.Struct inline_values = 4;
+  google.protobuf.Struct values = 4;
 }
 
 // ControllerConfig configures one controller process. Runtime defaults are

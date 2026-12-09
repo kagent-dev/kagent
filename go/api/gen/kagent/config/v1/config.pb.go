@@ -444,7 +444,7 @@ type ChartConfig struct {
 	ValuesFiles []string               `protobuf:"bytes,3,rep,name=values_files,json=valuesFiles,proto3" json:"values_files,omitempty"`
 	// Inline chart values override values_files, but not installer-generated --set
 	// values.
-	InlineValues  *structpb.Struct `protobuf:"bytes,4,opt,name=inline_values,json=inlineValues,proto3" json:"inline_values,omitempty"`
+	Values        *structpb.Struct `protobuf:"bytes,4,opt,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -500,9 +500,9 @@ func (x *ChartConfig) GetValuesFiles() []string {
 	return nil
 }
 
-func (x *ChartConfig) GetInlineValues() *structpb.Struct {
+func (x *ChartConfig) GetValues() *structpb.Struct {
 	if x != nil {
-		return x.InlineValues
+		return x.Values
 	}
 	return nil
 }
@@ -2226,14 +2226,14 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x16bundled_postgres_image\x18\x05 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x01R\x14bundledPostgresImage\x88\x01\x01\x125\n" +
 	"\x06atelet\x18\x06 \x01(\v2\x1d.kagent.config.v1.ChartConfigR\x06ateletB\x19\n" +
 	"\x17_default_model_providerB\x19\n" +
-	"\x17_bundled_postgres_image\"\xed\x01\n" +
+	"\x17_bundled_postgres_image\"\xe0\x01\n" +
 	"\vChartConfig\x12,\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\n" +
 	"repository\x88\x01\x01\x12&\n" +
 	"\aversion\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x01R\aversion\x88\x01\x01\x12/\n" +
-	"\fvalues_files\x18\x03 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\vvaluesFiles\x12<\n" +
-	"\rinline_values\x18\x04 \x01(\v2\x17.google.protobuf.StructR\finlineValuesB\r\n" +
+	"\fvalues_files\x18\x03 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\vvaluesFiles\x12/\n" +
+	"\x06values\x18\x04 \x01(\v2\x17.google.protobuf.StructR\x06valuesB\r\n" +
 	"\v_repositoryB\n" +
 	"\n" +
 	"\b_version\"\xe3\v\n" +
@@ -2487,7 +2487,7 @@ var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	6,  // 8: kagent.config.v1.InstallConfig.substrate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 9: kagent.config.v1.InstallConfig.pod_certificate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 10: kagent.config.v1.InstallConfig.atelet:type_name -> kagent.config.v1.ChartConfig
-	31, // 11: kagent.config.v1.ChartConfig.inline_values:type_name -> google.protobuf.Struct
+	31, // 11: kagent.config.v1.ChartConfig.values:type_name -> google.protobuf.Struct
 	9,  // 12: kagent.config.v1.ControllerConfig.kubernetes:type_name -> kagent.config.v1.KubernetesConfig
 	10, // 13: kagent.config.v1.ControllerConfig.server:type_name -> kagent.config.v1.ControllerServerConfig
 	13, // 14: kagent.config.v1.ControllerConfig.database:type_name -> kagent.config.v1.DatabaseConfig
