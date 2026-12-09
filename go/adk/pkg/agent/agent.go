@@ -59,8 +59,8 @@ func CreateGoogleADKAgent(ctx context.Context, config *configv1.ADKConfig, agent
 	if err := protovalidate.Validate(config); err != nil {
 		return nil, err
 	}
-	if config.Agent.GetIsolation() != configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED {
-		return nil, fmt.Errorf("the root agent sets isolation, but it has no parent to isolate from")
+	if config.Agent.GetMode() != configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED {
+		return nil, fmt.Errorf("the root agent sets a subagent mode, but it has no parent")
 	}
 	return createGoogleADKAgent(ctx, config.Agent, agentName, stsPlugin, runtimeconfig.ProcessConfig(config), false, extraTools...)
 }
@@ -156,9 +156,9 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	// as a tool in a session of its own.
 	var subAgents []agent.Agent
 	for _, childConfig := range agentConfig.SubAgents {
-		ownSession := childConfig.GetIsolation() == configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_SESSION
+		ownSession := childConfig.GetMode() == configv1.ADKAgentMode_ADK_AGENT_MODE_AS_TOOL
 		if ownSession && runtime.GetTokenPropagation().GetStsWellKnownUri() != "" {
-			return nil, fmt.Errorf("subagent %q runs in its own session, which cannot be combined with STS token exchange: the exchanged token is cached per session", childConfig.Name)
+			return nil, fmt.Errorf("subagent %q uses AsTool mode, which cannot be combined with in-process STS token exchange: the exchanged token is cached per session", childConfig.Name)
 		}
 		// A shared child of a standalone agent runs in that agent's session too.
 		child, err := createGoogleADKAgent(ctx, childConfig, childConfig.Name, stsPlugin, runtime, standalone || ownSession)
@@ -281,7 +281,7 @@ func buildAgentTools(agentConfig *configv1.ADKAgentConfig, remoteAgentTools, ext
 
 // checkStandalone rejects what an agent that runs as a tool in its own session
 // cannot do: pause for a person. Its session ends with the tool call, so an
-// approval request would never be answered.
+// approval request cannot be resumed.
 func checkStandalone(agentConfig *configv1.ADKAgentConfig) error {
 	for _, server := range agentConfig.HttpTools {
 		if server.RequireApproval {

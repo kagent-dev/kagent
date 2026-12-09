@@ -85,7 +85,7 @@ describe("the agent template draft", () => {
     expect(spec.promptTemplate).toEqual(template.resource.spec.promptTemplate);
   });
 
-  it("round-trips a sub-agent's isolation and sends only Session", () => {
+  it("round-trips a sub-agent's mode and sends only AsTool", () => {
     const template = templateWithExtras();
     template.resource.spec.tools = [
       {
@@ -93,7 +93,7 @@ describe("the agent template draft", () => {
           name: "reviewer",
           description: "Reviews work.",
           templateRef: { name: "review" },
-          isolation: "Session",
+          mode: "AsTool",
         },
       },
       {
@@ -101,20 +101,20 @@ describe("the agent template draft", () => {
           name: "drafter",
           description: "Drafts.",
           templateRef: { name: "draft" },
-          isolation: "Shared",
+          mode: "Handoff",
         },
       },
     ];
     const draft = draftFromTemplate(template);
-    expect(draft.subAgentTools.map((tool) => tool.ownSession)).toEqual([true, false]);
+    expect(draft.subAgentTools.map((tool) => tool.returnResultToParent)).toEqual([true, false]);
 
     const tools = specFromDraft(draft, template.resource.spec).tools ?? [];
-    expect(tools[0].subAgent?.isolation, "an edit must not drop the isolation").toBe("Session");
-    expect(tools[1].subAgent?.isolation, "Shared is the default and is not sent").toBeUndefined();
+    expect(tools[0].subAgent?.mode, "an edit must not drop the mode").toBe("AsTool");
+    expect(tools[1].subAgent?.mode, "Handoff is the default and is not sent").toBeUndefined();
 
-    draft.subAgentTools[0] = { ...draft.subAgentTools[0], ownSession: false };
+    draft.subAgentTools[0] = { ...draft.subAgentTools[0], returnResultToParent: false };
     const shared = specFromDraft(draft, template.resource.spec).tools ?? [];
-    expect(shared[0].subAgent?.isolation).toBeUndefined();
+    expect(shared[0].subAgent?.mode).toBeUndefined();
   });
 
   it("round-trips the fields it does show", () => {

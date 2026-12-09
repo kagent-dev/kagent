@@ -42,7 +42,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		Runtime: translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
 		Agent:   compiled.Config,
 	}
-	if err := adkconfig.ValidateSubAgentIsolation(adkConfig); err != nil {
+	if err := adkconfig.ValidateSubAgentMode(adkConfig); err != nil {
 		return nil, err
 	}
 	configJSON, err := runtimeconfig.Marshal(adkConfig)

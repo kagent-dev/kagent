@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,12 +17,12 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 )
 
-// TestSubAgentIsolationValidation covers the controller's judgment of a Session
-// subagent before any runtime exists. A Session subagent runs as a tool in a
+// TestSubAgentModeValidation covers the controller's judgment of an AsTool
+// subagent before any runtime exists. An AsTool subagent runs as a tool in a
 // session of its own, so a runtime that cannot do that, and a subagent that
 // needs a person to approve a tool call, are both rejected with
 // Compatible=False. Neither case starts an Actor.
-func TestSubAgentIsolationValidation(t *testing.T) {
+func TestSubAgentModeValidation(t *testing.T) {
 	t.Parallel()
 	interactionTarget(t) // skips without a cluster
 	for _, tt := range []struct {
@@ -31,14 +32,14 @@ func TestSubAgentIsolationValidation(t *testing.T) {
 		want            string
 	}{
 		{
-			name:    "Given a Codex Harness, when an Agent binds a Session subagent, assert that the Agent is incompatible",
+			name:    "Given a Codex Harness, when an Agent binds an AsTool subagent, assert that the Agent is incompatible",
 			harness: codexE2EHarness,
-			want:    `subagent "reviewer" runs in its own Session, which Harness runtime "codex" does not support`,
+			want:    `subagent "reviewer" uses AsTool mode, which Harness runtime "codex" does not support`,
 		},
 		{
-			name:    "Given a kagent Harness, when an Agent binds a Session subagent whose MCP server requires approval, assert that the Agent is incompatible",
+			name:    "Given a kagent Harness, when an Agent binds an AsTool subagent whose MCP server requires approval, assert that the Agent is incompatible",
 			harness: "kagent", requireApproval: true,
-			want: `subagent "reviewer" runs in its own Session and cannot pause for human approval`,
+			want: `subagent "reviewer" uses AsTool mode and cannot pause for human approval`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -46,9 +47,9 @@ func TestSubAgentIsolationValidation(t *testing.T) {
 			kube := interactionKubeClient(t)
 
 			server := &v1alpha3.RemoteMCPServer{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "isolation-mcp-", Namespace: "kagent"},
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "mode-mcp-", Namespace: "kagent"},
 				Spec: v1alpha3.RemoteMCPServerSpec{
-					Description: "Subagent isolation E2E fixture",
+					Description: "Subagent mode E2E fixture",
 					Protocol:    v1alpha3.RemoteMCPServerProtocolStreamableHttp,
 					URL:         "http://127.0.0.1:1/mcp",
 				},
@@ -57,7 +58,7 @@ func TestSubAgentIsolationValidation(t *testing.T) {
 			deleteOnCleanup(t, kube, server)
 
 			reviewer := &v1alpha3.AgentTemplate{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "isolation-reviewer-", Namespace: "kagent"},
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "mode-reviewer-", Namespace: "kagent"},
 				Spec: v1alpha3.AgentTemplateSpec{
 					SystemPrompt: "Review the work.",
 					Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
@@ -70,11 +71,11 @@ func TestSubAgentIsolationValidation(t *testing.T) {
 			deleteOnCleanup(t, kube, reviewer)
 
 			root := &v1alpha3.AgentTemplate{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "isolation-root-", Namespace: "kagent"},
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "mode-root-", Namespace: "kagent"},
 				Spec: v1alpha3.AgentTemplateSpec{
 					SystemPrompt: "Coordinate.",
 					Tools: []v1alpha3.ToolBinding{{SubAgent: &v1alpha3.SubAgentToolBinding{
-						Name: "reviewer", Description: "Reviews work.", Isolation: v1alpha3.SubAgentIsolationSession,
+						Name: "reviewer", Description: "Reviews work.", Mode: v1alpha3.SubAgentModeAsTool,
 						TemplateRef: &corev1.LocalObjectReference{Name: reviewer.Name},
 					}}},
 				},
@@ -124,4 +125,15 @@ func waitForIncompatible(t *testing.T, kube ctrlclient.Client, agent *v1alpha3.A
 	require.NoError(t, err, "last conditions: %+v", agent.Status.Conditions)
 	require.Equal(t, "UnsupportedConfiguration", compatible.Reason)
 	return compatible
+}
+
+func TestCalledSubagentReturnsToParent(t *testing.T) {
+	t.Parallel()
+	target := interactionTarget(t)
+	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
+	root, _ := createLocalSubagentTemplates(t, harness, startMockLLM(t, "mocks/invoke_called_agent.json"), v1alpha3.SubAgentModeAsTool)
+	fixture := newInteractionFixtureForTemplate(t, harness, target, root)
+	_, _, task := fixture.send(t, "Ask the specialist")
+	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
+	require.Contains(t, taskText(task), "Coordinator received the amber assessment.")
 }

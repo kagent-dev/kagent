@@ -23,58 +23,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ADKAgentIsolation says how much of the session a subagent shares with its parent.
-type ADKAgentIsolation int32
+// ADKAgentMode selects how the parent invokes the subagent.
+type ADKAgentMode int32
 
 const (
-	ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED ADKAgentIsolation = 0
-	// SHARED hands the conversation to the subagent in the parent's session: the
+	ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED ADKAgentMode = 0
+	// HANDOFF hands the conversation to the subagent in the parent's session: the
 	// parent transfers control and the subagent answers in the same history.
-	ADKAgentIsolation_ADK_AGENT_ISOLATION_SHARED ADKAgentIsolation = 1
-	// SESSION calls the subagent as a tool in a new session seeded with a copy of
+	ADKAgentMode_ADK_AGENT_MODE_HANDOFF ADKAgentMode = 1
+	// AS_TOOL calls the subagent as a tool in a new session seeded with a copy of
 	// the parent's state. It never sees the parent's history, parallel calls get
-	// one session each, and it cannot pause for human input.
-	ADKAgentIsolation_ADK_AGENT_ISOLATION_SESSION ADKAgentIsolation = 2
+	// one session each, and a tool that pauses for human input (such as MCP URL
+	// elicitation) fails the call.
+	ADKAgentMode_ADK_AGENT_MODE_AS_TOOL ADKAgentMode = 2
 )
 
-// Enum value maps for ADKAgentIsolation.
+// Enum value maps for ADKAgentMode.
 var (
-	ADKAgentIsolation_name = map[int32]string{
-		0: "ADK_AGENT_ISOLATION_UNSPECIFIED",
-		1: "ADK_AGENT_ISOLATION_SHARED",
-		2: "ADK_AGENT_ISOLATION_SESSION",
+	ADKAgentMode_name = map[int32]string{
+		0: "ADK_AGENT_MODE_UNSPECIFIED",
+		1: "ADK_AGENT_MODE_HANDOFF",
+		2: "ADK_AGENT_MODE_AS_TOOL",
 	}
-	ADKAgentIsolation_value = map[string]int32{
-		"ADK_AGENT_ISOLATION_UNSPECIFIED": 0,
-		"ADK_AGENT_ISOLATION_SHARED":      1,
-		"ADK_AGENT_ISOLATION_SESSION":     2,
+	ADKAgentMode_value = map[string]int32{
+		"ADK_AGENT_MODE_UNSPECIFIED": 0,
+		"ADK_AGENT_MODE_HANDOFF":     1,
+		"ADK_AGENT_MODE_AS_TOOL":     2,
 	}
 )
 
-func (x ADKAgentIsolation) Enum() *ADKAgentIsolation {
-	p := new(ADKAgentIsolation)
+func (x ADKAgentMode) Enum() *ADKAgentMode {
+	p := new(ADKAgentMode)
 	*p = x
 	return p
 }
 
-func (x ADKAgentIsolation) String() string {
+func (x ADKAgentMode) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (ADKAgentIsolation) Descriptor() protoreflect.EnumDescriptor {
+func (ADKAgentMode) Descriptor() protoreflect.EnumDescriptor {
 	return file_kagent_config_v1_adk_proto_enumTypes[0].Descriptor()
 }
 
-func (ADKAgentIsolation) Type() protoreflect.EnumType {
+func (ADKAgentMode) Type() protoreflect.EnumType {
 	return &file_kagent_config_v1_adk_proto_enumTypes[0]
 }
 
-func (x ADKAgentIsolation) Number() protoreflect.EnumNumber {
+func (x ADKAgentMode) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use ADKAgentIsolation.Descriptor instead.
-func (ADKAgentIsolation) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use ADKAgentMode.Descriptor instead.
+func (ADKAgentMode) EnumDescriptor() ([]byte, []int) {
 	return file_kagent_config_v1_adk_proto_rawDescGZIP(), []int{0}
 }
 
@@ -161,9 +162,9 @@ type ADKAgentConfig struct {
 	SkillsDirectory string                     `protobuf:"bytes,16,opt,name=skills_directory,json=skillsDirectory,proto3" json:"skills_directory,omitempty"`
 	SubAgents       []*ADKAgentConfig          `protobuf:"bytes,17,rep,name=sub_agents,json=subAgents,proto3" json:"sub_agents,omitempty"`
 	Output          *ADKOutputConfig           `protobuf:"bytes,18,opt,name=output,proto3" json:"output,omitempty"`
-	// isolation applies to a subagent and says how its parent runs it. Unspecified
-	// is shared. The root agent must leave it unspecified.
-	Isolation     ADKAgentIsolation `protobuf:"varint,20,opt,name=isolation,proto3,enum=kagent.config.v1.ADKAgentIsolation" json:"isolation,omitempty"`
+	// mode applies to a subagent and says how its parent runs it. Unspecified
+	// selects handoff. The root agent must leave it unspecified.
+	Mode          ADKAgentMode `protobuf:"varint,20,opt,name=mode,proto3,enum=kagent.config.v1.ADKAgentMode" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -310,11 +311,11 @@ func (x *ADKAgentConfig) GetOutput() *ADKOutputConfig {
 	return nil
 }
 
-func (x *ADKAgentConfig) GetIsolation() ADKAgentIsolation {
+func (x *ADKAgentConfig) GetMode() ADKAgentMode {
 	if x != nil {
-		return x.Isolation
+		return x.Mode
 	}
-	return ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED
+	return ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED
 }
 
 // ADKModelConfig shares transport settings across a single selected provider.
@@ -3071,7 +3072,7 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\tADKConfig\x12<\n" +
 	"\aruntime\x18\x01 \x01(\v2\".kagent.config.v1.ADKRuntimeConfigR\aruntime\x126\n" +
 	"\x05agent\x18\x02 \x01(\v2 .kagent.config.v1.ADKAgentConfigR\x05agent\x12B\n" +
-	"\tworkspace\x18\x03 \x01(\v2$.kagent.config.v1.GitWorkspaceConfigR\tworkspace\"\xd8\a\n" +
+	"\tworkspace\x18\x03 \x01(\v2$.kagent.config.v1.GitWorkspaceConfigR\tworkspace\"\xc9\a\n" +
 	"\x0eADKAgentConfig\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x126\n" +
 	"\x05model\x18\x02 \x01(\v2 .kagent.config.v1.ADKModelConfigR\x05model\x12 \n" +
@@ -3092,8 +3093,8 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\x10skills_directory\x18\x10 \x01(\tR\x0fskillsDirectory\x12?\n" +
 	"\n" +
 	"sub_agents\x18\x11 \x03(\v2 .kagent.config.v1.ADKAgentConfigR\tsubAgents\x129\n" +
-	"\x06output\x18\x12 \x01(\v2!.kagent.config.v1.ADKOutputConfigR\x06output\x12K\n" +
-	"\tisolation\x18\x14 \x01(\x0e2#.kagent.config.v1.ADKAgentIsolationB\b\xbaH\x05\x82\x01\x02\x10\x01R\tisolationB\t\n" +
+	"\x06output\x18\x12 \x01(\v2!.kagent.config.v1.ADKOutputConfigR\x06output\x12<\n" +
+	"\x04mode\x18\x14 \x01(\x0e2\x1e.kagent.config.v1.ADKAgentModeB\b\xbaH\x05\x82\x01\x02\x10\x01R\x04modeB\t\n" +
 	"\a_stream\"\xa1\t\n" +
 	"\x0eADKModelConfig\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12G\n" +
@@ -3406,11 +3407,11 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\x12GitWorkspaceConfig\x12&\n" +
 	"\x03url\x18\x01 \x01(\tB\x14\xbaH\x11r\x0f\x10\x01\x18\x80\x10:\bhttps://R\x03url\x12;\n" +
 	"\x03ref\x18\x02 \x01(\tB)\xbaH&r$\x10\x01\x18\x80\x022\x1d^[A-Za-z0-9][A-Za-z0-9._/-]*$R\x03ref\x12$\n" +
-	"\rauthorization\x18\x03 \x01(\bR\rauthorization*y\n" +
-	"\x11ADKAgentIsolation\x12#\n" +
-	"\x1fADK_AGENT_ISOLATION_UNSPECIFIED\x10\x00\x12\x1e\n" +
-	"\x1aADK_AGENT_ISOLATION_SHARED\x10\x01\x12\x1f\n" +
-	"\x1bADK_AGENT_ISOLATION_SESSION\x10\x02BCZAgithub.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1b\x06proto3"
+	"\rauthorization\x18\x03 \x01(\bR\rauthorization*f\n" +
+	"\fADKAgentMode\x12\x1e\n" +
+	"\x1aADK_AGENT_MODE_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16ADK_AGENT_MODE_HANDOFF\x10\x01\x12\x1a\n" +
+	"\x16ADK_AGENT_MODE_AS_TOOL\x10\x02BCZAgithub.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1b\x06proto3"
 
 var (
 	file_kagent_config_v1_adk_proto_rawDescOnce sync.Once
@@ -3427,7 +3428,7 @@ func file_kagent_config_v1_adk_proto_rawDescGZIP() []byte {
 var file_kagent_config_v1_adk_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_kagent_config_v1_adk_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_kagent_config_v1_adk_proto_goTypes = []any{
-	(ADKAgentIsolation)(0),             // 0: kagent.config.v1.ADKAgentIsolation
+	(ADKAgentMode)(0),                  // 0: kagent.config.v1.ADKAgentMode
 	(*ADKConfig)(nil),                  // 1: kagent.config.v1.ADKConfig
 	(*ADKAgentConfig)(nil),             // 2: kagent.config.v1.ADKAgentConfig
 	(*ADKModelConfig)(nil),             // 3: kagent.config.v1.ADKModelConfig
@@ -3489,7 +3490,7 @@ var file_kagent_config_v1_adk_proto_depIdxs = []int32{
 	26, // 10: kagent.config.v1.ADKAgentConfig.context_config:type_name -> kagent.config.v1.ADKContextConfig
 	2,  // 11: kagent.config.v1.ADKAgentConfig.sub_agents:type_name -> kagent.config.v1.ADKAgentConfig
 	28, // 12: kagent.config.v1.ADKAgentConfig.output:type_name -> kagent.config.v1.ADKOutputConfig
-	0,  // 13: kagent.config.v1.ADKAgentConfig.isolation:type_name -> kagent.config.v1.ADKAgentIsolation
+	0,  // 13: kagent.config.v1.ADKAgentConfig.mode:type_name -> kagent.config.v1.ADKAgentMode
 	37, // 14: kagent.config.v1.ADKModelConfig.headers:type_name -> kagent.config.v1.ADKModelConfig.HeadersEntry
 	4,  // 15: kagent.config.v1.ADKModelConfig.openai:type_name -> kagent.config.v1.ADKOpenAI
 	7,  // 16: kagent.config.v1.ADKModelConfig.azure_openai:type_name -> kagent.config.v1.ADKAzureOpenAI

@@ -472,20 +472,20 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			object: unstructuredStrictTemplate(namespace, "strict-true-schema-from", true, nil, &ConfigMapKeyReference{Name: "schemas", Key: "output.json"}),
 		},
 		{
-			name:   "AgentTemplate accepts a Session subagent",
-			object: subAgentTemplate(namespace, "subagent-session", SubAgentIsolationSession),
+			name:   "AgentTemplate accepts an AsTool subagent",
+			object: subAgentTemplate(namespace, "subagent-call", SubAgentModeAsTool),
 		},
 		{
-			name:   "AgentTemplate accepts a Shared subagent",
-			object: subAgentTemplate(namespace, "subagent-shared", SubAgentIsolationShared),
+			name:   "AgentTemplate accepts a Handoff subagent",
+			object: subAgentTemplate(namespace, "subagent-handoff", SubAgentModeHandoff),
 		},
 		{
-			name:   "AgentTemplate accepts a subagent without isolation",
+			name:   "AgentTemplate accepts a subagent without mode",
 			object: subAgentTemplate(namespace, "subagent-default", ""),
 		},
 		{
-			name:       "AgentTemplate rejects an unknown subagent isolation",
-			object:     subAgentTemplate(namespace, "subagent-isolated", SubAgentIsolation("Isolated")),
+			name:       "AgentTemplate rejects an unknown subagent mode",
+			object:     subAgentTemplate(namespace, "subagent-isolated", SubAgentMode("Isolated")),
 			wantReject: "Unsupported value",
 		},
 		{
@@ -764,9 +764,9 @@ func validAgentTemplate(namespace, name string, tools []ToolBinding) *AgentTempl
 	}
 }
 
-func subAgentTemplate(namespace, name string, isolation SubAgentIsolation) *AgentTemplate {
+func subAgentTemplate(namespace, name string, mode SubAgentMode) *AgentTemplate {
 	return validAgentTemplate(namespace, name, []ToolBinding{{SubAgent: &SubAgentToolBinding{
-		Name: "reviewer", Description: "Reviews work.", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Isolation: isolation,
+		Name: "reviewer", Description: "Reviews work.", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Mode: mode,
 	}}})
 }
 

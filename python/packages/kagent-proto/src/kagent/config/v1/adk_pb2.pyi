@@ -12,14 +12,14 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
-class ADKAgentIsolation(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+class ADKAgentMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
-    ADK_AGENT_ISOLATION_UNSPECIFIED: _ClassVar[ADKAgentIsolation]
-    ADK_AGENT_ISOLATION_SHARED: _ClassVar[ADKAgentIsolation]
-    ADK_AGENT_ISOLATION_SESSION: _ClassVar[ADKAgentIsolation]
-ADK_AGENT_ISOLATION_UNSPECIFIED: ADKAgentIsolation
-ADK_AGENT_ISOLATION_SHARED: ADKAgentIsolation
-ADK_AGENT_ISOLATION_SESSION: ADKAgentIsolation
+    ADK_AGENT_MODE_UNSPECIFIED: _ClassVar[ADKAgentMode]
+    ADK_AGENT_MODE_HANDOFF: _ClassVar[ADKAgentMode]
+    ADK_AGENT_MODE_AS_TOOL: _ClassVar[ADKAgentMode]
+ADK_AGENT_MODE_UNSPECIFIED: ADKAgentMode
+ADK_AGENT_MODE_HANDOFF: ADKAgentMode
+ADK_AGENT_MODE_AS_TOOL: ADKAgentMode
 
 class ADKConfig(_message.Message):
     __slots__ = ("runtime", "agent", "workspace")
@@ -32,7 +32,7 @@ class ADKConfig(_message.Message):
     def __init__(self, runtime: _Optional[_Union[ADKRuntimeConfig, _Mapping]] = ..., agent: _Optional[_Union[ADKAgentConfig, _Mapping]] = ..., workspace: _Optional[_Union[GitWorkspaceConfig, _Mapping]] = ...) -> None: ...
 
 class ADKAgentConfig(_message.Message):
-    __slots__ = ("name", "model", "description", "instruction", "http_tools", "sse_tools", "stdio_tools", "remote_agents", "stream", "memory", "agent_plugins", "context_config", "session_db_url", "skills_directory", "sub_agents", "output", "isolation")
+    __slots__ = ("name", "model", "description", "instruction", "http_tools", "sse_tools", "stdio_tools", "remote_agents", "stream", "memory", "agent_plugins", "context_config", "session_db_url", "skills_directory", "sub_agents", "output", "mode")
     NAME_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -49,7 +49,7 @@ class ADKAgentConfig(_message.Message):
     SKILLS_DIRECTORY_FIELD_NUMBER: _ClassVar[int]
     SUB_AGENTS_FIELD_NUMBER: _ClassVar[int]
     OUTPUT_FIELD_NUMBER: _ClassVar[int]
-    ISOLATION_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
     name: str
     model: ADKModelConfig
     description: str
@@ -66,8 +66,8 @@ class ADKAgentConfig(_message.Message):
     skills_directory: str
     sub_agents: _containers.RepeatedCompositeFieldContainer[ADKAgentConfig]
     output: ADKOutputConfig
-    isolation: ADKAgentIsolation
-    def __init__(self, name: _Optional[str] = ..., model: _Optional[_Union[ADKModelConfig, _Mapping]] = ..., description: _Optional[str] = ..., instruction: _Optional[str] = ..., http_tools: _Optional[_Iterable[_Union[ADKHTTPMCPServerConfig, _Mapping]]] = ..., sse_tools: _Optional[_Iterable[_Union[ADKSSEMCPServerConfig, _Mapping]]] = ..., stdio_tools: _Optional[_Iterable[_Union[ADKStdioMCPServerConfig, _Mapping]]] = ..., remote_agents: _Optional[_Iterable[_Union[ADKRemoteAgentConfig, _Mapping]]] = ..., stream: _Optional[bool] = ..., memory: _Optional[_Union[ADKMemoryConfig, _Mapping]] = ..., agent_plugins: _Optional[_Union[ADKAgentPlugins, _Mapping]] = ..., context_config: _Optional[_Union[ADKContextConfig, _Mapping]] = ..., session_db_url: _Optional[str] = ..., skills_directory: _Optional[str] = ..., sub_agents: _Optional[_Iterable[_Union[ADKAgentConfig, _Mapping]]] = ..., output: _Optional[_Union[ADKOutputConfig, _Mapping]] = ..., isolation: _Optional[_Union[ADKAgentIsolation, str]] = ...) -> None: ...
+    mode: ADKAgentMode
+    def __init__(self, name: _Optional[str] = ..., model: _Optional[_Union[ADKModelConfig, _Mapping]] = ..., description: _Optional[str] = ..., instruction: _Optional[str] = ..., http_tools: _Optional[_Iterable[_Union[ADKHTTPMCPServerConfig, _Mapping]]] = ..., sse_tools: _Optional[_Iterable[_Union[ADKSSEMCPServerConfig, _Mapping]]] = ..., stdio_tools: _Optional[_Iterable[_Union[ADKStdioMCPServerConfig, _Mapping]]] = ..., remote_agents: _Optional[_Iterable[_Union[ADKRemoteAgentConfig, _Mapping]]] = ..., stream: _Optional[bool] = ..., memory: _Optional[_Union[ADKMemoryConfig, _Mapping]] = ..., agent_plugins: _Optional[_Union[ADKAgentPlugins, _Mapping]] = ..., context_config: _Optional[_Union[ADKContextConfig, _Mapping]] = ..., session_db_url: _Optional[str] = ..., skills_directory: _Optional[str] = ..., sub_agents: _Optional[_Iterable[_Union[ADKAgentConfig, _Mapping]]] = ..., output: _Optional[_Union[ADKOutputConfig, _Mapping]] = ..., mode: _Optional[_Union[ADKAgentMode, str]] = ...) -> None: ...
 
 class ADKModelConfig(_message.Message):
     __slots__ = ("model", "headers", "tls_insecure_skip_verify", "tls_ca_cert_path", "tls_disable_system_cas", "api_key_passthrough", "openai", "azure_openai", "anthropic", "gemini_vertex_ai", "gemini_anthropic", "ollama", "gemini", "bedrock", "sap_ai_core", "foundry", "mistral")

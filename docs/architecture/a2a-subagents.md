@@ -33,10 +33,10 @@ tools:
 
 Tree resolution detects missing references and cycles before compilation.
 
-### Session isolation
+### Handoff and AsTool modes
 
 By default a subagent shares the parent's Session: the parent transfers control
-and the subagent answers in the same conversation history. `isolation: Session`
+and the subagent answers in the same conversation history. `mode: AsTool`
 on the binding changes the call model. The parent calls the subagent as a tool and
 receives its answer, and every call runs in a session of its own, seeded with a
 copy of the parent's state:
@@ -46,20 +46,20 @@ tools:
   - subAgent:
       name: reviewer
       description: Review proposed changes before applying them.
-      isolation: Session
+      mode: AsTool
       templateRef:
         name: review-context
 ```
 
-| | `Shared` (default) | `Session` |
+| | `Handoff` (default) | `AsTool` |
 | --- | --- | --- |
-| Call model | The parent transfers the conversation | The parent calls a tool and gets a result |
+| Control flow | The parent transfers the conversation | The parent calls a tool and gets a result |
 | History the subagent sees | The whole conversation | Only the request it was given |
 | Parallel calls | Share one conversation | One session each |
 | State | Shared | A copy; writes are not copied back |
 | Human input and approvals | Reach the person through the parent | Not possible |
 
-Use `Session` to fan out to the same subagent in parallel, to keep a long parent
+Use `AsTool` to fan out to the same subagent in parallel, to keep a long parent
 conversation out of the subagent's context, or to keep the subagent from seeing
 what the parent was told. The copy of the parent's state is what the subagent
 starts from, so do not keep values there that it should not see.
@@ -67,27 +67,30 @@ starts from, so do not keep values there that it should not see.
 The Go ADK runs each call in an in-memory ADK session inside the parent Actor.
 BYO images must implement the binding themselves. The Python ADK does not implement it.
 
-If your Harness pins a Go ADK image, use a build that supports `isolation: Session`.
-Older builds ignore the field and use `Shared` behavior, so the specialist can
+If your Harness pins a Go ADK image, use a build that supports `mode: AsTool`.
+Older builds ignore the field and use `Handoff` behavior, so the specialist can
 see the parent’s conversation history and take over the conversation.
 
-Give each `Session` binding a name unique among the parent’s tools. When an MCP
+Give each `AsTool` binding a name unique among the parent’s tools. When an MCP
 binding exposes all tools, their names are discovered at runtime and a collision
 fails the model request.
 
 The controller reports `Compatible=False` for these configurations:
 
-- A Codex or Claude Harness with a `Session` binding.
-- A `Session` binding whose name matches an explicitly selected MCP tool on the parent.
-- The subagent's MCP bindings cannot set `requireApproval`, and it is not offered
-  `ask_user`: its session ends with the tool call, so a request for a person
-  would never be answered.
-- It cannot be combined with STS token exchange. The exchanged token is cached by
-  session ID and a `Session` subagent runs in a new session, so its MCP requests
-  would carry the caller's own credential instead. Plain token propagation works,
-  because the credential travels with the request.
+- A Codex or Claude Harness with an `AsTool` binding.
+- An `AsTool` binding whose name matches an explicitly selected MCP tool on the parent.
+- An `AsTool` subagent with an MCP binding that sets `requireApproval`.
+- An `AsTool` binding with in-process ADK token exchange configured through
+  `runtimeDefaults.tokenPropagation.stsWellKnownUri`. The ADK caches the
+  exchanged credential by session and caller. Each subagent call starts a new
+  ADK session, so its MCP requests cannot use the parent's cached credential.
+  Plain token propagation alone is compatible with this binding.
 
-The root agent has no parent and must leave isolation unset. A `Shared` or
+An `AsTool` subagent cannot pause for human input and does not expose `ask_user`.
+If an MCP tool requests URL elicitation at runtime, the child session cannot
+resume. The parent receives a failed tool result and can continue.
+
+The root agent has no parent and must leave mode unset. A `Handoff` or
 omitted binding keeps its previous behavior, and its revisions do not change.
 
 ## Dedicated agent tools

@@ -43,20 +43,20 @@ export interface McpToolBinding {
 }
 
 /**
- * How the parent runs a sub-agent. `Shared` (the default) transfers the conversation
- * to it in the parent's Session. `Session` calls it as a tool in a session of its own,
+ * How the parent runs a sub-agent. `Handoff` (the default) transfers the conversation
+ * to it in the parent's Session. `AsTool` calls it as a tool in a session of its own,
  * seeded with a copy of the parent's state: it never sees the parent's history,
  * parallel calls cannot interfere, and it cannot pause for human input, so its MCP
  * tools cannot require approval. The Go ADK implements this mode. BYO images must implement it themselves.
  */
-export type SubAgentIsolation = "Shared" | "Session";
+export type SubAgentMode = "Handoff" | "AsTool";
 
 /** Another AgentTemplate exposed as a tool in the parent's runtime. */
 export interface SubAgentToolBinding {
   name: string;
   description: string;
   templateRef: AgentTemplateLocalRef;
-  isolation?: SubAgentIsolation;
+  mode?: SubAgentMode;
   // Deferred until dedicated execution of an agent template used as a tool is available.
   // agentRef?: AgentTemplateLocalRef;
 }

@@ -70,21 +70,21 @@ type MCPToolBinding struct {
 	RequireApproval bool `json:"requireApproval,omitempty"`
 }
 
-// SubAgentIsolation says how much of the Session a subagent shares with its parent.
-// +kubebuilder:validation:Enum=Shared;Session
-type SubAgentIsolation string
+// SubAgentMode selects how the parent invokes the subagent.
+// +kubebuilder:validation:Enum=Handoff;AsTool
+type SubAgentMode string
 
 const (
-	// SubAgentIsolationShared hands the conversation to the subagent in the
+	// SubAgentModeHandoff hands the conversation to the subagent in the
 	// parent's Session. The parent transfers control and the subagent answers in
 	// the same history. It is the default.
-	SubAgentIsolationShared SubAgentIsolation = "Shared"
-	// SubAgentIsolationSession calls the subagent as a tool in a Session of its
+	SubAgentModeHandoff SubAgentMode = "Handoff"
+	// SubAgentModeAsTool calls the subagent as a tool in an ADK session of its
 	// own, seeded with a copy of the parent's state. The subagent never sees the
 	// parent's history, parallel calls cannot interfere, its state writes are not
 	// copied back, and it cannot pause for human input, so its MCP tools cannot
-	// require approval.
-	SubAgentIsolationSession SubAgentIsolation = "Session"
+	// require approval. An MCP URL elicitation fails the call.
+	SubAgentModeAsTool SubAgentMode = "AsTool"
 )
 
 // SubAgentToolBinding exposes a same-namespace AgentTemplate as a logical tool.
@@ -100,12 +100,13 @@ type SubAgentToolBinding struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != ''",message="templateRef.name must not be empty"
 	// +required
 	TemplateRef *corev1.LocalObjectReference `json:"templateRef"`
-	// Isolation selects how the parent runs the subagent. Omitting it is Shared.
-	// Session returns each call's result to the parent from a fresh in-memory ADK
-	// session in the same Actor. The Go ADK implements this mode. BYO images
+	// Mode selects how the parent runs the subagent. Omitting it selects Handoff.
+	// AsTool returns each call's result to the parent from a fresh in-memory ADK
+	// session in the same Actor. An MCP request for URL elicitation fails the
+	// call. The Go ADK implements this mode. BYO images
 	// must implement the binding themselves.
 	// +optional
-	Isolation SubAgentIsolation `json:"isolation,omitempty"`
+	Mode SubAgentMode `json:"mode,omitempty"`
 
 	// Deferred until Dedicated subagents can create and invoke their own Session.
 	// AgentRef *corev1.LocalObjectReference `json:"agentRef,omitempty"`

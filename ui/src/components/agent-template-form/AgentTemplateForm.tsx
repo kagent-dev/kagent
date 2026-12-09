@@ -603,11 +603,11 @@ export function AgentTemplateForm({
                   />
                 </Field>
                 {readOnly ? (
-                  tool.ownSession ? <DataPill>Return result to parent</DataPill> : null
+                  tool.returnResultToParent ? <DataPill>Return result to parent</DataPill> : null
                 ) : (
                   <Checkbox
-                    checked={Boolean(tool.ownSession)}
-                    onChange={(event) => updateSubAgent(index, { ownSession: event.target.checked })}
+                    checked={Boolean(tool.returnResultToParent)}
+                    onChange={(event) => updateSubAgent(index, { returnResultToParent: event.target.checked })}
                   >
                     Return result to parent
                   </Checkbox>

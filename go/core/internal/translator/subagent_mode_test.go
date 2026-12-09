@@ -16,69 +16,69 @@ import (
 	kagenttranslator "github.com/kagent-dev/kagent/go/core/internal/translator/kagent"
 )
 
-func TestCompileAgentDeliversSubAgentIsolation(t *testing.T) {
+func TestCompileAgentDeliversSubAgentMode(t *testing.T) {
 	for _, kind := range []string{"kagent", "byo"} {
-		t.Run("Given a "+kind+" Harness, when a subagent binding selects Session, assert that only that subagent runs in its own session", func(t *testing.T) {
-			session, config := compileIsolation(t, isolationHarness(kind), v1alpha3.SubAgentIsolationSession)
+		t.Run("Given a "+kind+" Harness, when a subagent binding selects AsTool, assert that only that subagent runs in its own session", func(t *testing.T) {
+			session, config := compileMode(t, modeHarness(kind), v1alpha3.SubAgentModeAsTool)
 
 			require.Len(t, config.Agent.SubAgents, 2)
-			require.Equal(t, configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_SESSION, config.Agent.SubAgents[0].Isolation)
-			require.Equal(t, configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED, config.Agent.SubAgents[1].Isolation, "a binding that does not ask stays shared")
-			require.Equal(t, configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED, config.Agent.Isolation, "the root has no parent to isolate from")
+			require.Equal(t, configv1.ADKAgentMode_ADK_AGENT_MODE_AS_TOOL, config.Agent.SubAgents[0].Mode)
+			require.Equal(t, configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED, config.Agent.SubAgents[1].Mode, "a binding that does not ask stays shared")
+			require.Equal(t, configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED, config.Agent.Mode, "the root has no parent to isolate from")
 
-			omitted, _ := compileIsolation(t, isolationHarness(kind), "")
-			require.NotEqual(t, digest(t, omitted), digest(t, session), "isolation changes how the runtime behaves, so it prepares a new revision")
+			omitted, _ := compileMode(t, modeHarness(kind), "")
+			require.NotEqual(t, digest(t, omitted), digest(t, session), "mode changes how the runtime behaves, so it prepares a new revision")
 		})
 
-		t.Run("Given a "+kind+" Harness, when a subagent binding states Shared, assert that the revision matches an omitted isolation", func(t *testing.T) {
-			omitted, omittedConfig := compileIsolation(t, isolationHarness(kind), "")
-			shared, _ := compileIsolation(t, isolationHarness(kind), v1alpha3.SubAgentIsolationShared)
+		t.Run("Given a "+kind+" Harness, when a subagent binding states Handoff, assert that the revision matches the omitted mode", func(t *testing.T) {
+			omitted, omittedConfig := compileMode(t, modeHarness(kind), "")
+			shared, _ := compileMode(t, modeHarness(kind), v1alpha3.SubAgentModeHandoff)
 
-			require.Equal(t, configv1.ADKAgentIsolation_ADK_AGENT_ISOLATION_UNSPECIFIED, omittedConfig.Agent.SubAgents[0].Isolation)
-			require.Equal(t, digest(t, omitted), digest(t, shared), "Shared is the default and stays unset")
+			require.Equal(t, configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED, omittedConfig.Agent.SubAgents[0].Mode)
+			require.Equal(t, digest(t, omitted), digest(t, shared), "Handoff is the default and stays unset")
 		})
 	}
 }
 
-func TestCompileAgentRejectsSessionSubAgent(t *testing.T) {
+func TestCompileAgentRejectsAsToolSubAgent(t *testing.T) {
 	servers := remoteMCPServer("search", "https://search.example.com/mcp")
 	for _, kind := range []string{"codex", "claude"} {
-		t.Run("Given a "+kind+" Harness, when a subagent binding selects Session, assert that compilation is rejected", func(t *testing.T) {
-			harness := isolationHarness(kind)
-			root, reviewer, drafter := isolationTemplates(v1alpha3.SubAgentIsolationSession, false)
+		t.Run("Given a "+kind+" Harness, when a subagent binding selects AsTool, assert that compilation is rejected", func(t *testing.T) {
+			harness := modeHarness(kind)
+			root, reviewer, drafter := modeTemplates(v1alpha3.SubAgentModeAsTool, false)
 
 			_, err := compiler(t, modelConfig(), reviewer, drafter, harness, servers).CompileAgent(t.Context(), inlineAgent(harness, root))
 
 			var validation *translator.ValidationError
 			require.ErrorAs(t, err, &validation)
-			require.ErrorContains(t, err, `subagent "reviewer" runs in its own Session, which Harness runtime "`+kind+`" does not support`)
+			require.ErrorContains(t, err, `subagent "reviewer" uses AsTool mode, which Harness runtime "`+kind+`" does not support`)
 		})
 	}
 
 	scenarios := []struct {
 		name            string
-		isolation       v1alpha3.SubAgentIsolation
+		mode            v1alpha3.SubAgentMode
 		requireApproval bool
 		wantErr         string
 	}{
 		{
-			name:      "Given a kagent Harness, when a Session subagent binds an MCP server that requires approval, assert that compilation is rejected",
-			isolation: v1alpha3.SubAgentIsolationSession, requireApproval: true,
-			wantErr: `subagent "reviewer" runs in its own Session and cannot pause for human approval, but its binding to RemoteMCPServer "search" requires it`,
+			name: "Given a kagent Harness, when an AsTool subagent binds an MCP server that requires approval, assert that compilation is rejected",
+			mode: v1alpha3.SubAgentModeAsTool, requireApproval: true,
+			wantErr: `subagent "reviewer" uses AsTool mode and cannot pause for human approval, but its binding to RemoteMCPServer "search" requires it`,
 		},
 		{
-			name:      "Given a kagent Harness, when a Shared subagent binds an MCP server that requires approval, assert that compilation succeeds",
-			isolation: v1alpha3.SubAgentIsolationShared, requireApproval: true,
+			name: "Given a kagent Harness, when a Handoff subagent binds an MCP server that requires approval, assert that compilation succeeds",
+			mode: v1alpha3.SubAgentModeHandoff, requireApproval: true,
 		},
 		{
-			name:      "Given a kagent Harness, when a Session subagent binds an MCP server without approval, assert that compilation succeeds",
-			isolation: v1alpha3.SubAgentIsolationSession,
+			name: "Given a kagent Harness, when an AsTool subagent binds an MCP server without approval, assert that compilation succeeds",
+			mode: v1alpha3.SubAgentModeAsTool,
 		},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			harness := isolationHarness("kagent")
-			root, reviewer, drafter := isolationTemplates(scenario.isolation, scenario.requireApproval)
+			harness := modeHarness("kagent")
+			root, reviewer, drafter := modeTemplates(scenario.mode, scenario.requireApproval)
 
 			_, err := compiler(t, modelConfig(), reviewer, drafter, harness, servers).CompileAgent(t.Context(), inlineAgent(harness, root))
 
@@ -93,9 +93,9 @@ func TestCompileAgentRejectsSessionSubAgent(t *testing.T) {
 	}
 }
 
-func TestSessionSubAgentConflictsWithParentMCPTool(t *testing.T) {
-	harness := isolationHarness("kagent")
-	root, reviewer, drafter := isolationTemplates(v1alpha3.SubAgentIsolationSession, false)
+func TestAsToolSubAgentConflictsWithParentMCPTool(t *testing.T) {
+	harness := modeHarness("kagent")
+	root, reviewer, drafter := modeTemplates(v1alpha3.SubAgentModeAsTool, false)
 	root.Spec.Tools = append(root.Spec.Tools, v1alpha3.ToolBinding{MCP: &v1alpha3.MCPToolBinding{
 		Server: v1alpha3.MCPServerReference{Name: "search"}, Tools: []string{"reviewer"},
 	}})
@@ -108,12 +108,12 @@ func TestSessionSubAgentConflictsWithParentMCPTool(t *testing.T) {
 	require.ErrorContains(t, err, `subagent "reviewer" conflicts with tool "reviewer" selected from MCP server "search" on the parent`)
 }
 
-func TestCompileAgentSessionSubAgentWithTokenPropagation(t *testing.T) {
+func TestCompileAgentAsToolSubAgentWithTokenPropagation(t *testing.T) {
 	servers := remoteMCPServer("search", "https://search.example.com/mcp")
-	harness := isolationHarness("kagent")
+	harness := modeHarness("kagent")
 
-	t.Run("Given STS token exchange, when a subagent binding selects Session, assert that compilation is rejected", func(t *testing.T) {
-		root, reviewer, drafter := isolationTemplates(v1alpha3.SubAgentIsolationSession, false)
+	t.Run("Given STS token exchange, when a subagent binding selects AsTool, assert that compilation is rejected", func(t *testing.T) {
+		root, reviewer, drafter := modeTemplates(v1alpha3.SubAgentModeAsTool, false)
 		settings := testRuntimeDefaults()
 		settings.TokenPropagation = &configv1.TokenPropagationConfig{Enabled: true, StsWellKnownUri: new("https://sts.example.com/.well-known/oauth-authorization-server")}
 
@@ -121,12 +121,12 @@ func TestCompileAgentSessionSubAgentWithTokenPropagation(t *testing.T) {
 
 		var validation *translator.ValidationError
 		require.ErrorAs(t, err, &validation)
-		require.ErrorContains(t, err, `subagent "reviewer" runs in its own Session, which cannot be combined with STS token exchange`)
+		require.ErrorContains(t, err, `subagent "reviewer" uses AsTool mode, which cannot be combined with in-process STS token exchange`)
 	})
 
-	t.Run("Given token propagation without exchange, when a subagent binding selects Session, assert that compilation succeeds", func(t *testing.T) {
+	t.Run("Given token propagation without exchange, when a subagent binding selects AsTool, assert that compilation succeeds", func(t *testing.T) {
 		// The credential travels with the request, not with the session.
-		root, reviewer, drafter := isolationTemplates(v1alpha3.SubAgentIsolationSession, false)
+		root, reviewer, drafter := modeTemplates(v1alpha3.SubAgentModeAsTool, false)
 		settings := testRuntimeDefaults()
 		settings.TokenPropagation = &configv1.TokenPropagationConfig{Enabled: true}
 
@@ -136,7 +136,7 @@ func TestCompileAgentSessionSubAgentWithTokenPropagation(t *testing.T) {
 	})
 }
 
-func isolationHarness(kind string) *v1alpha3.Harness {
+func modeHarness(kind string) *v1alpha3.Harness {
 	harness := &v1alpha3.Harness{
 		ObjectMeta: metav1.ObjectMeta{Name: kind, Namespace: "test"},
 		Spec: v1alpha3.HarnessSpec{
@@ -158,10 +158,10 @@ func isolationHarness(kind string) *v1alpha3.Harness {
 	return harness
 }
 
-// isolationTemplates returns a root with two subagent bindings: reviewer, whose
-// isolation the test sets, and a Shared drafter. The reviewer's MCP binding can
+// modeTemplates returns a root with two subagent bindings: reviewer, whose
+// mode the test sets, and a Handoff drafter. The reviewer's MCP binding can
 // require approval.
-func isolationTemplates(isolation v1alpha3.SubAgentIsolation, requireApproval bool) (root, reviewer, drafter *v1alpha3.AgentTemplate) {
+func modeTemplates(mode v1alpha3.SubAgentMode, requireApproval bool) (root, reviewer, drafter *v1alpha3.AgentTemplate) {
 	model := &v1alpha3.ModelConfigReference{Name: "default-model"}
 	reviewer = &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: "test"},
@@ -176,16 +176,16 @@ func isolationTemplates(isolation v1alpha3.SubAgentIsolation, requireApproval bo
 	root = &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "coordinator", Namespace: "test"},
 		Spec: v1alpha3.AgentTemplateSpec{ModelConfig: model, SystemPrompt: "coordinate", Tools: []v1alpha3.ToolBinding{
-			{SubAgent: &v1alpha3.SubAgentToolBinding{Name: "reviewer", Description: "reviews", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Isolation: isolation}},
+			{SubAgent: &v1alpha3.SubAgentToolBinding{Name: "reviewer", Description: "reviews", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Mode: mode}},
 			{SubAgent: &v1alpha3.SubAgentToolBinding{Name: "drafter", Description: "drafts", TemplateRef: &corev1.LocalObjectReference{Name: "drafter"}}},
 		}},
 	}
 	return root, reviewer, drafter
 }
 
-func compileIsolation(t *testing.T, harness *v1alpha3.Harness, isolation v1alpha3.SubAgentIsolation) (*translator.CompileResult, *configv1.ADKConfig) {
+func compileMode(t *testing.T, harness *v1alpha3.Harness, mode v1alpha3.SubAgentMode) (*translator.CompileResult, *configv1.ADKConfig) {
 	t.Helper()
-	root, reviewer, drafter := isolationTemplates(isolation, false)
+	root, reviewer, drafter := modeTemplates(mode, false)
 	result, err := compiler(t, modelConfig(), reviewer, drafter, harness, remoteMCPServer("search", "https://search.example.com/mcp")).
 		CompileAgent(t.Context(), inlineAgent(harness, root))
 	require.NoError(t, err)
