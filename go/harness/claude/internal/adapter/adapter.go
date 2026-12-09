@@ -17,6 +17,7 @@ import (
 	"github.com/kagent-dev/kagent/go/harness/claude/internal/driver"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	otel "github.com/kagent-dev/kagent/go/pkg/telemetry"
+	"github.com/kagent-dev/kagent/go/pkg/toolpath"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 	"github.com/kagent-dev/kagent/go/pkg/workspace"
 )
@@ -85,7 +86,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		}
 		pluginDirs = append([]string{skillRoot}, materialized.ClaudeFormatPluginRoots()...)
 	}
-	environment := setEnvironment(input.Environment, config.ClaudeConfigDirEnvName, claudeDir)
+	environment := childEnvironment(input.Environment, claudeDir)
 	// Pair with --add-dir to load repository instructions while keeping project
 	// settings and hooks disabled by --setting-sources.
 	environment = setEnvironment(environment, config.AdditionalInstructionsEnvName, "1")
@@ -236,6 +237,13 @@ func nativeTelemetryEnvironment(environment []string, telemetry tracing.RuntimeT
 		environment = defaultEnvironment(environment, flag, "1")
 	}
 	return environment, true
+}
+
+// childEnvironment is the base environment of the Claude CLI. Tool image
+// binaries follow the image PATH, so the pinned claude binary always wins; the
+// harness's own lookup of that binary keeps the unextended process PATH.
+func childEnvironment(environment []string, claudeDir string) []string {
+	return setEnvironment(toolpath.Extend(environment), config.ClaudeConfigDirEnvName, claudeDir)
 }
 
 func setEnvironment(environment []string, name, value string) []string {
