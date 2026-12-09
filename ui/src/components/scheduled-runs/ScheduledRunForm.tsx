@@ -17,10 +17,21 @@ import { DurationSchema } from "@bufbuild/protobuf/wkt";
 import { useTheme } from "@emotion/react";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { draftFromSchedule, scheduleIssues, TIMEOUT_MAX_SECONDS, type ScheduleDraft } from "./scheduleDraft";
+import { draftFromSchedule, NAME_MAX, scheduleIssues, TIMEOUT_MAX_SECONDS, type ScheduleDraft } from "./scheduleDraft";
 import { minuteIntervals, scheduleCron, scheduleDescription, weekdays, type ScheduleTiming } from "./scheduleTiming";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone")].map((value) => ({ value }));
+
+/** A new schedule's draft, or one copied from `source` with its agent chosen and a new name. */
+function copyDraft(source: ScheduledRun | undefined): ScheduleDraft {
+  const draft = draftFromSchedule(source);
+  if (!source) return draft;
+  return {
+    ...draft,
+    agent: source.agent ? `${source.agent.namespace}/${source.agent.name}` : "",
+    name: draft.name ? `${draft.name} (copy)`.slice(0, NAME_MAX) : "",
+  };
+}
 
 const timingOf = (draft: ScheduleDraft): ScheduleTiming => ({
   ...draft,
@@ -36,8 +47,10 @@ const timingOf = (draft: ScheduleDraft): ScheduleTiming => ({
  * submit button behind a scroll — and an address that can be linked to and
  * reloaded is what makes an edit resumable.
  */
-export function ScheduledRunForm({ schedule, cancelTo, onSaved }: {
+export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
   schedule?: ScheduledRun;
+  /** A schedule whose values a new one starts from. */
+  copyOf?: ScheduledRun;
   /** Where Cancel goes. */
   cancelTo: string;
   onSaved: (schedule: ScheduledRun) => void;
@@ -52,9 +65,9 @@ export function ScheduledRunForm({ schedule, cancelTo, onSaved }: {
   const namespaceDenied = isPermissionDenied(namespaces.error);
   const agentNamespaces = namespaceDenied ? null : namespaces.data?.map((row) => row.name);
   const definitions = useAgentsAcrossNamespaces(schedule ? undefined : agentNamespaces);
-  const agents = definitions.data?.agents ?? [];
+  const agents = definitions.data ?? [];
   const config = schedule?.config;
-  const [initial] = useState(() => draftFromSchedule(schedule));
+  const [initial] = useState(() => schedule ? draftFromSchedule(schedule) : copyDraft(copyOf));
   const [draft, setDraft] = useState(initial);
   const initialTiming = timingOf(initial);
   const loadError = (namespaceDenied ? undefined : namespaces.error) ?? definitions.error;
@@ -136,8 +149,6 @@ export function ScheduledRunForm({ schedule, cancelTo, onSaved }: {
     <Form layout="vertical" component="div" disabled={saving} onKeyDown={submitOnEnter}>
       {!schedule && <>
         {loadError && <Alert type="error" showIcon title="Could not load agents" description={loadError.message} />}
-        {definitions.data?.refused.map((entry) => <Alert key={entry.namespace} type="warning" showIcon
-          title={`Could not read agents in ${entry.namespace}`} description={entry.reason} />)}
       </>}
       <FieldRow>
         <FormField htmlFor="schedule-name-input" label="Schedule name" required={false} {...validation.field("name")}

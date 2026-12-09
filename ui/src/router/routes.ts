@@ -1,3 +1,5 @@
+import { writeToolSearch } from "@/components/mcp/toolSearch";
+
 /**
  * Every route path in one place, so links are never hand-written strings and a
  * rename is a single edit.
@@ -62,6 +64,8 @@ export const paths = {
   harnessNew: "/harnesses/new",
   /** After `new`, whose single static segment must win over this pattern. */
   harnessEdit: "/harnesses/:namespace/:name/edit",
+  /** One harness, read-only. Two segments after `harnesses`, so `new` cannot match it. */
+  harness: "/harnesses/:namespace/:name",
   /*
    * One template, read first.
    *
@@ -77,10 +81,13 @@ export const paths = {
 
   models: "/models",
   modelNew: "/models/new",
+  modelDetail: "/models/:namespace/:name",
   modelEdit: "/models/:namespace/:name/edit",
 
   mcpServers: "/mcp-servers",
   mcpServerNew: "/mcp-servers/new",
+  /** One MCP server and the tools it reports. */
+  mcpServer: "/mcp-servers/:namespace/:name",
 
   // One page for every policy kind, with a tab per kind.
   policies: "/policies",
@@ -123,8 +130,32 @@ export const paths = {
  */
 export const agentTemplatesTab = `${paths.agents}?tab=templates`;
 
+/** The harnesses tab of the agents page. */
+export const harnessesTab = `${paths.agents}?tab=harnesses`;
+
 /** The egress tab of the policies page. */
 export const egressPoliciesTab = `${paths.policies}?tab=egress`;
+
+/** The query parameter naming an MCP server's kind on its details page. */
+export const MCP_SERVER_KIND_PARAM = "kind";
+
+/**
+ * An MCP server's details page. The kind is in the query, since two kinds can share a
+ * namespace and name. `tool` opens it searched to exactly that tool.
+ */
+export function mcpServerTo(server: { namespace: string; name: string; groupKind: string }, tool?: string) {
+  const search = new URLSearchParams({ [MCP_SERVER_KIND_PARAM]: server.groupKind });
+  return {
+    pathname: buildPath(paths.mcpServer, server),
+    search: `?${tool ? writeToolSearch(search, { terms: [tool], exact: true }) : search}`,
+  };
+}
+
+/** A tool server's details page, open on its Referenced by tab and searched to `template` when given. */
+export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }, template?: string) {
+  const to = mcpServerTo(server, template);
+  return { ...to, search: `${to.search}&tab=referenced-by` };
+}
 
 export function buildPath(
   path: string,

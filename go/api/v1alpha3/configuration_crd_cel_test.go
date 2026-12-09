@@ -211,6 +211,32 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("Given an Agent, when its harnessRef is changed, assert that the update is rejected and other edits are accepted", func(t *testing.T) {
+		agent := &Agent{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "immutable-harness-ref"}, Spec: AgentSpec{Template: AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: "behavior"}}, HarnessRef: corev1.LocalObjectReference{Name: "runtime"}}}
+		require.NoError(t, cl.Create(ctx, agent))
+
+		agent.Spec.Template.Ref.Name = "other-behavior"
+		edited := cl.Update(ctx, agent)
+		agent.Spec.HarnessRef.Name = "other-runtime"
+		moved := cl.Update(ctx, agent)
+
+		require.NoError(t, edited)
+		require.ErrorContains(t, moved, "harnessRef is immutable")
+	})
+
+	t.Run("Given a Harness, when its type is changed, assert that the update is rejected and other edits are accepted", func(t *testing.T) {
+		harness := validHarness(namespace, "immutable-harness-type", HarnessSpec{Codex: &CodexHarness{}})
+		require.NoError(t, cl.Create(ctx, harness))
+
+		harness.Spec.Workload.Image = new("registry.example.com/codex@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+		edited := cl.Update(ctx, harness)
+		harness.Spec.Codex, harness.Spec.Claude = nil, &ClaudeHarness{}
+		retyped := cl.Update(ctx, harness)
+
+		require.NoError(t, edited)
+		require.ErrorContains(t, retyped, "the harness type (kagent, codex, claude, or byo) is immutable")
+	})
+
 	t.Run("optional Harness workload", func(t *testing.T) {
 		for _, variant := range []struct {
 			name string
@@ -637,6 +663,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	}
 
 	t.Run("egress policies", func(t *testing.T) { testEgressPolicyValidation(t, cl, namespace) })
+	t.Run("workspace sources", func(t *testing.T) { testWorkspaceValidation(t, cl, namespace) })
 	t.Run("MCP credential headers", func(t *testing.T) { testMCPCredentialHeaderValidation(t, cl, namespace) })
 
 	t.Run("literal runtime environment", func(t *testing.T) {

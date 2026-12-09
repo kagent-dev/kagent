@@ -92,6 +92,13 @@ var (
 		ComponentAgentRuntime,
 	)
 
+	GoogleGenAIAPIVersion = RegisterStringVar(
+		"GOOGLE_GENAI_API_VERSION",
+		"",
+		"Gemini API version for the default endpoint (for example 'v1'). Defaults to v1beta when unset.",
+		ComponentAgentRuntime,
+	)
+
 	GoogleApplicationCredentials = RegisterStringVar(
 		"GOOGLE_APPLICATION_CREDENTIALS",
 		"",

@@ -11,7 +11,8 @@ export function CopyNotice({
   testId,
 }: {
   kind: string;
-  from?: { namespace: string; name: string };
+  /** A source without a namespace, such as a schedule, leaves it out. */
+  from?: { namespace?: string; name: string };
   error?: string;
   /** The source was looked for and is not there. */
   notFound?: boolean;
@@ -20,13 +21,14 @@ export function CopyNotice({
   testId: string;
 }) {
   const css = { marginBottom: 16 };
+  const source = from?.namespace ? `${from.namespace}/${from.name}` : from?.name;
   if (notFound)
     return (
       <Alert
         type="warning"
         showIcon
         title={`${kind.charAt(0).toUpperCase()}${kind.slice(1)} not found`}
-        description={`No ${kind} ${from?.namespace}/${from?.name} to copy. Starting from a blank form.`}
+        description={`No ${kind} ${source} to copy. Starting from a blank form.`}
         data-testid={`${testId}-not-found`}
         css={css}
       />
@@ -37,7 +39,7 @@ export function CopyNotice({
         type="warning"
         showIcon
         title={`The ${kind} to copy has loaded`}
-        description={`Copy source ${from?.namespace}/${from?.name} has loaded, but it was not applied so your edits are kept. Reload the page to start from the copy.`}
+        description={`Copy source ${source} has loaded, but it was not applied so your edits are kept. Reload the page to start from the copy.`}
         data-testid={`${testId}-late`}
         css={css}
       />

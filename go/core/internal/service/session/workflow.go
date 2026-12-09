@@ -4,19 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 )
 
 type workflowStore interface {
 	GetSessionGeneration(context.Context, string) (*database.SessionGeneration, error)
+	ResumeRecoveryYields(context.Context, string, string) (bool, error)
 	BeginCrashedSessionRecovery(context.Context, *database.SessionGeneration, database.SessionTaskSnapshot) (*database.SessionOperation, error)
 	RecordLostSessionRuntime(context.Context, string, uuid.UUID, string) (*apiv1.Session, error)
 	ClaimSessionQuiescence(context.Context) (*database.SessionQuiescence, error)
@@ -30,6 +35,9 @@ type workflowStore interface {
 	ReleaseRuntimeOperation(context.Context, string, uuid.UUID, uuid.UUID) error
 	FinishSessionOperation(context.Context, string, uuid.UUID, uuid.UUID, string, string, string) (*apiv1.Session, error)
 	GetSessionOperation(context.Context, string, uuid.UUID) (*database.SessionOperation, error)
+	BeginSessionUpgrade(context.Context, string) (*database.SessionUpgrade, error)
+	FinishSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID, database.SessionTaskSnapshot) (*apiv1.Session, error)
+	AbortSessionUpgrade(context.Context, string, uuid.UUID, uuid.UUID) (*apiv1.Session, error)
 }
 
 type actorClient interface {
@@ -43,20 +51,55 @@ type ActorWorkflow struct {
 	store            workflowStore
 	actors           actorClient
 	recoveryInterval time.Duration
+	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
 	meterProvider    metric.MeterProvider
+	resumeRecoveries chan string
+	// Tracks queued, waiting, and running resume recoveries on this replica.
+	resumeMu sync.Mutex
+	// resumePending maps each tracked session to whether another recovery was
+	// requested while it was tracked.
+	resumePending       map[string]bool
+	resumeRecoveryDrops metric.Int64Counter
+	quiescenceFailures  metric.Int64Counter
 }
 
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
 // the workflow stops through context cancellation.
 func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, quiescenceWake: quiescenceWake, meterProvider: provider}
+	if provider == nil {
+		provider = noop.NewMeterProvider()
+	}
+	drops, err := sessionMeter(provider).Int64Counter(conv.KagentSessionResumeAbandoned,
+		metric.WithUnit(conv.KagentSessionResumeAbandonedUnit), metric.WithDescription(conv.KagentSessionResumeAbandonedDescription))
+	if err != nil {
+		otel.Handle(fmt.Errorf("create resume recovery counter: %w", err))
+		drops = noop.Int64Counter{}
+	}
+	failures, err := sessionMeter(provider).Int64Counter(conv.KagentSessionQuiescenceFailed,
+		metric.WithUnit(conv.KagentSessionQuiescenceFailedUnit), metric.WithDescription(conv.KagentSessionQuiescenceFailedDescription))
+	if err != nil {
+		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
+		failures = noop.Int64Counter{}
+	}
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
+		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
+		resumeRecoveryDrops: drops, quiescenceFailures: failures}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
 // logical READY state and records its external snapshot URI. Only a checkpoint
 // retains a copy after the Actor advances.
 func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*database.SessionTaskSnapshot, error) {
+	return w.suspendRuntime(ctx, session, "", true)
+}
+
+// suspendRuntime suspends the verified Actor. Without a task boundary to
+// restore, an Actor already suspended without a snapshot URI is accepted and
+// no snapshot is returned. Synchronous suspension is reentrant, so a worker that
+// takes over an expired claim can repeat this call. upgradeTarget names the
+// revision an interrupted upgrade may already have moved the Actor to.
+func (w *ActorWorkflow) suspendRuntime(ctx context.Context, session *apiv1.Session, upgradeTarget string, requireSnapshot bool) (*database.SessionTaskSnapshot, error) {
 	revision, err := w.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
 	if err != nil {
 		return nil, fmt.Errorf("load prepared revision: %w", err)
@@ -65,6 +108,11 @@ func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*d
 	current, err := w.actors.GetActor(ctx, atespace, name)
 	if err != nil {
 		return nil, err
+	}
+	if upgradeTarget != "" && !validActorIdentity(current, revision, name) {
+		if revision, err = w.store.GetRuntimeRevision(ctx, upgradeTarget); err != nil {
+			return nil, fmt.Errorf("load upgrade target revision: %w", err)
+		}
 	}
 	if err := w.verifyActor(ctx, session, revision, current); err != nil {
 		return nil, err
@@ -82,6 +130,9 @@ func (w *ActorWorkflow) Quiesce(ctx context.Context, session *apiv1.Session) (*d
 	}
 	snapshot := substrate.LatestActorSnapshot(actor)
 	if substrate.SnapshotURI(snapshot) == "" {
+		if !requireSnapshot {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("suspend Actor %s/%s returned no snapshot", atespace, name)
 	}
 	fidelity := snapshot.GetFidelity()
@@ -167,6 +218,10 @@ func (w *ActorWorkflow) execute(ctx context.Context, operation *database.Session
 	switch {
 	case database.CrashRecoveryAdmitted(session):
 		transition, err = substrate.PrepareActorRevert(ctx, w.actors, binding)
+	case kind == apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE:
+		// Deletion may supersede an upgrade that left the Actor on its target
+		// template. The recorded UID, verified below, still identifies it.
+		transition, err = substrate.PrepareActorDeletion(ctx, w.actors, binding)
 	case operation.ExecutorID != uuid.Nil:
 		transition, err = substrate.PrepareActorRetry(ctx, w.actors, binding, kind, creation)
 	default:

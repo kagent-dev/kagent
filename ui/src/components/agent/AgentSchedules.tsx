@@ -1,44 +1,43 @@
-import { Alert, Button, Card, Skeleton, Tag, Typography } from "antd";
+import { Alert, Button, Table, Tag, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { Plus } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { invoke } from "@/api/operations";
-import { useApiResource } from "@/api/hooks/useApiResource";
-import { linkInk } from "@/components/common/linkStyles";
-import { rowClickHandler } from "@/components/table/rowClick";
-import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
+import { useInvalidateScheduledRuns } from "@/api/hooks/useInvalidateScheduledRuns";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyIdPath } from "@/components/table/copyFrom";
+import { localZoneName, scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { buildPath, paths } from "@/router/routes";
-import { rowStateStyles } from "./controlStyles";
-import { schedulesFor, type ScheduledAgentRef } from "./scheduleTargets";
+import type { ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
+import type { ScheduledAgentRef } from "./scheduleTargets";
+import { useAgentSchedules } from "./useAgentSchedules";
 
 const { Text } = Typography;
 
+function time(value: Timestamp | undefined) {
+  return value ? timestampDate(value).toLocaleString() : "—";
+}
+
 /**
- * The schedules that run this agent.
+ * The schedules that run this agent, as a table styled like the conversations tab.
  *
  * Every occurrence starts a fresh conversation, so an agent with a schedule is doing
  * work nobody in its conversation list asked for by hand.
- *
- * Last on the page deliberately: it is a second read, and anything below it would be
- * pushed down as that read lands.
  */
 export function AgentSchedules({ agent }: { agent: ScheduledAgentRef }) {
   const theme = useTheme();
-  const navigate = useNavigate();
+  const invalidate = useInvalidateScheduledRuns();
+  const { schedules, rows = [] } = useAgentSchedules(agent);
 
-  // `ListScheduledRuns` takes only a page, so the narrowing is done here. Past 100
-  // schedules that needs a server-side filter on the RPC, not a second page read.
-  const schedules = useApiResource(["scheduledRuns.list", "agents"], () =>
-    invoke("scheduledRuns.list", { page: { limit: 100 } }),
-  );
-
-  const rows = schedulesFor(schedules.data?.scheduledRuns ?? [], agent);
-
-  return (
-    <Card title="Schedules" size="small" data-testid="agent-schedules">
-      {schedules.error ? (
-        // A failed read is not an empty list: the create action and the "none yet"
-        // wording are both withheld, because neither is known to be true.
+  if (schedules.error) {
+    // A failed read is not an empty list: the create action and the "none yet"
+    // wording are both withheld, because neither is known to be true.
+    return (
+      <div data-testid="agent-schedules">
         <Alert
           type="error"
           showIcon
@@ -51,85 +50,110 @@ export function AgentSchedules({ agent }: { agent: ScheduledAgentRef }) {
             </Button>
           }
         />
-      ) : schedules.isLoading ? (
-        <Skeleton
-          active
-          title={false}
-          paragraph={{ rows: 2 }}
-          data-testid="agent-schedules-loading"
-        />
-      ) : rows.length > 0 ? (
-        <ul
-          data-testid="agent-schedules-list"
-          css={{ listStyle: "none", margin: 0, padding: 0 }}
-        >
-          {rows.map((schedule) => (
-            <li
-              key={schedule.id}
-              data-testid={`agent-schedule-${schedule.id}`}
-              onClick={rowClickHandler(() =>
-                void navigate(buildPath(paths.scheduledRun, { id: schedule.id })),
-              )}
-              css={{
-                display: "flex",
-                // Wraps rather than scrolls: on a narrow window the cadence and the
-                // status drop under the name instead of leaving the card.
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: theme.space(3),
-                paddingBlock: theme.space(2),
-                paddingInline: theme.space(2),
-                marginInline: `-${theme.space(2)}`,
-                borderRadius: theme.radius.sm,
-                cursor: "pointer",
-                // The table rows' hover and press: `clickable-table-row` reaches no `li`.
-                ...rowStateStyles(theme),
-                "&:not(:last-of-type)": {
-                  borderBottom: `1px solid ${theme.color.border}`,
-                },
-              }}
-            >
-              <Link
-                to={buildPath(paths.scheduledRun, { id: schedule.id })}
-                data-testid={`agent-schedule-link-${schedule.id}`}
-                css={linkInk(theme)}
+      </div>
+    );
+  }
+
+  if (!schedules.isLoading && rows.length === 0) {
+    return (
+      <div
+        data-testid="agent-schedules"
+        css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3) }}
+      >
+        <Text data-testid="agent-schedules-empty" css={{ color: theme.color.textMuted }}>
+          Nothing runs this agent on a schedule yet.
+        </Text>
+        {/* Filled, not outlined: a default button's pressed ink comes from
+            `colorPrimary`, a fill colour, and measured 1.7:1 on the dark theme. A
+            primary button changes its fill and keeps `textOnPrimary` in every state. */}
+        <Link to={paths.scheduledRunNew} data-testid="agent-schedules-create">
+          <Button type="primary" size="small" icon={<Plus size={14} />}>
+            New schedule
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="agent-schedules">
+      <Table<ScheduledRun>
+        data-testid="agent-schedules-list"
+        rowKey="id"
+        loading={schedules.isLoading}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        dataSource={rows}
+        onRow={() => linkRow()}
+        columns={[
+          {
+            title: "Name",
+            key: "name",
+            render: (_, row) => (
+              <RowLink
+                to={buildPath(paths.scheduledRun, { id: row.id })}
+                data-testid={`agent-schedule-link-${row.id}`}
               >
-                {schedule.config?.name || schedule.id}
-              </Link>
-              <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>
-                {schedule.config ? scheduleDescription(schedule.config.schedule) : "—"}
-              </Text>
-              {schedule.config?.paused ? (
-                <Tag color="warning">Paused</Tag>
+                {row.config?.name || row.id}
+              </RowLink>
+            ),
+          },
+          {
+            title: "Schedule",
+            key: "schedule",
+            render: (_, row) => (row.config ? scheduleDescription(row.config.schedule) : "—"),
+          },
+          { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
+          {
+            title: "Status",
+            key: "status",
+            render: (_, row) =>
+              row.config?.paused ? <Tag color="warning">Paused</Tag> : <Tag color="success">Active</Tag>,
+          },
+          {
+            title: `Next run (${localZoneName()})`,
+            key: "next",
+            onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
+            render: (_, row) => <span css={{ whiteSpace: "nowrap" }}>{time(row.nextExecutionTime)}</span>,
+          },
+          {
+            title: "Prompt",
+            key: "prompt",
+            render: (_, row) =>
+              row.config?.prompt ? (
+                <Tooltip title={row.config.prompt}>
+                  <Text css={{ display: "block", maxWidth: 280, color: theme.color.textMuted }} ellipsis>
+                    {row.config.prompt}
+                  </Text>
+                </Tooltip>
               ) : (
-                <Tag color="success">Active</Tag>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div
-          data-testid="agent-schedules-empty"
-          css={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: theme.space(3),
-          }}
-        >
-          <Text css={{ color: theme.color.textMuted }}>
-            Nothing runs this agent on a schedule yet.
-          </Text>
-          {/* Filled, not outlined: a default button's pressed ink comes from
-              `colorPrimary`, a fill colour, and measured 1.7:1 on the dark theme. A
-              primary button changes its fill and keeps `textOnPrimary` in every state. */}
-          <Link to={paths.scheduledRunNew} data-testid="agent-schedules-create">
-            <Button type="primary" size="small" icon={<Plus size={14} />}>
-              Create a schedule
-            </Button>
-          </Link>
-        </div>
-      )}
-    </Card>
+                "—"
+              ),
+          },
+          {
+            title: actionsColumnTitle,
+            key: "actions",
+            width: 64,
+            align: "center",
+            render: (_, row) => (
+              <RowActionsMenu
+                kind="schedule"
+                name={row.id}
+                label={row.config?.name || row.id}
+                editTo={buildPath(paths.scheduledRunEdit, { id: row.id })}
+                copyTo={copyIdPath(paths.scheduledRunNew, row.id)}
+                remove={{
+                  description: "Stops future executions. Accepted executions continue; history and conversations are retained.",
+                  onDelete: async () => {
+                    await invoke("scheduledRuns.delete", { scheduledRunId: row.id });
+                  },
+                  onDeleted: invalidate,
+                }}
+              />
+            ),
+          },
+        ]}
+      />
+    </div>
   );
 }

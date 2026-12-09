@@ -1,15 +1,20 @@
 import { ReadError } from "@/components/common/ReadError";
 import { pillBorder } from "@/theme/theme";
 import { useMemo } from "react";
-import { Button, Space, Table, Tag, Typography } from "antd";
+import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Plus } from "lucide-react";
+import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Link2, Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { Highlighted, ToolServerTools } from "@/components/mcp/ToolServerTools";
-import { paths } from "@/router/routes";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyPath } from "@/components/table/copyFrom";
+import { Highlighted, ToolList } from "@/components/mcp/ToolList";
+import { mcpServerReferencesTo, mcpServerTo, paths } from "@/router/routes";
+import { backLinkState } from "@/router/backLink";
+import { RowLink } from "@/components/table/RowLink";
 import {
   apiClient,
   parseRef,
@@ -35,6 +40,9 @@ const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns", "kind"];
 const PAGE_SIZE = 25;
+
+// Where the Name column's text starts: the 52px expand column plus the cell's 16px padding.
+const NAME_INSET = 68;
 
 /**
  * The kind, without the API group: `RemoteMCPServer.api.kagent.dev` → `RemoteMCPServer`.
@@ -110,6 +118,7 @@ export function McpServersPage() {
   // so refreshing the list alone leaves it counting a deregistered server's tools.
   const invalidateServers = useInvalidateMcpServers();
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
 
   const servers = useMemo(() => data ?? [], [data]);
 
@@ -160,9 +169,14 @@ export function McpServersPage() {
         sorter: byText<FilteredServer>((row) => parseRef(row.server.ref).name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <span css={{ fontFamily: theme.font.mono }}>
-            <Highlighted text={parseRef(row.server.ref).name} term={view.query} />
-          </span>
+          <RowLink
+            underlineOnHover
+            to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
+            state={backLinkState(location, "MCP servers")}
+            data-testid={`mcp-server-link-${parseRef(row.server.ref).name}`}
+          >
+            <Highlighted text={parseRef(row.server.ref).name} terms={[view.query]} />
+          </RowLink>
         ),
       },
       {
@@ -173,7 +187,7 @@ export function McpServersPage() {
         render: (_, row) => (
           <Highlighted
             text={parseRef(row.server.ref).namespace || "—"}
-            term={view.query}
+            terms={[view.query]}
           />
         ),
       },
@@ -205,28 +219,41 @@ export function McpServersPage() {
             : row.server.discoveredTools.length,
       },
       {
-        // The API has supported removing a tool server all along; nothing here
-        // reached it, so a server registered by mistake could only be deleted with
-        // kubectl. There is no edit beside it because there is no update endpoint —
-        // `mcpServers` has list, get, create and delete and no PUT.
-        title: "",
+        // No edit: `ToolService` has no update, so a server is changed by registering another.
+        title: actionsColumnTitle,
         key: "actions",
-        width: 48,
+        width: 64, align: "center",
         render: (_, row) => {
-          const { namespace, name } = parseRef(row.server.ref);
+          const server = { ...parseRef(row.server.ref), groupKind: row.server.groupKind };
+          const state = backLinkState(location, "MCP servers");
           return (
-            <DeleteResourceButton
+            <RowActionsMenu
               kind="MCP server"
-              name={name}
-              onDelete={() => apiClient.mcpServers.remove(namespace, name)}
-              onDeleted={invalidateServers}
+              namespace={server.namespace}
+              name={server.name}
+              detailsTo={mcpServerTo(server)}
+              detailsState={state}
+              copyTo={copyPath(paths.mcpServerNew, server)}
+              links={[
+                { key: "references", label: "View what references this", icon: <Link2 size={14} />, to: mcpServerReferencesTo(server), state, testId: "row-references" },
+              ]}
+              remove={{ onDelete: () => apiClient.mcpServers.remove(server.namespace, server.name), onDeleted: invalidateServers }}
             />
           );
         },
       },
     ],
-    [theme, view, isFiltering, invalidateServers],
+    [theme, view, isFiltering, invalidateServers, location],
   );
+
+  // The rows on the current page, in the table's sort, which is what expand all acts on.
+  const sorter = columns.find((column) => column.key === view.sort?.column)?.sorter;
+  const ordered = typeof sorter === "function"
+    ? [...filtered].sort((a, b) => (view.sort?.direction === "desc" ? sorter(b, a) : sorter(a, b)))
+    : filtered;
+  const visibleKeys = ordered.slice((view.page - 1) * PAGE_SIZE, view.page * PAGE_SIZE).map((row) => row.server.ref);
+  const allExpanded = expanded.allExpanded(visibleKeys);
+  const expandLabel = allExpanded ? "Collapse all" : "Expand all";
 
   const toolTotal = servers.reduce(
     (total, server) => total + server.discoveredTools.length,
@@ -236,6 +263,7 @@ export function McpServersPage() {
   return (
     <PageFrame
       title="MCP servers"
+      icon={resourceIcons.mcpServer}
       description="MCP servers agents can call. Expand a server to see its tools."
       actions={
         <Space size={8}>
@@ -245,7 +273,7 @@ export function McpServersPage() {
               icon={<Plus size={14} />}
               data-testid="mcp-servers-new"
             >
-              New Server
+              New MCP server
             </Button>
           </Link>
           <RefreshButton
@@ -289,6 +317,17 @@ export function McpServersPage() {
               minWidth: 240,
             },
           ]}
+          afterFilters={
+            <Tooltip title={expandLabel}>
+              <Button
+                aria-label={expandLabel}
+                data-testid="mcp-servers-expand-all"
+                disabled={visibleKeys.length === 0}
+                icon={allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
+                onClick={() => (allExpanded ? expanded.collapseAll() : expanded.expandAll(visibleKeys))}
+              />
+            </Tooltip>
+          }
           trailing={
             /* Only a successful load can be counted. Saying "0 servers" because a
                request failed would be a claim the page cannot support. */
@@ -310,6 +349,8 @@ export function McpServersPage() {
 
         <Table<FilteredServer>
           data-testid="mcp-servers-table"
+          // The open row's tool list runs edge to edge, its text lined up with the Name column.
+          css={{ "& .ant-table-expanded-row > .ant-table-cell": { padding: 0, "--tool-list-inset": `${NAME_INSET}px` } }}
           rowKey={(row) => row.server.ref}
           columns={columns}
           // A failure already has its own message above. Leaving rows out of the
@@ -322,18 +363,44 @@ export function McpServersPage() {
           expandable={{
             // Keying the panel on the query remounts it when the filter changes,
             // so an already-open row re-renders against the tools that matched.
+            // Keyed on the query, so an open row's clamped descriptions measure again.
             expandedRowRender: (row) => (
-              <ToolServerTools
-                key={view.query}
-                tools={row.tools}
-                highlight={view.query}
-              />
+              <div
+                data-testid="mcp-server-expanded"
+              >
+                <div css={{ minHeight: 0, overflow: "hidden" }}>
+                  <Link
+                    to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
+                    state={backLinkState(location, "MCP servers")}
+                    css={{ display: "inline-block", margin: `${theme.space(4)} 0 ${theme.space(4)} ${NAME_INSET}px` }}
+                  >
+                    <Button icon={<ArrowRight size={16} />} iconPlacement="end" data-testid="mcp-server-open-details">
+                      View details
+                    </Button>
+                  </Link>
+                  {row.tools.length ? (
+                    <ToolList
+                      key={view.query}
+                      tools={row.tools}
+                      highlight={[view.query]}
+                      toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
+                      linkState={backLinkState(location, "MCP servers")}
+                      columns
+                    />
+                  ) : (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      data-testid="tool-server-no-tools"
+                      description="This server has not reported any tools yet."
+                    />
+                  )}
+                </div>
+              </div>
             ),
-            // Controlled rather than `expandRowByClick`, so `clickableRow` can keep a
-            // click on the delete button from also unfolding the row's tools.
             expandedRowKeys: expanded.keys,
             onExpand: (open, row) => expanded.set(row.server.ref, open),
           }}
+          // The row unfolds its tools; its name and the panel link open the server.
           onRow={(row) => clickableRow(() => expanded.toggle(row.server.ref))}
           locale={{
             emptyText: isEmpty

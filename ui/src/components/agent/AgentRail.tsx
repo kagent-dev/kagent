@@ -682,7 +682,9 @@ export function AgentRail({
          * too large on the rest, where it dragged the gutter off the left of the page.
          */
         marginInlineEnd: isCollapsed ? -rowGap : 0,
-        transition: `width 180ms ease, margin-inline-end 180ms ease, visibility 0s linear ${isCollapsed ? "180ms" : "0s"}`,
+        // A surface can also pull the gutter toward the page's sidebar once the rail is gone.
+        marginInlineStart: isCollapsed ? "calc(-1 * var(--agent-gutter-collapsed-pull, 0px))" : 0,
+        transition: `width 180ms ease, margin-inline-end 180ms ease, margin-inline-start 180ms ease, visibility 0s linear ${isCollapsed ? "180ms" : "0s"}`,
       }}
       aria-hidden={isCollapsed}
     >
@@ -731,7 +733,7 @@ export function AgentRail({
            rather than 48, so the rail stood 8px taller than the space there is and was
            the tallest thing on the page: a surface whose content fits exactly still
            scrolled, by 8px, because of the column beside it. */
-        height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+        height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}))`,
         overflow: "hidden",
         /* A sliver at the left edge, because this box clips — it has to, to animate to
            nothing when collapsed. Without it a checkbox's focus or hover ring, drawn
@@ -1128,7 +1130,6 @@ export function AgentRail({
             fontSize: 11,
             textTransform: "uppercase",
             letterSpacing: 0.6,
-            paddingInline: theme.space(2),
             // A little more room above the heading than the rail's gap, so it reads as a section start.
             marginTop: 4,
           }}
@@ -1726,6 +1727,7 @@ function ConversationEntry({
       {isShowingDetails ? (
         <ConversationDetailsModal
           instance={{ data: instance }}
+          autoTitle={autoTitle}
           open
           onClose={() => setShowingDetails(false)}
         />

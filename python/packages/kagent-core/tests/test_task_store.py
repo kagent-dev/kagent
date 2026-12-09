@@ -11,12 +11,19 @@ from a2a.server.context import ServerCallContext
 from a2a.server.events import event_queue_v2
 from a2a.server.events.event_queue import create_async_queue
 from a2a.types import a2a_pb2 as a2a
-from a2a.utils.errors import InternalError, UnsupportedOperationError
+from a2a.utils.errors import InternalError, TaskNotFoundError, UnsupportedOperationError
 from kagent.runtime.v1 import task_store_pb2 as storepb
 from kagent.runtime.v1 import task_store_pb2_grpc as storerpc
 
 from kagent.core._grpc import AsyncControllerClient
-from kagent.core.a2a._task_store import KAgentRequestHandler, KAgentTaskStore
+from kagent.core.a2a._task_store import (
+    RUNTIME_DRAIN_ABORTED_MESSAGE,
+    RUNTIME_DRAINING_REASON,
+    KAgentRequestHandler,
+    KAgentTaskStore,
+)
+
+IDLE_TIMEOUT = 300.0
 
 
 class Storage(storerpc.TaskStoreServiceServicer):
@@ -36,6 +43,8 @@ class Storage(storerpc.TaskStoreServiceServicer):
         self.creation_release = asyncio.Event()
         self.creation_release.set()
         self.dispatch_ids = []
+        self.idle_reports = []
+        self.idle_error = None
 
     async def CreateTask(self, request, context):
         assert request.session_id == self.session_id
@@ -84,6 +93,13 @@ class Storage(storerpc.TaskStoreServiceServicer):
         assert request.version <= self.version
         self.settlements.append(request.version)
         return storepb.TaskStoreServiceSettleTaskResponse()
+
+    async def ReportIdle(self, request, context):
+        assert dict(context.invocation_metadata())["authorization"] == "Bearer placeholder"
+        self.idle_reports.append(request.session_id)
+        if self.idle_error is not None:
+            await context.abort(self.idle_error, "session gone")
+        return storepb.TaskStoreServiceReportIdleResponse()
 
 
 class Runner(AgentExecutor):
@@ -415,3 +431,161 @@ async def test_cancel_during_initial_save(runtime):
         assert result.status.state == a2a.TASK_STATE_CANCELED
         await pending
     assert runner.calls == 0
+
+
+@pytest.fixture
+async def idle_runtime(runtime):
+    from test_idle import Clock
+
+    service, store, runner, handler = runtime
+    clock = Clock()
+    monitor = store.enable_idle_reporting(IDLE_TIMEOUT, sleep=clock.sleep)
+    try:
+        yield service, clock, monitor, runner, handler
+    finally:
+        await monitor.aclose()
+
+
+async def test_idle_wakeup_reports_session(idle_runtime):
+    service, clock, monitor, _, _ = idle_runtime
+    await monitor.on_ready()
+    await clock.advance(IDLE_TIMEOUT)
+    await eventually(lambda: service.idle_reports == [service.session_id])
+
+
+async def test_settled_turn_leaves_suspension_to_settlement(idle_runtime):
+    service, clock, monitor, runner, handler = idle_runtime
+    await monitor.on_ready()
+    runner.release.set()
+    result = await handler.on_message_send(send("settled"), ServerCallContext())
+    assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
+    await eventually(lambda: service.settlements == [service.version])
+    await clock.advance(10 * IDLE_TIMEOUT)
+    assert clock.pending == 0
+    assert service.idle_reports == []
+
+
+async def test_streaming_turn_pauses_idle_timer(idle_runtime):
+    service, clock, monitor, runner, handler = idle_runtime
+    await monitor.on_ready()
+    stream = handler.on_message_send_stream(send("long"), ServerCallContext())
+    async with asyncio.timeout(5):
+        await anext(stream)
+        await eventually(lambda: runner.calls == 1)
+    await clock.advance(10 * IDLE_TIMEOUT)
+    assert service.idle_reports == []
+    runner.release.set()
+    async with asyncio.timeout(5):
+        async for _ in stream:
+            pass
+    await clock.advance(10 * IDLE_TIMEOUT)
+    assert service.settlements == [service.version]
+    assert service.idle_reports == []
+
+
+async def test_early_rejected_send_restarts_idle_timer(idle_runtime):
+    service, clock, monitor, runner, handler = idle_runtime
+    await monitor.on_ready()
+    await clock.advance(IDLE_TIMEOUT / 2)
+    with pytest.raises(TaskNotFoundError):
+        await handler.on_message_send(send("missing", str(uuid4())), ServerCallContext())
+    await eventually(lambda: clock.pending == 1)
+    assert runner.calls == 0
+    await clock.advance(IDLE_TIMEOUT / 2)
+    assert service.idle_reports == []
+    await clock.advance(IDLE_TIMEOUT / 2)
+    await eventually(lambda: service.idle_reports == [service.session_id])
+
+
+async def test_cancel_admission_restarts_idle_timer(idle_runtime):
+    service, clock, monitor, _, handler = idle_runtime
+    await monitor.on_ready()
+    await clock.advance(IDLE_TIMEOUT / 2)
+    with pytest.raises(TaskNotFoundError):
+        await handler.on_cancel_task(a2a.CancelTaskRequest(id=str(uuid4())), ServerCallContext())
+    await eventually(lambda: clock.pending == 1)
+    await clock.advance(IDLE_TIMEOUT / 2)
+    assert service.idle_reports == []
+    await clock.advance(IDLE_TIMEOUT / 2)
+    await eventually(lambda: service.idle_reports == [service.session_id])
+
+
+async def test_non_blocking_send_keeps_timer_paused_during_execution(idle_runtime):
+    service, clock, monitor, runner, handler = idle_runtime
+    await monitor.on_ready()
+    request = send("background")
+    request.configuration.return_immediately = True
+    await handler.on_message_send(request, ServerCallContext())
+    await eventually(lambda: runner.calls == 1)
+    await clock.advance(10 * IDLE_TIMEOUT)
+    assert service.idle_reports == []
+    runner.release.set()
+    await eventually(lambda: service.settlements == [service.version])
+    await clock.advance(10 * IDLE_TIMEOUT)
+    assert service.idle_reports == []
+
+
+async def test_drain_refuses_sends_and_waits_for_the_turn(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    drain = asyncio.create_task(store.drain(3600))
+    await eventually(lambda: store.draining)
+
+    with pytest.raises(UnsupportedOperationError) as refusal:
+        await handler.on_message_send(send("late"), ServerCallContext())
+    assert refusal.value.message == RUNTIME_DRAINING_REASON
+    with pytest.raises(TaskNotFoundError):
+        # CancelTask stays admitted while draining.
+        await handler.on_cancel_task(a2a.CancelTaskRequest(id=str(uuid4())), ServerCallContext())
+    await asyncio.sleep(0.05)
+    assert service.idle_reports == []
+    assert not drain.done()
+    runner.release.set()
+    async with asyncio.timeout(5):
+        result = await turn
+        accepted = await drain
+    assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert accepted
+
+
+async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    async with asyncio.timeout(5):
+        accepted = await store.drain(0.05)
+        result = await turn
+
+    assert runner.stopped.is_set(), "the native run must be canceled"
+    assert result.status.state == a2a.TASK_STATE_FAILED
+    assert result.status.message.parts[0].text == RUNTIME_DRAIN_ABORTED_MESSAGE
+    assert service.task.status.state == a2a.TASK_STATE_FAILED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert accepted
+
+
+@pytest.mark.parametrize(
+    "code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.INVALID_ARGUMENT]
+)
+async def test_drain_reports_that_nothing_will_suspend_the_runtime(runtime, code):
+    service, store, _, _ = runtime
+    service.idle_error = code
+
+    async with asyncio.timeout(5):
+        accepted = await store.drain(3600)
+
+    assert not accepted
+    assert service.idle_reports == [service.session_id]
+
+
+async def test_runtime_without_session_identity_has_no_session(runtime, tmp_path):
+    _, store, _, _ = runtime
+    store.identity_path = tmp_path / "missing"
+
+    assert not await store.has_session()

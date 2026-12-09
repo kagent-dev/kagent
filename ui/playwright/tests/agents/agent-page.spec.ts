@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import {
   agentNewConversation,
@@ -10,8 +11,19 @@ import {
   pageTitle,
   rowNamed,
 } from "../../helpers/app";
-import { tick } from "../../helpers/controls";
-import { dialog, expectRequired, pressOnce, pressUntil } from "../../helpers/resource";
+import { dialog, expectRequired, pressOnce, pressUntil, selectOption } from "../../helpers/resource";
+
+/** The agent's page opened on its conversations; the default tab is the overview. */
+const conversationsTab = (agent: Parameters<typeof agentPage>[0]) => `${agentPage(agent)}?tab=conversations`;
+
+/** Opens a conversation's rename dialog from its row menu, and returns the name field. */
+async function openRename(page: Page, id: string) {
+  const field = page.getByTestId("conversation-rename-input");
+  await pressOnce(page.getByTestId(`row-actions-${id}`));
+  // Pressed until the dialog opens: the menu animates in, and a press mid-transition is dropped.
+  await pressUntil(page.getByTestId(`row-edit-${id}`), () => expect(field).toBeVisible());
+  return field;
+}
 
 /**
  * An agent's own page — the surface between the agents list and a conversation.
@@ -39,6 +51,9 @@ import { dialog, expectRequired, pressOnce, pressUntil } from "../../helpers/res
  *   `NotFound` would be worse than not listing it at all.
  */
 
+const sharedBrainConversation = "1d4f7a92-0c38-4e61-b25a-7f930e6c8b14";
+const mirrorConversation = "6e1a9d34-52b7-4c80-9f13-a4d7c0e8b625";
+
 test("agents: one agent lists its own conversations, and only its own", async ({
   page,
 }) => {
@@ -49,33 +64,30 @@ test("agents: one agent lists its own conversations, and only its own", async ({
     await expectSettled(page);
   });
 
-  await test.step("2. the rail names the agent by its template and says what runs it", async () => {
-    // The rail, not a page heading: this page has none. The rail names the agent, holds
-    // the way back and offers a new conversation, so a title repeating the name and
-    // three buttons repeating rail entries were a band across the top saying nothing.
+  await test.step("2. the rail and the header name the agent, and the structure says what runs it", async () => {
     await expect(page.getByTestId("agent-rail-identity")).toContainText("shared-brain");
-    await expect(page.getByTestId("agent-identity")).toContainText("k8s-agent");
+    await expect(page.getByTestId("agent-name")).toHaveText("shared-brain");
+    await expect(page.getByTestId("structure-harness")).toContainText("kagent/k8s-agent");
+    await expect(page.getByTestId("agent-actions").getByRole("link", { name: "New agent from this" })).toHaveAttribute("href", /^\/agents\/new\?from=/);
   });
 
-  await test.step("3. it lists this pair's conversation and not its twin's", async () => {
-    // The assertion the server-side filter exists for. `shared-brain` is two agents;
-    // each has exactly one conversation, and they are indistinguishable on
-    // everything but the harness. Narrowed on the template alone, both would appear
-    // here and the page would look perfectly reasonable.
+  await test.step("3. it lists its own conversation and not the mirror's", async () => {
+    await page.getByRole("tab", { name: /Conversations/ }).click();
+    // `shared-brain` and `shared-brain-mirror` share a template and Harness, each with one
+    // conversation. A template-only filter would list both here.
     await expect(dataRows(page)).toHaveCount(1);
-    await expect(rowNamed(page, "Drafting the runbook")).toHaveCount(1);
-    await expect(page.getByTestId("conversations-table")).not.toContainText("2b6e0c45");
+    await expect(page.getByTestId(`conversation-link-${sharedBrainConversation}`)).toHaveCount(1);
+    await expect(page.getByTestId(`conversation-link-${mirrorConversation}`)).toHaveCount(0);
   });
 
-  await test.step("4. the other agent cut from the same template has the other one", async () => {
-    await loadPage(page, agentPage(agents.sharedOnFastLane));
+  await test.step("4. the mirror lists only its own conversation", async () => {
+    await loadPage(page, conversationsTab(agents.sharedMirror));
     await expectSettled(page);
 
     await expect(dataRows(page)).toHaveCount(1);
-    await expect(page.getByTestId("conversations-table")).toContainText("2b6e0c45");
-    await expect(page.getByTestId("conversations-table")).not.toContainText(
-      "Drafting the runbook",
-    );
+    // By id, not text: the row's title becomes its first message once that is read.
+    await expect(page.getByTestId(`conversation-link-${mirrorConversation}`)).toHaveCount(1);
+    await expect(page.getByTestId(`conversation-link-${sharedBrainConversation}`)).toHaveCount(0);
   });
 
   await test.step("5. its twin, with identical refs, lists none of them in its rail", async () => {
@@ -90,7 +102,7 @@ test("agents: one agent lists its own conversations, and only its own", async ({
 test("agents: a conversation is named by the reader, and never renders as a bare UUID", async ({
   page,
 }) => {
-  await loadPage(page, agentPage(agents.k8s));
+  await loadPage(page, conversationsTab(agents.k8s));
   await expectSettled(page);
 
   await test.step("1. a named conversation reads as its name", async () => {
@@ -109,18 +121,15 @@ test("agents: a conversation is named by the reader, and never renders as a bare
     // The short id is still there: two untitled conversations with one agent have
     // nothing else to tell them apart.
     await expect(untitled).toContainText(instances.idle.slice(0, 8));
+    // The id column copies the full id, with the same button the header's revision has.
+    await expect(
+      page.getByTestId(`conversation-id-${instances.idle}`).getByRole("button", { name: /copy/i }),
+    ).toBeVisible();
   });
 
   await test.step("3. renaming one changes what the list shows", async () => {
-    /*
-     * Both clicks pressed until they take: the rename dialog animates in, and a click
-     * aimed at it mid-transition is dropped. That reports as "the list never showed the
-     * new name", which points at the save rather than at the press that never landed.
-     */
-    const field = page.getByTestId("conversation-rename-input");
-    await pressUntil(page.getByTestId(`conversation-rename-${instances.idle}`), () =>
-      expect(field).toBeVisible(),
-    );
+    // Save is pressed until it takes: the dialog animates in, and a click mid-transition is dropped.
+    const field = await openRename(page, instances.idle);
     // The box opens *empty* for an unnamed conversation rather than pre-filled with
     // the placeholder, or clearing a title would be impossible: saving would turn an
     // honest "Untitled" into a literal one.
@@ -138,8 +147,7 @@ test("agents: a conversation is named by the reader, and never renders as a bare
   });
 
   await test.step("4. a name the controller would refuse is refused before the round trip", async () => {
-    await page.getByTestId(`conversation-rename-${instances.idle}`).click();
-    const field = page.getByTestId("conversation-rename-input");
+    const field = await openRename(page, instances.idle);
     // An empty name is valid: it puts the conversation back to untitled.
     await expectRequired(page, { marked: [], unmarked: ["Conversation name"] });
     await field.fill(" leading space");
@@ -157,8 +165,7 @@ test("agents: a conversation is named by the reader, and never renders as a bare
   });
 
   await test.step("5. clearing a name puts it back to being untitled", async () => {
-    await page.getByTestId(`conversation-rename-${instances.idle}`).click();
-    const field = page.getByTestId("conversation-rename-input");
+    const field = await openRename(page, instances.idle);
     await expect(field).toHaveValue("Rollback rehearsal");
     await field.fill("");
     // Once the box has stopped arriving, for the reason the delete step below gives.
@@ -173,7 +180,7 @@ test("agents: a conversation is named by the reader, and never renders as a bare
 test("agents: the conversations table titles each row as the rail does", async ({ page }) => {
   // Unnamed, with a first message, so its title is derived rather than typed.
   const autoTitled = "2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0";
-  await loadPage(page, agentPage(agents.sharedOnFastLane));
+  await loadPage(page, conversationsTab(agents.sharedOnFastLane));
   const derived = page.getByTestId(`conversation-link-${autoTitled}`);
   await expect(derived).toContainText("Summarise last night's deploy");
   await expect(page.getByTestId(`rail-conversation-${autoTitled}`)).toContainText(
@@ -199,7 +206,7 @@ test("agents: a title still being read shows a placeholder, not Untitled", async
       w.__releaseHistory = resolve;
     });
   });
-  await loadPage(page, agentPage(agents.sharedOnFastLane));
+  await loadPage(page, conversationsTab(agents.sharedOnFastLane));
   const link = page.getByTestId(`conversation-link-${autoTitled}`);
   const railRow = page.getByTestId(`rail-conversation-${autoTitled}`);
 
@@ -232,7 +239,7 @@ test("agents: conversations list the most recently active first, and the reader 
       .locator('a[data-testid^="conversation-link-"]')
       .evaluateAll((links) => links.map((link) => link.getAttribute("data-testid")));
   const newestFirst = [`conversation-link-${instances.ready}`, `conversation-link-${instances.idle}`];
-  await loadPage(page, agentPage(agents.k8s));
+  await loadPage(page, conversationsTab(agents.k8s));
   await expectSettled(page);
 
   await test.step("1. with no sort in the address, newest activity is on top", async () => {
@@ -257,10 +264,10 @@ test("agents: conversations list the most recently active first, and the reader 
 });
 
 /**
- * Item 7: the "include agents created by others" toggle is gone, and the consequence
- * of removing it is handled rather than hidden.
+ * The list always asks for `all_creators`, and shows the reader's own conversations
+ * until the "Show only your conversations" toggle is turned off.
  *
- * Always asking for `all_creators` is the easy half. The hard half is that an
+ * The hard part is that an
  * instance is scoped to its creator on *read* — `GetAgentInstance` resolves through
  * `WHERE id = $1 AND user_id = $2`, and the A2A gateway reads it
  * through that same call — so a conversation somebody else started is listable and
@@ -269,17 +276,23 @@ test("agents: conversations list the most recently active first, and the reader 
 test("agents: somebody else's conversation is listed, and plainly cannot be opened", async ({
   page,
 }) => {
-  await loadPage(page, agentPage(agents.k8s));
+  await loadPage(page, conversationsTab(agents.k8s));
   await expectSettled(page);
 
-  await test.step("1. the toggle and its alert are gone", async () => {
-    await expect(page.getByTestId("instances-all-creators")).toHaveCount(0);
-    await expect(page.getByTestId("instances-own-only")).toHaveCount(0);
+  const toggle = page.getByTestId("conversations-own-only-toggle");
+
+  await test.step("1. by default only the reader's own are shown, with no alert", async () => {
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(dataRows(page)).toHaveCount(2);
+    await expect(page.getByTestId(`conversation-unopenable-${instances.someoneElses}`)).toHaveCount(0);
+    await expect(page.getByTestId("conversations-others-note")).toHaveCount(0);
   });
 
-  await test.step("2. everyone's conversations are listed", async () => {
-    // Four: two the caller started and two somebody else did. Without `all_creators`
-    // this would be two, and a shared agent would look half idle.
+  await test.step("2. turning the toggle off lists everyone's", async () => {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(page).toHaveURL(/[?&]show=all/);
+    // Four: two the caller started and two somebody else did.
     await expect(dataRows(page)).toHaveCount(4);
     await expect(page.getByTestId("conversations-table")).toContainText(
       "bob@example.com",
@@ -300,6 +313,8 @@ test("agents: somebody else's conversation is listed, and plainly cannot be open
     await expect(
       page.getByTestId(`conversation-unopenable-${instances.someoneElses}`),
     ).toHaveText("Search relevance spike");
+    // Nor does the row: no pointer, hover or press promising an open that cannot happen.
+    await expect(rowNamed(page, "Search relevance spike")).not.toHaveClass(/clickable-table-row/);
   });
 
   await test.step("4. the page says why, once, so the missing link reads as a rule", async () => {
@@ -310,15 +325,11 @@ test("agents: somebody else's conversation is listed, and plainly cannot be open
     await expect(note).toContainText("share link");
   });
 
-  await test.step("5. renaming and deleting are refused for the same reason", async () => {
+  await test.step("5. renaming and deleting are not offered for the same reason", async () => {
     // Both writes resolve the instance through the creator exactly as the read does,
-    // so offering them and then failing would be worse than plainly not offering.
-    await expect(
-      page.getByTestId(`conversation-rename-${instances.someoneElses}`),
-    ).toBeDisabled();
-    await expect(
-      page.getByTestId(`conversation-rename-${instances.ready}`),
-    ).toBeEnabled();
+    // so that row has no actions menu.
+    await expect(page.getByTestId(`row-actions-${instances.someoneElses}`)).toHaveCount(0);
+    await expect(page.getByTestId(`row-actions-${instances.ready}`)).toBeVisible();
   });
 
   await test.step("6. and opening one directly says so in the same terms", async () => {
@@ -352,15 +363,16 @@ test("agents: an agent links to its template, and a conversation links up to its
       "href",
       `/agent-templates/kagent/${agents.k8s.template}`,
     );
-    // Said on the page, because readers need to distinguish inline templates from
-    // shared templates and understand that Harnesses always remain separate.
-    await expect(page.getByTestId("agent-identity-note")).toContainText(
-      "Templates may be inline or shared; Harnesses are always referenced",
+    // Each node says what it is on the node itself, not behind an info icon.
+    await expect(page.getByTestId("structure-template")).toContainText(
+      "Agents built from it share these settings",
     );
   });
 
-  await test.step("2. a conversation opens its conversation", async () => {
-    await page.getByTestId(`conversation-link-${instances.ready}`).click();
+  await test.step("2. a conversation's row opens its conversation", async () => {
+    await page.getByRole("tab", { name: /Conversations/ }).click();
+    // The state tag, away from the name's link: the whole row opens it, as on the schedules tab.
+    await page.getByTestId(`state-${instances.ready}`).click();
     await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation$`));
     // Arrived somewhere a message can be typed, which is what opening a conversation
     // is for. A route that resolved but rendered no composer would pass a URL check.
@@ -371,7 +383,9 @@ test("agents: an agent links to its template, and a conversation links up to its
     await page.getByTestId("agent-nav-agent-conversations").click();
     await expect(page).toHaveURL(new RegExp(`${agentPage(agents.k8s)}$`));
     await expectSettled(page);
-    await expect(dataRows(page)).toHaveCount(4);
+    await page.getByRole("tab", { name: /Conversations/ }).click();
+    // The reader's own two; somebody else's sit behind the toggle.
+    await expect(dataRows(page)).toHaveCount(2);
   });
 
   await test.step("4. the conversation's own record links up too", async () => {
@@ -410,7 +424,7 @@ test("agents: a conversation is created by its first message, not by the click",
   let before = 0;
 
   await test.step("1. the list is read first, so the count means something", async () => {
-    await loadPage(page, agentPage(agents.k8s));
+    await loadPage(page, conversationsTab(agents.k8s));
     await expect(dataRows(page).first()).toBeVisible({ timeout: 30_000 });
     await expectSettled(page);
     before = await dataRows(page).count();
@@ -431,6 +445,7 @@ test("agents: a conversation is created by its first message, not by the click",
     // Back through the rail, which is how a reader who changed their mind leaves.
     await page.getByTestId("agent-nav-agent-conversations").click();
     await expectSettled(page);
+    await page.getByRole("tab", { name: /Conversations/ }).click();
     await expect(dataRows(page)).toHaveCount(before, { timeout: 30_000 });
   });
 
@@ -472,13 +487,14 @@ test("agents: a conversation is created by its first message, not by the click",
     // never heard of this conversation.
     await page.getByTestId("agent-nav-agent-conversations").click();
     await expectSettled(page);
+    await page.getByRole("tab", { name: /Conversations/ }).click();
     // One more, not "at least one more" — and one, not two, which is what a request id
     // minted per send rather than per draft would have produced.
     await expect(dataRows(page)).toHaveCount(before + 1, { timeout: 30_000 });
   });
 
   await test.step("7. an agent with no ready revision cannot start one, and says why", async () => {
-    await loadPage(page, agentPage(agents.preparing));
+    await loadPage(page, conversationsTab(agents.preparing));
     await expectSettled(page);
 
     // `CreateAgentInstance` answers FailedPrecondition for a pair with no successful
@@ -517,7 +533,7 @@ test("agents: a ready agent shows no failure alert", async ({ page }) => {
 });
 
 test("agents: deleting an Agent preserves shared resources and conversations", async ({ page }) => {
-  await loadPage(page, agentPage(agents.k8s));
+  await loadPage(page, conversationsTab(agents.k8s));
   await expect(dataRows(page).first()).toBeVisible({ timeout: 30_000 });
   await pressOnce(page.getByTestId(`delete-${agents.k8s.name}`));
   await expect(dialog(page)).toContainText("Existing conversations keep their prepared revisions");
@@ -538,8 +554,12 @@ test("agents: conversations can be picked and deleted together from the table to
    * from whichever surface they are on, and one that offers it while the other does not
    * is a difference they have to learn.
    */
-  await loadPage(page, agentPage(agents.k8s));
+  // Everyone's, so the rows the reader cannot tick are on screen too.
+  await loadPage(page, `${conversationsTab(agents.k8s)}&show=all`);
   await expect(dataRows(page).first()).toBeVisible({ timeout: 30_000 });
+  const selectAll = page.getByTestId("conversations-select-all");
+  const count = page.getByTestId("conversations-selection-count");
+  const ownBoxes = page.locator("tbody tr td.ant-table-selection-column input:not(:disabled)");
 
   await test.step("1. somebody else's conversation cannot be ticked", async () => {
     // An instance is scoped to its creator on write as well as read, so a checkbox
@@ -548,24 +568,51 @@ test("agents: conversations can be picked and deleted together from the table to
       "tbody tr td.ant-table-selection-column input:disabled",
     );
     await expect(disabled.first()).toBeVisible();
+    await expect(count).toHaveText("Select all");
   });
 
-  await test.step("2. picking one offers the bulk action, counted", async () => {
-    await tick(
-      page.locator("tbody tr td.ant-table-selection-column input:not(:disabled)").first(),
-    );
-    await expect(page.getByTestId("conversations-bulk-bar")).toContainText(
-      "1 conversation selected",
-    );
+  await test.step("2. picking one offers the bulk action, counted, and stays on the page", async () => {
+    // The corner of the box's padded label, not the box: a near miss ticks it rather than opening the row.
+    const label = page.locator("tbody tr td.ant-table-selection-column label:not(.ant-checkbox-wrapper-disabled)").first();
+    await label.click({ position: { x: 2, y: 2 } });
+    await expect(ownBoxes.first()).toBeChecked();
+    await expect(page).toHaveURL(/[?&]tab=conversations/);
+    await expect(count).toHaveText("1 selected");
+    await expect(page.locator(".ant-checkbox-indeterminate")).toHaveCount(1);
   });
 
-  await test.step("3. and deleting says what goes with it", async () => {
+  await test.step("3. select all ticks every own row, and a second press clears them", async () => {
+    await selectAll.click();
+    await expect(count).toHaveText("2 selected");
+    await expect(ownBoxes.nth(1)).toBeChecked();
+    await selectAll.click();
+    await expect(count).toHaveText("Select all");
+    await expect(page.getByTestId("delete-2 selected")).toHaveCount(0);
+  });
+
+  await test.step("4. the page size is a choice, and Show all appears only past one page", async () => {
+    await selectOption(page, "conversations-page-size", "10");
+    await expect(page).toHaveURL(/[?&]size=10/);
+    await page.getByTestId("conversations-page-size").click();
+    // Four rows fit on one page of ten, so there is nothing more to show.
+    await expect(page.getByTitle("Show all")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("5. deleting says what goes with it, and removes only the reader's rows", async () => {
+    await selectAll.click();
+    await expect(count).toHaveText("2 selected");
     const prompt = dialog(page);
-    await page.getByTestId("delete-1 selected").click();
+    await page.getByTestId("delete-2 selected").click();
     await expect(prompt).toBeVisible();
     await expect(prompt).toContainText("can be recovered");
     // The reason it matters here rather than only being tidy.
     await expect(prompt).toContainText("workers they hold");
+    await pressOnce(prompt.getByRole("button", { name: "Delete" }));
+    // Somebody else's two stay; the list is the proof.
+    await expect(dataRows(page)).toHaveCount(2);
+    await expect(ownBoxes).toHaveCount(0);
+    await expect(count).toHaveText("Select all");
   });
 });
 
@@ -582,76 +629,355 @@ test("agents: conversations can be picked and deleted together from the table to
  * - **A failed read is not an empty list.** The section must not offer "nothing runs
  *   this agent yet" when the truth is that it could not find out.
  */
-test("agents: an agent lists the schedules that run it, and offers one when it has none", async ({
-  page,
-}) => {
-  await test.step("1. the schedules targeting this agent are listed", async () => {
-    await loadPage(page, agentPage(agents.k8s));
-    await expect(page.getByTestId("agent-schedules")).toBeVisible();
-    await expectSettled(page);
+test.describe(() => {
+  // A zone without daylight saving, so the fixtures' 09:00 UTC always reads 6:00 PM.
+  test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
 
-    const list = page.getByTestId("agent-schedules-list");
-    await expect(list.locator("li")).toHaveCount(3);
-    // Named and dated, not a bare UUID: a row saying only "Daily cluster report" does
-    // not say when, and the id says nothing at all.
-    await expect(list).toContainText("Daily cluster report");
-    await expect(list).toContainText("Every day at 09:00");
+  test("agents: an agent lists the schedules that run it, and offers one when it has none", async ({
+    page,
+  }) => {
+    await test.step("1. the schedules targeting this agent are listed", async () => {
+      // The tab is in the address, so it opens straight onto the schedules.
+      await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`);
+      await expect(page.getByRole("tab", { name: "Schedules (3)" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("agent-schedules")).toBeVisible();
+      await expectSettled(page);
+
+      const list = page.getByTestId("agent-schedules-list");
+      await expect(list.locator("tbody tr.ant-table-row")).toHaveCount(3);
+      // Named and dated, not a bare UUID: a row saying only "Daily cluster report" does
+      // not say when, and the id says nothing at all.
+      await expect(list).toContainText("Daily cluster report");
+      await expect(list).toContainText("Every day at 09:00");
+      // The same columns the schedules page carries; the next run names the reader's zone.
+      for (const column of ["Name", "Schedule", "Time zone", "Status", "Next run (GMT+9)", "Prompt"]) {
+        await expect(list.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
+      }
+      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(5)");
+      for (let row = 0; row < 3; row++) {
+        await expect(nextRuns.nth(row)).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, 6:00:00\sPM$/);
+      }
+    });
+
+    await test.step("2. each row leads to that schedule's page", async () => {
+      const first = page
+        .getByTestId("agent-schedules-list")
+        .locator('[data-testid^="agent-schedule-link-"]')
+        .first();
+      const id = (await first.getAttribute("data-testid"))?.replace(
+        "agent-schedule-link-",
+        "",
+      );
+      await expect(first).toHaveAttribute("href", `/schedules/${id ?? ""}`);
+
+      await first.click();
+      await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
+      // The schedule's own page, so the link is navigation rather than a URL that
+      // happens to parse.
+      await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
+    });
+
+    await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
+      await loadPage(page, agentPage(agents.k8s));
+      await page.getByRole("tab", { name: /Schedules/ }).click();
+      const row = page
+        .getByTestId("agent-schedules-list")
+        .locator("tbody tr.ant-table-row")
+        .filter({ hasText: "Daily cluster report" })
+        .first();
+      // The cadence text, which is as far from the link as the row gets.
+      await row.getByText("Every day at 09:00").click();
+      await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
+      await expect(pageTitle(page)).toHaveText("Schedule: Daily cluster report");
+    });
+
+    await test.step("3. an agent nothing schedules offers to create one", async () => {
+      // The same template's twin on another harness has none, which is also the
+      // assertion the client-side filter exists for: keyed on the template alone, the
+      // three above would appear here too.
+      await loadPage(page, `${agentPage(agents.sharedOnK8s)}?tab=schedules`);
+      await expect(page.getByTestId("agent-schedules-empty")).toBeVisible();
+      await expect(page.getByTestId("agent-schedules-list")).toHaveCount(0);
+
+      const create = page.getByTestId("agent-schedules-create");
+      await expect(create).toHaveAttribute("href", "/schedules/new");
+      await expect(create).toContainText("New schedule");
+    });
+
+    await test.step("4. a failed read says so, and does not claim there are none", async () => {
+      await loadPage(page, `${agentPage(agents.k8s)}?tab=schedules`, { scenario: "error" });
+
+      const alert = page.getByTestId("agent-schedules-error");
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText("Could not load this agent's schedules");
+      // The backend's own account of it, so the reader knows which call broke.
+      await expect(alert).toContainText("asked to fail");
+      // The specific bug this step exists for: a failure reported as an empty state.
+      await expect(page.getByTestId("agent-schedules-empty")).toHaveCount(0);
+      await expect(page.getByTestId("agent-schedules-create")).toHaveCount(0);
+    });
+  });
+});
+
+/**
+ * What the agent is made of, shown as a tree on the overview tab.
+ *
+ * `shared-brain` exercises every branch: a server with a mix of tools that ask first,
+ * a server with one all-tools binding, and an agent template used as a tool that itself uses one.
+ */
+test("agents: the page shows the agent's structure, and templates used as tools expand one level", async ({ page }) => {
+  await loadPage(page, agentPage(agents.sharedOnK8s));
+  await expectSettled(page);
+  const structure = page.getByTestId("agent-structure");
+
+  await test.step("1. the harness and the shared template head the tree", async () => {
+    await expect(structure.getByTestId("structure-harness")).toContainText("kagent runtime");
+    // Each section names its kind beside an icon.
+    for (const node of ["structure-harness", "structure-template"]) {
+      await expect(structure.getByTestId(node).locator("svg.lucide").first()).toBeVisible();
+    }
+    await expect(page.getByTestId("agent-template-link")).toHaveText("kagent/shared-brain");
+    // Three agents reference the template: this one, the mirror and the twin.
+    await expect(page.getByTestId("agent-template-shared")).toHaveText("Shared by 3 agents");
+    await expect(page.getByTestId("agent-revision")).toHaveText("rev-shared-b…");
   });
 
-  await test.step("2. each row leads to that schedule's page", async () => {
-    const first = page
-      .getByTestId("agent-schedules-list")
-      .locator('[data-testid^="agent-schedule-link-"]')
-      .first();
-    const id = (await first.getAttribute("data-testid"))?.replace(
-      "agent-schedule-link-",
-      "",
+  await test.step("2. tools open into one group per server, and mark the ones that ask first", async () => {
+    const tools = structure.getByTestId("structure-tools").first();
+    await expect(tools).toContainText("2 MCP servers");
+    await expect(tools.locator('[data-testid^="structure-tool-server-"][data-testid$="-toggle"]')).toHaveCount(0);
+
+    await tools.getByTestId("structure-tools-toggle").click();
+    await expect(tools.getByTestId("structure-tools-toggle")).toHaveAttribute("aria-expanded", "true");
+
+    // Two bindings on one server become one group, so there are two groups for two servers.
+    const mixed = tools.getByTestId("structure-tool-server-kagent/kagent-tool-server");
+    const allAsk = tools.getByTestId("structure-tool-server-kagent/ticket-tracker");
+    await expect(mixed).toContainText("3 tools");
+    await expect(allAsk).toContainText("All of its tools");
+
+    const toggle = mixed.getByTestId("structure-tool-server-kagent/kagent-tool-server-toggle");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(mixed.getByTestId("structure-tool-row-k8s_get_pods")).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(mixed.getByRole("listitem")).toHaveCount(3);
+
+    // Only the tool that asks first carries the icon.
+    await expect(mixed.getByTestId("structure-tool-approval")).toHaveCount(1);
+    await expect(
+      mixed.getByTestId("structure-tool-row-k8s_describe_resource").getByRole("img", { name: "Asks before running" }),
+    ).toBeVisible();
+    await expect(mixed.getByTestId("structure-tool-row-k8s_get_pods").getByRole("img")).toHaveCount(0);
+
+    // The server icon gives the counts when approval is mixed.
+    await mixed.getByTestId("structure-tool-server-approval").hover();
+    await expect(
+      page.getByRole("tooltip").filter({ hasText: "1/3 tools in this server requires user approval to run" }),
+    ).toBeVisible();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(mixed.getByTestId("structure-tool-row-k8s_get_pods")).toHaveCount(0);
+
+    // An all-tools binding is one row, and its server asks first on every call.
+    await expect(allAsk.getByTestId("structure-tool-server-approval")).toHaveAccessibleName("All tools in this server require user approval to run");
+    await allAsk.getByTestId("structure-tool-server-kagent/ticket-tracker-toggle").click();
+    await expect(allAsk.getByRole("listitem")).toHaveCount(1);
+    await expect(allAsk.getByTestId("structure-tool-row-all")).toContainText(
+      "Every tool on this server, including ones added later.",
     );
-    await expect(first).toHaveAttribute("href", `/schedules/${id ?? ""}`);
-
-    await first.click();
-    await expect(page).toHaveURL(new RegExp(`/schedules/${id ?? ""}$`));
-    // The schedule's own page, so the link is navigation rather than a URL that
-    // happens to parse.
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+    await expect(allAsk.getByTestId("structure-tool-row-all").getByTestId("structure-tool-approval")).toBeVisible();
   });
 
-  await test.step("2b. so does the rest of the row, without the link firing twice", async () => {
-    await loadPage(page, agentPage(agents.k8s));
-    const row = page
-      .getByTestId("agent-schedules-list")
-      .locator('[data-testid^="agent-schedule-"]')
-      .filter({ hasText: "Daily cluster report" })
-      .first();
-    // The cadence text, which is as far from the link as the row gets.
-    await row.getByText("Every day at 09:00").click();
-    await expect(page).toHaveURL(/\/schedules\/[0-9a-f-]+$/);
-    await expect(pageTitle(page)).toHaveText("Daily cluster report");
+  await test.step("3. an agent template used as a tool says when it is called, and expands to its parts", async () => {
+    await expect(structure.getByTestId("structure-subagents")).toContainText("Agent templates as tools");
+    const noteTaker = structure.getByTestId("structure-subagent-note-taker");
+    await expect(noteTaker.getByTestId("structure-subagent-note-taker-when")).toHaveText(
+      "When to call it: Writes up what was decided.",
+    );
+    // The title is the link to the template.
+    await expect(noteTaker.getByTestId("structure-subagent-note-taker-link")).toHaveAttribute(
+      "href",
+      "/agent-templates/kagent/note-taker",
+    );
+    await noteTaker.getByTestId("structure-subagent-note-taker-toggle").click();
+    await expect(noteTaker.getByTestId("structure-model").first()).toContainText("kagent/default-model-config");
   });
 
-  await test.step("3. an agent nothing schedules offers to create one", async () => {
-    // The same template's twin on another harness has none, which is also the
-    // assertion the client-side filter exists for: keyed on the template alone, the
-    // three above would appear here too.
-    await loadPage(page, agentPage(agents.sharedOnK8s));
+  await test.step("4. only one level is shown: the nested template lists no templates as tools", async () => {
+    // `note-taker` uses `triage` as a tool, but the backend runs one level only.
+    const noteTaker = structure.getByTestId("structure-subagent-note-taker");
+    await expect(noteTaker.getByTestId("structure-tools")).toBeVisible();
+    await expect(noteTaker.getByTestId("structure-subagents")).toHaveCount(0);
+    await expect(structure.getByTestId("structure-subagent-triage")).toHaveCount(0);
+  });
+
+});
+
+test("agents: the structure links to the harness, the MCP server and a tool, and each leads back", async ({ page }) => {
+  const overview = agentPage(agents.sharedOnK8s);
+  await loadPage(page, overview);
+  await expectSettled(page);
+
+  await test.step("1. the harness opens its page, and back returns to the agent", async () => {
+    await page.getByTestId("agent-structure-harness-link").click();
+    await expect(page).toHaveURL(/\/harnesses\/kagent\/k8s-agent$/);
+    await page.getByTestId("harness-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("1b. the model opens its page, and back returns to the agent", async () => {
+    await page.getByTestId("agent-structure-model-link").first().click();
+    await expect(page).toHaveURL(/\/models\/kagent\/default-model-config\/edit/);
+    await page.getByTestId("form-back-link").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("2. an MCP server opens its page, and back returns to the agent", async () => {
+    const tools = page.getByTestId("structure-tools").first();
+    await tools.getByTestId("structure-tools-toggle").click();
+    await tools.getByTestId("structure-tool-server-kagent/kagent-tool-server-link").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?/);
+    await page.getByTestId("mcp-server-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("3. a tool opens its server searched to that tool", async () => {
+    const tools = page.getByTestId("structure-tools").first();
+    await tools.getByTestId("structure-tools-toggle").click();
+    const server = tools.getByTestId("structure-tool-server-kagent/kagent-tool-server");
+    await server.getByTestId("structure-tool-server-kagent/kagent-tool-server-toggle").click();
+    await server.getByTestId("structure-tool-link-kagent/kagent-tool-server-k8s_get_pods").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?.*k8s_get_pods/);
+    await expect(page.getByTestId("mcp-server-search-input")).toHaveValue("k8s_get_pods");
+    await page.getByTestId("mcp-server-back").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+
+  await test.step("4. an agent template tool's title opens the template, and back returns to the agent", async () => {
+    await page.getByTestId("structure-subagent-note-taker-link").click();
+    await expect(page).toHaveURL(/\/agent-templates\/kagent\/note-taker$/);
+    await page.getByTestId("form-back-link").click();
+    await expect(page).toHaveURL(new RegExp(`${overview}(\\?|$)`));
+  });
+});
+
+test("agents: overview is the default tab, and every tab is reachable by click and by address", async ({ page }) => {
+  await loadPage(page, agentPage(agents.sharedOnK8s));
+  await expectSettled(page);
+  const tab = (name: string | RegExp) => page.getByRole("tab", { name });
+
+  await test.step("1. the overview opens first and shows the structure, with counts on the others", async () => {
+    await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("agent-structure")).toBeVisible();
+    await expect(tab("Conversations (1)")).toBeVisible();
+    await expect(tab("Schedules (0)")).toBeVisible();
+    for (const name of ["Overview", "Conversations (1)", "Schedules (0)"]) {
+      await expect(tab(name).locator("svg")).toHaveCount(1);
+    }
+    await expect(page.getByTestId("conversations-table")).toBeHidden();
+    await expect(page).not.toHaveURL(/[?&]tab=/);
+  });
+
+  await test.step("2. clicking a tab selects it and keeps it in the address", async () => {
+    await tab("Schedules (0)").click();
     await expect(page.getByTestId("agent-schedules-empty")).toBeVisible();
-    await expect(page.getByTestId("agent-schedules-list")).toHaveCount(0);
-
-    const create = page.getByTestId("agent-schedules-create");
-    await expect(create).toHaveAttribute("href", "/schedules/new");
-    await expect(create).toContainText("Create a schedule");
+    await expect(page).toHaveURL(/[?&]tab=schedules/);
+    await tab("Conversations (1)").click();
+    await expect(page.getByTestId("conversations-table")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=conversations/);
+    await tab("Overview").click();
+    await expect(page.getByTestId("agent-structure")).toBeVisible();
+    await expect(page).not.toHaveURL(/[?&]tab=/);
   });
 
-  await test.step("4. a failed read says so, and does not claim there are none", async () => {
-    await loadPage(page, agentPage(agents.k8s), { scenario: "error" });
-
-    const alert = page.getByTestId("agent-schedules-error");
-    await expect(alert).toBeVisible();
-    await expect(alert).toContainText("Could not load this agent's schedules");
-    // The backend's own account of it, so the reader knows which call broke.
-    await expect(alert).toContainText("asked to fail");
-    // The specific bug this step exists for: a failure reported as an empty state.
-    await expect(page.getByTestId("agent-schedules-empty")).toHaveCount(0);
-    await expect(page.getByTestId("agent-schedules-create")).toHaveCount(0);
+  await test.step("3. each address opens its own tab", async () => {
+    for (const [key, name] of [
+      ["overview", "Overview"],
+      ["conversations", "Conversations (1)"],
+      ["schedules", "Schedules (0)"],
+    ] as const) {
+      await loadPage(page, `${agentPage(agents.sharedOnK8s)}?tab=${key}`);
+      await expect(tab(name)).toHaveAttribute("aria-selected", "true");
+    }
   });
+});
+
+test("agents: the header puts New conversation last, and keeps Delete well apart from Edit", async ({ page }) => {
+  // Wide enough for the title and all four actions on one row; narrower widths wrap them.
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await loadPage(page, agentPage(agents.k8s));
+  await expectSettled(page);
+  const title = page.getByTestId("agent-name");
+  const remove = page.getByTestId(`delete-${agents.k8s.name}`);
+  const edit = page.getByTestId("agent-edit");
+  const newChat = page.getByTestId("agent-new-chat");
+
+  await test.step("1. the actions share the title's row, in the order Delete, New agent from this, Edit, New conversation", async () => {
+    await expect(remove).toBeVisible();
+    await expect(edit).toBeVisible();
+    await expect(newChat).toBeVisible();
+    const [t, d, e, n] = await Promise.all([title, remove, edit, newChat].map((l) => l.boundingBox()));
+    if (!t || !d || !e || !n) throw new Error("header controls are not laid out");
+    expect(Math.abs(t.y + t.height / 2 - (d.y + d.height / 2))).toBeLessThan(t.height);
+    const copy = await page.getByTestId("agent-copy").boundingBox();
+    if (!copy) throw new Error("the copy button is not laid out");
+    expect(d.x + d.width).toBeLessThan(copy.x);
+    expect(copy.x + copy.width).toBeLessThan(e.x);
+    expect(e.x + e.width).toBeLessThan(n.x);
+    // Far enough from Edit that a slip does not land on Delete.
+    expect(e.x - (d.x + d.width)).toBeGreaterThanOrEqual(24);
+  });
+
+  await test.step("2. Delete still asks first", async () => {
+    await remove.click();
+    await expect(dialog(page)).toContainText("Existing conversations keep their prepared revisions");
+    await dialog(page).getByRole("button", { name: "Keep" }).click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(remove).toBeVisible();
+  });
+
+  // Last, so no click follows the resize: Firefox applies it after the call returns.
+  await test.step("3. a narrow window wraps the header without a sideways scroll", async () => {
+    await page.setViewportSize({ width: 600, height: 900 });
+    await expect(newChat).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      .toBe(true);
+  });
+});
+
+test("agents: the header labels its fields, and the revision's tooltip is on its text only", async ({ page }) => {
+  await loadPage(page, agentPage(agents.sharedOnK8s));
+  await expectSettled(page);
+  const header = page.getByTestId("agent-header");
+  const revision = page.getByTestId("agent-revision");
+  const fullRevision = page.getByRole("tooltip").filter({ hasText: "rev-shared-brain" });
+
+  await test.step("1. status, namespace and revision are labelled", async () => {
+    for (const label of ["Status", "Namespace", "Revision"]) {
+      await expect(header.getByText(label, { exact: true })).toBeVisible();
+    }
+  });
+
+  await test.step("2. hovering the shortened revision shows it in full", async () => {
+    await revision.getByText("rev-shared-b…").hover();
+    await expect(fullRevision).toBeVisible();
+  });
+
+  await test.step("3. hovering the copy button shows only its own tooltip", async () => {
+    await revision.getByRole("button").hover();
+    // The copy tooltip appearing first means the hover landed before the absence is checked.
+    await expect(page.getByRole("tooltip").filter({ hasText: "Copy" })).toBeVisible();
+    await expect(fullRevision).toBeHidden();
+  });
+});
+
+test("agents: an inline template is shown as part of the agent", async ({ page }) => {
+  await loadPage(page, agentPage({ name: "release-notes", template: "", harness: "" }));
+  await expectSettled(page);
+  await expect(page.getByTestId("agent-template-inline")).toHaveText("Inline");
+  await expect(page.getByTestId("agent-template-link")).toHaveCount(0);
+  await expect(page.getByTestId("structure-tools")).toContainText("This agent answers from the model alone.");
 });

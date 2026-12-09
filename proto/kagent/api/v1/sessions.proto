@@ -22,6 +22,9 @@ service SessionService {
   rpc UpdateSessionName(UpdateSessionNameRequest) returns (UpdateSessionNameResponse);
   // Restores a crashed runtime to its last snapshot without replaying its turn.
   rpc RevertSession(RevertSessionRequest) returns (RevertSessionResponse);
+  // Moves an idle Session to a newer revision of its Agent, keeping its
+  // conversation and workspace. Retry after a retryable error.
+  rpc UpgradeSession(UpgradeSessionRequest) returns (UpgradeSessionResponse);
   rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
   rpc CreateSessionShare(CreateSessionShareRequest) returns (CreateSessionShareResponse);
   rpc ListSessionShares(ListSessionSharesRequest) returns (ListSessionSharesResponse);
@@ -53,6 +56,9 @@ message Session {
   // Output only. A2A conversation ID, equal to this session's ID.
   // Forks receive a new conversation ID and new task IDs.
   string context_id = 14;
+  // Output only. The Agent's latest successful revision, set only while the
+  // Agent still exists and that revision differs from prepared_revision.
+  string available_revision = 16;
 }
 
 message AgentProvenance {
@@ -117,6 +123,14 @@ message RevertSessionRequest {
 }
 
 message RevertSessionResponse {
+  Session session = 1;
+}
+
+message UpgradeSessionRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message UpgradeSessionResponse {
   Session session = 1;
 }
 

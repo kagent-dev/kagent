@@ -359,8 +359,7 @@ rowActions: [{
 }]
 ```
 
-Menus are listed in `EXTENSION_ROW_MENU_IDS`. Items sit between "Create new … from
-this" and Delete. `visible`, `link` and `onClick` are told the row (`kind`, `namespace`,
+Menus are listed in `EXTENSION_ROW_MENU_IDS`. Items sit between "New … from this" and Delete. `visible`, `link` and `onClick` are told the row (`kind`, `namespace`,
 `name`). `link` returns an in-app route and is drawn as a real link, so ctrl/middle-click
 opens a new tab; use `onClick` for anything else. One that throws, or an `onClick` whose promise rejects, is logged and
 contained: it never breaks the table, and `visible` throwing just leaves the item out.

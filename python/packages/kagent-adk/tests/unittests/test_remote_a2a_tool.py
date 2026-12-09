@@ -1,12 +1,13 @@
 """Tests for KAgentRemoteA2ATool."""
 
+import logging
 from typing import Any, AsyncIterator, Callable, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-from a2a.types import Message as A2AMessage
-from a2a.types import Part as A2APart
+import pytest
 from a2a.types import (
+    CancelTaskRequest,
     Role,
     SendMessageRequest,
     StreamResponse,
@@ -14,11 +15,14 @@ from a2a.types import (
     TaskState,
     TaskStatus,
 )
+from a2a.types import Message as A2AMessage
+from a2a.types import Part as A2APart
 from google.adk.tools.tool_confirmation import ToolConfirmation
 from google.adk.tools.tool_context import ToolContext
 from google.protobuf.json_format import MessageToDict
 from kagent.core.a2a import (
     HITL_EXTENSION_HEADER,
+    AskUserRequest,
     HitlTool,
     ToolApprovalRequest,
     attach_hitl_extension,
@@ -122,6 +126,19 @@ def _make_hitl_task(tool_name: str = "delete_file", tool_call_id: str = "call_1"
     return _make_task(TaskState.TASK_STATE_INPUT_REQUIRED, hitl_data=hitl_data)
 
 
+def _make_ask_user_task(question: str = "Which cluster?") -> Task:
+    """Build a task in input_required state with an ask_user_request extension."""
+    status_message = attach_hitl_extension(
+        A2AMessage(role=Role.ROLE_AGENT, message_id="msg-ask"),
+        AskUserRequest(id="ask_1", questions=[{"question": question}]),
+    )
+    return Task(
+        id="task-1",
+        context_id="ctx-1",
+        status=TaskStatus(state=TaskState.TASK_STATE_INPUT_REQUIRED, message=status_message),
+    )
+
+
 async def _async_yield(*items) -> AsyncIterator:
     """Yield items from an async generator (simulates client.send_message)."""
     for item in items:
@@ -182,6 +199,7 @@ def _patch_client(tool: KAgentRemoteA2ATool, send_side_effect):
         mock_client.send_message = _invoke
     else:
         mock_client.send_message = MagicMock(return_value=_wrap_stream(send_side_effect))
+    mock_client.cancel_task = AsyncMock(return_value=_make_task(TaskState.TASK_STATE_CANCELED))
     mock_ensure.return_value = mock_client
     return p, mock_client
 
@@ -281,6 +299,19 @@ class TestFirstCall:
             p.stop()
 
         assert result == "something broke"
+
+    async def test_auth_required_task_fails_without_the_link(self):
+        """A subagent paused on a URL elicitation fails the call instead of handing its link to the model."""
+        tool = _make_tool()
+        task = _make_task(TaskState.TASK_STATE_AUTH_REQUIRED, text="github asks: Sign in https://gateway.example/s")
+        p, _ = _patch_client(tool, _async_yield((task, None)))
+        try:
+            result = await tool.run_async(args={"request": "go"}, tool_context=MockToolContext().as_tool_context())
+        finally:
+            p.stop()
+
+        assert result["status"] == "failed"
+        assert "gateway.example" not in str(result)
 
     async def test_context_id_sent_in_outgoing_message(self):
         """The receiving Agent assigns the first conversation ID."""
@@ -458,6 +489,73 @@ class TestHITLResume:
             p.stop()
         return result, sent
 
+    @pytest.mark.parametrize(
+        "second_task_factory",
+        [
+            lambda: _make_hitl_task(tool_name="search_dashboards", tool_call_id="call_2"),
+            lambda: _make_ask_user_task(question="Which cluster?"),
+        ],
+        ids=["tool_approval", "ask_user"],
+    )
+    async def test_second_pause_in_one_run_is_reported_not_repeated(self, second_task_factory):
+        """A subagent that pauses again after its decision was forwarded.
+
+        The parent's call is already confirmed, so no new prompt can be raised.
+        Returning a pending result told the model to call the subagent again,
+        which started a separate run and left the paused task waiting for input
+        nobody was asked for. The child task is cancelled best-effort and a
+        neutral failure is reported. See kagent-dev/kagent#3244.
+        """
+        tool = _make_tool()
+        again = second_task_factory()
+        sent: list[SendMessageRequest] = []
+
+        async def capture(*, request: SendMessageRequest, **kw):
+            sent.append(request)
+            yield (again, None)
+
+        p, mock_client = _patch_client(tool, capture)
+        try:
+            ctx = _approval_ctx(confirmed=True, payload=_RESUME_PAYLOAD)
+            result = await tool.run_async(args={}, tool_context=ctx.as_tool_context())
+        finally:
+            p.stop()
+
+        assert result["status"] == "failed"
+        assert "waiting_for" not in result, "a second pause must not read as pending work"
+        assert again.id in result["error"]
+        assert tool.name in result["error"]
+        assert "needs more input" in result["error"]
+        assert "approval" not in result["error"].lower()
+        # No second prompt was requested: the framework would drop it, and the
+        # human would never see it.
+        assert ctx.function_call_id not in ctx._confirmations
+        # Best-effort cancellation transitions the child task out of input_required.
+        mock_client.cancel_task.assert_awaited_once()
+        cancel_req = mock_client.cancel_task.await_args.args[0]
+        assert isinstance(cancel_req, CancelTaskRequest)
+        assert cancel_req.id == again.id
+
+    async def test_second_pause_cancel_task_error_is_logged_and_ignored(self, caplog):
+        """A CancelTask failure on a second pause is logged without masking the tool error."""
+        tool = _make_tool()
+        again = _make_ask_user_task(question="Proceed?")
+        p, mock_client = _patch_client(tool, _async_yield((again, None)))
+        mock_client.cancel_task = AsyncMock(side_effect=RuntimeError("cancel boom"))
+        try:
+            ctx = _approval_ctx(confirmed=True, payload=_RESUME_PAYLOAD)
+            with caplog.at_level(logging.WARNING):
+                result = await tool.run_async(args={}, tool_context=ctx.as_tool_context())
+        finally:
+            p.stop()
+
+        mock_client.cancel_task.assert_awaited_once()
+        assert result["status"] == "failed"
+        assert again.id in result["error"]
+        assert "needs more input" in result["error"]
+        assert "cancel boom" not in result["error"]
+        assert any("Failed to cancel child task" in record.getMessage() for record in caplog.records)
+
     async def test_approve_sends_approve_decision(self):
         tool = _make_tool()
         result, sent = await self._resume(
@@ -583,21 +681,6 @@ class TestHITLResume:
         tool = _make_tool()
         result, _ = await self._resume(tool, confirmed=True, payload=_RESUME_PAYLOAD)
         assert result["subagent_session_id"] == "ctx-1"
-
-    async def test_resume_input_required_chains(self):
-        """If the subagent returns input_required again after resume, it chains."""
-        tool = _make_tool()
-        chained_task = _make_hitl_task(tool_name="restart_pod")
-        p, _ = _patch_client(tool, _async_yield((chained_task, None)))
-        try:
-            ctx = _approval_ctx(confirmed=True, payload=_RESUME_PAYLOAD)
-            result = await tool.run_async(args={}, tool_context=ctx.as_tool_context())
-        finally:
-            p.stop()
-
-        assert result["waiting_for"] == "subagent_approval"
-        assert ctx.function_call_id in ctx._confirmations
-        assert "restart_pod" in ctx._confirmations[ctx.function_call_id].hint
 
 
 # ---------------------------------------------------------------------------

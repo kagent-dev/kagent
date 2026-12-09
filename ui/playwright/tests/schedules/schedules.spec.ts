@@ -225,6 +225,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await expect(page.getByTestId("schedule-meta")).toContainText(
       "Custom: 0 9-17 * * 1-5",
     );
+    await expect(page.getByRole("link", { name: "New schedule from this" })).toHaveAttribute("href", `/schedules/new?from=${SEEDED}`);
   });
 
   await test.step("9. pausing suppresses the cron, and Run still invokes it by hand", async () => {
@@ -307,7 +308,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
 
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: CREATED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${CREATED}`, exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("schedule-meta")).toContainText(
       "Weekly on Monday, Wednesday at 08:00",
@@ -327,7 +328,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
   await test.step("13. an edit from the list renames it, rather than duplicating it", async () => {
     const before = await rows.count();
 
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await page.getByTestId(`row-actions-${CREATED}`).click();
+    await page.getByTestId(`row-edit-${CREATED}`).click();
     await expect(
       page.getByRole("heading", { name: `Edit ${CREATED}`, exact: true }),
     ).toBeVisible();
@@ -358,7 +360,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await page.keyboard.press("Escape");
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: RENAMED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${RENAMED}`, exact: true }),
     ).toBeVisible();
 
     await page.getByTestId("schedule-back").click();
@@ -370,9 +372,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
   });
 
   await test.step("14. deleting asks first, navigates nowhere, and Keep leaves it", async () => {
-    await page
-      .getByRole("button", { name: `Delete schedule ${RENAMED}`, exact: true })
-      .click();
+    await page.getByTestId(`row-actions-${RENAMED}`).click();
+    await page.getByTestId(`row-delete-${RENAMED}`).click();
     await expect(page.getByRole("button", { name: "Keep", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/schedules(\?.*)?$/);
     await pressUntil(page.getByRole("button", { name: "Keep", exact: true }), () =>

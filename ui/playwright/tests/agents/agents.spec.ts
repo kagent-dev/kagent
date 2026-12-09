@@ -18,7 +18,7 @@ test("agents: an empty Harness selector offers Harness creation in place", async
   await loadPage(page, routes.agentNew, { scenario: "empty", title: "New agent" });
   await page.getByTestId("agent-form-harness-ref").click();
 
-  await page.getByRole("button", { name: "Create a harness" }).click();
+  await page.getByTestId("agent-form-harness-empty-create").click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByTestId("harness-intro")).toBeVisible();
   // Create is held back beside a note until the required fields are filled.
@@ -55,8 +55,8 @@ test("agents: the list is Agent resources with explicit template and harness sou
   await test.step("1. every namespace by default", async () => {
     await loadPage(page, routes.agents, { title: "Agents" });
     await expectSettled(page);
-    await expect(dataRows(page)).toHaveCount(9);
-    await expect(page.getByTestId("agents-summary")).toHaveText("9 of 9 agents");
+    await expect(dataRows(page)).toHaveCount(10);
+    await expect(page.getByTestId("agents-summary")).toHaveText("10 of 10 agents");
     await expect(page.getByTestId("agents-table")).toContainText("analytics");
   });
 
@@ -102,6 +102,7 @@ test("agents: the list is Agent resources with explicit template and harness sou
   await test.step("6. conversation counts are per Agent, not per template", async () => {
     await expect(page.getByTestId(`agent-conversations-kagent/${agents.k8s.name}`)).toHaveText("4 conversations");
     await expect(page.getByTestId(`agent-conversations-kagent/${agents.sharedOnK8s.name}`)).toHaveText("1 conversation");
+    await expect(page.getByTestId(`agent-conversations-kagent/${agents.sharedMirror.name}`)).toHaveText("1 conversation");
     await expect(page.getByTestId("agent-conversations-kagent/shared-brain-twin")).toHaveText("0 conversations");
   });
 
@@ -110,9 +111,9 @@ test("agents: the list is Agent resources with explicit template and harness sou
   });
 
   await test.step("8. a shared template's description shows on its Agents and is searchable", async () => {
-    await expect(page.getByText("One configuration, run on two different runtimes.", { exact: true })).toHaveCount(3);
+    await expect(page.getByText("One configuration, run on two different runtimes.", { exact: true })).toHaveCount(4);
     await page.getByPlaceholder("Search agents").fill("One configuration");
-    await expect(dataRows(page)).toHaveCount(3);
+    await expect(dataRows(page)).toHaveCount(4);
     await expect(rowNamed(page, "support-triage-2b91d0e")).toHaveCount(0);
   });
 });
@@ -132,7 +133,7 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
   await expectSettled(page);
 
   await test.step("1. nothing selected is every namespace", async () => {
-    await expect(dataRows(page)).toHaveCount(9);
+    await expect(dataRows(page)).toHaveCount(10);
     // No pills, because nothing is narrowing: a pill row over an unfiltered list
     // would be a control saying something is hidden when nothing is.
     await expect(page.getByTestId("agents-filters-pills")).toHaveCount(0);
@@ -155,7 +156,7 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
     const pill = page.getByTestId("agents-filters-pill-ns-analytics");
     await expect(pill).toHaveAccessibleName(/^Remove filter/);
     await pill.click();
-    await expect(dataRows(page)).toHaveCount(9);
+    await expect(dataRows(page)).toHaveCount(10);
     await expect(page).not.toHaveURL(/ns=analytics/);
   });
 
@@ -164,13 +165,13 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
     // Matched on the harness, which is half of what an agent *is* — a search over
     // template names alone could never find one of two agents cut from one template.
     await expect(dataRows(page)).toHaveCount(1);
-    await expect(page.getByTestId("agents-summary")).toHaveText("1 of 9 agents");
+    await expect(page.getByTestId("agents-summary")).toHaveText("1 of 10 agents");
 
     // The search term is a filter like any other, so it has a pill and "clear
     // filters" means it.
     await expect(page.getByTestId("agents-filters-pill-search")).toBeVisible();
     await page.getByTestId("agents-filters-pill-clear").click();
-    await expect(dataRows(page)).toHaveCount(9);
+    await expect(dataRows(page)).toHaveCount(10);
   });
 });
 
@@ -294,7 +295,7 @@ test("agents: pressing a row looks different from hovering it", async ({ page })
 /** Ordered by name by default, not by the order namespaces answered in. */
 test("agents: the list is ordered by name", async ({ page }) => {
   await loadPage(page, routes.agents, { title: "Agents" });
-  await expect(dataRows(page)).toHaveCount(9);
+  await expect(dataRows(page)).toHaveCount(10);
   const names = (await page.locator('[data-testid^="agent-link-"]').allTextContents()).map((name) => name.trim());
   expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
 });
@@ -434,3 +435,54 @@ test("agents: an agent whose conversations cannot be read says so, and is not em
     await expect(missing).toContainText("keep running");
   });
 });
+
+/** Every tab of the agents page opens a row's details the same way. */
+for (const tab of [
+  { route: routes.agents, link: `agent-link-kagent-${agents.k8s.name}`, to: new RegExp(`/agents/kagent/${agents.k8s.name}/new$`) },
+  { route: routes.agentTemplates, link: `template-link-${agents.k8s.template}`, to: new RegExp(`/agent-templates/kagent/${agents.k8s.template}$`) },
+  { route: routes.harnesses, link: `harness-link-${agents.k8s.harness}`, to: new RegExp(`/harnesses/kagent/${agents.k8s.harness}$`) },
+]) {
+  test(`agents: a ${tab.route} row works as the link in its name`, async ({ page, context }) => {
+    await loadPage(page, tab.route, { title: "Agents" });
+    const name = page.getByTestId(tab.link);
+    const row = page.locator("tbody tr").filter({ has: name });
+    const cell = row.locator("td").nth(1);
+    await expect(row).toHaveClass(/link-table-row/, { timeout: 30_000 });
+
+    await test.step("the name is bold, not underlined", async () => {
+      await row.hover();
+      await expect(name).toHaveCSS("font-weight", "600");
+      await expect(name).toHaveCSS("text-decoration-line", "none");
+    });
+
+    await test.step("pressing the actions button does not press the row", async () => {
+      await page.mouse.move(0, 0);
+      await expect.poll(() => row.evaluate((el) => el.matches(":hover"))).toBe(false);
+      const resting = await background(cell);
+      await row.getByRole("button", { name: /^Actions for/ }).hover();
+      await expect.poll(() => background(cell)).not.toBe(resting);
+      const hovered = await background(cell);
+      await page.mouse.down();
+      try {
+        expect(await background(cell)).toBe(hovered);
+      } finally {
+        await page.mouse.up();
+      }
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("a modified click opens it in a new tab", async () => {
+      const opened = context.waitForEvent("page");
+      await cell.click({ modifiers: ["ControlOrMeta"] });
+      const tabPage = await opened;
+      await expect(tabPage).toHaveURL(tab.to);
+      await tabPage.close();
+      await expect(page).not.toHaveURL(tab.to);
+    });
+
+    await test.step("a plain click anywhere on the row opens it", async () => {
+      await cell.click();
+      await expect(page).toHaveURL(tab.to);
+    });
+  });
+}
