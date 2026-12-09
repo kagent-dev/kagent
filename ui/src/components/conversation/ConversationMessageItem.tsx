@@ -11,6 +11,8 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
 import { AskUserRecord } from "./AskUserRecord";
 import { AttachmentChip } from "./AttachmentChip";
+import { AccessRequestCard } from "./AccessRequestCard";
+import { isReportBlockerPart } from "./reportBlocker";
 import { isAwaitingContent, messageText } from "./messageText";
 
 const { Text } = Typography;
@@ -47,6 +49,9 @@ export function ConversationMessageItem({
   const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user");
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
+  // A report_blocker call shows on its result's card, so a message holding only that call has nothing to show.
+  if (!partRenderers.tool_call && message.parts.length > 0
+    && message.parts.every((part) => isReportBlockerPart(part, "tool_call"))) return null;
 
   return (
     <article
@@ -189,12 +194,21 @@ function FilePart({ part, role }: ConversationPartRendererProps<"file">) {
   );
 }
 
+/** A report_blocker call renders nothing: its result's card shows what it sent. */
+function ToolCallPart({ part }: ConversationPartRendererProps<"tool_call">) {
+  return isReportBlockerPart(part, "tool_call") ? null : <ToolCallCard part={part} />;
+}
+
+function ToolResultPart(props: ConversationPartRendererProps<"tool_result">) {
+  return isReportBlockerPart(props.part, "tool_result") ? <AccessRequestCard {...props} /> : <ToolCallCard part={props.part} />;
+}
+
 /** What renders each part when no extension replaces it. */
 const CORE_PART_RENDERERS: Required<ExtensionConversationPartRenderers> = {
   text: TextPart,
   file: FilePart,
-  tool_call: ToolCallCard,
-  tool_result: ToolCallCard,
+  tool_call: ToolCallPart,
+  tool_result: ToolResultPart,
   tool_not_run: ToolCallCard,
   unknown: ToolCallCard,
   structured_output: StructuredOutputCard,

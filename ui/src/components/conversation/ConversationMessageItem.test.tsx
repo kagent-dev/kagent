@@ -8,6 +8,22 @@ import type { ConversationMessage } from "@/api";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 
 describe("ConversationMessageItem interaction layout", () => {
+  it("hides a message that holds only a report_blocker call, whose result card shows it", () => {
+    const message = (name: string): ConversationMessage => ({
+      id: name, role: "agent", createdAt: "2026-09-03T00:00:00Z",
+      parts: [{ kind: "data", dataKind: "tool_call", data: { id: "call-1", name, args: { target: "https://a.example" } } }],
+    });
+    const { container } = render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationMessageItem message={message("mcp__kagent_actor__report_blocker")} />
+        <ConversationMessageItem message={message("k8s_get_pods")} />
+      </ThemeProvider>,
+    );
+
+    expect(container.querySelectorAll("[data-testid=conversation-message]")).toHaveLength(1);
+    expect(screen.getByTestId("conversation-tool-call")).toHaveAttribute("data-tool-name", "k8s_get_pods");
+  });
+
   it("renders a JSON DataPart as the agent's structured result, not a tool result", () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>

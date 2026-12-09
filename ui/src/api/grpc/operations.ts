@@ -3,6 +3,7 @@ import { AgentService, type Agent as PbAgent } from "@/generated/kagent/api/v1/a
 import type { Agent, AgentResource } from "../domain/agents";
 import { ActorState, type Actor as PbActor, type ActorTemplate as PbActorTemplate, type Worker as PbWorker, SnapshotStorageState } from "@/generated/api/ateapi/v1/ateapi_pb";
 import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb";
+import { AccessRequestService } from "@/generated/kagent/api/v1/access_requests_pb";
 /**
  * What each operation id actually calls.
  *
@@ -1559,4 +1560,16 @@ export const defaultOperations: ApiOperations = {
     const response = await serviceClient(ScheduledRunService).listScheduledRunExecutions(input, call("scheduledRuns.executions", options));
     return { ...response, executions: list(response.executions) };
   }),
+  "accessRequests.get": async (input, options) => rpc("GetAccessRequest", options.signal, async () => {
+    const response = await serviceClient(AccessRequestService).getAccessRequest(input, call("accessRequests.get", options));
+    return { ...response, accessRequest: required(response.accessRequest, "GetAccessRequest", "accessRequest"), reports: list(response.reports) };
+  }),
+  "accessRequests.grantForSession": async (input, options) => rpc("GrantForSession", options.signal, () =>
+    serviceClient(AccessRequestService).grantForSession(input, call("accessRequests.grantForSession", options))),
+  "accessRequests.sessionGrants": async (input, options) => rpc("ListSessionGrants", options.signal, async () => {
+    const response = await serviceClient(AccessRequestService).listSessionGrants(input, call("accessRequests.sessionGrants", options));
+    return { ...response, grants: list(response.grants) };
+  }),
+  "accessRequests.revokeSessionGrant": async (input, options) => rpc("RevokeSessionGrant", options.signal, () =>
+    serviceClient(AccessRequestService).revokeSessionGrant(input, call("accessRequests.revokeSessionGrant", options))),
 };

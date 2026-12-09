@@ -508,6 +508,38 @@ describe("A2AGrpcConversationClient.send", () => {
     },
   );
 
+  it("parks an access request on AUTH_REQUIRED without its text as an agent message", async () => {
+    const events = await turn([
+      statusFrame({
+        state: TaskState.AUTH_REQUIRED,
+        message: {
+          messageId: "access-wait",
+          role: Role.AGENT,
+          parts: [text("This task is waiting on access to http://host:8080 (request req-1). Grant access, then send a message to this task to continue.")],
+          extensions: ["https://kagent.dev/extensions/hitl/v1"],
+          metadata: {
+            "https://kagent.dev/extensions/hitl/v1": {
+              type: "access_request",
+              requests: [{ id: "req-1", kind: "egress", key: "http://host:8080" }],
+            },
+          },
+        },
+      }),
+    ]);
+
+    expect(transcript(events)).toEqual([]);
+    expect(events).toContainEqual({
+      type: "status",
+      state: "input_required",
+      taskId: "task-1",
+      awaiting: {
+        kind: "access_request",
+        taskId: "task-1",
+        requests: [{ id: "req-1", kind: "egress", key: "http://host:8080" }],
+      },
+    });
+  });
+
   it("does not let echoed fallback text replace a locally rendered decision", async () => {
     const events = await turn(
       [
@@ -1164,6 +1196,34 @@ describe("A2AGrpcConversationClient.history", () => {
         parts: [{ kind: "text", text: "Finished at the link from github" }],
       }),
     ]);
+  });
+
+  it("replays an access wait without its protocol text, and reports the wait", async () => {
+    const wait = {
+      messageId: "access-wait",
+      role: Role.AGENT,
+      parts: [text("This task is waiting on access to http://host:8080 (request req-1). Grant access, then send a message to this task to continue.")],
+      extensions: ["https://kagent.dev/extensions/hitl/v1"],
+      metadata: {
+        "https://kagent.dev/extensions/hitl/v1": {
+          type: "access_request",
+          requests: [{ id: "req-1", kind: "egress", key: "http://host:8080" }],
+        },
+      },
+    };
+    serveTasks([
+      {
+        id: "task-1",
+        contextId: CONVERSATION.id,
+        status: { state: TaskState.AUTH_REQUIRED, message: wait, timestamp: { seconds: 1767225600n } },
+        history: [{ messageId: "ask", role: Role.USER, parts: [text("Build the table.")] }, wait],
+        artifacts: [],
+      },
+    ]);
+
+    const { messages, awaitingReply } = await new A2AGrpcConversationClient().history(CONVERSATION);
+    expect(messages.map((message) => message.id)).toEqual(["ask"]);
+    expect(awaitingReply).toMatchObject({ kind: "access_request", taskId: "task-1" });
   });
 
   it("keeps earlier tool activity before a positioned approval on reload", async () => {

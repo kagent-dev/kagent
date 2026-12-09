@@ -142,7 +142,16 @@ export type PendingRequest =
       /** The correlation id, echoed verbatim in the answer. */
       requestId: string;
     } & HitlURLElicitation)
+  /** Waits on access the agent reported blocked. Takes no answer: any message to the task continues it. */
+  | { kind: "access_request"; taskId: string; requests: AccessRequestRef[] }
   | { kind: "unknown"; taskId: string };
+
+/** One access request a turn waits on, as `go/api/a2a/access_request.go` writes it. */
+export interface AccessRequestRef {
+  id: string;
+  kind: string;
+  key: string;
+}
 
 /** The metadata of an A2A message, as protobuf-es represents a `Struct`. */
 type Metadata = Record<string, unknown> | undefined;
@@ -203,6 +212,12 @@ export function readHitlRequest(
     // A link this build would refuse to open is no request it can offer to answer.
     if (requestId === "" || !elicitation) return { kind: "unknown", taskId };
     return { kind: "url_elicitation", taskId, requestId, ...elicitation };
+  }
+
+  if (payload.type === "access_request") {
+    const requests = readAccessRequests(payload.requests);
+    if (!requests) return { kind: "unknown", taskId };
+    return { kind: "access_request", taskId, requests };
   }
 
   return { kind: "unknown", taskId };
@@ -396,6 +411,17 @@ function readTools(value: unknown): HitlTool[] {
       ...(urlElicitation ? { urlElicitation } : {}),
     };
   });
+}
+
+/** Mirrors `ParseAccessRequestWait`: none, or one without an id, is no request. */
+function readAccessRequests(value: unknown): AccessRequestRef[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const requests = value.filter(isObject).map((entry) => ({
+    id: typeof entry.id === "string" ? entry.id : "",
+    kind: typeof entry.kind === "string" ? entry.kind : "",
+    key: typeof entry.key === "string" ? entry.key : "",
+  }));
+  return requests.length === value.length && requests.every((r) => r.id !== "") ? requests : undefined;
 }
 
 function readURLElicitation(value: unknown): HitlURLElicitation | undefined {

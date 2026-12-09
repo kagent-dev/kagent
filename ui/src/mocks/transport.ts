@@ -5,6 +5,7 @@ import { randomId } from "@/api/randomId";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { ActorState, SnapshotStorageState, type WorkerSchema, type ActorSchema } from "@/generated/api/ateapi/v1/ateapi_pb";
 import type { ActorTemplateSchema } from "@/generated/api/ateapi/v1/ateapi_pb";
+import { AccessRequestService, AccessRequestSchema, SessionAccessSchema, type BlockerReportSchema, type AccessRequest } from "@/generated/kagent/api/v1/access_requests_pb";
 import { ScheduledRunService, ScheduledRunSchema, ScheduledRunExecutionSchema, ScheduledRunExecutionState, type ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 /**
  * The mock backend, as a gRPC transport.
@@ -1707,6 +1708,115 @@ on(ScheduledRunService.method.triggerScheduledRun, (input, call) => {
 on(ScheduledRunService.method.listScheduledRunExecutions, (input, call) => {
   const page = schedulePage(call.scenario === "empty" ? [] : scheduleExecutions.filter((row) => row.scheduledRunId === input.scheduledRunId), input.page);
   return { executions: page.rows, page: page.page };
+});
+
+// Access requests behind the report_blocker cards in the "Weekly numbers" conversation.
+const accessRequestId = (n: number) => `e1f0c2a4-5b6d-4e7f-8a9b-${String(n).padStart(12, "0")}`;
+/** `egress.DroppedCovered`: the Agent's policy covers the origin, so the session's own grant is dropped. */
+const DROPPED_COVERED = "The agent's egress policy already allows this origin";
+const WEEKLY_AGENT = "analytics/reporting-agent-9d4e2f1";
+const WEEKLY_SESSION = "5a3c8e17-4b92-4d05-9f61-8c2e7a03b4d9";
+/** `agent|origin` pairs an Agent's own egress policy allows, as if someone applied its YAML. */
+const agentEgress = new Set([`${WEEKLY_AGENT}|https://pastebin.com:443`]);
+/** `session_egress_grant` rows. */
+const sessionGrants = [
+  { sessionId: WEEKLY_SESSION, key: "https://api.hubapi.com:443", createdAt: stamp("2026-11-30T08:30:00Z") },
+  { sessionId: WEEKLY_SESSION, key: "https://pastebin.com:443", createdAt: stamp("2026-11-30T08:40:00Z") },
+  { sessionId: WEEKLY_SESSION, key: "http://metrics-gateway.observability.svc.cluster.local:9090", createdAt: stamp("2026-11-30T08:45:00Z") },
+];
+interface MockAccessRequest {
+  /** The Agent the request is for, as `namespace/name`. */
+  agent: string;
+  accessRequest: AccessRequest;
+  reports: MessageInitShape<typeof BlockerReportSchema>[];
+  agentPolicyYaml: string;
+  warning: string;
+}
+/** The backend's YAML for the weekly agent; `policy` is its name for the origin. */
+const weeklyYaml = (policy: string, origin: string) => `apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: ${policy}
+  namespace: analytics
+spec:
+  destinations:
+    - origin: ${origin}
+# Then add the policy to Agent ${WEEKLY_AGENT}:
+# spec:
+#   egressPolicyRefs:
+#     - name: ${policy}
+`;
+function weeklyRequest(n: number, key: string, target: string, reason: string, policy: string, warning = ""): MockAccessRequest {
+  return {
+    agent: WEEKLY_AGENT,
+    accessRequest: create(AccessRequestSchema, { id: accessRequestId(n), key }),
+    agentPolicyYaml: weeklyYaml(policy, key),
+    warning,
+    reports: [{ id: `f2a1b3c4-0000-4000-8000-${String(n).padStart(12, "0")}`, sessionId: WEEKLY_SESSION,
+      target, reason }],
+  };
+}
+const accessRequests: MockAccessRequest[] = [
+  weeklyRequest(40, "https://api.stripe.com:443", "https://api.stripe.com/v1/charges", "I need last week's charges for the revenue table.",
+    "reporting-agent-9d4e2f1-egress-11df05"),
+  weeklyRequest(41, "https://api.hubapi.com:443", "https://api.hubapi.com/crm/v3/objects/deals", "I need the deal counts.", "reporting-agent-9d4e2f1-egress-7672fa"),
+  weeklyRequest(42, "https://pastebin.com:443", "https://pastebin.com/api/api_post.php", "I want to share the table as a link.", "reporting-agent-9d4e2f1-egress-34c362"),
+  weeklyRequest(43, "http://metrics.analytics.svc:9090", "http://metrics.analytics.svc:9090/api/v1/query", "I need the error-rate series.",
+    "reporting-agent-9d4e2f1-egress-3020cf",
+    "metrics.analytics.svc is inside the cluster or a private network. Allowing it lets the agent reach that service."),
+];
+function accessRequestFor(id: string, call: MockCall) {
+  const found = call.scenario !== "empty" && accessRequests.find((row) => row.accessRequest.id === id);
+  if (!found) throw new ConnectError("Access request not found", Code.NotFound);
+  return found;
+}
+const agentAllows = (agent: string, key: string) => agentEgress.has(`${agent}|${key}`);
+const ownGrant = (sessionId: string, key: string) => sessionGrants.find((g) => g.sessionId === sessionId && g.key === key);
+/** `Sessions` in `service/accessrequest/egress.go`. The mock caller may update every Agent. */
+function sessionAccess({ agent: agentRef, accessRequest: r }: MockAccessRequest, sessionId: string) {
+  const agent = agentAllows(agentRef, r.key);
+  const own = Boolean(ownGrant(sessionId, r.key));
+  const droppedReason = agent && own ? DROPPED_COVERED : "";
+  return create(SessionAccessSchema, { unblocked: agent || own, droppedReason, canGrant: (own && !droppedReason) || (!own && !agent) });
+}
+on(AccessRequestService.method.getAccessRequest, (input, call) => {
+  const entry = accessRequestFor(input.accessRequestId, call);
+  return {
+    accessRequest: entry.accessRequest,
+    reports: entry.reports.map((r) => ({ ...r, sessionAccess: sessionAccess(entry, r.sessionId ?? "") })),
+    agentPolicyYaml: entry.agentPolicyYaml,
+    warning: entry.warning,
+  };
+});
+// `GrantForSession` in `service/accessrequest/review.go`.
+on(AccessRequestService.method.grantForSession, (input, call) => {
+  const entry = accessRequestFor(input.accessRequestId, call);
+  const { key } = entry.accessRequest;
+  if (!entry.reports.some((r) => r.sessionId === input.sessionId)) {
+    throw new ConnectError(`Session ${input.sessionId} has no report of yours on this access request`, Code.FailedPrecondition);
+  }
+  const state = sessionAccess(entry, input.sessionId);
+  if (state.droppedReason) throw new ConnectError(state.droppedReason, Code.FailedPrecondition);
+  if (!state.canGrant) throw new ConnectError(`Session ${input.sessionId} already allows ${key}`, Code.FailedPrecondition);
+  if (!ownGrant(input.sessionId, key)) {
+    sessionGrants.push({ sessionId: input.sessionId, key, createdAt: timestampFromDate(new Date()) });
+  }
+  return {};
+});
+// Only the session creator: `instanceFor` answers not found to anyone else, as `requireCreator` does.
+on(AccessRequestService.method.listSessionGrants, (input, call) => {
+  const instance = instanceFor(input.sessionId, call);
+  const grants = sessionGrants.filter((g) => g.sessionId === input.sessionId)
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map(({ key, createdAt }) => ({ key, createdAt,
+      droppedReason: agentAllows(instance.agent ?? "", key) ? DROPPED_COVERED : "" }));
+  return { grants };
+});
+on(AccessRequestService.method.revokeSessionGrant, (input, call) => {
+  instanceFor(input.sessionId, call);
+  const index = sessionGrants.findIndex((g) => g.sessionId === input.sessionId && g.key === input.key);
+  if (index >= 0) sessionGrants.splice(index, 1);
+  return {};
 });
 
 const agentMessage = (agent: Agent) => ({ ref: { namespace: agent.namespace, name: agent.name }, resource: structured("Agent", agent.resource) });

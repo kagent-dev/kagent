@@ -303,21 +303,6 @@ function markdownStyles(theme: Theme, p: MarkdownPalette) {
 
     & [data-md-code] {
       margin: 0.4em 0 1.1em;
-      border: 1px solid ${p.codeBorder};
-      border-radius: ${theme.radius.md}px;
-      overflow: hidden;
-      background: ${p.codeBg};
-    }
-    /* The editor hides its caret, so focus shows on the frame. */
-    & [data-md-code]:focus-within {
-      outline: 2px solid ${theme.color.primaryText};
-      outline-offset: 2px;
-    }
-    & [data-md-code-head] {
-      padding: 6px 16px 0;
-      font: 600 11px/16px ${theme.font.mono};
-      letter-spacing: 0.04em;
-      color: ${p.muted};
     }
 
     & [data-md-table-frame] {

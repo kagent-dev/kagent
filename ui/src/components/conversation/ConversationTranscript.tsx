@@ -8,6 +8,7 @@ import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { ReportBlockerContext, reportBlockerCalls } from "./reportBlocker";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
@@ -54,6 +55,7 @@ const PHASE_LABEL: Partial<Record<ConversationTurnPhase, string>> = {
 export function ConversationTranscript({
   conversation,
   readOnly = false,
+  canSend = false,
   isLoading = false,
   startingMessage,
   conversationId,
@@ -73,6 +75,8 @@ export function ConversationTranscript({
   conversation: ConversationController;
   /** Suppresses replies, approvals, cancellation, and retry controls. */
   readOnly?: boolean;
+  /** The conversation can take a message, which a card's Resume sends. */
+  canSend?: boolean;
   /** Keeps the history skeleton visible while the conversation record is resolving. */
   isLoading?: boolean;
   /** A new conversation's first message, shown as sent while it is on its way: there is no history to load. */
@@ -141,6 +145,14 @@ export function ConversationTranscript({
     }
     return last;
   }, [conversation.messages]);
+  // An access request takes no answer, so a plain message (Resume) continues its task.
+  const waitsOnAccess = conversation.pendingQuestion?.kind === "access_request";
+  const send = !readOnly && canSend && conversation.phase === "idle" && (!conversation.pendingQuestion || waitsOnAccess)
+    ? conversation.send : undefined;
+  const reportBlocker = useMemo(
+    () => ({ calls: reportBlockerCalls(conversation.messages), send }),
+    [conversation.messages, send],
+  );
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -328,9 +340,11 @@ export function ConversationTranscript({
   }
 
   // A starting conversation reads as sent, like any other send, before its turn exists.
-  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined);
+  const statusLabel = PHASE_LABEL[conversation.turnPhase]
+    ?? (isStarting ? PHASE_LABEL.sending : waitsOnAccess ? PHASE_LABEL.awaiting_input : undefined);
 
   return (
+    <ReportBlockerContext.Provider value={reportBlocker}>
     <div
       ref={scrollRef}
       /*
@@ -465,7 +479,7 @@ export function ConversationTranscript({
           data-testid="conversation-awaiting-owner"
           title="Waiting for the conversation owner to respond"
         />
-      ) : conversation.pendingQuestion ? (
+      ) : conversation.pendingQuestion && !waitsOnAccess ? (
         /*
          * The conversation is holding a question, and that has to be said.
          *
@@ -637,5 +651,6 @@ export function ConversationTranscript({
         </div>
       )}
     </div>
+    </ReportBlockerContext.Provider>
   );
 }
