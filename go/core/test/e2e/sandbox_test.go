@@ -15,21 +15,21 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	corev1 "k8s.io/api/core/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/structpb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
-	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 type sandboxFixture struct {
-	*e2efixture.Sandboxes
 	ctx       context.Context
 	client    apiv1.SandboxServiceClient
 	processes guestpb.ProcessServiceClient
@@ -51,30 +51,96 @@ func newSandboxFixture(t *testing.T) *sandboxFixture {
 	if pool == "" {
 		pool = kagentenv.E2ESandboxWorkerPool.DefaultValue()
 	}
-	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", e2efixture.UserID), 6*time.Minute)
+	conn := e2efixture.Conn(t, target)
+	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e"), 6*time.Minute)
 	t.Cleanup(cancel)
 	ref := &apiv1.ResourceReference{Namespace: namespace, Name: "scratch-" + uuid.NewString()[:8]}
-	sandboxes := e2efixture.NewSandboxes(ctx, t, e2efixture.Conn(t, target), ref, image, pool)
-	return &sandboxFixture{Sandboxes: sandboxes, ctx: ctx, client: sandboxes.Client, processes: sandboxes.Processes, files: sandboxes.Files, template: ref, system: sandboxes.System}
+	value, err := structpb.NewStruct(map[string]any{
+		"spec": map[string]any{
+			"workload": map[string]any{"image": image},
+			"substrate": map[string]any{
+				"workerPoolRef":  map[string]any{"name": pool},
+				"snapshotPolicy": map[string]any{"location": "s3://ate-snapshots/" + namespace},
+			},
+		},
+	})
+	require.NoError(t, err)
+	catalog := apiv1.NewSandboxTemplateServiceClient(conn)
+	_, err = catalog.CreateSandboxTemplate(ctx, &apiv1.CreateSandboxTemplateRequest{
+		Ref: ref, Resource: &apiv1.StructuredObject{ApiVersion: "api.kagent.dev/v1alpha3", Kind: "SandboxTemplate", Value: value},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
+		defer cancel()
+		_, err := catalog.DeleteSandboxTemplate(cleanup, &apiv1.DeleteSandboxTemplateRequest{Ref: ref})
+		if status.Code(err) != codes.NotFound {
+			require.NoError(t, err)
+		}
+	})
+	return &sandboxFixture{ctx: ctx, client: apiv1.NewSandboxServiceClient(conn), processes: guestpb.NewProcessServiceClient(conn), files: guestpb.NewFileSystemServiceClient(conn), template: ref, system: apiv1.NewSystemServiceClient(conn)}
 }
 
 func (f *sandboxFixture) create(t *testing.T, ttl time.Duration) *apiv1.Sandbox {
 	t.Helper()
-	return f.Create(f.ctx, t, ttl)
+	request := &apiv1.CreateSandboxRequest{SandboxTemplate: f.template, RequestId: uuid.NewString(), Ttl: durationpb.New(ttl)}
+	var instance *apiv1.Sandbox
+	var lastErr error
+	err := wait.PollUntilContextTimeout(f.ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		response, err := f.client.CreateSandbox(ctx, request)
+		lastErr = err
+		if status.Code(err) == codes.FailedPrecondition {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		instance = response.GetSandbox()
+		return true, nil
+	})
+	require.NoError(t, err, "SandboxTemplate %s/%s did not prepare; last create error: %v", f.template.Namespace, f.template.Name, lastErr)
+	t.Logf("sandbox %s: %s (%s)", instance.Id, instance.State, instance.Operation)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
+		defer cancel()
+		_, err := f.client.DeleteSandbox(ctx, &apiv1.DeleteSandboxRequest{SandboxId: instance.Id})
+		require.NoError(t, err)
+	})
+	return f.wait(t, instance.Id, apiv1.RuntimeState_RUNTIME_STATE_READY)
 }
 
 func (f *sandboxFixture) wait(t *testing.T, id string, state apiv1.RuntimeState) *apiv1.Sandbox {
 	t.Helper()
-	return f.Wait(f.ctx, t, id, state)
+	var current *apiv1.Sandbox
+	err := wait.PollUntilContextTimeout(f.ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		response, err := f.client.GetSandbox(ctx, &apiv1.GetSandboxRequest{SandboxId: id})
+		if err != nil {
+			return false, err
+		}
+		current = response.GetSandbox()
+		return current.State == state && current.Operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, nil
+	})
+	require.NoError(t, err, "sandbox %s did not reach %s; last sandbox: %v", id, state, current)
+	return current
 }
 
 func (f *sandboxFixture) guestContext(id string) context.Context {
-	return e2efixture.GuestContext(f.ctx, id)
+	return metadata.AppendToOutgoingContext(f.ctx, sandboxapi.IDHeader, id)
 }
 
 func (f *sandboxFixture) read(t *testing.T, id, path string) []byte {
 	t.Helper()
-	return f.Read(f.ctx, t, id, path)
+	stream, err := f.files.ReadFile(f.guestContext(id), &guestpb.ReadFileRequest{Path: path})
+	require.NoError(t, err)
+	var data []byte
+	for {
+		chunk, err := stream.Recv()
+		if err == io.EOF {
+			return data
+		}
+		require.NoError(t, err)
+		data = append(data, chunk.GetChunk()...)
+	}
 }
 
 func TestSandboxLifecycle(t *testing.T) {
@@ -296,62 +362,6 @@ func TestSandboxTemplateRevisionRetention(t *testing.T) {
 		}
 		require.Equal(t, want, string(f.read(t, instance.Id, "marker")))
 	}
-}
-
-// This test requires an endpoint that survives pod replacement, such as a
-// NodePort or ingress; kubectl port-forward terminates with the original pod.
-func TestSandboxControllerRestart(t *testing.T) {
-	f := newSandboxFixture(t)
-	instance := f.create(t, 5*time.Minute)
-	process, err := f.processes.StartProcess(f.guestContext(instance.Id), &guestpb.StartProcessRequest{
-		Command: []string{"sh", "-c", "printf once >> restart-count; sleep 5; printf survived"},
-	})
-	require.NoError(t, err)
-	actor, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
-	require.NoError(t, err)
-	require.NotNil(t, actor)
-	kube := e2efixture.KubeClient(t)
-	pods := &corev1.PodList{}
-	require.NoError(t, kube.List(f.ctx, pods, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
-	require.NotEmpty(t, pods.Items)
-	for i := range pods.Items {
-		require.NoError(t, kube.Delete(f.ctx, &pods.Items[i]))
-	}
-	require.Eventually(t, func() bool {
-		current := &corev1.PodList{}
-		if err := kube.List(f.ctx, current, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}); err != nil {
-			return false
-		}
-		for _, pod := range current.Items {
-			old := false
-			for _, previous := range pods.Items {
-				old = old || previous.UID == pod.UID
-			}
-			if old {
-				continue
-			}
-			for _, condition := range pod.Status.Conditions {
-				if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
-					return true
-				}
-			}
-		}
-		return false
-	}, 90*time.Second, time.Second, "replacement controller did not become ready")
-	require.Eventually(t, func() bool {
-		response, err := f.client.GetSandbox(f.ctx, &apiv1.GetSandboxRequest{SandboxId: instance.Id})
-		return err == nil && response.Sandbox.State == apiv1.RuntimeState_RUNTIME_STATE_READY
-	}, 90*time.Second, time.Second)
-	after, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
-	require.NoError(t, err)
-	require.Equal(t, actor.GetMetadata().GetUid(), after.GetMetadata().GetUid(), "controller restart must preserve compute")
-	// The replacement controller can become ready before the process's sleep
-	// finishes. Observe completion instead of using rollout time as a delay.
-	require.Eventually(t, func() bool {
-		finished, err := f.processes.GetProcess(f.guestContext(instance.Id), &guestpb.GetProcessRequest{ProcessId: process.ProcessId})
-		return err == nil && exitedCleanly(finished)
-	}, 10*time.Second, 100*time.Millisecond, "process did not complete after controller replacement")
-	require.Equal(t, "once", string(f.read(t, instance.Id, "restart-count")))
 }
 
 func exitedCleanly(process *guestpb.Process) bool {

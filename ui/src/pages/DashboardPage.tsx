@@ -5,6 +5,7 @@ import { Card, Empty, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
+import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
 import { StatTile } from "@/components/dashboard/StatTile";
@@ -117,6 +118,7 @@ export function DashboardPage() {
   return (
     <PageFrame
       title="Dashboard"
+      icon={LayoutDashboard}
       description="Overview of agents, models, and recent activity."
       actions={
         <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />

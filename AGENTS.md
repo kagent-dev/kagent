@@ -63,6 +63,16 @@ Every component has a single responsibility. If code reaches into another compon
 
 **Behavior lives where the knowledge is.** Do not move behavior sideways into a wrapper; push it down to the component that understands the domain.
 
+### Keep the Go and Python agent runtimes in sync
+
+The Go ADK (`go/adk`, which also runs the Claude and Codex harnesses) and the Python runtime (`python/packages/kagent-core`) implement the same contract with the control plane. A change to one makes the same change to the other in the same PR:
+
+- **Constants** the control plane, gateway, or users see: error reason codes, status messages, environment variable names, and defaults. Each Python copy names the Go constant it mirrors.
+- **Control-plane behavior**: task persistence and settlement, idle reporting, and retry and failure handling.
+- **Lifecycle implementations**: what a runtime does on readiness probes, on SIGTERM, while draining, and when it may exit.
+
+Cover shared behavior with equivalent unit tests in both runtimes. `TestPythonRuntimeMirrorsGoConstants` in `go/core/pkg/env` checks that mirrored constants match; add each new one there.
+
 ## 5. Repository Map
 
 | Path | Responsibility |
@@ -72,6 +82,7 @@ Every component has a single responsibility. If code reaches into another compon
 | `go/core/internal/service` | Control-plane services and workflows |
 | [go/core/internal/database](go/core/internal/database/AGENTS.md) | PostgreSQL queries and persistence |
 | `go/core/internal/{a2agateway,controller,egress,mcp,substrate,translator}` | Control-plane execution and A2A gateway |
+| [go/core/test/e2e](go/core/test/e2e/AGENTS.md) | End-to-end tests and their CI shards |
 | `go/adk` | Go agent development kit |
 | `python/packages` | Python agent packages and ADK |
 | [proto](proto/AGENTS.md) | gRPC API definitions |

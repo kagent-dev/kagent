@@ -358,3 +358,74 @@ async def test_close_cancels_pending_timer():
     await monitor.on_ready()
     await monitor.aclose()
     assert controller.clock.pending == 0
+
+
+@pytest.mark.parametrize(
+    ("outcome", "accepted"),
+    [
+        (grpc.StatusCode.OK, True),
+        (grpc.StatusCode.NOT_FOUND, False),
+        (grpc.StatusCode.PERMISSION_DENIED, False),
+        (grpc.StatusCode.UNAUTHENTICATED, False),
+    ],
+)
+async def test_report_now_reports_once_when_the_timer_is_disabled(outcome, accepted):
+    controller = Controller(outcome)
+    monitor = controller.monitor(timeout=None)
+
+    assert await monitor.report_now() is accepted
+
+    assert controller.reports == [controller.session_id]
+
+
+async def test_report_now_retries_a_busy_session_until_accepted():
+    controller = Controller(grpc.StatusCode.FAILED_PRECONDITION)
+    monitor = controller.monitor(timeout=None)
+
+    report = asyncio.create_task(monitor.report_now())
+    await controller.clock.run_until_idle()
+
+    assert await report is True
+    assert controller.reports == [controller.session_id, controller.session_id]
+
+
+async def test_report_now_replaces_an_armed_countdown():
+    controller = Controller()
+    monitor = controller.monitor()
+    await monitor.on_ready()
+
+    assert await monitor.report_now() is True
+
+    await controller.clock.advance(10 * TIMEOUT)
+    assert controller.reports == [controller.session_id]
+
+
+async def test_report_now_without_session_identity_is_not_accepted():
+    controller = Controller()
+    controller.identity_valid = False
+
+    assert await controller.monitor(timeout=None).report_now() is False
+
+    assert controller.reports == []
+
+
+async def test_disabled_timer_still_counts_work_until_it_ends():
+    controller = Controller()
+    monitor = controller.monitor(timeout=None)
+    send = monitor.begin()
+    cancel = monitor.begin()
+    inactive = asyncio.create_task(monitor.wait_inactive())
+
+    send()
+    await settle()
+    assert not inactive.done(), "a disabled timer still counts admitted work"
+    cancel()
+
+    async with asyncio.timeout(5):
+        await inactive
+    assert controller.clock.pending == 0
+
+
+async def test_monitor_without_work_is_inactive():
+    async with asyncio.timeout(5):
+        await Controller().monitor().wait_inactive()

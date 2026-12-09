@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationTurnPhase, type Checkpoint } from "@/api";
+import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
@@ -55,6 +55,7 @@ export function ConversationTranscript({
   conversation,
   readOnly = false,
   isLoading = false,
+  startingMessage,
   conversationId,
   onAnswered,
   onOpenCheckpoint,
@@ -64,6 +65,8 @@ export function ConversationTranscript({
   onManageTaskPush,
   onRecover,
   isRecovering = false,
+  retryLabel = "Retry",
+  footInset = 0,
   checkpointsById,
   checkpointByMessage,
 }: {
@@ -72,6 +75,8 @@ export function ConversationTranscript({
   readOnly?: boolean;
   /** Keeps the history skeleton visible while the conversation record is resolving. */
   isLoading?: boolean;
+  /** A new conversation's first message, shown as sent while it is on its way: there is no history to load. */
+  startingMessage?: ConversationMessage;
   /**
    * Opens a saved boundary's record, where its name and the rename live. Absent when
    * read-only, as the two below are, which leaves the line as a mark and nothing more.
@@ -93,6 +98,10 @@ export function ConversationTranscript({
   onRecover?: () => void;
   /** A revert from `onRecover` is in flight. */
   isRecovering?: boolean;
+  /** "Dismiss" when `retry` only clears the failure because its message is gone. */
+  retryLabel?: "Retry" | "Dismiss";
+  /** Height in px of what floats over the transcript's foot (the queue), kept clear of the last message and the scroll-down button. */
+  footInset?: number;
   /** The boundaries the controller has described, for the line to name itself by. */
   checkpointsById?: ReadonlyMap<string, Checkpoint>;
   /** Which boundary each message sits inside, for the messages that sit inside one. */
@@ -114,11 +123,16 @@ export function ConversationTranscript({
   conversationId?: string;
 }) {
   const theme = useTheme();
+  const isStarting = Boolean(startingMessage);
+  const messages = useMemo(
+    () => (conversation.messages.length || !startingMessage ? conversation.messages : [startingMessage]),
+    [conversation.messages, startingMessage],
+  );
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
   const groups = useMemo(
-    () => groupByCheckpoint(conversation.messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
-    [conversation.messages, checkpointByMessage],
+    () => groupByCheckpoint(messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
+    [messages, checkpointByMessage],
   );
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
@@ -291,7 +305,7 @@ export function ConversationTranscript({
   }, [conversation.messages, conversation.turnPhase]);
 
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
-  if (isLoading || conversation.isLoadingHistory) {
+  if ((isLoading || conversation.isLoadingHistory) && !isStarting) {
     return (
       <div data-testid="conversation-loading" css={{ flex: 1, minHeight: 0 }}>
         <Skeleton active paragraph={{ rows: 4 }} />
@@ -313,7 +327,8 @@ export function ConversationTranscript({
     );
   }
 
-  const statusLabel = PHASE_LABEL[conversation.turnPhase];
+  // A starting conversation reads as sent, like any other send, before its turn exists.
+  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined);
 
   return (
     <div
@@ -364,9 +379,11 @@ export function ConversationTranscript({
          */
         alignContent: "end",
         minHeight: "100%",
+        // Room under the last message for whatever floats over the foot.
+        paddingBlockEnd: footInset || undefined,
       }}
     >
-      {conversation.messages.length === 0 ? (
+      {messages.length === 0 ? (
         <Empty
           data-testid="conversation-empty"
           description="No messages yet. Ask the agent something."
@@ -464,6 +481,7 @@ export function ConversationTranscript({
           isBusy={conversation.phase === "streaming"}
           onAnswer={(answers) => void conversation.answerQuestion(answers)}
           onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
+          onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
           onDismiss={() => void conversation.dismissQuestion()}
           onAnswered={onAnswered}
         />
@@ -485,7 +503,7 @@ export function ConversationTranscript({
                   Recover
                 </Button>
                 <Button size="small" disabled={isRecovering} onClick={() => void conversation.retry()}>
-                  Retry
+                  {retryLabel}
                 </Button>
               </span>
             }
@@ -499,7 +517,7 @@ export function ConversationTranscript({
             description={conversation.turnError.message}
             action={!readOnly && (
               <Button size="small" onClick={() => void conversation.retry()}>
-                Retry
+                {retryLabel}
               </Button>
             )}
           />
@@ -520,7 +538,7 @@ export function ConversationTranscript({
         became exactly what a reader sees as a gap between the last answer and the box
         they reply in. A sentinel still has to exist for the scroll effect to aim at.
       */}
-      <div ref={bottomRef} css={{ height: 1 }} />
+      <div ref={bottomRef} />
 
     </div>
 
@@ -537,7 +555,7 @@ export function ConversationTranscript({
         <div
           css={{
             position: "sticky",
-            bottom: theme.space(3),
+            bottom: `calc(${theme.space(3)} + ${footInset}px)`,
             display: "flex",
             justifyContent: "center",
             // No height of its own, so it does not add a row to the bottom of the

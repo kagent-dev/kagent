@@ -85,10 +85,12 @@ func runtimeOperationNeeded(row runtimeInstanceRow, requested apiv1.RuntimeOpera
 		if operation == requested {
 			return false, nil
 		}
-		// A revert restores the recorded Actor in place and creates nothing, so
-		// Delete may supersede one even after it was issued: Substrate serializes
-		// the two calls, and a late revert fails against the deleted Actor.
-		issued := row.ExecutorID != nil && operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT
+		// A revert restores the recorded Actor in place and an upgrade repoints
+		// it; neither creates anything. Delete may therefore supersede either even
+		// after it was issued: Substrate serializes the calls, and late work fails
+		// against the deleted Actor.
+		issued := row.ExecutorID != nil && operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT &&
+			operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE
 		if requested != apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE || issued {
 			return false, ErrConflict
 		}
@@ -134,7 +136,7 @@ func beginRuntimeOperation(ctx context.Context, tx pgx.Tx, row runtimeInstanceRo
 // A client can retry an abandoned attempt after this bound without a sweeper.
 const RuntimeOperationTimeout = 2 * time.Minute
 
-func (c *Client) claimRuntimeOperation(ctx context.Context, id, kind string, operationID, executorID uuid.UUID) (bool, error) {
+func claimRuntimeOperation(ctx context.Context, db dbExecutor, id, kind string, operationID, executorID uuid.UUID) (bool, error) {
 	if operationID == uuid.Nil || executorID == uuid.Nil {
 		return false, ErrFailedPrecondition
 	}
@@ -145,7 +147,7 @@ func (c *Client) claimRuntimeOperation(ctx context.Context, id, kind string, ope
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	tag, err := c.db.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		UPDATE runtime_instance SET executor_id = $4,
 		    executor_expires_at = clock_timestamp() + $5 * interval '1 millisecond'
 		WHERE id = $1 AND kind = $2 AND operation_id = $3
@@ -212,6 +214,7 @@ func saveRuntimeLifecycle(ctx context.Context, tx pgx.Tx, row runtimeInstanceRow
 	tag, err := tx.Exec(ctx, `
 		UPDATE runtime_instance SET state = $3, operation = $4, prepared_revision = $5,
 		    operation_id = $6, executor_id = $7,
+		    target_revision = CASE WHEN $4 = 'RUNTIME_OPERATION_UPGRADE' THEN target_revision END,
 		    executor_expires_at = CASE WHEN executor_id IS DISTINCT FROM $7 THEN NULL ELSE executor_expires_at END
 		WHERE id = $1 AND kind = $2
 	`, row.ID, kind, row.State, row.Operation, row.PreparedRevision, row.OperationID, row.ExecutorID)

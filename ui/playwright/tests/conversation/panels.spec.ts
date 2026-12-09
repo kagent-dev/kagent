@@ -284,7 +284,8 @@ test("conversation: the harness, an MCP server and the model open from a convers
     await expect(tools.getByTestId("tool-list-item")).toHaveCount(3, { timeout: 30_000 });
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    await expect(page.getByTestId("mcp-server-user-tool").filter({ hasText: "k8s_get_pods" })).toContainText("List pods in a namespace.");
+    const k8sAgentRow = page.getByRole("row").filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
+    await expect(k8sAgentRow.getByTestId("mcp-server-user-tool").filter({ hasText: "k8s_get_pods" })).toContainText("List pods in a namespace.");
   });
 
   await test.step("4. and its back button returns to the conversation", async () => {
@@ -296,11 +297,12 @@ test("conversation: the harness, an MCP server and the model open from a convers
     await expect(page.getByTestId("conversation-agent-context-server").filter({ hasText: "kagent/kagent-tool-server" })).toBeVisible();
   });
 
-  await test.step("5. Cancel on the model it opens returns to the conversation", async () => {
+  await test.step("5. the model it opens leads back to the conversation", async () => {
     await page.getByTestId("conversation-agent-context-model").click();
-    await expect(page).toHaveURL(/\/models\/[^/]+\/[^/]+\/edit$/);
-    await expect(page.getByTestId("model-cancel")).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId("model-cancel").click();
+    await expect(page).toHaveURL(/\/models\/[^/]+\/[^/]+$/);
+    const back = page.getByTestId("form-back-link");
+    await expect(back).toHaveText("Conversation", { timeout: 30_000 });
+    await back.click();
     await expect(page).toHaveURL(conversationUrl);
     await expect(page.getByTestId("conversation-agent-context")).toBeVisible({ timeout: 30_000 });
   });

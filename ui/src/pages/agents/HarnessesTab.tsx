@@ -17,19 +17,17 @@ import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import { matchesQuery } from "@/components/table/listTable";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
 import { backLinkState } from "@/router/backLink";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
 
 /** The filters this tab offers, which `useListView` keeps in the URL. */
 const FILTER_IDS = ["ns"] as const;
 
-
-function describeLoss(count: number): string {
-  return `${count} Agent(s) directly reference this Harness. They cannot prepare updated configuration until it is restored or replaced. Their last successful revisions and existing conversations are retained.`;
-}
 
 const { Text } = Typography;
 
@@ -112,9 +110,9 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 56,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
         <RowActionsMenu
           kind="harness"
@@ -127,7 +125,7 @@ export function HarnessesTab() {
             onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
             },
-            description: agents.error || !agents.data ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
+            description: harnessDeleteWarning(agents.error || !agents.data ? undefined : referenced(row).length),
           }}
         />
       ),
@@ -189,7 +187,6 @@ export function HarnessesTab() {
           dataSource={loadFailure ? [] : filtered}
           locale={loadFailure ? { emptyText: " " } : undefined}
           pagination={false}
-          size="small"
           onRow={() => linkRow()}
         />
       )}

@@ -27,6 +27,7 @@ import (
 // Large config and card payloads must reach the model across golden startup,
 // suspension/restore and a checkpoint fork, without the environment-size limit.
 func TestLargeConfigurationBootstrap(t *testing.T) {
+	t.Parallel()
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		kube := e2efixture.KubeClient(t)
@@ -76,6 +77,7 @@ func TestLargeConfigurationBootstrap(t *testing.T) {
 }
 
 func TestADKSharedConfigurationBootstrap(t *testing.T) {
+	t.Parallel()
 	target := interactionTarget(t)
 	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
@@ -100,6 +102,7 @@ func TestADKSharedConfigurationBootstrap(t *testing.T) {
 }
 
 func TestADKOversizedConfigurationRejected(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	kube := e2efixture.KubeClient(t)
 	harness := testHarness{name: "kagent", runtimeLabel: "kagent"}

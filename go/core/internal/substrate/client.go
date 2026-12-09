@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // Client wraps ate-api Control gRPC.
@@ -221,6 +222,20 @@ func (c *Client) ResumeActor(ctx context.Context, atespace, actorID string) (*at
 		return nil, err
 	}
 	return resp.GetActor(), nil
+}
+
+// UpdateActorTemplate repoints a suspended Actor at another ActorTemplate and
+// keeps its identity, volumes, and snapshots. Substrate replaces the whole Actor
+// spec, so every other field of the observed Actor is sent back unchanged. The
+// observed UID and version are preconditions: a concurrent change returns
+// Aborted. Substrate answers FailedPrecondition when the Actor is not SUSPENDED
+// or the templates' volumes, mounts, or snapshot location differ.
+func (c *Client) UpdateActorTemplate(ctx context.Context, observed *ateapipb.Actor, templateAtespace, templateName string) (*ateapipb.Actor, error) {
+	ctx, cancel := c.callCtx(ctx)
+	defer cancel()
+	actor := proto.CloneOf(observed)
+	actor.ActorTemplate = actorRef(templateAtespace, templateName)
+	return c.UpdateActor(ctx, &ateapipb.UpdateActorRequest{Actor: actor})
 }
 
 func (c *Client) RevertActor(ctx context.Context, atespace, actorID string) (*ateapipb.Actor, error) {

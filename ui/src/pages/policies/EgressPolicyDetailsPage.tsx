@@ -1,11 +1,13 @@
 import { Alert, Button, Card, Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
-import { CircleCheck, CircleDashed, TriangleAlert, Pencil } from "lucide-react";
+import { CircleCheck, CircleDashed, Copy, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
@@ -135,17 +137,14 @@ export function EgressPolicyDetailsPage() {
 
   return (
     <PageFrame
-      title={name ?? egressCopy.list.title}
+      title={name ? `Egress Policy: ${name}` : egressCopy.list.title}
+      icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={
         <Space size={8} wrap>
+          <BackButton back={back} testId="egress-policy-back" />
           {policy.data && namespace && name ? (
             <>
-              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
-                <Button icon={<Pencil size={14} />} data-testid="egress-policy-edit">
-                  {egressCopy.details.edit}
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind={egressCopy.kind}
                 name={name}
@@ -158,9 +157,18 @@ export function EgressPolicyDetailsPage() {
                   await navigate(egressPoliciesTab);
                 }}
               />
+              <Link to={copyPath(paths.egressPolicyNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="egress-policy-copy">
+                  New {egressCopy.kind} from this
+                </Button>
+              </Link>
+              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
+                <Button type="primary" icon={<Pencil size={14} />} data-testid="egress-policy-edit">
+                  {egressCopy.details.edit}
+                </Button>
+              </Link>
             </>
           ) : null}
-          <BackButton back={back} testId="egress-policy-back" />
           <RefreshButton onRefresh={policy.refresh} what="Egress policy" loading={policy.isLoading} disabled={missing} iconOnly />
         </Space>
       }

@@ -69,6 +69,7 @@ func startCredentialMock(t *testing.T, header, value string) string {
 }
 
 func TestCredentialMockRequiresHeader(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []struct {
 		name, path, header, value, body, terminal string
 		missingStatus                             int

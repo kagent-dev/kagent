@@ -49,9 +49,19 @@ type ServerConfig struct {
 	// Request identity is added by whichever component resolves it, never here.
 	Telemetry tracing.RuntimeTelemetry
 	Flush     func(context.Context) error
-	// OnReady, when set, runs synchronously before each readiness probe succeeds,
-	// so it must not block. Substrate probes readiness on each actor wakeup.
-	OnReady func()
+	// Lifecycle, when set, receives the runtime's wakeups and shutdown.
+	Lifecycle Lifecycle
+}
+
+// Lifecycle receives a runtime's wakeups and shutdown.
+type Lifecycle interface {
+	// OnReady runs synchronously before each readiness probe succeeds, so it
+	// must not block. Substrate probes readiness on each actor wakeup.
+	OnReady()
+	// Drain runs after a shutdown signal while every server keeps serving, so
+	// in-flight streams survive it. The servers stop when it returns. A second
+	// signal or a listener failure cancels its context.
+	Drain(context.Context)
 }
 
 // A2AServer wraps the A2A server with health endpoints and graceful shutdown.
@@ -181,7 +191,7 @@ func NewA2AServer(agentCard a2atype.AgentCard, executor a2asrv.AgentExecutor, lo
 			Handler:   handler,
 			Protocols: protocols,
 		},
-		readyServer:  &http.Server{Addr: readinessAddr, Handler: readinessHandler(config.OnReady)},
+		readyServer:  &http.Server{Addr: readinessAddr, Handler: readinessHandler(config.Lifecycle)},
 		grpcServer:   grpcServer,
 		healthServer: healthServer,
 		logger:       logger,
@@ -194,15 +204,15 @@ const (
 	readinessPath = "/readyz"
 )
 
-// readinessHandler serves the actor readiness probe, notifying onReady first.
-func readinessHandler(onReady func()) http.Handler {
+// readinessHandler serves the actor readiness probe, notifying the lifecycle first.
+func readinessHandler(lifecycle Lifecycle) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != readinessPath {
 			http.NotFound(w, r)
 			return
 		}
-		if onReady != nil {
-			onReady()
+		if lifecycle != nil {
+			lifecycle.OnReady()
 		}
 		w.WriteHeader(http.StatusOK)
 	})
@@ -273,7 +283,13 @@ func (s *A2AServer) Start() error {
 func (s *A2AServer) WaitForShutdown() error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	return s.shutdownOn(stop)
+}
 
+// shutdownOn blocks until a signal arrives on stop or the listener fails, then
+// drains and gracefully shuts down.
+func (s *A2AServer) shutdownOn(stop <-chan os.Signal) error {
 	select {
 	case <-stop:
 		s.logger.Info("shutting down server...")
@@ -281,10 +297,17 @@ func (s *A2AServer) WaitForShutdown() error {
 		return fmt.Errorf("server listen failed: %w", err)
 	}
 
+	// Report NOT_SERVING from the first signal; the servers keep serving.
+	s.healthServer.Shutdown()
+	if s.config.Lifecycle != nil {
+		if err := s.drain(stop); err != nil {
+			return err
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), s.config.ShutdownTimeout)
 	defer cancel()
 
-	s.healthServer.Shutdown()
 	grpcStopped := make(chan struct{})
 	go func() {
 		s.grpcServer.GracefulStop()
@@ -303,6 +326,31 @@ func (s *A2AServer) WaitForShutdown() error {
 	}
 	<-grpcStopped
 
+	return nil
+}
+
+// drain runs the lifecycle's Drain until it returns, another signal arrives on
+// stop, or a listener fails.
+func (s *A2AServer) drain(stop <-chan os.Signal) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.config.Lifecycle.Drain(ctx)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-stop:
+		s.logger.Info("stopping without finishing the drain")
+	case err := <-s.listenErr:
+		cancel()
+		<-done
+		return fmt.Errorf("server listen failed while draining: %w", err)
+	}
+	cancel()
+	<-done
 	return nil
 }
 

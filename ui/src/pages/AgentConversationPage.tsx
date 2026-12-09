@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Tooltip } from "antd";
 import { FileText, Share2 } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import toast from "react-hot-toast";
 import { ConversationComposer, type ConversationComposerHandle } from "@/components/conversation/ConversationComposer";
+import { QueuedMessages, type QueuedMessage } from "@/components/conversation/QueuedMessages";
+import { sentHistory } from "@/components/conversation/messageHistory";
+import { queuedMessageStore } from "@/components/conversation/queuedMessageStore";
 import { ShareDialog } from "@/components/conversation/ShareDialog";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
-import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { ConversationDetailsModal } from "@/components/conversation/ConversationDetailsModal";
 import { SnapshotDetailsModal } from "@/components/conversation/SnapshotDetailsModal";
 import { SnapshotRenameDialog } from "@/components/conversation/SnapshotRenameDialog";
@@ -31,13 +34,14 @@ import { autoTitleFrom } from "@/components/agent-instances/instanceLabels";
 import { useLiveTranscript } from "@/api/hooks/useLiveTranscript";
 import { useInvalidateConversations } from "@/api/hooks/useInvalidateConversations";
 import { useCheckpoints } from "@/api/hooks/useCheckpoints";
-import type { AgentInstance, Checkpoint } from "@/api";
+import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
-import { handOffFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
+import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";
 import { isMockMode } from "@/api/config";
+import { randomId } from "@/api/randomId";
 
 /**
  * What the not-ready alert says about a conversation that cannot take a message.
@@ -113,6 +117,28 @@ interface SavedMarks {
 
 /** Stable, so a page with nothing saved does not re-derive its marks every render. */
 const NO_MARKS: SavedMarks = { marks: new Map() };
+const EMPTY_QUEUE: QueuedMessage[] = [];
+
+const forgetRefusedHead = (conversationId: string) => (current: ReadonlyMap<string, string>) => {
+  const next = new Map(current);
+  next.delete(conversationId);
+  return next;
+};
+
+/** The first message as the reader's own bubble, drawn the way a send draws it. */
+function startingMessageFor({ text, files }: FirstMessage): ConversationMessage {
+  return {
+    id: "starting-message",
+    role: "user",
+    parts: [
+      ...(text ? [{ kind: "text" as const, text }] : []),
+      ...files
+        .filter((file) => !(file instanceof LinkFile))
+        .map((file) => ({ kind: "file" as const, name: file.name, mediaType: mediaTypeOf(file), size: file.size, blob: file })),
+    ],
+    createdAt: new Date().toISOString(),
+  };
+}
 
 export function AgentConversationPage() {
   const theme = useTheme();
@@ -138,6 +164,9 @@ export function AgentConversationPage() {
     [id, agent, contextId],
   );
   const conversation = useConversation(conversationRef);
+  const conversationPhase = conversation.phase;
+  const sendQueued = conversation.sendQueued;
+  const cancelConversation = conversation.cancel;
   const [pushTask, setPushTask] = useState<{ conversationId: string; taskId: string }>();
 
   // Keep up with messages sent from other tabs or clients.
@@ -354,6 +383,160 @@ export function AgentConversationPage() {
 
   /** The message box, so the caret can be handed back to it after a question. */
   const composerRef = useRef<ConversationComposerHandle>(null);
+  const queuedByConversation = useSyncExternalStore(queuedMessageStore.subscribe, () => queuedMessageStore.queues);
+  const activeConversationIdRef = useRef(id);
+  const mountedRef = useRef(false);
+  const drainingConversationsRef = useRef(new Set<string>());
+  const activeQueuedSendsRef = useRef(new Map<string, {
+    conversationId: string;
+    message: QueuedMessage;
+    accepted: boolean;
+    stopped: boolean;
+  }>());
+  const [drainRevision, setDrainRevision] = useState(0);
+  const queueForConversation = id ? queuedByConversation.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
+  const sentMessages = useMemo(() => sentHistory(conversation.messages), [conversation.messages]);
+  const [queueHeight, setQueueHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    activeConversationIdRef.current = id;
+  }, [id]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const updateQueueFor = queuedMessageStore.update;
+
+  const updateQueue = useCallback((update: (current: QueuedMessage[]) => QueuedMessage[]) => {
+    if (!id || activeConversationIdRef.current !== id) return;
+    updateQueueFor(id, update);
+  }, [id, updateQueueFor]);
+
+  const enqueueMessage = useCallback((text: string, files: File[]) => {
+    if (!id || activeConversationIdRef.current !== id || (!text.trim() && !files.length)) return false;
+    updateQueue((current) => [...current, { id: randomId(), text, files: [...files] }]);
+    return true;
+  }, [id, updateQueue]);
+
+  const restoreQueuedMessages = useCallback(() => {
+    const messages = id ? queuedMessageStore.queues.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
+    if (!messages.length) return undefined;
+    const text = messages.map(({ text }) => text).join("\n");
+    const files = messages.flatMap(({ files }) => files);
+    updateQueue(() => []);
+    return { text, files };
+  }, [id, updateQueue]);
+
+  // A message and every one queued after it come back together, in queue order, so nothing is left to send ahead of them.
+  const restoreQueuedMessage = useCallback((messageId: string) => {
+    const queued = id ? queuedMessageStore.queues.get(id) ?? EMPTY_QUEUE : EMPTY_QUEUE;
+    const index = queued.findIndex((item) => item.id === messageId);
+    if (index < 0) return;
+    const restored = queued.slice(index);
+    composerRef.current?.restore(restored.map(({ text }) => text).join("\n"), restored.flatMap(({ files }) => files));
+    updateQueue((items) => items.filter((item) => !restored.includes(item)));
+  }, [id, updateQueue]);
+
+  const cancelTurn = useCallback(async () => {
+    if (id) {
+      const current = queuedMessageStore.queues.get(id) ?? [];
+      const active = activeQueuedSendsRef.current.get(id);
+      if (active && !active.accepted) active.stopped = true;
+      if (current.length) {
+        composerRef.current?.restore(
+          current.map(({ text }) => text).join("\n"),
+          [...current.flatMap(({ files }) => files)],
+        );
+      }
+      updateQueue(() => []);
+    }
+    await cancelConversation();
+  }, [cancelConversation, id, updateQueue]);
+
+  // Per conversation: the queued head whose refusal is the failed turn on screen, so Retry resends it from the queue.
+  const [refusedHeads, setRefusedHeads] = useState<ReadonlyMap<string, string>>(() => new Map());
+  if (id && conversation.turnPhase !== "failed" && refusedHeads.has(id)) setRefusedHeads(forgetRefusedHead(id));
+
+  // Stopped heads refused after the reader left, handed to the composer when they return.
+  const pendingRestoresRef = useRef(queuedMessageStore.pendingRestores);
+  useEffect(() => {
+    const pending = id ? pendingRestoresRef.current.get(id) : undefined;
+    if (!id || !pending || !composerRef.current) return;
+    pendingRestoresRef.current.delete(id);
+    composerRef.current.restore(pending.text, pending.files);
+  }, [id]);
+
+  const sendQueuedHead = useCallback((conversationId: string, head: QueuedMessage) => {
+    drainingConversationsRef.current.add(conversationId);
+    updateQueueFor(conversationId, (current) => current[0]?.id === head.id ? current.slice(1) : current);
+    const active = { conversationId, message: head, accepted: false, stopped: false };
+    activeQueuedSendsRef.current.set(conversationId, active);
+    // Unaccepted: a stopped head goes to that conversation's composer (now or on return), any other back to the front.
+    // Also after the page unmounted (its send is aborted then), so the store keeps it.
+    const returnRefusedHead = () => {
+      if (active.accepted) return;
+      if (active.stopped) {
+        if (mountedRef.current && activeConversationIdRef.current === conversationId && composerRef.current) composerRef.current.restore(head.text, head.files);
+        else pendingRestoresRef.current.set(conversationId, head);
+        return;
+      }
+      updateQueueFor(conversationId, (current) => [head, ...current]);
+      setRefusedHeads((current) => new Map(current).set(conversationId, head.id));
+    };
+    void (async () => {
+      try {
+        const accepted = await sendQueued(head.text, head.files, () => { active.accepted = true; }, head.id);
+        if (!accepted) returnRefusedHead();
+      } catch {
+        returnRefusedHead();
+      } finally {
+        if (activeQueuedSendsRef.current.get(conversationId) === active) activeQueuedSendsRef.current.delete(conversationId);
+        drainingConversationsRef.current.delete(conversationId);
+        if (mountedRef.current && activeConversationIdRef.current === conversationId) setDrainRevision((current) => current + 1);
+      }
+    })();
+  }, [sendQueued, updateQueueFor]);
+
+  useEffect(() => {
+    if (
+      !id || !conversationRef || conversation.isLoadingHistory || !canSend || conversationPhase !== "idle" ||
+      isAwaitingReply || conversation.turnPhase === "failed" || !queueForConversation.length ||
+      drainingConversationsRef.current.has(id)
+    ) return;
+    const head = queueForConversation[0];
+    if (queuedMessageStore.queues.get(id)?.[0]?.id !== head.id) return;
+    sendQueuedHead(id, head);
+  }, [id, conversationRef, conversation.isLoadingHistory, canSend, conversationPhase, isAwaitingReply, conversation.turnPhase, sendQueuedHead, queueForConversation, drainRevision]);
+
+  // Retry of a refused queued head resends it from the queue under its id. One the reader deleted or
+  // took back is not resent: the action reads Dismiss and only clears the failure.
+  const conversationRetry = conversation.retry;
+  const dismissFailure = conversation.dismissFailure;
+  const refusedHead = id ? refusedHeads.get(id) : undefined;
+  const failureDismisses = (refusedHead !== undefined && queueForConversation[0]?.id !== refusedHead) || Boolean(conversation.retryDismisses);
+  const retryTurn = useCallback(async () => {
+    if (!id || refusedHead === undefined || drainingConversationsRef.current.has(id)) {
+      await conversationRetry();
+      return;
+    }
+    setRefusedHeads(forgetRefusedHead(id));
+    const head = queuedMessageStore.queues.get(id)?.[0];
+    if (head?.id === refusedHead) sendQueuedHead(id, head);
+    else dismissFailure();
+  }, [conversationRetry, dismissFailure, id, refusedHead, sendQueuedHead]);
+  const transcriptConversation = { ...conversation, retry: retryTurn };
+
+  // A refused head at the queue front goes first: a composer send queues behind it.
+  const conversationSend = conversation.send;
+  const sendFromComposer = useCallback(async (text: string, files: File[]) => {
+    if (refusedHead !== undefined && queueForConversation[0]?.id === refusedHead) {
+      enqueueMessage(text, files);
+      return;
+    }
+    await conversationSend(text, files);
+  }, [conversationSend, enqueueMessage, queueForConversation, refusedHead]);
 
   /*
    * Opening a conversation puts the caret in its box.
@@ -389,6 +572,17 @@ export function AgentConversationPage() {
    * is refused while the first is in flight.
    */
   const firstMessage = useRef<FirstMessage | undefined>(undefined);
+  // Shown as sent from the first frame, as any send is; the history read before sending has nothing to show.
+  const [arrivedWith, setArrivedWith] = useState(() => {
+    const message = id ? peekFirstMessage(id) : undefined;
+    return { id, message: message && startingMessageFor(message) };
+  });
+  // Dropped on leaving, so coming back reads the history rather than showing it as sent again.
+  if (arrivedWith.message && arrivedWith.id !== id) setArrivedWith({ id, message: undefined });
+  const startingMessage =
+    arrivedWith.id === id && !conversation.messages.length && !conversation.turnError && !conversation.historyError && !instance.error
+      ? arrivedWith.message
+      : undefined;
   useEffect(() => {
     if (!id) return;
     firstMessage.current ??= takeFirstMessage(id);
@@ -515,6 +709,7 @@ export function AgentConversationPage() {
           // them. At `space(6)` the gutters sat in more air than they are wide, which
           // read as three separated panels rather than one page.
           ...agentSurfaceRow,
+          ...agentSurfaceToFoot,
           /*
            * `flex-start`, not `stretch`.
            *
@@ -616,7 +811,7 @@ export function AgentConversationPage() {
              * is in the same place in every conversation and stays there while one
              * loads.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
           }}
         >
           {/* The panel's own controls. What the agent is doing sits at the leading
@@ -665,8 +860,12 @@ export function AgentConversationPage() {
           {/* The transcript owns its own scrolling now, so this passes it the room to
               do it in and nothing else. */}
           <ConversationTranscript
-            conversation={conversation}
+            conversation={transcriptConversation}
+            retryLabel={failureDismisses ? "Dismiss" : undefined}
+            // The queue floats over the transcript's foot.
+            footInset={queueHeight}
             isLoading={instance.isLoading}
+            startingMessage={startingMessage}
             conversationId={id}
             onOpenCheckpoint={openSnapshot}
             onRenameCheckpoint={renameSnapshot}
@@ -699,7 +898,9 @@ export function AgentConversationPage() {
               position: "sticky",
               bottom: 0,
               flexShrink: 0,
-              paddingBlockEnd: theme.space(2),
+              paddingBlockEnd: theme.space(4),
+              // Cancels the panel gap: the transcript's own 16px is the space above the box, matching the 16px below.
+              marginBlockStart: `calc(-1 * ${theme.space(2)})`,
               background: `linear-gradient(to bottom, transparent, ${theme.color.bg} ${theme.space(4)})`,
               display: "grid",
               // Tight: the status line belongs to the box above it and reads as its
@@ -707,11 +908,23 @@ export function AgentConversationPage() {
               gap: theme.space(1),
             }}
           >
+            <QueuedMessages
+              // Keyed so switching conversations swaps the block instead of easing the old one shut.
+              key={id}
+              messages={queueForConversation}
+              onDelete={(messageId) => updateQueue((items) => items.filter((item) => item.id !== messageId))}
+              onRestore={restoreQueuedMessage}
+              onEmptied={() => composerRef.current?.focus()}
+              onHeight={setQueueHeight}
+            />
             <ConversationComposer
               ref={composerRef}
-              send={conversation.send}
+              send={sendFromComposer}
               isStreaming={conversation.phase === "streaming"}
-              onCancel={conversation.cancel}
+              onCancel={cancelTurn}
+              enqueue={enqueueMessage}
+              onRestoreQueuedMessages={restoreQueuedMessages}
+              history={sentMessages}
               canAttach={canAttach}
               key={id}
               onCheckpoint={checkpointConversation}
@@ -722,7 +935,10 @@ export function AgentConversationPage() {
               // itself. A conversation holding a question keeps its composer, because
               // the box is how the question is answered — the answer names the parked
               // turn and resumes it.
-              disabled={!canSend}
+              // Not while the first message is starting: it reads as sent, like any other send.
+              disabled={!canSend && !startingMessage}
+              holdSend={Boolean(startingMessage)}
+              autoFocus={Boolean(arrivedWith.message)}
             />
 
           </div>

@@ -5,6 +5,7 @@ within the A2A (Agent-to-Agent) protocol, converting graph events to A2A events.
 """
 
 import hashlib
+import json
 import uuid
 from typing import Any
 
@@ -29,6 +30,19 @@ from langchain_core.messages import (
 )
 
 
+def _message_text(message: AIMessage) -> str:
+    """The message's text, also when its content is a list of content blocks.
+
+    Models with ``output_version="v1"``, the OpenAI Responses API, Anthropic and
+    Gemini (after a tool call) return ``[{"type": "reasoning", ...}, {"type": "text", ...}]``;
+    only the text blocks are shown to the user.
+    """
+    if isinstance(message.content, str):
+        return message.content
+    text = message.text  # a str property in langchain-core 1.x (also callable), a method in 0.3
+    return str(text) if isinstance(text, str) else str(text() or "")
+
+
 async def _convert_langgraph_event_to_a2a(
     langgraph_event: dict[str, Any],
     task_id: str,
@@ -51,11 +65,16 @@ async def _convert_langgraph_event_to_a2a(
             continue
 
         for message in messages:
-            # Deduplicate using content hash (message.id is often None)
-            msg_content = f"{type(message).__name__}:{message.content}"
+            # Deduplicate using content hash (message.id is often None). A tool
+            # call has empty content and a tool result is often the same text as
+            # an earlier one, so the hash must also cover which tool call it is.
+            key_parts = [type(message).__name__, ":", str(message.content)]
             if hasattr(message, "tool_calls") and message.tool_calls:
-                msg_content += f":tools:{len(message.tool_calls)}"
-            msg_id = hashlib.md5(msg_content.encode()).hexdigest()
+                tool_calls = json.dumps(message.tool_calls, sort_keys=True, separators=(",", ":"), default=str)
+                key_parts += [":tools:", tool_calls]
+            if getattr(message, "tool_call_id", None):
+                key_parts += [":tool_call_id:", str(message.tool_call_id)]
+            msg_id = hashlib.md5("".join(key_parts).encode()).hexdigest()
 
             if msg_id in sent_message_ids:
                 continue
@@ -64,8 +83,9 @@ async def _convert_langgraph_event_to_a2a(
             if isinstance(message, AIMessage):
                 # Handle AI messages (assistant responses)
                 a2a_message = Message(message_id=str(uuid.uuid4()), role=Role.ROLE_AGENT, parts=[])
-                if message.content and isinstance(message.content, str) and message.content.strip():
-                    a2a_message.parts.append(Part(text=message.content))
+                text = _message_text(message)
+                if text.strip():
+                    a2a_message.parts.append(Part(text=text))
 
                 # Handle tool calls in AI messages
                 if hasattr(message, "tool_calls") and message.tool_calls:

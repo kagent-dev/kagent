@@ -733,7 +733,7 @@ export function AgentRail({
            rather than 48, so the rail stood 8px taller than the space there is and was
            the tallest thing on the page: a surface whose content fits exactly still
            scrolled, by 8px, because of the column beside it. */
-        height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
+        height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}))`,
         overflow: "hidden",
         /* A sliver at the left edge, because this box clips — it has to, to animate to
            nothing when collapsed. Without it a checkbox's focus or hover ring, drawn

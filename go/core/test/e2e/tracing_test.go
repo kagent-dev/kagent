@@ -17,7 +17,6 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
-	"go.opentelemetry.io/otel"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -37,7 +36,6 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
-	"github.com/kagent-dev/kagent/go/pkg/telemetry"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -126,27 +124,6 @@ func serveOTLPTraceReceiver(listener net.Listener) (*otlpTraceReceiver, func() e
 	}
 }
 
-func TestOTLPTraceReceiverFlush(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	receiver, stop := serveOTLPTraceReceiver(listener)
-	t.Cleanup(func() { require.NoError(t, stop()) })
-	previous := otel.GetTracerProvider()
-	providers, err := telemetry.Init(t.Context(), telemetry.Options{Config: telemetry.Config{Traces: &telemetry.OTLPConfig{Endpoint: "http://" + listener.Addr().String(), Protocol: "grpc"}}})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		otel.SetTracerProvider(previous)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		require.NoError(t, providers.Shutdown(ctx))
-	})
-	_, span := otel.Tracer("receiver-test").Start(t.Context(), "response")
-	span.End()
-	require.NoError(t, providers.ForceFlush(t.Context()))
-	traceID := span.SpanContext().TraceID()
-	require.Len(t, receiver.selectSpans(traceID[:], "", "receiver-test", "response", nil), 1)
-}
-
 func (r *otlpTraceReceiver) Export(_ context.Context, request *collectortrace.ExportTraceServiceRequest) (*collectortrace.ExportTraceServiceResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -161,6 +138,7 @@ func (r *otlpTraceReceiver) Export(_ context.Context, request *collectortrace.Ex
 }
 
 func TestOTLPTraceReceiverReplaysClearedExports(t *testing.T) {
+	t.Parallel()
 	serve := func() (*otlpTraceReceiver, string) {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)

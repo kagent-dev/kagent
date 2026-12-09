@@ -3,7 +3,7 @@ export const egressCopy = {
   page: {
     title: "Policies",
     tab: "Egress Policies",
-    createButton: "Create egress policy",
+    createButton: "New egress policy",
     notFoundHint: "which hosts agents can reach",
   },
   concepts: {
@@ -11,12 +11,15 @@ export const egressCopy = {
     what: "A policy lists extra HTTP(S) hosts that agents and sandbox templates can reach.",
     credential: "The gateway can add a credential to requests. The agent never sees it.",
     noPolicyNeeded: "Model and MCP server hosts work without a policy.",
-    diagramLabel: "An agent or sandbox template lists a policy, and the policy lets it reach HTTP(S) hosts.",
+    /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
+    sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
+    sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
+    diagramLabel: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
-      agent: { kind: "Agent", detail: "Lists the policies it needs." },
-      sandboxTemplate: { kind: "SandboxTemplate", detail: "Lists the policies its sandboxes need." },
+      agent: { kind: "Agent", detail: "Selects its policies." },
+      sandboxTemplate: { kind: "SandboxTemplate", detail: "A Sandbox's tools environment. Selects its policies." },
       policy: { kind: "EgressPolicy", detail: "Origins it allows, and any credential." },
-      hosts: { kind: "HTTP(S) hosts", detail: "What the agent can now reach." },
+      hosts: { kind: "HTTP(S) hosts", detail: "What the agent or Sandbox can now reach." },
     },
   },
   list: {

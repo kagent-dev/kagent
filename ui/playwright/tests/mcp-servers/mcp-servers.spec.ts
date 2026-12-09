@@ -36,7 +36,7 @@ import { background } from "../../helpers/style";
  * most likely to be got wrong, so it is asserted explicitly.
  */
 
-const SEEDED = ["kagent-tool-server", "grafana-mcp", "warehouse-mcp"];
+const SEEDED = ["kagent-tool-server", "ticket-tracker", "grafana-mcp", "warehouse-mcp"];
 
 /** The one this journey registers and removes. */
 const CREATED = "browser-made-server";
@@ -84,26 +84,23 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     // 3 + 2 + 0 across three servers — a total the page computes, so worth pinning
     // against the rows above rather than restating a constant.
     const summary = page.getByTestId("mcp-servers-summary");
-    await expect(summary).toContainText("3 servers");
-    await expect(summary).toContainText("5 tools");
+    await expect(summary).toContainText("4 servers");
+    await expect(summary).toContainText("7 tools");
   });
 
-  await test.step("4. only the expand cell unfolds a row's tools", async () => {
-    for (const name of SEEDED) {
-      await expect(rowNamed(page, name)).toHaveClass(/link-table-row/);
-    }
-
+  await test.step("4. a click anywhere in a row unfolds its tools", async () => {
     // `dataRows` rather than `rowNamed`: an open panel holds tools whose names also contain "grafana".
     const server = dataRows(page).filter({ hasText: "grafana-mcp" });
     const expandCell = server.getByRole("cell").first();
-    const nameCell = server.getByRole("cell").nth(1);
+    const namespaceCell = server.getByRole("cell").nth(2);
 
-    // The cell lights up on its own; the rest of the row does not.
+    // The whole row lights up as one, from the chevron cell too.
+    const resting = await background(namespaceCell);
     await expandCell.hover({ position: { x: 4, y: 4 } });
-    await expect.poll(() => background(expandCell)).not.toBe(await background(nameCell));
+    await expect.poll(() => background(namespaceCell)).not.toBe(resting);
+    await expect.poll(async () => (await background(expandCell)) === (await background(namespaceCell))).toBe(true);
 
-    // Its padding, not the button inside it, so the whole cell is the target.
-    await expandCell.click({ position: { x: 4, y: 4 } });
+    await namespaceCell.click();
     await expect(page.getByTestId("tool-list")).toBeVisible();
     await expect(page).toHaveURL(/\/mcp-servers(\?|$)/);
 
@@ -112,13 +109,28 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(page.getByTestId("tool-list")).toBeHidden();
   });
 
+  await test.step("4a. expand all opens every row, then collapse all closes them", async () => {
+    const toggle = page.getByTestId("mcp-servers-expand-all");
+    const panels = page.getByTestId("mcp-server-expanded");
+    await expect(toggle).toHaveAttribute("aria-label", "Expand all");
+    await toggle.click();
+    await expect(panels).toHaveCount(SEEDED.length);
+    for (const panel of await panels.all()) await expect(panel).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-label", "Collapse all");
+    await expect(page).toHaveURL(/\/mcp-servers(\?|$)/);
+
+    await toggle.click();
+    for (const panel of await panels.all()) await expect(panel).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-label", "Expand all");
+  });
+
   await test.step("4b. a tool name opens its server searched to that tool, and back keeps the filter", async () => {
     await page.getByTestId("mcp-servers-filters-search").fill("grafana");
     await expect(page).toHaveURL(/[?&]q=grafana/);
     await dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").first().click({ position: { x: 4, y: 4 } });
     await page.getByTestId("tool-list-link").filter({ hasText: "grafana_query" }).click();
     await expect(page).toHaveURL(/\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev&q=grafana_query&exact=1$/);
-    await expect(page.getByTestId("mcp-server-search-term")).toHaveText(["grafana_query"]);
+    await expect(page.getByTestId("mcp-server-search-input")).toHaveValue("grafana_query");
     await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
     await expect(page.getByTestId("mcp-server-tools").getByTestId("tool-list-item")).toHaveText([/^grafana_query/]);
 
@@ -132,129 +144,120 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
 
-  await test.step("4c. the rest of the row opens the server, in a new tab with a modifier", async () => {
-    const namespaceCell = dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").nth(2);
+  await test.step("4b2. a row's menu leads with its details, then copy, what references it and delete, and no edit", async () => {
+    await page.getByTestId("row-actions-platform/grafana-mcp").click();
+    await expect(page.getByTestId("row-copy-platform/grafana-mcp")).toBeVisible();
+    const first = page.locator(".ant-dropdown:visible").getByRole("menuitem").first();
+    await expect(first).toContainText("View details");
+    await expect(page.getByTestId("row-details-platform/grafana-mcp")).toBeVisible();
+    await expect(page.getByTestId("row-references-platform/grafana-mcp")).toHaveText("View what references this");
+    await expect(page.getByTestId("row-delete-platform/grafana-mcp")).toBeVisible();
+    await expect(page.getByTestId("row-edit-platform/grafana-mcp")).toHaveCount(0);
+
+    await page.getByTestId("row-references-platform/grafana-mcp").click();
+    await expect(page).toHaveURL(/\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev&tab=referenced-by$/);
+    await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("mcp-server-back").click();
+    await expect(dataRows(page)).toHaveCount(SEEDED.length);
+  });
+
+  await test.step("4c. the name and the open row's link open the server, the name in a new tab with a modifier", async () => {
+    const nameLink = page.getByTestId("mcp-server-link-grafana-mcp");
     const server = /\/mcp-servers\/platform\/grafana-mcp\?kind=RemoteMCPServer\.api\.kagent\.dev$/;
     const opened = page.context().waitForEvent("page");
-    await namespaceCell.click({ modifiers: ["ControlOrMeta"] });
+    await nameLink.click({ modifiers: ["ControlOrMeta"] });
     const tab = await opened;
     await expect(tab).toHaveURL(server);
     await tab.close();
 
-    await namespaceCell.click();
+    await nameLink.click();
     await expect(page).toHaveURL(server);
+    await page.getByTestId("mcp-server-back").click();
+    await expect(dataRows(page)).toHaveCount(SEEDED.length);
+
+    await dataRows(page).filter({ hasText: "grafana-mcp" }).getByRole("cell").nth(2).click();
+    await page.getByTestId("mcp-server-open-details").locator("visible=true").click();
+    await expect(page).toHaveURL(server);
+    await expect(page.getByTestId("mcp-server-copy")).toHaveText("New MCP server from this");
     await page.getByTestId("mcp-server-back").click();
     await expect(dataRows(page)).toHaveCount(SEEDED.length);
   });
 
   const input = page.getByTestId("mcp-server-search-input");
-  const terms = page.getByTestId("mcp-server-search-term");
   const tools = page.getByTestId("mcp-server-tools").getByTestId("tool-list-item");
 
   await test.step("4d. a details page opens with every tool", async () => {
     await loadPage(page, "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev", {
-      title: "MCP server kagent-tool-server",
+      title: "MCP Server: kagent-tool-server",
     });
     await expect(tools).toHaveCount(3, { timeout: 30_000 });
   });
 
-  await test.step("4e. typing filters at once, and Enter keeps it as a term", async () => {
+  await test.step("4e. typing filters at once, and the address keeps it", async () => {
     await input.fill("k8s_get");
     await expect(tools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get"]);
-    await expect(input).toHaveValue("");
     await expect(page).toHaveURL(/[?&]q=k8s_get(&|$)/);
   });
 
-  await test.step("4f. exact tool name is a single-name mode that asks before clearing filters", async () => {
-    const exact = page.getByTestId("mcp-server-search-exact");
-    await expect(page.getByRole("checkbox", { name: "Exact tool name" })).toBeVisible();
-    const confirm = page.getByTestId("mcp-server-exact-confirm");
-    const add = page.getByTestId("mcp-server-search-add");
+  const exact = page.getByTestId("mcp-server-search-exact");
+  const clear = page.getByTestId("mcp-server-search-clear");
 
-    // Cancel keeps the filters and the mode off.
+  await test.step("4f. exact matches only a whole name", async () => {
+    await expect(page.getByRole("checkbox", { name: "Exact name" })).toBeVisible();
     // Clicked rather than `check()`: the box follows the address, which updates in a transition.
     await exact.click();
-    await expect(confirm.getByText("Clear 1 filter?")).toBeVisible();
-    await confirm.getByRole("button", { name: "Cancel" }).click();
-    await expect(confirm).toBeHidden();
-    await expect(exact).not.toBeChecked();
-    await expect(terms).toHaveText(["k8s_get"]);
-
-    await exact.click();
-    await confirm.getByRole("button", { name: "Clear" }).click();
     await expect(exact).toBeChecked();
-    await expect(terms).toHaveCount(0);
-    await expect(add).toHaveCount(0);
-    await expect(page).toHaveURL(/[?&]exact=1$/);
-
-    // A part of a name finds nothing; Enter swaps the one term rather than adding a second.
-    await input.fill("k8s_get");
     await expect(page.getByTestId("mcp-server-tools-no-match")).toBeVisible();
-    await input.fill("k8s_get_pods");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_pods"]);
     await input.fill("k8s_get_events");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_events"]);
     await expect(tools).toHaveText([/^k8s_get_events/]);
     await expect(page).toHaveURL(/[?&]q=k8s_get_events&exact=1$/);
+  });
 
-    // Off again: + is back and terms add up.
-    await exact.click();
+  await test.step("4g. Clear filters empties the box and turns exact off", async () => {
+    await clear.click();
+    await expect(input).toHaveValue("");
     await expect(exact).not.toBeChecked();
-    await expect(add).toBeVisible();
-    await input.fill("k8s_get_pods");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["k8s_get_events", "k8s_get_pods"]);
-    await terms.getByText("k8s_get_pods").click();
-    await terms.getByText("k8s_get_events").click();
-    await expect(terms).toHaveCount(0);
+    await expect(tools).toHaveCount(3);
+    await expect(clear).toBeDisabled();
   });
 
-  await test.step("4g. several terms match any of them", async () => {
+  await test.step("4h. the Referenced by tab is searched too, and a tool there fills the box with its name", async () => {
     await input.fill("events");
-    await page.getByTestId("mcp-server-search-add").click();
-    // Each term builds on the address, so the next waits for this one to land there.
-    await expect(terms).toHaveText(["events"]);
-    await input.fill("describe");
-    await input.press("Enter");
-    await expect(terms).toHaveText(["events", "describe"]);
-    await expect(tools).toHaveText([/^k8s_describe_resource/, /^k8s_get_events/]);
-  });
-
-  await test.step("4h. the Referenced by tab is searched too, and a tool there narrows the search to it", async () => {
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page).toHaveURL(/[?&]tab=referenced-by(&|$)/);
     const referencedBy = page.getByTestId("mcp-server-users");
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/]);
+    // Scoped to one agent: other templates also bind this server.
+    const k8sAgentRow = referencedBy.getByRole("row").filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
+    const k8sAgentTools = k8sAgentRow.getByTestId("mcp-server-user-tool");
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/]);
     // Tools sit under the server they come from, and this server's group says so.
-    await expect(referencedBy.getByTestId("mcp-server-user-source-name")).toHaveText("kagent/kagent-tool-serverThis server");
-    await expect(referencedBy.getByTestId("mcp-server-user-source-toggle")).toHaveAttribute("aria-expanded", "true");
+    await expect(k8sAgentRow.getByTestId("mcp-server-user-source-name")).toHaveText("kagent/kagent-tool-serverThis server");
+    await expect(k8sAgentRow.getByTestId("mcp-server-user-source-toggle")).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("switch", { name: "Show all MCP servers" })).not.toBeChecked();
     await page.getByTestId("mcp-server-users-all-servers-hint").focus();
     await expect(page.getByRole("tooltip").filter({ hasText: "not just this MCP server's" })).toBeVisible();
 
-    await page.getByTestId("mcp-server-search-clear").click();
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
-    await referencedBy.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
-    await expect(terms).toHaveText(["k8s_get_pods"]);
-    await expect(page.getByTestId("mcp-server-search-exact")).toBeChecked();
-    await expect(input).toBeFocused();
+    // A template's name matches too, and keeps all its tools.
+    await input.fill("k8s-agent");
+    await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
+
+    await clear.click();
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
+    await k8sAgentRow.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
+    await expect(input).toHaveValue("k8s_get_pods");
+    await expect(exact).toBeChecked();
     await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_pods/]);
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_pods/]);
   });
 
-  await test.step("4i. a tool in the tools list narrows the search the same way", async () => {
+  await test.step("4i. a tool in the tools list fills the box the same way", async () => {
     await page.getByRole("tab", { name: /^Tools/ }).click();
-    await page.getByTestId("mcp-server-search-exact").click();
-    await expect(page.getByTestId("mcp-server-search-exact")).not.toBeChecked();
-    await terms.getByText("k8s_get_pods").click();
+    await clear.click();
     await page.getByTestId("mcp-server-tools").getByTestId("tool-list-link").filter({ hasText: "k8s_get_events" }).click();
-    await expect(terms).toHaveText(["k8s_get_events"]);
-    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("k8s_get_events");
+    await expect(exact).toBeChecked();
     await expect(tools).toHaveText([/^k8s_get_events/]);
   });
 
@@ -350,7 +353,8 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   await test.step("9. deleting asks first, and Keep leaves it alone", async () => {
-    await page.getByTestId(`delete-${CREATED}`).click();
+    await page.getByTestId(`row-actions-kagent/${CREATED}`).click();
+    await page.getByTestId(`row-delete-kagent/${CREATED}`).click();
     const prompt = dialog(page);
     // The confirmation names the row. "Delete this server?" is no help in a table of
     // four of them, and *which* is the one question the reader has.
@@ -363,7 +367,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   await test.step("10. confirming removes that row and leaves the rest", async () => {
-    await confirmDelete(page, CREATED);
+    await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
     await expect(rowNamed(page, CREATED)).toHaveCount(0, { timeout: 30_000 });
     // "Gone" has to mean that one rather than the read: a list that failed to reload is
