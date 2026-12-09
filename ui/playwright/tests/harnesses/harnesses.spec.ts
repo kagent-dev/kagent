@@ -153,6 +153,24 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
     await expect(rowNamed(page, CREATED)).toContainText("Release default");
   });
 
+  await test.step("7b. its name opens a details page, and Edit from there returns to it", async () => {
+    await page.getByTestId(`harness-link-${CREATED}`).click();
+    await page.waitForURL(new RegExp(`/harnesses/kagent/${CREATED}$`));
+    await expect(page.getByTestId("harness-details")).toContainText("Release default", { timeout: 30_000 });
+    // The row menu's actions, on the page too.
+    await expect(page.getByRole("link", { name: "New harness from this" })).toHaveAttribute("href", `/harnesses/new?from=kagent%2F${CREATED}`);
+    await expect(page.getByTestId(`delete-${CREATED}`)).toHaveText("Delete");
+
+    await page.getByTestId("harness-edit").click();
+    await page.waitForURL(new RegExp(`/harnesses/kagent/${CREATED}/edit`));
+    await page.getByTestId("harness-cancel").click();
+    await page.waitForURL(new RegExp(`/harnesses/kagent/${CREATED}$`));
+
+    await expect(page.getByTestId("harness-back")).toHaveText("Harnesses");
+    await page.getByTestId("harness-back").click();
+    await page.waitForURL(/tab=harnesses/);
+  });
+
   await test.step("8. it is edited in place, and the change reads back", async () => {
     await rowAction(page, `kagent/${CREATED}`, "edit");
     await page.waitForURL(new RegExp(`/harnesses/kagent/${CREATED}/edit`));
@@ -194,8 +212,8 @@ test("harnesses: a harness is created, read, edited and deleted", async ({ page 
 
     await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
-    await expect(page.getByText(`Could not delete harness ${CREATED}:`)).toBeVisible();
-    await expect(page.getByText(`Deleted harness ${CREATED}`)).toHaveCount(0);
+    await expect(page.getByText(`Could not delete harness kagent/${CREATED}:`)).toBeVisible();
+    await expect(page.getByText(`Deleted harness kagent/${CREATED}`)).toHaveCount(0);
     await expect(page.getByTestId(table)).toContainText(CREATED);
 
     // A failed delete leaves the confirmation open so it can be retried; close it, or the

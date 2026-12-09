@@ -98,6 +98,9 @@ const (
 	// Restores a crashed runtime to its last durable snapshot. Only a confirmed
 	// crash admits it; the Session stays FAILED until it finishes.
 	RuntimeOperation_RUNTIME_OPERATION_REVERT RuntimeOperation = 6
+	// Moves an idle Session to a newer revision of its Agent. The Session stays
+	// READY and refuses new turns until it finishes or rolls back.
+	RuntimeOperation_RUNTIME_OPERATION_UPGRADE RuntimeOperation = 7
 )
 
 // Enum value maps for RuntimeOperation.
@@ -110,6 +113,7 @@ var (
 		4: "RUNTIME_OPERATION_DELETE",
 		5: "RUNTIME_OPERATION_NONE",
 		6: "RUNTIME_OPERATION_REVERT",
+		7: "RUNTIME_OPERATION_UPGRADE",
 	}
 	RuntimeOperation_value = map[string]int32{
 		"RUNTIME_OPERATION_UNSPECIFIED": 0,
@@ -119,6 +123,7 @@ var (
 		"RUNTIME_OPERATION_DELETE":      4,
 		"RUNTIME_OPERATION_NONE":        5,
 		"RUNTIME_OPERATION_REVERT":      6,
+		"RUNTIME_OPERATION_UPGRADE":     7,
 	}
 )
 
@@ -161,7 +166,7 @@ const file_kagent_api_v1_runtime_proto_rawDesc = "" +
 	"\x17RUNTIME_STATE_SUSPENDED\x10\x03\x12\x18\n" +
 	"\x14RUNTIME_STATE_FAILED\x10\x04\x12\x1a\n" +
 	"\x16RUNTIME_STATE_DELETING\x10\x05\x12\x19\n" +
-	"\x15RUNTIME_STATE_DELETED\x10\x06*\xe8\x01\n" +
+	"\x15RUNTIME_STATE_DELETED\x10\x06*\x87\x02\n" +
 	"\x10RuntimeOperation\x12!\n" +
 	"\x1dRUNTIME_OPERATION_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18RUNTIME_OPERATION_CREATE\x10\x01\x12\x1d\n" +
@@ -169,7 +174,8 @@ const file_kagent_api_v1_runtime_proto_rawDesc = "" +
 	"\x18RUNTIME_OPERATION_RESUME\x10\x03\x12\x1c\n" +
 	"\x18RUNTIME_OPERATION_DELETE\x10\x04\x12\x1a\n" +
 	"\x16RUNTIME_OPERATION_NONE\x10\x05\x12\x1c\n" +
-	"\x18RUNTIME_OPERATION_REVERT\x10\x06B=Z;github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1b\x06proto3"
+	"\x18RUNTIME_OPERATION_REVERT\x10\x06\x12\x1d\n" +
+	"\x19RUNTIME_OPERATION_UPGRADE\x10\aB=Z;github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1b\x06proto3"
 
 var (
 	file_kagent_api_v1_runtime_proto_rawDescOnce sync.Once

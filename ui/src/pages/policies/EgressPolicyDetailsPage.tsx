@@ -1,12 +1,16 @@
 import { Alert, Button, Card, Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
-import { CircleCheck, CircleDashed, TriangleAlert, Pencil } from "lucide-react";
+import { CircleCheck, CircleDashed, Copy, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { linkInk } from "@/components/common/linkStyles";
+import { copyPath } from "@/components/table/copyFrom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { BackButton } from "@/components/common/BackButton";
+import { useGoBack } from "@/router/backLink";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import {
@@ -55,13 +59,14 @@ export function EgressPolicyDetailsPage() {
   const navigate = useNavigate();
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const policy = useEgressPolicy(namespace, name);
+  const back = useGoBack({ to: egressPoliciesTab, label: egressCopy.details.back });
   const invalidate = useInvalidateEgressPolicies();
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
   const sandboxTemplates = useSandboxTemplates(namespace);
   const missing = policy.error !== undefined && isNotFound(policy.error);
   const users =
     namespace && name && agents.data && sandboxTemplates.data
-      ? policyUsers({ namespace, name }, agents.data.agents, sandboxTemplates.data)
+      ? policyUsers({ namespace, name }, agents.data, sandboxTemplates.data)
       : undefined;
   const usersError = agents.error ?? sandboxTemplates.error;
   const mono = { fontFamily: theme.font.mono };
@@ -118,9 +123,9 @@ export function EgressPolicyDetailsPage() {
       render: (_, user) => {
         const href = user.kind === "Agent" ? agentPageUrl(user) : undefined;
         return href ? (
-          <Link to={href} css={{ ...mono, ...linkInk(theme) }} data-testid={`egress-user-link-${user.name}`}>
+          <ResourceLink to={href} mono data-testid={`egress-user-link-${user.name}`}>
             {user.name}
-          </Link>
+          </ResourceLink>
         ) : (
           <Text css={mono}>{user.name}</Text>
         );
@@ -132,35 +137,38 @@ export function EgressPolicyDetailsPage() {
 
   return (
     <PageFrame
-      title={name ?? egressCopy.list.title}
+      title={name ? `Egress Policy: ${name}` : egressCopy.list.title}
+      icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={
         <Space size={8} wrap>
+          <BackButton back={back} testId="egress-policy-back" />
           {policy.data && namespace && name ? (
             <>
-              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
-                <Button icon={<Pencil size={14} />} data-testid="egress-policy-edit">
-                  {egressCopy.details.edit}
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind={egressCopy.kind}
                 name={name}
                 outlined
                 label="Delete"
-                // A refused namespace would undercount, so the warning falls back to the generic one.
-                description={egressCopy.deleteWarning(agents.data?.refused.length ? undefined : users?.length)}
+                description={egressCopy.deleteWarning(users?.length)}
                 onDelete={() => apiClient.egressPolicies.remove(namespace, name)}
                 onDeleted={async () => {
                   await invalidate().catch(() => {});
                   await navigate(egressPoliciesTab);
                 }}
               />
+              <Link to={copyPath(paths.egressPolicyNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="egress-policy-copy">
+                  New {egressCopy.kind} from this
+                </Button>
+              </Link>
+              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
+                <Button type="primary" icon={<Pencil size={14} />} data-testid="egress-policy-edit">
+                  {egressCopy.details.edit}
+                </Button>
+              </Link>
             </>
           ) : null}
-          <Link to={egressPoliciesTab}>
-            <Button>{egressCopy.details.back}</Button>
-          </Link>
           <RefreshButton onRefresh={policy.refresh} what="Egress policy" loading={policy.isLoading} disabled={missing} iconOnly />
         </Space>
       }

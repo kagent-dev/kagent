@@ -48,11 +48,30 @@ export interface HitlQuestion {
   multiple: boolean;
 }
 
+/**
+ * An MCP server asking the reader to open a link, such as a sign-in page.
+ *
+ * `url` has passed `isSafeElicitationURL`; nothing else may be rendered as a link.
+ */
+export interface HitlURLElicitation {
+  server: string;
+  message?: string;
+  url: string;
+}
+
+/** How the reader answers a URL elicitation. */
+export type URLElicitationAction = "accept" | "decline";
+
 /** A tool the agent wants permission to run. */
 export interface HitlTool {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /**
+   * The call waits on a server's URL elicitation, so approving it means the reader
+   * finished at the link.
+   */
+  urlElicitation?: HitlURLElicitation;
 }
 
 /** One human decision for a requested tool invocation. */
@@ -88,8 +107,8 @@ export interface AskUserResponse {
 /**
  * What the agent is waiting for.
  *
- * `unknown` is a real member and not a failure: this extension already carries two
- * request types and will carry more, and a build that met a third one and rendered
+ * `unknown` is a real member and not a failure: this extension already carries three
+ * request types and will carry more, and a build that met a new one and rendered
  * nothing would look like a stalled agent. It is shown as "the agent is waiting for
  * something this build does not understand", which is true and actionable — the
  * reader can still give it up.
@@ -117,6 +136,12 @@ export type PendingRequest =
       hint?: string;
       askedBy?: string;
     }
+  | ({
+      kind: "url_elicitation";
+      taskId: string;
+      /** The correlation id, echoed verbatim in the answer. */
+      requestId: string;
+    } & HitlURLElicitation)
   | { kind: "unknown"; taskId: string };
 
 /** The metadata of an A2A message, as protobuf-es represents a `Struct`. */
@@ -172,7 +197,54 @@ export function readHitlRequest(
     };
   }
 
+  if (payload.type === "url_elicitation_request") {
+    const requestId = typeof payload.id === "string" ? payload.id : "";
+    const elicitation = readURLElicitation(payload);
+    // A link this build would refuse to open is no request it can offer to answer.
+    if (requestId === "" || !elicitation) return { kind: "unknown", taskId };
+    return { kind: "url_elicitation", taskId, requestId, ...elicitation };
+  }
+
   return { kind: "unknown", taskId };
+}
+
+/**
+ * Whether a URL is safe to show the reader as a link: https, or http on a loopback
+ * host, with a host and no user info, which would let the link read as another
+ * host. Mirrors `ValidateElicitationURL` in `go/api/a2a/hitl.go`.
+ */
+export function isSafeElicitationURL(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.hostname === "" || url.username !== "" || url.password !== "") return false;
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && isLoopbackHost(url.hostname);
+}
+
+/** `URL` lowercases the host, normalises IPv4 and brackets IPv6. */
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/** The metadata that answers a URL elicitation. */
+export function urlElicitationAnswer(
+  requestId: string,
+  action: URLElicitationAction,
+): Record<string, unknown> {
+  return {
+    [HITL_EXTENSION_URI]: { type: "url_elicitation_response", id: requestId, action },
+  };
+}
+
+/** Human-readable fallback text carried beside a URL elicitation response. */
+export function urlElicitationText(server: string, action: URLElicitationAction): string {
+  return action === "accept"
+    ? `Finished at the link from ${server}`
+    : `Did not complete the link from ${server}`;
 }
 
 /**
@@ -315,11 +387,26 @@ function readQuestions(value: unknown): HitlQuestion[] {
 
 function readTools(value: unknown): HitlTool[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isObject).map((entry) => ({
-    id: typeof entry.id === "string" ? entry.id : "",
-    name: typeof entry.name === "string" ? entry.name : "",
-    args: isObject(entry.args) ? entry.args : {},
-  }));
+  return value.filter(isObject).map((entry) => {
+    const urlElicitation = readURLElicitation(entry.url_elicitation);
+    return {
+      id: typeof entry.id === "string" ? entry.id : "",
+      name: typeof entry.name === "string" ? entry.name : "",
+      args: isObject(entry.args) ? entry.args : {},
+      ...(urlElicitation ? { urlElicitation } : {}),
+    };
+  });
+}
+
+function readURLElicitation(value: unknown): HitlURLElicitation | undefined {
+  if (!isObject(value) || typeof value.url !== "string" || !isSafeElicitationURL(value.url)) {
+    return undefined;
+  }
+  return {
+    server: typeof value.server === "string" ? value.server : "",
+    message: typeof value.message === "string" && value.message !== "" ? value.message : undefined,
+    url: value.url,
+  };
 }
 
 /** Which subagent asked, when the request came from one. */

@@ -227,6 +227,17 @@ config:
     # Limits for each agent runtime; Substrate requires both.
     cpu: "1"
     memory: 1Gi
+    # Set idleTimeout to suspend a session runtime that wakes without receiving
+    # work for this long. It defaults to 300s; 0s disables it, and nonzero values
+    # must be at least 1s. It is not rendered by default, so the default config
+    # stays readable by releases that predate the setting.
+    # idleTimeout: 300s
+    # Set drainTimeout to bound how long a session runtime that receives SIGTERM,
+    # for example when its worker scales down, keeps running its in-flight turn
+    # before failing it. It defaults to 1200s (20m) and must be between 1s and
+    # 1500s (25m), below Substrate's 30m worker drain budget. It is not rendered
+    # by default.
+    # drainTimeout: 1200s
     builtinTools:
       disableFileSearch: false
       bashVenvPath: ""
@@ -423,9 +434,10 @@ controller:
   #   readOnly: true
 
   # -- Custom startup probe for the controller container.
-  # Setting a value replaces the default probe entirely — include a handler
-  # (httpGet / exec / tcpSocket / grpc) when overriding.
-  # @default -- httpGet /health on port http, periodSeconds=15, initialDelaySeconds=15
+  # The default allows about ten minutes for PostgreSQL connection checks,
+  # migrations, and the rest of startup. Include a handler (httpGet / exec /
+  # tcpSocket / grpc) when replacing the default probe.
+  # @default -- httpGet /health on port http, periodSeconds=5, timeoutSeconds=1, failureThreshold=120
   startupProbe: {}
 
   # -- Custom readiness probe for the controller container.

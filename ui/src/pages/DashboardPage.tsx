@@ -5,6 +5,7 @@ import { Card, Empty, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
+import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
 import { StatTile } from "@/components/dashboard/StatTile";
@@ -95,14 +96,13 @@ export function DashboardPage() {
   const agentRows = agents.error ? [] : (agents.data ?? []);
   const readyCount = agentRows.filter((row) => row.state === "ready").length;
   const agentsError = (namespaceDenied ? undefined : namespaces.error) ?? definitions.error;
-  const agentList = agentsError ? undefined : definitions.data?.agents;
+  const agentList = agentsError ? undefined : definitions.data;
   const readyAgents = agentList?.filter((agent) => agentRevisionState(agent) === "ready").length;
-  // A partial namespace refusal still returns a list, so say the count is short.
   const agentsHint = agentsError
     ? UNREADABLE
     : readyAgents === undefined
       ? undefined
-      : `${readyAgents} ready${definitions.data?.refused.length ? " · some namespaces unreadable" : ""}`;
+      : `${readyAgents} ready`;
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.
@@ -118,6 +118,7 @@ export function DashboardPage() {
   return (
     <PageFrame
       title="Dashboard"
+      icon={LayoutDashboard}
       description="Overview of agents, models, and recent activity."
       actions={
         <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />

@@ -51,6 +51,22 @@ app = KAgentApp(
 app.build().run()
 ```
 
+## LangChain v1 agents
+
+A graph built with LangChain's `create_agent` runs unchanged:
+
+- **Human-in-the-loop**: `HumanInTheLoopMiddleware` pauses become hitl/v1 tool approval requests. Its
+  action requests carry no ids, so each gets `lc-hitl:<interrupt id>:<index>`, and the middleware's
+  `description` becomes the request's hint. Approvals resume the middleware with its `decisions`
+  (`approve`, or `reject` with the rejection reason). kagent has no equivalent of `edit` or `respond`,
+  so configure `allowed_decisions=["approve", "reject"]`.
+- **Content blocks**: the text of AI messages whose content is a list of blocks (reasoning models,
+  `output_version="v1"`) is forwarded.
+- **Runtime context**: pass `context_factory=` to `KAgentApp` to build the graph's `context_schema`
+  value from each A2A request (for example from message metadata).
+- **Tracing**: LangChain tracers (LangSmith) are flushed before a turn ends, because Substrate
+  suspends the Actor at the turn boundary. Disable with `LangGraphAgentExecutorConfig(flush_traces=False)`.
+
 ## Architecture
 
 The package mirrors the structure of `kagent-adk` but uses LangGraph instead of Google's ADK:

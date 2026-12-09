@@ -58,8 +58,11 @@ import {
   answerText,
   toolApprovalAnswer,
   toolApprovalText,
+  urlElicitationAnswer,
+  urlElicitationText,
   type PendingRequest,
   type ToolApprovalDecision,
+  type URLElicitationAction,
 } from "../conversation/hitl";
 import type {
   ConversationRef,
@@ -115,6 +118,11 @@ export interface ConversationController {
    */
   pendingQuestion?: PendingRequest;
   send: (text: string, files?: readonly File[]) => Promise<void>;
+  /**
+   * Sends a queued message and reports server acceptance as soon as its task is named.
+   * A resend with the same `messageId` is deduped by the gateway if an earlier attempt landed.
+   */
+  sendQueued: (text: string, files?: readonly File[], onAccepted?: () => void, messageId?: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   /**
    * Gives up a pending question without answering it.
@@ -135,8 +143,14 @@ export interface ConversationController {
   answerQuestion: (answers: readonly string[][]) => Promise<void>;
   /** Approves or rejects every tool invocation in the pending request. */
   answerToolApproval: (decisions: readonly ToolApprovalDecision[]) => Promise<void>;
+  /** Answers the pending URL elicitation: accept means the reader finished at the link. */
+  answerUrlElicitation: (action: URLElicitationAction) => Promise<void>;
   /** Re-sends the message whose turn failed. */
   retry: () => Promise<void>;
+  /** The failed turn has nothing to resend, so Retry only clears it and should read "Dismiss". */
+  retryDismisses?: boolean;
+  /** Clears a failed turn without resending its message. */
+  dismissFailure: () => void;
 }
 
 /**
@@ -150,6 +164,17 @@ export interface ConversationController {
 type Transcript =
   | { key: string; messages: ConversationMessage[] }
   | { key: string; error: Error };
+
+interface ConversationSend {
+  text: string;
+  files?: readonly File[];
+  hitl?: Record<string, unknown>;
+  displayParts?: ConversationPart[];
+  /** Follows this running task as the turn in flight; nothing is sent. */
+  attachTo?: string;
+}
+
+type ParkedRequest = { key: string; request: PendingRequest };
 
 const NO_MESSAGES: ConversationMessage[] = [];
 
@@ -169,13 +194,15 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
    * and from a refused send — three routes to the same fact, because a reader can
    * arrive at a parked conversation by any of them.
    */
-  const [pending, setPending] = useState<{ key: string; request: PendingRequest } | null>(
+  const [pending, setPending] = useState<ParkedRequest | null>(
     null,
   );
   const [isDismissing, setDismissing] = useState(false);
+  // The conversation whose failed turn has nothing Retry could resend.
+  const [nothingToRetry, setNothingToRetry] = useState<string | null>(null);
   // Read from a click handler, outside any render — the same reason `taskRef` is a
   // ref rather than the machine's own copy of the task id.
-  const pendingRef = useRef<{ key: string; request: PendingRequest } | null>(pending);
+  const pendingRef = useRef<ParkedRequest | null>(pending);
   useEffect(() => {
     pendingRef.current = pending;
   });
@@ -183,7 +210,12 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
   // Refs, not state: cancelling and cleanup read these outside a render, and a
   // stale closure over them would abort the wrong turn.
   const abortRef = useRef<AbortController | null>(null);
-  const lastSentRef = useRef<{ text: string; files?: readonly File[] }>({ text: "" });
+  const lastSentRef = useRef<{
+    key: string;
+    send: ConversationSend;
+    answering: ParkedRequest | null;
+    messageId: string;
+  } | null>(null);
   /*
    * The task the turn in flight is filed under, for cancelling it.
    *
@@ -196,41 +228,9 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
   const taskRef = useRef<string | undefined>(undefined);
   // Set by the turn in flight; tells its stream to cancel the task once it is named.
   const cancelWhenNamedRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    if (!conversation || !key) return;
-
-    // A conversation switch mid-turn must not let the old turn keep writing.
-    abortRef.current?.abort();
-    abortRef.current = null;
-
-    const controller = new AbortController();
-
-    getConversationClient()
-      .history(conversation, { signal: controller.signal })
-      .then((history) => {
-        if (controller.signal.aborted) return;
-        // Merged rather than assigned. A read that lands *after* the reader has
-        // already sent something — a slow history behind a fast composer — would
-        // otherwise replace the transcript with the server's older copy and take
-        // their message off the screen again, which is the very bug this file
-        // exists to fix, arriving by a different door.
-        setTranscript((current) => mergeHistory(current, key, history.messages));
-        setPending(
-          history.awaitingReply ? { key, request: history.awaitingReply } : null,
-        );
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted) {
-          setTranscript({ key, error: asError(cause) });
-        }
-      });
-
-    return () => controller.abort();
-    // Keyed on the address rather than on the ref object, which is rebuilt every
-    // render: depending on the object would re-read the transcript continuously.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  const latestRunRef = useRef<object | null>(null);
+  // The transcript on screen, read by a run after it ends, outside any render.
+  const messagesRef = useRef<ConversationMessage[]>(NO_MESSAGES);
 
   // Abort an in-flight turn when the page goes away, so a stream cannot set
   // state on an unmounted component.
@@ -238,16 +238,18 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
 
   const run = useCallback(
     async (
-      text: string,
-      hitl?: Record<string, unknown>,
-      displayParts?: ConversationPart[],
-      files?: readonly File[],
-    ) => {
-      if (!conversation || !key || (!text.trim() && !files?.length)) return;
+      send: ConversationSend,
+      answering = pendingRef.current?.key === key ? pendingRef.current : null,
+      messageId = randomId(),
+      onAccepted?: () => void,
+    ): Promise<boolean> => {
+      const { text, hitl, displayParts, files, attachTo } = send;
+      if (!conversation || !key || (!text.trim() && !files?.length && !attachTo)) return false;
 
       const controller = new AbortController();
       abortRef.current = controller;
-      lastSentRef.current = { text, files };
+      // A re-attach is recorded too, so Retry re-attaches to that task rather than resending an older message.
+      lastSentRef.current = { key, send, answering, messageId };
 
       /*
        * Every event goes through the machine, and only through the machine.
@@ -257,12 +259,13 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
        * guard is inside the dispatcher rather than at each call site because
        * there are six of them and one missing check is a bug nobody sees.
        */
-      const dispatch = (event: TurnEvent) =>
+      const owner = {};
+      latestRunRef.current = owner;
+      // A run that a newer one has replaced, still closing its stream, must not move the new turn.
+      const dispatch = (event: TurnEvent) => {
+        if (latestRunRef.current !== owner) return;
         setTurn((current) => (current.key === key ? nextTurn(current, event) : current));
-
-      // Minted here so the transport can send it and the optimistic message can be
-      // filed under it — see this file's header for why that matters.
-      const messageId = randomId();
+      };
 
       /*
        * The question this message answers, if the conversation is holding one.
@@ -272,13 +275,12 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
        * still owe one. If the send is refused the question is still there, and the
        * refusal path below reads it back rather than guessing.
        */
-      const answering = pendingRef.current?.key === key ? pendingRef.current : null;
       if (answering) setPending(null);
 
       // From idle rather than from whatever the last turn ended as: `start` is the
       // machine's only reset, and beginning it anywhere else would carry the
       // previous turn's error into the retry that was meant to clear it.
-      taskRef.current = undefined;
+      taskRef.current = attachTo;
       // Per run, so a stop pressed on an earlier turn cannot reach a later one.
       let cancelWhenNamed = false;
       // Stop before the task is named also ends re-sending: an attempt the gateway
@@ -289,7 +291,8 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
         stopResending.abort();
       };
       setTurn(nextTurn(IDLE_TURN, { type: "start", key }));
-      setTranscript((current) =>
+      setNothingToRetry(null);
+      if (!attachTo) setTranscript((current) =>
         appendLocal(current, key, {
           id: messageId,
           role: "user",
@@ -328,7 +331,9 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
        */
       let refused = false;
       // Whether this run's stream named its task; `taskRef` is shared across runs.
-      let named = false;
+      let named = Boolean(attachTo);
+      // The task itself failed on the server, as opposed to the stream to it breaking.
+      let serverFailed = false;
 
       const { streamTimeoutMs } = runtimeConfig();
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -349,14 +354,11 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           text,
           files,
           messageId,
-          // A conversation holding a question is answered by naming its turn. Read
-          // from the ref rather than from the render's closure because `run` is
-          // rebuilt only when the address changes, so the value captured when the
-          // handler was made is older than the question.
           taskId: answering?.request.taskId,
           hitl,
           signal: controller.signal,
           stopResending: stopResending.signal,
+          attachTo,
         })) {
           if (controller.signal.aborted) break;
           awaitNextEvent();
@@ -365,6 +367,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           // names it, then cancel it on the server and release the stream.
           if (cancelWhenNamed) {
             if (event.type === "status" && event.taskId) {
+              if (!named) {
+                named = true;
+                onAccepted?.();
+              }
               try {
                 await getConversationClient().cancel(conversation, event.taskId);
               } catch {
@@ -398,7 +404,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             case "status":
               if (event.taskId) {
                 taskRef.current = event.taskId;
-                named = true;
+                if (!named) {
+                  named = true;
+                  onAccepted?.();
+                }
               }
               // A turn that parks leaves a question behind it. Recorded here rather
               // than derived from the turn's phase, because the turn ends and the
@@ -411,6 +420,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
                 };
                 setPending({ key, request: asked });
               }
+              if (event.state === "failed") serverFailed = true;
               dispatch({ type: "status", state: event.state, taskId: event.taskId });
               break;
             case "error":
@@ -463,6 +473,24 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
         // a failure or a cancellation that arrived first.
         if (!cancelWhenNamed) dispatch({ type: "settle" });
       }
+      // Re-attaching to a task that failed would show the same failure, so Retry resends the message that started it.
+      // With nothing to resend, Retry only clears the failure.
+      if (attachTo && serverFailed) {
+        const parts = messagesRef.current.find((message) => message.role === "user" && message.taskId === attachTo)?.parts ?? [];
+        const startedText = parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n");
+        const startedFiles = parts.flatMap((part) => {
+          if (part.kind !== "file") return [];
+          if (part.blob) return [new File([part.blob], part.name, { type: part.mediaType })];
+          return part.url ? [new LinkFile(part.url)] : [];
+        });
+        if (startedText || startedFiles.length) {
+          lastSentRef.current = { key, send: { text: startedText, files: startedFiles }, answering: null, messageId: randomId() };
+        } else {
+          lastSentRef.current = null;
+          setNothingToRetry(key);
+        }
+      }
+      return named;
     },
     // Keyed on the address, not the ref object — the ref is rebuilt every render,
     // and depending on it would rebuild `run` (and so the composer's handler) each
@@ -471,6 +499,44 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key],
   );
+
+  useEffect(() => {
+    if (!conversation || !key) return;
+
+    // A conversation switch mid-turn must not let the old turn keep writing.
+    abortRef.current?.abort();
+    abortRef.current = null;
+
+    const controller = new AbortController();
+
+    getConversationClient()
+      .history(conversation, { signal: controller.signal })
+      .then((history) => {
+        if (controller.signal.aborted) return;
+        // Merged rather than assigned. A read that lands *after* the reader has
+        // already sent something — a slow history behind a fast composer — would
+        // otherwise replace the transcript with the server's older copy and take
+        // their message off the screen again, which is the very bug this file
+        // exists to fix, arriving by a different door.
+        setTranscript((current) => mergeHistory(current, key, history.messages));
+        setPending(
+          history.awaitingReply ? { key, request: history.awaitingReply } : null,
+        );
+        // Opened mid-reply: that turn is still in flight, so follow it rather than offer Send.
+        // Batched with the transcript above, so no render shows a loaded, idle conversation.
+        if (history.runningTaskId && !abortRef.current) void run({ text: "", attachTo: history.runningTaskId }, null);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setTranscript({ key, error: asError(cause) });
+        }
+      });
+
+    return () => controller.abort();
+    // Keyed on the address rather than on the ref object, which is rebuilt every
+    // render: depending on the object would re-read the transcript continuously.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
   const cancel = useCallback(async () => {
     const controller = abortRef.current;
@@ -519,6 +585,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     if (!conversation || !key || parked?.key !== key) return;
 
     setDismissing(true);
+    setNothingToRetry(null);
     try {
       await getConversationClient().cancel(conversation, parked.request.taskId);
       const history = await getConversationClient().history(conversation);
@@ -536,17 +603,44 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
   }, [key]);
 
   const mine = transcript?.key === key ? transcript : null;
+  useEffect(() => {
+    messagesRef.current = mine && "messages" in mine ? mine.messages : NO_MESSAGES;
+  });
   const activeTurn = turn.key === key ? turn : IDLE_TURN;
   const myQuestion = pending?.key === key ? pending : null;
 
   const retry = useCallback(
-    () => run(lastSentRef.current.text, undefined, undefined, lastSentRef.current.files),
-    [run],
+    async () => {
+      if (nothingToRetry === key) {
+        setTurn((current) => (current.key === key && current.phase === "failed" ? IDLE_TURN : current));
+        return;
+      }
+      const last = lastSentRef.current;
+      if (!last || last.key !== key) return;
+      await run(last.send, last.answering, last.answering ? last.messageId : undefined);
+    },
+    [key, nothingToRetry, run],
   );
   const send = useCallback(
-    (text: string, files?: readonly File[]) => run(text, undefined, undefined, files),
+    async (text: string, files?: readonly File[]) => { await run({ text, files }); },
     [run],
   );
+  // Queued messages are never answers: a parked question is not resumed by them.
+  const sendQueued = useCallback(
+    async (text: string, files?: readonly File[], onAccepted?: () => void, messageId = randomId()) => {
+      const accepted = await run({ text, files }, null, messageId, onAccepted);
+      // Unaccepted (refused, aborted or timed out): the caller keeps it, so it leaves the transcript.
+      if (!accepted) {
+        setTranscript((current) => withMessages(current, key ?? "", (messages) => messages.filter((m) => m.id !== messageId)));
+      }
+      return accepted;
+    },
+    [key, run],
+  );
+  const dismissFailure = useCallback(() => {
+    setNothingToRetry(null);
+    setTurn((current) => (current.key === key && current.phase === "failed" ? IDLE_TURN : current));
+  }, [key]);
 
   const refreshTranscript = useCallback(async () => {
     if (!conversation || !key) return;
@@ -574,10 +668,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     async (answers: readonly string[][]) => {
       const parked = pendingRef.current;
       if (!parked || parked.key !== key || parked.request.kind !== "ask_user") return;
-      await run(
-        answerText(answers),
-        askUserAnswer(parked.request.requestId, answers),
-        [
+      await run({
+        text: answerText(answers),
+        hitl: askUserAnswer(parked.request.requestId, answers),
+        displayParts: [
           {
             kind: "ask_user",
             interaction: {
@@ -587,7 +681,7 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             },
           },
         ],
-      );
+      });
     },
     [key, run],
   );
@@ -596,10 +690,10 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
     async (decisions: readonly ToolApprovalDecision[]) => {
       const parked = pendingRef.current;
       if (!parked || parked.key !== key || parked.request.kind !== "tool_approval") return;
-      await run(
-        toolApprovalText(parked.request.tools, decisions),
-        toolApprovalAnswer(decisions),
-        [
+      await run({
+        text: toolApprovalText(parked.request.tools, decisions),
+        hitl: toolApprovalAnswer(decisions),
+        displayParts: [
           {
             kind: "tool_approval",
             approval: {
@@ -609,7 +703,19 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
             },
           },
         ],
-      );
+      });
+    },
+    [key, run],
+  );
+
+  const answerUrlElicitation = useCallback(
+    async (action: URLElicitationAction) => {
+      const parked = pendingRef.current;
+      if (!parked || parked.key !== key || parked.request.kind !== "url_elicitation") return;
+      await run({
+        text: urlElicitationText(parked.request.server, action),
+        hitl: urlElicitationAnswer(parked.request.requestId, action),
+      });
     },
     [key, run],
   );
@@ -630,24 +736,32 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
           : ("idle" as const),
       pendingQuestion: myQuestion?.request,
       send,
+      sendQueued,
       cancel,
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
+      retryDismisses: nothingToRetry === key && activeTurn.phase === "failed",
+      dismissFailure,
     }),
     [
+      nothingToRetry,
       mine,
       key,
       activeTurn,
       myQuestion,
       isDismissing,
       send,
+      sendQueued,
       cancel,
       dismissQuestion,
       answerQuestion,
       answerToolApproval,
+      answerUrlElicitation,
       retry,
+      dismissFailure,
     ],
   );
 }

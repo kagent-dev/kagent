@@ -22,6 +22,11 @@ export function copyPath(newPath: string, source: { namespace: string; name: str
   return `${newPath}?from=${encodeURIComponent(`${source.namespace}/${source.name}`)}`;
 }
 
+/** `copyPath` for a resource addressed by an id rather than a namespace and name. */
+export function copyIdPath(newPath: string, id: string) {
+  return `${newPath}?from=${encodeURIComponent(id)}`;
+}
+
 /**
  * The resource a "new" form should copy, from its `?from=` parameter.
  *

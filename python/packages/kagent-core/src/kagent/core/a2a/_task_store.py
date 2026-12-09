@@ -1,6 +1,7 @@
 """Runtime A2A persistence through the session-scoped controller TaskStore."""
 
 import asyncio
+import uuid
 from pathlib import Path
 from typing import AsyncIterator, cast
 from uuid import UUID
@@ -17,6 +18,7 @@ from kagent.runtime.v1 import task_store_pb2
 
 from kagent.core._grpc import AsyncControllerClient
 
+from ._idle import IdleMonitor
 from ._telemetry import TelemetryExecutor, TelemetryRequestHandlerMixin
 
 _VERSION = "kagent.task_store.versions"
@@ -24,8 +26,18 @@ _PERSISTED = "kagent.task_store.persisted"
 _NATIVE_SETTLED = "kagent.task_store.native_settled"
 _PRODUCER = "kagent.task_store.producer"
 _FAILED_SAVE = "kagent.task_store.failed_save"
+# Mirror RuntimeIdentityPath and DispatchHeader in go/api/a2a/runtime.go.
 _IDENTITY_PATH = Path("/run/kagent/identity/name")
 _DISPATCH_HEADER = "x-kagent-dispatch-id"
+# Mirror RuntimeDrainingReason and RuntimeDrainAbortedMessage in go/api/a2a/runtime.go.
+# The reason code travels as the error message: this SDK cannot attach ErrorInfo metadata.
+RUNTIME_DRAINING_REASON = "KAGENT_RUNTIME_DRAINING"
+RUNTIME_DRAIN_ABORTED_MESSAGE = "The agent's worker shut down before this turn finished. Send the message again."
+# The idle activity whose settlement a boundary save reports.
+_IDLE_ACTIVITY = "kagent.task_store.idle_activity"
+# Substrate replaces the placeholder with the calling Actor's JWT.
+# Credentials never become part of a runtime snapshot.
+_AUTHORIZATION_METADATA = (("authorization", "Bearer placeholder"),)
 
 
 class KAgentTaskStore(TaskStore):
@@ -36,6 +48,47 @@ class KAgentTaskStore(TaskStore):
         self.identity_path = identity_path
         self._executions: dict[str, asyncio.Event] = {}
         self._execution_lock = asyncio.Lock()
+        self.idle = IdleMonitor(None, self._session_id, self.report_idle)
+        # Drain state. draining refuses new sends; aborted fails native runs.
+        self.draining = False
+        self.aborted = False
+        self._running_turns: set[asyncio.Task] = set()
+
+    async def has_session(self) -> bool:
+        """Report whether this runtime serves a session, rather than a local run or template preparation."""
+        try:
+            await self._session_id()
+        except Exception:  # noqa: BLE001 - no identity, or not a session identity
+            return False
+        return True
+
+    async def drain(self, timeout: float) -> bool:
+        """Finish in-flight work after SIGTERM, then ask to be suspended.
+
+        New sends are refused. A native run still going after timeout seconds
+        fails. The idle monitor's activity decides when work has ended, as it
+        does for idle suspension. Returns whether the control plane accepted
+        the idle report, so it will suspend this runtime, which ends it.
+        Otherwise nothing will suspend the runtime, so the process may exit.
+        """
+        self.draining = True
+        try:
+            await asyncio.wait_for(self.idle.wait_inactive(), timeout)
+        except TimeoutError:
+            self.aborted = True
+            self._cancel_running_turns()
+            await self.idle.wait_inactive()
+        return await self.idle.report_now()
+
+    def _cancel_running_turns(self) -> None:
+        """Cancel each running turn's agent run, the native executor it wraps."""
+        for turn in self._running_turns:
+            turn.cancel()
+
+    def enable_idle_reporting(self, timeout: float, **options) -> IdleMonitor:
+        """Report idle wakeups after timeout seconds; call before serving."""
+        self.idle = IdleMonitor(timeout, self._session_id, self.report_idle, **options)
+        return self.idle
 
     async def _session_id(self) -> str:
         name = (await asyncio.to_thread(self.identity_path.read_text)).strip()
@@ -43,16 +96,22 @@ class KAgentTaskStore(TaskStore):
             raise InternalError("unexpected runtime actor name")
         return str(UUID(name.removeprefix("session-")))
 
+    async def report_idle(self, session_id: str) -> None:
+        # IdleMonitor owns retries: busy sessions must be retried far longer
+        # than the transient retry in _call allows.
+        await self.client.task_store_service.ReportIdle(
+            task_store_pb2.TaskStoreServiceReportIdleRequest(session_id=session_id),
+            timeout=self.client.timeout,
+            metadata=_AUTHORIZATION_METADATA,
+        )
+
     async def _call(self, method, request):
-        # Substrate replaces the placeholder with the calling Actor's JWT.
-        # Credentials never become part of a runtime snapshot.
-        metadata = (("authorization", "Bearer placeholder"),)
         for attempt in range(4):
             try:
                 return await method(
                     request,
                     timeout=self.client.timeout,
-                    metadata=metadata,
+                    metadata=_AUTHORIZATION_METADATA,
                 )
             except grpc.aio.AioRpcError as error:
                 if error.code() not in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED) or attempt == 3:
@@ -105,6 +164,8 @@ class KAgentTaskStore(TaskStore):
                     session_id=request.session_id, task_id=task.id, version=result.version
                 ),
             )
+            if activity := context.state.get(_IDLE_ACTIVITY):
+                activity.settled()
 
     async def get(self, task_id: str, context: ServerCallContext) -> a2a_pb2.Task | None:
         try:
@@ -147,16 +208,26 @@ class _PersistingRequestHandler(DefaultRequestHandlerV2):
 
     @validate_request_params
     async def on_cancel_task(self, params: a2a_pb2.CancelTaskRequest, context: ServerCallContext):
-        result = await super().on_cancel_task(params, context)
+        end_activity = self.task_store.idle.begin()
+        context.state[_IDLE_ACTIVITY] = end_activity
+        try:
+            result = await super().on_cancel_task(params, context)
+        finally:
+            end_activity()
         if failure := context.state.get(_FAILED_SAVE):
             raise InternalError("task persistence failed") from failure
         return result
 
     @validate_request_params
     async def on_message_send(self, params: a2a_pb2.SendMessageRequest, context: ServerCallContext):
-        if self.task_store._execution_lock.locked():
-            raise UnsupportedOperationError("session already has active work")
-        result = await super().on_message_send(params, context)
+        _admit(self.task_store)
+        # Execution holds its own activity, so a non-blocking send returning
+        # early does not arm the idle timer while work continues.
+        end_activity = self.task_store.idle.begin()
+        try:
+            result = await super().on_message_send(params, context)
+        finally:
+            end_activity()
         if failure := context.state.get(_FAILED_SAVE):
             raise InternalError("task persistence failed") from failure
         return result
@@ -165,14 +236,43 @@ class _PersistingRequestHandler(DefaultRequestHandlerV2):
     async def on_message_send_stream(
         self, params: a2a_pb2.SendMessageRequest, context: ServerCallContext
     ) -> AsyncIterator:
-        if self.task_store._execution_lock.locked():
-            raise UnsupportedOperationError("session already has active work")
-        async for event in super().on_message_send_stream(params, context):
-            yield event
+        _admit(self.task_store)
+        end_activity = self.task_store.idle.begin()
+        try:
+            async for event in super().on_message_send_stream(params, context):
+                yield event
+        finally:
+            end_activity()
         # The pinned SDK can close subscriptions without propagating a failed
         # save when persisting its fallback FAILED event also fails.
         if failure := context.state.get(_FAILED_SAVE):
             raise InternalError("task persistence failed") from failure
+
+
+def _admit(store: KAgentTaskStore) -> None:
+    """Refuse a send before anything is persisted, so the gateway may retry it."""
+    if store.draining:
+        raise UnsupportedOperationError(RUNTIME_DRAINING_REASON)
+    if store._execution_lock.locked():
+        raise UnsupportedOperationError("session already has active work")
+
+
+def _drain_aborted_event(context) -> a2a_pb2.TaskStatusUpdateEvent:
+    """Fail a turn the drain deadline interrupted."""
+    return a2a_pb2.TaskStatusUpdateEvent(
+        task_id=context.task_id,
+        context_id=context.context_id,
+        status=a2a_pb2.TaskStatus(
+            state=a2a_pb2.TASK_STATE_FAILED,
+            message=a2a_pb2.Message(
+                message_id=str(uuid.uuid4()),
+                role=a2a_pb2.ROLE_AGENT,
+                task_id=context.task_id,
+                context_id=context.context_id,
+                parts=[a2a_pb2.Part(text=RUNTIME_DRAIN_ABORTED_MESSAGE)],
+            ),
+        ),
+    )
 
 
 class KAgentRequestHandler(TelemetryRequestHandlerMixin, _PersistingRequestHandler):
@@ -199,8 +299,13 @@ class _SettledExecutor(AgentExecutor):
     async def execute(self, context, events):
         # The SDK queues each task; the lock also serializes different tasks
         # sharing this actor's native state, including simultaneous new sends.
-        async with self.store._execution_lock:
-            await self._execute(context, events)
+        end_activity = self.store.idle.begin()
+        context.call_context.state[_IDLE_ACTIVITY] = end_activity
+        try:
+            async with self.store._execution_lock:
+                await self._execute(context, events)
+        finally:
+            end_activity()
 
     async def _execute(self, context, events):
         finished = asyncio.Event()
@@ -233,7 +338,7 @@ class _SettledExecutor(AgentExecutor):
                 )
             await events.enqueue_event(initial)
             await persisted.wait()
-            await self._run(self.executor.execute, context, events)
+            await self._run(self.executor.execute, context, events, cancelable=True)
         finally:
             finished.set()
             del self.store._executions[context.task_id]
@@ -245,14 +350,17 @@ class _SettledExecutor(AgentExecutor):
         context.call_context.state.pop(_VERSION, None)
         await self._run(self.executor.cancel, context, events)
 
-    async def _run(self, operation, context, events):
+    async def _run(self, operation, context, events, cancelable: bool = False):
         context.call_context.state[_NATIVE_SETTLED] = False
         context.call_context.state[_PRODUCER] = asyncio.current_task()
+        store = self.store
         boundary = None
+        # Whether the native run reached its boundary before the drain aborted it.
+        finished = False
 
         class BoundaryQueue:
             async def enqueue_event(self, event):
-                nonlocal boundary
+                nonlocal boundary, finished
                 if boundary is not None:
                     raise InternalError("runtime emitted an event after its final boundary")
                 if (
@@ -261,12 +369,37 @@ class _SettledExecutor(AgentExecutor):
                 ):
                     boundary = type(event)()
                     boundary.CopyFrom(event)
-                else:
+                    finished = not store.aborted
+                elif not (cancelable and store.aborted):
                     await events.enqueue_event(event)
 
         try:
-            await operation(context, BoundaryQueue())
+            if cancelable:
+                await self._run_cancelable(operation(context, BoundaryQueue()))
+            else:
+                await operation(context, BoundaryQueue())
         finally:
             context.call_context.state[_NATIVE_SETTLED] = True
+        if cancelable and store.aborted and not finished:
+            # The native run may end with its own status for the cancellation.
+            # Replace it with the drain's failure, which tells the user to resend.
+            boundary = _drain_aborted_event(context)
         if boundary is not None:
             await events.enqueue_event(boundary)
+
+    async def _run_cancelable(self, agent_run) -> None:
+        """Run the turn's agent run in its own task, so the drain can cancel only it."""
+        if self.store.aborted:
+            agent_run.close()
+            return
+        turn = asyncio.create_task(agent_run)
+        self.store._running_turns.add(turn)
+        try:
+            # Cancelling this producer still cancels the awaited turn.
+            await turn
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not (self.store.aborted and turn.cancelled()) or (current is not None and current.cancelling()):
+                raise
+        finally:
+            self.store._running_turns.discard(turn)

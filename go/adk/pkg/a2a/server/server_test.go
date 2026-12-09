@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -295,6 +298,7 @@ func TestNoPreResponseFlushWithoutFlusher(t *testing.T) {
 }
 
 func TestA2ARequestSizeLimit(t *testing.T) {
+	const body = `{"jsonrpc":"2.0","id":1,"method":"unknown"}`
 	tests := []struct {
 		name          string
 		contentLength int64
@@ -303,26 +307,28 @@ func TestA2ARequestSizeLimit(t *testing.T) {
 	}{
 		{
 			name:          "declared content length",
-			contentLength: 6,
+			contentLength: int64(len(body)),
 			wantStatus:    http.StatusRequestEntityTooLarge,
 			wantBody:      "Payload too large",
 		},
 		{
+			// A2A reports a body cut short by the limit as a JSON-RPC parse error;
+			// the body is a well-formed request, so nothing else makes it unparsable.
 			name:          "unknown content length",
 			contentLength: -1,
 			wantStatus:    http.StatusOK,
-			wantBody:      "request body too large",
+			wantBody:      "PARSE_ERROR",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", MaxContentLength: new(int64(5))})
+			srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", MaxContentLength: new(int64(len(body) - 1))})
 			if err != nil {
 				t.Fatalf("NewA2AServer: %v", err)
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("123456"))
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 			req.ContentLength = tt.contentLength
 			rec := httptest.NewRecorder()
 
@@ -399,6 +405,59 @@ func (o *exportBoundaryObserver) After(_ context.Context, _ *a2asrv.CallContext,
 	}
 	o.observed <- exported
 	return nil
+}
+
+func TestAuthRequiredTurnEnds(t *testing.T) {
+	t.Run("Given an executor that returns after reporting auth-required, when a message is sent and then followed up, assert that the send returns the waiting task and the follow-up reaches the executor", func(t *testing.T) {
+		srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{finalState: a2atype.TaskStateAuthRequired}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		testServer := httptest.NewUnstartedServer(srv.httpServer.Handler)
+		testServer.Config.Protocols = srv.httpServer.Protocols
+		testServer.Start()
+		t.Cleanup(func() { srv.grpcServer.Stop(); testServer.Close() })
+		conn, err := grpc.NewClient(testServer.Listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		client := a2apb.NewA2AServiceClient(conn)
+		send := func(message *a2atype.Message) *a2atype.Task {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(a2aTestContext(t.Context()), 5*time.Second)
+			defer cancel()
+			request, err := pbconv.ToProtoSendMessageRequest(&a2atype.SendMessageRequest{Message: message})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := client.SendMessage(ctx, request)
+			if err != nil {
+				t.Fatalf("SendMessage: %v", err)
+			}
+			result, err := pbconv.FromProtoSendMessageResponse(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, ok := result.(*a2atype.Task)
+			if !ok {
+				t.Fatalf("SendMessage result = %T, want Task", result)
+			}
+			return task
+		}
+
+		waiting := send(a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi")))
+		followUp := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("done"))
+		followUp.TaskID, followUp.ContextID = waiting.ID, waiting.ContextID
+		resumed := send(followUp)
+
+		if waiting.Status.State != a2atype.TaskStateAuthRequired {
+			t.Fatalf("first send state = %s, want auth-required", waiting.Status.State)
+		}
+		if resumed.ID != waiting.ID || resumed.Status.State != a2atype.TaskStateAuthRequired {
+			t.Fatalf("follow-up = %s %s, want task %s auth-required again", resumed.ID, resumed.Status.State, waiting.ID)
+		}
+	})
 }
 
 func TestRequestSpanExportedBeforeQuiescentEvent(t *testing.T) {
@@ -616,5 +675,166 @@ func TestGRPCServerSpanExportedBeforeStreamEnds(t *testing.T) {
 	}
 	if missed != 0 {
 		t.Fatalf("%d of %d streams ended before their SERVER span was exported", missed, calls)
+	}
+}
+
+func TestReadinessProbeNotifiesHook(t *testing.T) {
+	probe := func(t *testing.T, config ServerConfig, path string) int {
+		t.Helper()
+		srv, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.readyServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code
+	}
+	for _, scenario := range []struct {
+		name      string
+		path      string
+		wantCode  int
+		wantReady int
+	}{
+		{name: "Given a readiness hook, when the actor probes readiness, assert that the hook runs and readiness succeeds", path: readinessPath, wantCode: http.StatusOK, wantReady: 1},
+		{name: "Given a readiness hook, when another path is requested, assert that the hook does not run", path: "/other", wantCode: http.StatusNotFound},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ready := 0
+			if code := probe(t, ServerConfig{Port: "0", Lifecycle: lifecycleFuncs{onReady: func() { ready++ }}}, scenario.path); code != scenario.wantCode {
+				t.Fatalf("status = %d, want %d", code, scenario.wantCode)
+			}
+			if ready != scenario.wantReady {
+				t.Fatalf("hook ran %d times, want %d", ready, scenario.wantReady)
+			}
+		})
+	}
+	t.Run("Given no readiness hook, when the actor probes readiness, assert that readiness succeeds", func(t *testing.T) {
+		if code := probe(t, ServerConfig{Port: "0"}, readinessPath); code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", code, http.StatusOK)
+		}
+	})
+}
+
+func TestShutdownDrains(t *testing.T) {
+	t.Run("Given a drain hook, when the runtime receives a shutdown signal, assert that it reports NOT_SERVING and keeps serving until the drain returns", func(t *testing.T) {
+		shutdown := newShutdownFixture(t)
+		shutdown.signal()
+
+		receive(t, shutdown.draining)
+
+		require.Equal(t, grpc_health_v1.HealthCheckResponse_NOT_SERVING, shutdown.health())
+		require.Equal(t, http.StatusOK, shutdown.ready(), "the readiness server keeps serving while draining")
+		require.Empty(t, shutdown.stopped, "the servers must not stop before the drain returns")
+		close(shutdown.finish)
+		require.NoError(t, receive(t, shutdown.stopped))
+	})
+
+	t.Run("Given a draining runtime, when a second shutdown signal arrives, assert that the drain is canceled and the servers stop", func(t *testing.T) {
+		shutdown := newShutdownFixture(t)
+		shutdown.signal()
+		receive(t, shutdown.draining)
+
+		shutdown.signal()
+
+		require.NoError(t, receive(t, shutdown.stopped))
+		require.ErrorIs(t, shutdown.drainContext.Err(), context.Canceled)
+	})
+}
+
+// lifecycleFuncs is a Lifecycle built from optional functions.
+type lifecycleFuncs struct {
+	onReady func()
+	drain   func(context.Context)
+}
+
+func (l lifecycleFuncs) OnReady() {
+	if l.onReady != nil {
+		l.onReady()
+	}
+}
+
+func (l lifecycleFuncs) Drain(ctx context.Context) {
+	if l.drain != nil {
+		l.drain(ctx)
+	}
+}
+
+type shutdownFixture struct {
+	t            *testing.T
+	server       *A2AServer
+	signals      chan os.Signal
+	draining     chan struct{}
+	finish       chan struct{}
+	stopped      chan error
+	drainContext context.Context
+	conn         *grpc.ClientConn
+}
+
+func newShutdownFixture(t *testing.T) *shutdownFixture {
+	t.Helper()
+	f := &shutdownFixture{t: t, signals: make(chan os.Signal, 4), draining: make(chan struct{}), finish: make(chan struct{}), stopped: make(chan error, 1)}
+	server, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0", ShutdownTimeout: 5 * time.Second,
+		Lifecycle: lifecycleFuncs{drain: func(ctx context.Context) {
+			f.drainContext = ctx
+			close(f.draining)
+			select {
+			case <-f.finish:
+			case <-ctx.Done():
+			}
+		}}})
+	require.NoError(t, err)
+	server.httpServer.Addr = "127.0.0.1:0"
+	server.readyServer.Addr = "127.0.0.1:0"
+	listener, err := net.Listen("tcp", server.httpServer.Addr)
+	require.NoError(t, err)
+	ready, err := net.Listen("tcp", server.readyServer.Addr)
+	require.NoError(t, err)
+	server.httpServer.Addr, server.readyServer.Addr = listener.Addr().String(), ready.Addr().String()
+	server.listenErr = make(chan error, 2)
+	go func() { _ = server.httpServer.Serve(listener) }()
+	go func() { _ = server.readyServer.Serve(ready) }()
+	f.server = server
+	f.conn, err = grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.conn.Close() })
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		f.stopped <- server.shutdownOn(f.signals)
+	}()
+	t.Cleanup(func() {
+		// Two signals stop the server whatever state the test left it in.
+		f.signals <- syscall.SIGTERM
+		f.signals <- syscall.SIGTERM
+		<-exited
+	})
+	return f
+}
+
+func (f *shutdownFixture) signal() { f.signals <- syscall.SIGTERM }
+
+func (f *shutdownFixture) health() grpc_health_v1.HealthCheckResponse_ServingStatus {
+	f.t.Helper()
+	response, err := grpc_health_v1.NewHealthClient(f.conn).Check(f.t.Context(), &grpc_health_v1.HealthCheckRequest{Service: a2apb.A2AService_ServiceDesc.ServiceName})
+	require.NoError(f.t, err)
+	return response.GetStatus()
+}
+
+func (f *shutdownFixture) ready() int {
+	f.t.Helper()
+	response, err := http.Get("http://" + f.server.readyServer.Addr + readinessPath)
+	require.NoError(f.t, err)
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the server")
+		panic("unreachable")
 	}
 }

@@ -91,7 +91,11 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(input.Harness); err != nil {
+		return nil, err
+	}
 	environment := append(providerEnvironment, mcp.environment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	for _, variable := range input.Harness.Spec.Env {
 		_, reserved := ownedEnvironment[variable.Name]
 		if reserved || strings.HasPrefix(variable.Name, mcpCredentialPrefix) {
@@ -105,6 +109,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, err
 	}
 	cfg := codexconfig.Production(model.Spec.Model, input.Root.Instruction)
+	cfg.Workspace = input.Workspace
 	cfg.Provider, cfg.Agents, cfg.MCPServers = provider, agents, mcp.servers
 	cfg.RuntimeTelemetry = runtimeTelemetry
 	cfg.ControlPlaneURL = c.settings.GetControlPlaneUrl()

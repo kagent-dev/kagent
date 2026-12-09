@@ -33,7 +33,12 @@ test("agent templates: a template is created, read, edited and deleted", async (
 
     await expect(row).toContainText("default-model-config");
     // Two named tools on one server: the column counts tools, not bindings.
-    await expect(row.getByRole("cell").nth(3)).toHaveText("2");
+    await expect(row.getByTestId("template-tool-count-k8s-agent-7f3a91c")).toHaveText("2");
+    // The server each tool comes from links to its details page, searched to this template.
+    await expect(row.getByTestId("template-tool-server-k8s-agent-7f3a91c-kagent-tool-server")).toHaveAttribute(
+      "href",
+      "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev&q=k8s-agent-7f3a91c&exact=1&tab=referenced-by",
+    );
 
     // `note-taker` carries no labels at all. It is a complete, valid template that can
     // never become an agent, and only this column says so.
@@ -193,6 +198,19 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // a submit button says the values on it are provisional, and they are the cluster's.
     await expect(page.getByTestId("template-submit")).toHaveCount(0);
     await expect(page.getByTestId("template-edit")).toBeVisible();
+    await expect(page.getByRole("link", { name: "New agent template from this" })).toHaveAttribute("href", `/agent-templates/new?from=kagent%2F${CREATED}`);
+
+    // The model value is itself the link; it opens the model and back returns here.
+    await expect(page.getByTestId("template-form-model-link")).toHaveText("kagent/default-model-config");
+    // The model type sits beside the link, outside it.
+    await expect(page.getByTestId("template-form-model-type")).toBeVisible();
+    await expect(page.getByTestId("template-form-model-link").getByTestId("template-form-model-type")).toHaveCount(0);
+    await page.getByTestId("template-form-model-link").click();
+    await page.waitForURL(/\/models\/kagent\/default-model-config$/);
+    await expect(page.getByTestId("form-back-link")).toHaveText("Template");
+    await page.getByTestId("form-back-link").click();
+    await page.waitForURL(new RegExp(`/agent-templates/kagent/${CREATED}`));
+    await expect(page.getByTestId("template-edit")).toBeVisible();
 
     /*
      * The id lands on antd's inner `<input>`, so this locator *is* the input — and a
@@ -255,6 +273,9 @@ test("agent templates: a template is created, read, edited and deleted", async (
     await page.getByRole("tab", { name: "Details" }).click();
     await page.getByTestId("template-edit").click();
     await expect(page.getByTestId("template-submit")).toBeVisible();
+    // The header's Edit becomes Cancel while editing.
+    await expect(page.getByTestId("template-edit")).toHaveCount(0);
+    await expect(page.getByTestId("template-header-cancel")).toHaveText("Cancel");
     await expect(page.getByTestId("template-form-description")).not.toHaveAttribute(
       "readonly",
       "",
@@ -284,7 +305,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // wandered off should still be able to see there is one.
     await expect(page.getByTestId("template-unsaved")).toBeVisible();
 
-    await page.getByTestId("template-cancel").click();
+    await page.getByTestId("template-header-cancel").click();
     await expect(page.getByTestId("template-discard-body")).toContainText(
       "have not been saved",
     );
@@ -354,7 +375,7 @@ test("agent templates: a template is created, read, edited and deleted", async (
     // destructive action a reader only reaches by scrolling past everything else reads
     // as a footnote.
     const deleteButton = page.getByTestId(`delete-${CREATED}`);
-    await expect(deleteButton).toContainText("Delete template");
+    await expect(deleteButton).toHaveText("Delete");
     await deleteButton.click();
 
     // Existing revisions survive deletion; future configuration needs this reference.

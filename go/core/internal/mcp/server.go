@@ -185,7 +185,15 @@ func (h *Handler) invokeAgent(ctx context.Context, _ *mcp.CallToolRequest, input
 	if err != nil {
 		return sessionToolError(err), InvokeAgentOutput{}, nil
 	}
-	result, output := invocationResult(task)
+	var text string
+	if task.Status.State == a2atype.TaskStateAuthRequired {
+		// The task-aware path delivers a URL as an input request. Never copy
+		// its fallback prose into the result of a synchronous tool call.
+		text = "The agent requires authentication. This tool call cannot complete the sign-in."
+	} else {
+		text = taskText(task)
+	}
+	result, output := invocationResult(task, text)
 	return result, output, nil
 }
 
@@ -214,9 +222,8 @@ func (h *Handler) invoke(ctx context.Context, input InvokeAgentInput, async bool
 		tenant = agent.GetNamespace() + "/" + agent.GetName()
 	}
 	// Direct gateway calls carry the Agent tenant on the request, like A2A transports do.
-	routed := interactionContext(ctx)
 	var taskID a2atype.TaskID
-	for event, err := range h.gateway.SendStreamingMessage(routed, &a2atype.SendMessageRequest{Tenant: tenant, Message: message}) {
+	for event, err := range h.gateway.SendStreamingMessage(ctx, &a2atype.SendMessageRequest{Tenant: tenant, Message: message}) {
 		if err != nil {
 			return nil, err
 		}
@@ -232,7 +239,7 @@ func (h *Handler) invoke(ctx context.Context, input InvokeAgentInput, async bool
 	}
 	// The runtime continues after this observer leaves. Public responses use
 	// the persisted task, including the lifecycle publication boundary.
-	return h.gateway.GetTask(routed, &a2atype.GetTaskRequest{Tenant: tenant, ID: taskID})
+	return h.gateway.GetTask(ctx, &a2atype.GetTaskRequest{Tenant: tenant, ID: taskID})
 }
 
 func interactionContext(ctx context.Context) context.Context {
@@ -242,18 +249,21 @@ func interactionContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-func invocationResult(task *a2atype.Task) (*mcp.CallToolResult, InvokeAgentOutput) {
-	text := taskText(task)
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: text}},
-		IsError: task.Status.State == a2atype.TaskStateFailed ||
-			task.Status.State == a2atype.TaskStateRejected ||
-			task.Status.State == a2atype.TaskStateAuthRequired,
-	}, InvokeAgentOutput{
+func invocationResult(task *a2atype.Task, text string) (*mcp.CallToolResult, InvokeAgentOutput) {
+	output := InvokeAgentOutput{
 		SessionID: task.ContextID,
 		TaskID:    string(task.ID), ContextID: task.ContextID,
 		State: task.Status.State.String(), Text: text,
 	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		// The SDK omits a handler's output from an error result, so attach it
+		// here: a caller needs the task and session of a failed invocation.
+		StructuredContent: output,
+		IsError: task.Status.State == a2atype.TaskStateFailed ||
+			task.Status.State == a2atype.TaskStateRejected ||
+			task.Status.State == a2atype.TaskStateAuthRequired,
+	}, output
 }
 
 // taskText is taskReply, or the task as JSON when the task has no reply yet:

@@ -44,12 +44,19 @@ type Agent struct {
 // are local to the Agent's namespace, including references nested in inline
 // template specs.
 type AgentSpec struct {
+	// Workspace selects the initial repository captured during preparation.
+	// Omit it to start with an empty workspace.
+	// +optional
+	Workspace *WorkspaceSpec `json:"workspace,omitempty"`
+
 	// Template selects the portable behavior this Agent exposes.
 	// +required
 	Template AgentTemplateSource `json:"template"`
 	// HarnessRef selects the platform-managed runtime configuration that executes
-	// the behavior.
+	// the behavior. It is immutable: an existing Session can only be upgraded to
+	// a revision that runs on the Harness its conversation was written under.
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != ''",message="harnessRef.name must not be empty"
+	// +kubebuilder:validation:XValidation:rule="self.name == oldSelf.name",message="harnessRef is immutable"
 	// +required
 	HarnessRef corev1.LocalObjectReference `json:"harnessRef"`
 

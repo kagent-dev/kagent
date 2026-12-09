@@ -34,6 +34,8 @@ func toSession(row sessionRow) (*apiv1.Session, error) {
 	session.ContextId = row.ContextID.String()
 	session.Creator = row.UserID
 	session.PreparedRevision = derefStr(row.PreparedRevision)
+	// Derived on user-facing reads only; a stored copy would go stale.
+	session.AvailableRevision = ""
 	return session, nil
 }
 
@@ -162,11 +164,19 @@ func (c *Client) GetSessionByID(ctx context.Context, id string) (*apiv1.Session,
 	if err != nil {
 		return nil, fmt.Errorf("invalid Session ID: %w", err)
 	}
-	row, err := readSession(ctx, c.db, uid.String())
+	row, err := queryOne(ctx, c.db, `
+		SELECT i.id, i.user_id, i.prepared_revision, i.state, i.data, i.operation, i.context_id,
+		    i.source_checkpoint_id, i.history_id, i.operation_id, i.executor_id,
+		    NULLIF(d.latest_successful_revision, i.prepared_revision) AS available_revision
+		FROM session_record i
+		LEFT JOIN agent_runtime_revision r ON r.revision = i.prepared_revision
+		LEFT JOIN agent_definition d ON d.namespace = r.namespace AND d.agent_uid = r.agent_uid AND d.retired_at IS NULL
+		WHERE i.id = $1 AND i.state <> 'RUNTIME_STATE_DELETED'
+	`, pgx.RowToStructByName[sessionViewRow], uid.String())
 	if err != nil {
 		return nil, fmt.Errorf("get Session %s: %w", id, notFoundOr(err))
 	}
-	return toSession(row)
+	return toSessionView(row)
 }
 
 // GetSessionForRuntime binds a verified Substrate actor UID to the
@@ -189,13 +199,18 @@ func (c *Client) GetSessionForRuntime(ctx context.Context, id, actorUID string) 
 // and sessions owned by another user return ErrNotFound. Tombstones are hidden.
 func (c *Client) GetSession(ctx context.Context, id, userID string) (*apiv1.Session, error) {
 	row, err := queryOne(ctx, c.db, `
-		SELECT id, user_id, prepared_revision, state, data, operation, context_id,
-		    source_checkpoint_id, history_id, operation_id, executor_id FROM session_record WHERE id = $1 AND user_id = $2 AND state <> 'RUNTIME_STATE_DELETED'
-	`, pgx.RowToStructByName[sessionRow], id, userID)
+		SELECT i.id, i.user_id, i.prepared_revision, i.state, i.data, i.operation, i.context_id,
+		    i.source_checkpoint_id, i.history_id, i.operation_id, i.executor_id,
+		    NULLIF(d.latest_successful_revision, i.prepared_revision) AS available_revision
+		FROM session_record i
+		LEFT JOIN agent_runtime_revision r ON r.revision = i.prepared_revision
+		LEFT JOIN agent_definition d ON d.namespace = r.namespace AND d.agent_uid = r.agent_uid AND d.retired_at IS NULL
+		WHERE i.id = $1 AND i.user_id = $2 AND i.state <> 'RUNTIME_STATE_DELETED'
+	`, pgx.RowToStructByName[sessionViewRow], id, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get Session %s: %w", id, notFoundOr(err))
 	}
-	return toSession(row)
+	return toSessionView(row)
 }
 
 // ListSessions returns up to Limit sessions in ascending ID order after AfterID,
@@ -205,15 +220,18 @@ func (c *Client) ListSessions(ctx context.Context, query SessionQuery) ([]*apiv1
 	agent := query.Agent
 	rows, err := queryMany(ctx, c.db, `
 		SELECT i.id, i.user_id, i.prepared_revision, i.state, i.data, i.operation,
-		    i.context_id, i.source_checkpoint_id, i.history_id, i.operation_id, i.executor_id FROM session_record i
+		    i.context_id, i.source_checkpoint_id, i.history_id, i.operation_id, i.executor_id,
+		    NULLIF(d.latest_successful_revision, i.prepared_revision) AS available_revision
+		FROM session_record i
 		LEFT JOIN agent_runtime_revision r ON r.revision = i.prepared_revision
+		LEFT JOIN agent_definition d ON d.namespace = r.namespace AND d.agent_uid = r.agent_uid AND d.retired_at IS NULL
 		WHERE i.state <> 'RUNTIME_STATE_DELETED' AND ($1::boolean OR i.user_id = $2)
 		  AND (NULLIF($3::text, '') IS NULL OR i.id > NULLIF($3::text, '')::uuid)
 		  AND ($4::text = '' OR (r.agent_name = $4 AND r.namespace = $5))
 		ORDER BY i.id
 		LIMIT $6
 	`,
-		pgx.RowToStructByName[sessionRow], query.AllUsers, query.UserID, query.AfterID,
+		pgx.RowToStructByName[sessionViewRow], query.AllUsers, query.UserID, query.AfterID,
 		agent.GetName(), agent.GetNamespace(), int32(query.Limit),
 	)
 	if err != nil {
@@ -221,7 +239,7 @@ func (c *Client) ListSessions(ctx context.Context, query SessionQuery) ([]*apiv1
 	}
 	result := make([]*apiv1.Session, 0, len(rows))
 	for _, row := range rows {
-		session, err := toSession(row)
+		session, err := toSessionView(row)
 		if err != nil {
 			return nil, err
 		}
@@ -276,6 +294,24 @@ type sessionRow struct {
 	ContextID          uuid.UUID
 	SourceCheckpointID *uuid.UUID
 	HistoryID          uuid.UUID
+}
+
+// sessionViewRow adds what user-facing reads derive from the Agent's current
+// state. Lifecycle writes never read or store it.
+type sessionViewRow struct {
+	sessionRow
+	// AvailableRevision is the Agent's latest successful revision when it differs
+	// from the session's. It is nil once the Agent is retired or replaced.
+	AvailableRevision *string
+}
+
+func toSessionView(row sessionViewRow) (*apiv1.Session, error) {
+	session, err := toSession(row.sessionRow)
+	if err != nil {
+		return nil, err
+	}
+	session.AvailableRevision = derefStr(row.AvailableRevision)
+	return session, nil
 }
 
 // lockSession returns a session locked against concurrent updates until the

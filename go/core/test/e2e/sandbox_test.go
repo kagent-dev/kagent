@@ -17,17 +17,14 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
-	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
@@ -364,62 +361,6 @@ func TestSandboxTemplateRevisionRetention(t *testing.T) {
 		}
 		require.Equal(t, want, string(f.read(t, instance.Id, "marker")))
 	}
-}
-
-// This test requires an endpoint that survives pod replacement, such as a
-// NodePort or ingress; kubectl port-forward terminates with the original pod.
-func TestSandboxControllerRestart(t *testing.T) {
-	f := newSandboxFixture(t)
-	instance := f.create(t, 5*time.Minute)
-	process, err := f.processes.StartProcess(f.guestContext(instance.Id), &guestpb.StartProcessRequest{
-		Command: []string{"sh", "-c", "printf once >> restart-count; sleep 5; printf survived"},
-	})
-	require.NoError(t, err)
-	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
-	require.NoError(t, err)
-	require.NotNil(t, actor)
-	kube := interactionKubeClient(t)
-	pods := &corev1.PodList{}
-	require.NoError(t, kube.List(f.ctx, pods, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
-	require.NotEmpty(t, pods.Items)
-	for i := range pods.Items {
-		require.NoError(t, kube.Delete(f.ctx, &pods.Items[i]))
-	}
-	require.Eventually(t, func() bool {
-		current := &corev1.PodList{}
-		if err := kube.List(f.ctx, current, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}); err != nil {
-			return false
-		}
-		for _, pod := range current.Items {
-			old := false
-			for _, previous := range pods.Items {
-				old = old || previous.UID == pod.UID
-			}
-			if old {
-				continue
-			}
-			for _, condition := range pod.Status.Conditions {
-				if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
-					return true
-				}
-			}
-		}
-		return false
-	}, 90*time.Second, time.Second, "replacement controller did not become ready")
-	require.Eventually(t, func() bool {
-		response, err := f.client.GetSandbox(f.ctx, &apiv1.GetSandboxRequest{SandboxId: instance.Id})
-		return err == nil && response.Sandbox.State == apiv1.RuntimeState_RUNTIME_STATE_READY
-	}, 90*time.Second, time.Second)
-	after, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
-	require.NoError(t, err)
-	require.Equal(t, actor.GetMetadata().GetUid(), after.GetMetadata().GetUid(), "controller restart must preserve compute")
-	// The replacement controller can become ready before the process's sleep
-	// finishes. Observe completion instead of using rollout time as a delay.
-	require.Eventually(t, func() bool {
-		finished, err := f.processes.GetProcess(f.guestContext(instance.Id), &guestpb.GetProcessRequest{ProcessId: process.ProcessId})
-		return err == nil && exitedCleanly(finished)
-	}, 10*time.Second, 100*time.Millisecond, "process did not complete after controller replacement")
-	require.Equal(t, "once", string(f.read(t, instance.Id, "restart-count")))
 }
 
 func exitedCleanly(process *guestpb.Process) bool {

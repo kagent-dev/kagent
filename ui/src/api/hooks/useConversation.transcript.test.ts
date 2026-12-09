@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetConversationClient, setConversationClientFactory } from "../conversation";
 import type { PendingRequest } from "../conversation/hitl";
 import type {
@@ -68,6 +68,63 @@ afterEach(() => {
 });
 
 describe("useConversation and the reader's own message", () => {
+  it("treats a named task as accepted even if its stream fails afterwards", async () => {
+    setConversationClientFactory(() =>
+      client({
+        reply: () => [
+          { type: "status", state: "working", taskId: "task-accepted" },
+          { type: "error", error: new Error("the runtime failed after accepting") },
+        ],
+      }),
+    );
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    const onAccepted = vi.fn();
+    let accepted = false;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], onAccepted);
+    });
+
+    expect(accepted).toBe(true);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(result.current.turnPhase).toBe("failed");
+  });
+
+  it("reports a send refused before a task is named as unaccepted", async () => {
+    setConversationClientFactory(() =>
+      client({
+        reply: () => [{ type: "error", error: new Error("conversation is unavailable") }],
+      }),
+    );
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    const onAccepted = vi.fn();
+    let accepted = true;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], onAccepted);
+    });
+
+    expect(accepted).toBe(false);
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
+  it("takes an unaccepted queued message off the transcript even when it was not refused", async () => {
+    // A stream that ends before naming a task, as an abort or timeout does.
+    setConversationClientFactory(() => client({ reply: () => [] }));
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    let accepted = true;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], undefined, "queued-1");
+    });
+
+    expect(accepted).toBe(false);
+    expect(result.current.messages.map(textOf)).not.toContain(QUESTION);
+  });
+
   it("puts it in the transcript on send, without waiting for the server", async () => {
     // The exact shape of the cluster's turn: two status frames and no content.
     setConversationClientFactory(() =>
@@ -478,6 +535,34 @@ describe("useConversation and a question the conversation is holding", () => {
     });
 
     expect(seen[0].taskId).toBeUndefined();
+  });
+
+  it.each(["accept", "decline"] as const)("retries the original URL %s decision after the stream fails", async (action) => {
+    const seen: SendMessageInput[] = [];
+    setConversationClientFactory(() => client({
+      seen,
+      awaitingReply: {
+        kind: "url_elicitation", taskId: "parked", requestId: "sign-in", server: "github",
+        url: "https://gateway.example/sign-in",
+      },
+      reply: () => seen.length === 1 ? [
+        { type: "status", state: "working", taskId: "parked" },
+        { type: "error", error: new Error("connection lost") },
+      ] : [{ type: "status", state: "completed", taskId: "parked" }],
+    }));
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.pendingQuestion?.kind).toBe("url_elicitation"));
+    await act(() => result.current.answerUrlElicitation(action));
+    expect(result.current.pendingQuestion).toBeUndefined();
+    await act(() => result.current.retry());
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toMatchObject({
+      taskId: "parked", messageId: seen[0].messageId, text: seen[0].text,
+      hitl: { "https://kagent.dev/extensions/hitl/v1": {
+        type: "url_elicitation_response", id: "sign-in", action,
+      } },
+    });
   });
 
   it("resumes a parked tool call with its structured approval decision", async () => {

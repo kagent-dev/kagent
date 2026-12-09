@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // Client wraps ate-api Control gRPC.
@@ -124,6 +125,24 @@ func (c *Client) callCtx(ctx context.Context) (context.Context, context.CancelFu
 	return context.WithTimeout(ctx, c.cfg.CallTimeout)
 }
 
+type callerDeadlineKey struct{}
+
+// WithCallerDeadline lets ResumeActor and SuspendActor run until ctx's deadline
+// instead of CallTimeout. Resume recovery and idle suspension bound their own
+// attempts and need longer than CallTimeout; other callers keep the default.
+func WithCallerDeadline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callerDeadlineKey{}, true)
+}
+
+// lifecycleCallCtx applies CallTimeout unless the caller opted in to its own
+// deadline with WithCallerDeadline.
+func (c *Client) lifecycleCallCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok && ctx.Value(callerDeadlineKey{}) != nil {
+		return context.WithCancel(ctx)
+	}
+	return c.callCtx(ctx)
+}
+
 // actorRef builds the (atespace, name) reference used by Get/Resume/Suspend/Delete.
 // v0.0.9 renamed the ActorRef message to ObjectRef.
 func actorRef(atespace, actorID string) *ateapipb.ObjectRef {
@@ -170,6 +189,8 @@ func (c *Client) DeleteActorTemplate(ctx context.Context, atespace, name, uid st
 }
 
 func (c *Client) CreateActor(ctx context.Context, atespace, actorID, tmplNS, tmplName string) (*ateapipb.Actor, error) {
+	// Substrate freezes the template's current golden snapshot at creation
+	// when SourceTag is omitted. Checkpoint forks supply an explicit tag below.
 	return c.createActor(ctx, atespace, actorID, tmplNS, tmplName, nil)
 }
 
@@ -194,13 +215,27 @@ func (c *Client) createActor(ctx context.Context, atespace, actorID, tmplNS, tmp
 }
 
 func (c *Client) ResumeActor(ctx context.Context, atespace, actorID string) (*ateapipb.Actor, error) {
-	ctx, cancel := c.callCtx(ctx)
+	ctx, cancel := c.lifecycleCallCtx(ctx)
 	defer cancel()
 	resp, err := c.ControlClient.ResumeActor(ctx, &ateapipb.ResumeActorRequest{Actor: actorRef(atespace, actorID)})
 	if err != nil {
 		return nil, err
 	}
 	return resp.GetActor(), nil
+}
+
+// UpdateActorTemplate repoints a suspended Actor at another ActorTemplate and
+// keeps its identity, volumes, and snapshots. Substrate replaces the whole Actor
+// spec, so every other field of the observed Actor is sent back unchanged. The
+// observed UID and version are preconditions: a concurrent change returns
+// Aborted. Substrate answers FailedPrecondition when the Actor is not SUSPENDED
+// or the templates' volumes, mounts, or snapshot location differ.
+func (c *Client) UpdateActorTemplate(ctx context.Context, observed *ateapipb.Actor, templateAtespace, templateName string) (*ateapipb.Actor, error) {
+	ctx, cancel := c.callCtx(ctx)
+	defer cancel()
+	actor := proto.CloneOf(observed)
+	actor.ActorTemplate = actorRef(templateAtespace, templateName)
+	return c.UpdateActor(ctx, &ateapipb.UpdateActorRequest{Actor: actor})
 }
 
 func (c *Client) RevertActor(ctx context.Context, atespace, actorID string) (*ateapipb.Actor, error) {
@@ -216,7 +251,7 @@ func (c *Client) RevertActor(ctx context.Context, atespace, actorID string) (*at
 // SuspendActor waits for durable storage, including an upload left by an earlier
 // attempt. Substrate's synchronous mode returns already-suspended Actors as-is.
 func (c *Client) SuspendActor(ctx context.Context, atespace, actorID string) (*ateapipb.Actor, error) {
-	ctx, cancel := c.callCtx(ctx)
+	ctx, cancel := c.lifecycleCallCtx(ctx)
 	defer cancel()
 	resp, err := c.ControlClient.SuspendActor(ctx, &ateapipb.SuspendActorRequest{
 		Actor:   actorRef(atespace, actorID),
@@ -245,10 +280,14 @@ func (c *Client) SuspendActor(ctx context.Context, atespace, actorID string) (*a
 			return nil, fmt.Errorf("wait for Actor %s/%s durable snapshot: %w", atespace, actorID, ctx.Err())
 		case <-timer.C:
 		}
-		actor, err = c.ControlClient.GetActor(ctx, &ateapipb.GetActorRequest{Actor: actorRef(atespace, actorID)})
+		next, err := c.ControlClient.GetActor(ctx, &ateapipb.GetActorRequest{Actor: actorRef(atespace, actorID)})
+		if status.Code(err) == codes.Unavailable {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
+		actor = next
 	}
 }
 

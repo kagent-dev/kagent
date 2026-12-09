@@ -83,11 +83,12 @@ async def test_snapshot_fork_uses_native_history_with_new_public_context(tmp_pat
     from kagent.adk._local_session_service import LocalSessionService
     from kagent.adk._request_identity import public_context_id, request_user_id
 
-    counts = []
+    counts, ids = [], []
 
     class RememberingAgent(BaseAgent):
         async def _run_async_impl(self, ctx):
             counts.append(len(ctx.session.events))
+            ids.append(ctx.session.id)
             yield Event(author=self.name, content=types.Content(role="model", parts=[types.Part(text="remembered")]))
 
     async def send(path, context_id, user_id):
@@ -120,3 +121,68 @@ async def test_snapshot_fork_uses_native_history_with_new_public_context(tmp_pat
     await send(fork, "fork-context", "alice")
     await send(fork, "fork-context", "share-visitor")
     assert counts == [1, 3, 3, 5]
+    assert ids == ["source-context", "source-context", "fork-context", "fork-context"]
+
+
+async def test_local_session_reports_public_id_and_keeps_history(tmp_path):
+    import shutil
+
+    import pytest
+    from google.adk.events import Event, EventActions
+    from google.genai import types
+
+    from kagent.adk._local_session_service import _CONVERSATION_ID, LocalSessionService
+
+    def event(text, state=None):
+        return Event(
+            author="user",
+            content=types.Content(role="user", parts=[types.Part(text=text)]),
+            actions=EventActions(state_delta=state or {}),
+        )
+
+    source, fork = tmp_path / "source.db", tmp_path / "fork.db"
+    service = LocalSessionService(db_url=f"sqlite+aiosqlite:///{source}")
+    try:
+        created = await service.create_session(app_name=APP_NAME, user_id="alice", session_id="context-1")
+        assert created.id == "context-1"
+        await service.append_event(created, event("my favorite color is teal", {"color": "teal"}))
+        await service.append_event(created, event("noted"))
+        assert len(created.events) == 2, "appends through the public session update it in place"
+        assert created.state["color"] == "teal"
+
+        with pytest.raises(ValueError):
+            await service.create_session(app_name=APP_NAME, user_id="alice")
+        with pytest.raises(ValueError):
+            await service.get_session(app_name=APP_NAME, user_id="alice", session_id="")
+    finally:
+        await service.close()
+
+    resumed = LocalSessionService(db_url=f"sqlite+aiosqlite:///{source}")
+    try:
+        session = await resumed.get_session(app_name=APP_NAME, user_id="alice", session_id="context-1")
+        assert session.id == "context-1"
+        assert session.user_id == _CONVERSATION_ID
+        await resumed.append_event(session, event("and blue"))
+        reloaded = await resumed.get_session(app_name=APP_NAME, user_id=session.user_id, session_id=session.id)
+        assert reloaded.id == "context-1"
+        assert len(reloaded.events) == 3
+        assert reloaded.state["color"] == "teal"
+    finally:
+        await resumed.close()
+
+    shutil.copyfile(source, fork)
+    forked = LocalSessionService(db_url=f"sqlite+aiosqlite:///{fork}")
+    try:
+        session = await forked.get_session(app_name=APP_NAME, user_id="bob", session_id="fork-context")
+        assert session.id == "fork-context"
+        assert len(session.events) == 3
+        await forked.append_event(session, event("fork only"))
+    finally:
+        await forked.close()
+
+    source_service = LocalSessionService(db_url=f"sqlite+aiosqlite:///{source}")
+    try:
+        session = await source_service.get_session(app_name=APP_NAME, user_id="alice", session_id="context-1")
+        assert len(session.events) == 3, "a fork writes only to its own database"
+    finally:
+        await source_service.close()

@@ -1,0 +1,21 @@
+name: Setup UI toolchain
+description: Node from ui/.nvmrc and the Yarn package cache in ui/.yarn/cache
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: ui/.nvmrc
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ui/.yarn/cache
+        key: yarn-${{ runner.os }}-${{ hashFiles('ui/yarn.lock') }}
+        restore-keys: yarn-${{ runner.os }}-
+    # Any yarn runs the release at the yarnPath in ui/.yarnrc.yml. Corepack is
+    # skipped because it downloads Yarn even when the release is committed.
+    # Keep Yarn's cache in ui/.yarn/cache, which the cache step saves and each
+    # install clears of packages yarn.lock no longer uses.
+    - shell: bash
+      run: |
+        echo "YARN_ENABLE_GLOBAL_CACHE=false" >> "$GITHUB_ENV"
+        echo "YARN_ENABLE_MIRROR=false" >> "$GITHUB_ENV"

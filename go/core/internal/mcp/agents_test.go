@@ -84,7 +84,8 @@ func TestListAgents(t *testing.T) {
 			require.Equal(t, "Agent", authorizer.resourceType)
 			if test.wantError {
 				require.Equal(t, true, result["isError"])
-				require.Empty(t, result["structuredContent"].(map[string]any)["agents"])
+				// An error result carries no structured output, so no Agent can leak.
+				require.NotContains(t, result, "structuredContent")
 				return
 			}
 			require.NotEqual(t, true, result["isError"])

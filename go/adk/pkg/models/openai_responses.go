@@ -438,7 +438,7 @@ func responsesUsageToGenai(u responses.ResponseUsage) *genai.GenerateContentResp
 	if u.InputTokens == 0 && u.OutputTokens == 0 {
 		return nil
 	}
-	reasoning := u.OutputTokensDetails.ReasoningTokens
+	reasoning := min(u.OutputTokensDetails.ReasoningTokens, u.OutputTokens)
 	return &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:        int32(u.InputTokens),
 		CandidatesTokenCount:    int32(u.OutputTokens - reasoning),

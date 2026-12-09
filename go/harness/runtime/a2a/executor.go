@@ -276,9 +276,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		}
 		var finishOnce sync.Once
 		finishedCanceled := false
-		// Cancel publishes the canceled event as soon as done closes, so a
-		// segment that cancellation claimed records its outcome and exports
-		// before that wait is released.
+		// Finish tracing before releasing a caller waiting for cancellation.
 		releaseCanceled := func() {
 			result = tracing.Result{
 				TaskState: string(a2atype.TaskStateCanceled), Disposition: tracing.DispositionCanceled,
@@ -289,8 +287,8 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 			endInvocation()
 		}
 		// Exactly one exit path either releases the Actor or parks the native
-		// handle. The deferred finish covers every early return.
-		finish := func() bool {
+		// handle. The deferred release covers every early return.
+		release := func() bool {
 			finishOnce.Do(func() {
 				cancel()
 				finishedCanceled = e.deactivate(active)
@@ -316,7 +314,16 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 			})
 			return parked
 		}
-		defer finish()
+		defer release()
+		// The SDK closes the active event pipe when Execute returns. Publish
+		// a cancellation claimed by Cancel on this stream before it closes.
+		finish := func() bool {
+			if !release() {
+				return false
+			}
+			yieldCancellation(ctx, reqCtx, active.cancelErr, yield)
+			return true
+		}
 
 		if !yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateWorking, nil), nil) {
 			result.Disposition = tracing.DispositionAbandoned
@@ -344,9 +351,6 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		}
 		if runCtx.Err() != nil && (errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded)) && !errors.Is(runErr, runtime.ErrSessionAbandoned) {
 			// A dependency timeout alone is a runtime failure.
-			// Cancel yields the canceled event from its own request, so complete
-			// the invocation here rather than waiting for an event that this
-			// execution never produces.
 			if !finish() {
 				result.Disposition = tracing.DispositionInterrupted
 			}
@@ -396,6 +400,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 				delete(sink.tools, approval.CallID)
 			}
 			if !park(outcome.Pending) {
+				yieldCancellation(ctx, reqCtx, active.cancelErr, yield)
 				return
 			}
 			result = tracing.Result{TaskState: string(a2atype.TaskStateInputRequired)}
@@ -676,7 +681,9 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.ExecutorContext) i
 			e.mu.Unlock()
 			select {
 			case <-done:
-				yieldCancellation(ctx, reqCtx, state.cancelErr, yield)
+				if state.cancelErr != nil {
+					yield(nil, state.cancelErr)
+				}
 			case <-ctx.Done():
 				yield(nil, ctx.Err())
 			}

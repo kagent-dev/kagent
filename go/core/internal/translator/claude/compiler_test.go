@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	claudeconfig "github.com/kagent-dev/kagent/go/harness/claude/config"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -664,7 +666,7 @@ func TestCompileRejectsSSEServersThatReceiveTheCallerCredential(t *testing.T) {
 			server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: "test"}, Spec: v1alpha3.RemoteMCPServerSpec{
 				URL: "https://mcp.example.com/sse", Protocol: v1alpha3.RemoteMCPServerProtocolSse, TokenPassthrough: new(test.passthrough),
 			}}
-			binding := v1alpha3.MCPToolBinding{Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: server.Name}}
+			binding := v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}}
 			input.Root.MCPTools = []translator.ResolvedMCPTool{{Binding: binding, Server: server}}
 			settings := testRuntimeDefaults()
 			settings.TokenPropagation = &configv1.TokenPropagationConfig{Enabled: test.propagate}
@@ -719,4 +721,50 @@ func TestCompileModelTokenPassthrough(t *testing.T) {
 	if len(revision.TokenPassthroughTargets) != 1 || revision.TokenPassthroughTargets[0].Header != "x-api-key" || !strings.Contains(revision.TokenPassthroughTargets[0].Origin, "api.anthropic.com") {
 		t.Fatalf("token passthrough targets = %#v, want the Anthropic API key header", revision.TokenPassthroughTargets)
 	}
+}
+
+func TestCompileIdleTimeout(t *testing.T) {
+	model := v1alpha3.ModelConfigSpec{
+		Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-sonnet-4-5",
+		APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+	}
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    []string
+	}{
+		{name: "Given no runtime idle timeout, when the harness compiles, assert that idle reporting is omitted"},
+		{name: "Given a zero runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", timeout: durationpb.New(0)},
+		{name: "Given a five minute runtime idle timeout, when the harness compiles, assert that the runtime receives it as an environment variable", timeout: durationpb.New(5 * time.Minute), want: []string{"300s"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			settings := testRuntimeDefaults()
+			settings.IdleTimeout = scenario.timeout
+			revision, err := NewCompiler(krt.TestingDummyContext{}, reader, settings).Compile(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(revision.ConfigJSON, []byte("idle_timeout")) {
+				t.Fatalf("idle timeout must not be a config field older images reject: %s", revision.ConfigJSON)
+			}
+			var got []string
+			for _, variable := range revision.Environment {
+				if variable.Name == env.RuntimeIdleTimeout.Name() {
+					got = append(got, variable.Value)
+				}
+			}
+			if !slices.Equal(got, scenario.want) {
+				t.Fatalf("%s = %v, want %v", env.RuntimeIdleTimeout.Name(), got, scenario.want)
+			}
+		})
+	}
+
+	t.Run("Given a Harness env entry for the idle timeout, when the harness compiles, assert that it is rejected", func(t *testing.T) {
+		input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+		input.Harness.Spec.Env = []v1alpha3.RuntimeEnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "1s"}}
+		if _, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(context.Background(), input); err == nil {
+			t.Fatal("a Harness must not override the controller-owned idle timeout")
+		}
+	})
 }

@@ -232,7 +232,8 @@ type scriptedModel struct {
 	promptTokens int32
 }
 
-func (m *scriptedModel) Name() string { return "scripted" }
+func (m *scriptedModel) Name() string                        { return "scripted" }
+func (m *scriptedModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
 func (m *scriptedModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	m.mu.Lock()

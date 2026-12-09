@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/kagent-dev/kagent/go/api/agentplugin"
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
+	"github.com/kagent-dev/kagent/go/pkg/workspace"
 )
 
 var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -23,6 +25,7 @@ const (
 	// must recheck the telemetry gate in the driver.
 	PinnedClaudeVersion                 = "2.1.285"
 	ClaudeConfigDirEnvName              = "CLAUDE_CONFIG_DIR"
+	AdditionalInstructionsEnvName       = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"
 	DisableUpdatesEnvName               = "DISABLE_UPDATES"
 	MaxRetriesEnvName                   = "CLAUDE_CODE_MAX_RETRIES"
 	GoogleApplicationCredentialsEnvName = "GOOGLE_APPLICATION_CREDENTIALS"
@@ -49,7 +52,7 @@ func OwnsEnvironment(name string) bool {
 		return true
 	}
 	switch name {
-	case ClaudeConfigDirEnvName, DisableUpdatesEnvName, MaxRetriesEnvName, GoogleApplicationCredentialsEnvName,
+	case ClaudeConfigDirEnvName, AdditionalInstructionsEnvName, DisableUpdatesEnvName, MaxRetriesEnvName, GoogleApplicationCredentialsEnvName,
 		GoogleCredentialsJSONEnvName, UseBedrockEnvName, UseVertexEnvName, AWSRegionEnvName,
 		AWSAccessKeyEnvName, AWSSecretKeyEnvName, AWSSessionTokenEnvName, AWSBedrockTokenEnvName,
 		AnthropicAPIKeyEnvName, AnthropicBaseURLEnvName, VertexProjectEnvName, VertexRegionEnvName,
@@ -65,18 +68,19 @@ func OwnsEnvironment(name string) bool {
 }
 
 type Config struct {
-	MaxContentLength      *int64                 `json:"max_content_length,omitempty"`
-	ControlPlaneURL       string                 `json:"control_plane_url"`
-	LogLevel              string                 `json:"log_level,omitempty"`
-	Version               int                    `json:"version"`
-	ClaudeExecutable      string                 `json:"claude_executable"`
-	ExpectedClaudeVersion string                 `json:"expected_claude_version"`
-	StrictVersion         bool                   `json:"strict_version"`
-	Model                 string                 `json:"model,omitempty"`
-	AppendSystemPrompt    string                 `json:"append_system_prompt,omitempty"`
-	Agents                map[string]Agent       `json:"agents,omitempty"`
-	SkillResources        *agentplugin.Resources `json:"skill_resources,omitempty"`
-	MCPServers            map[string]MCPServer   `json:"mcp_servers,omitempty"`
+	Workspace             *configv1.GitWorkspaceConfig `json:"workspace,omitempty"`
+	MaxContentLength      *int64                       `json:"max_content_length,omitempty"`
+	ControlPlaneURL       string                       `json:"control_plane_url"`
+	LogLevel              string                       `json:"log_level,omitempty"`
+	Version               int                          `json:"version"`
+	ClaudeExecutable      string                       `json:"claude_executable"`
+	ExpectedClaudeVersion string                       `json:"expected_claude_version"`
+	StrictVersion         bool                         `json:"strict_version"`
+	Model                 string                       `json:"model,omitempty"`
+	AppendSystemPrompt    string                       `json:"append_system_prompt,omitempty"`
+	Agents                map[string]Agent             `json:"agents,omitempty"`
+	SkillResources        *agentplugin.Resources       `json:"skill_resources,omitempty"`
+	MCPServers            map[string]MCPServer         `json:"mcp_servers,omitempty"`
 	// PropagateToken forwards the caller's credential of each A2A turn on
 	// every MCP call, the runtime defaults' token propagation switch the Go
 	// ADK also follows.
@@ -130,15 +134,12 @@ func Production(model, instruction string) Config {
 	}
 }
 
+// Parse ignores unknown fields so a newer controller can add configuration
+// that this image predates; known fields are still validated.
 func Parse(b []byte) (Config, error) {
-	var cfg Config
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
-		return Config{}, fmt.Errorf("decode config: %w", err)
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return Config{}, fmt.Errorf("decode config: trailing JSON value")
+	cfg, err := decode(b)
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -146,7 +147,22 @@ func Parse(b []byte) (Config, error) {
 	return cfg, nil
 }
 
+func decode(b []byte) (Config, error) {
+	var cfg Config
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return Config{}, fmt.Errorf("decode config: trailing JSON value")
+	}
+	return cfg, nil
+}
+
 func (c Config) Validate() error {
+	if err := workspace.Validate(c.Workspace); err != nil {
+		return err
+	}
 	if c.MaxContentLength != nil && *c.MaxContentLength < 0 {
 		return fmt.Errorf("max_content_length must be nonnegative")
 	}
