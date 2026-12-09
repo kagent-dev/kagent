@@ -161,7 +161,7 @@ export interface ExtensionAgentRailItemContribution {
 
 /** Props a contributed agent page tab receives. */
 export interface ExtensionAgentPageTabProps {
-  /** The Agent the page is showing. The tab renders only once it has been read. */
+  /** The Agent the page is showing. The tab's content renders only once it has been read. */
   agent: Agent;
 }
 

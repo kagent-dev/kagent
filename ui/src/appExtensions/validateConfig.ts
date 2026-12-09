@@ -166,7 +166,7 @@ function problemsIn(
     seenRailKeys.add(item.key);
   }
 
-  // A tab's key is its `?tab=` value, so one sharing a core key could never be selected.
+  // A tab's key is its `?tab=` value, so one sharing a core key would duplicate that tab.
   const seenTabKeys = new Set<string>();
   for (const tab of config.agentPageTabs ?? []) {
     if (seenTabKeys.has(tab.key)) {
