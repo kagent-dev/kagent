@@ -8,8 +8,8 @@ describe("mergeAgentPageTabs", () => {
   const core = [tab("overview", 100), tab("conversations", 200), tab("schedules", 300)];
 
   it("places a contributed tab between core tabs by order", () => {
-    expect(keys(mergeAgentPageTabs(core, [tab("diagram", 150)]))).toEqual([
-      "overview", "diagram", "conversations", "schedules",
+    expect(keys(mergeAgentPageTabs(core, [tab("notes", 150)]))).toEqual([
+      "overview", "notes", "conversations", "schedules",
     ]);
   });
 

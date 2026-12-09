@@ -595,13 +595,13 @@ describe("validateAppExtensions", () => {
   });
 
   it("rejects two extensions contributing the same agent page tab key", () => {
-    const tab = { key: "diagram", order: 150, label: "Diagram", Component: () => null };
+    const tab = { key: "notes", order: 150, label: "Notes", Component: () => null };
     expect(() =>
       validateAppExtensions([
         { id: "a", name: "A", agentPageTabs: [tab] },
         { id: "b", name: "B", agentPageTabs: [tab] },
       ]),
-    ).toThrow(/agent page tab key "diagram" is contributed by more than one extension/);
+    ).toThrow(/agent page tab key "notes" is contributed by more than one extension/);
   });
 
   /*

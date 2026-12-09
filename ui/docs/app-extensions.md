@@ -224,16 +224,16 @@ stays lit while its own page is showing, as any core entry would.
 
 The agent page's own tabs are `overview` (100), `conversations` (200) and `schedules`
 (300). A contributed tab sits among them by `order`, and its `key` is its `?tab=` value,
-so `/agents/:namespace/:name?tab=diagram` opens it directly.
+so `/agents/:namespace/:name?tab=notes` opens it directly.
 
 ```tsx
 agentPageTabs: [
   {
-    key: "diagram",            // unique across core and contributed tabs
+    key: "notes",              // unique across core and contributed tabs
     order: 150,                // between Overview and Conversations
-    label: "Diagram",
-    icon: <Network size={14} aria-hidden />,
-    Component: DiagramTab,     // receives { agent }
+    label: "Notes",
+    icon: <StickyNote size={14} aria-hidden />,
+    Component: NotesTab,       // receives { agent }
   },
 ],
 ```
