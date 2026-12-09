@@ -211,6 +211,14 @@ contribute no grants. There is no separately published per-revision policy and
 no notification needed when a revision is recorded: every read joins against
 the current persisted grants, including for newly recorded revisions.
 
+A read takes a runtime instance and a revision, and the instance must pin that
+revision as its prepared revision or its pending upgrade target. The caller
+names the revision because a
+[session upgrade](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
+applies the target's policy and runs the target for a settle window before it
+commits the new prepared revision. A rollback names the source again. The
+controller supplies both values, never the actor.
+
 Every preparation persists the source definition, then pages its allocated actors
 across all retained revisions and Kubernetes UIDs and applies effective policy
 with at most 16 actor updates in parallel. Unchanged policies skip the Substrate

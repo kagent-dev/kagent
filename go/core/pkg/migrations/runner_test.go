@@ -322,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6, 7)
+			expected = append(expected, 2, 3, 4, 5, 6, 7, 8)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -371,6 +371,8 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
         VALUES ($1, 'agent', 'user', 'request', 'RUNTIME_STATE_READY', 'RUNTIME_OPERATION_NONE') RETURNING id)
         INSERT INTO session (id, data, context_id, history_id) SELECT id, $2, $3, $4 FROM created`, sessionID, []byte{}, contextID, historyID)
+	execSQL(t, dsn, `INSERT INTO session_egress_grant (session_id, origin, created_at)
+        VALUES ($1, 'https://example.com:443', now())`, sessionID)
 	sandboxID := "00000000-0000-0000-0000-000000000005"
 	execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
         VALUES ($1, 'sandbox', 'user', 'request', 'RUNTIME_STATE_CREATING', 'RUNTIME_OPERATION_CREATE') RETURNING id)
@@ -400,6 +402,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	}
 	if testTableExists(t, dsn, "access_request") || testTableExists(t, dsn, "blocker_report") {
 		t.Fatal("access request tables survived down migration")
+	}
+	if testTableExists(t, dsn, "session_egress_grant") {
+		t.Fatal("session egress grants survived down migration")
 	}
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("second RunUp: %v", err)

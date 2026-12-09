@@ -99,6 +99,7 @@ cleanup. Session lifecycle workers independently pause/suspend idle Actors.
 
 - [Installation library](installation.md)
 - [Egress policies](egress-policies.md)
+- [Access requests](access-requests.md)
 - [Runtime credential injection](credential-injection.md)
 - [Configuration and compilation](configuration-and-compilation.md)
 - [Creating an Agent](agent-creation.md)
