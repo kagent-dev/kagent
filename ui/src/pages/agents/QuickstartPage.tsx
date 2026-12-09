@@ -185,6 +185,8 @@ export function QuickstartPage() {
   // Rows a form just made read "Creating" until their list is read again.
   const [refreshing, setRefreshing] = useState<string[]>([]);
   const [detailsId, setDetailsId] = useState<string>();
+  // The step whose Create all row has shown on this visit.
+  const [createRowStep, setCreateRowStep] = useState<WizardStep>();
 
   /** A form made `id`: the modal closes and clears, and the row shows until its list catches up. */
   function formCreated(id: string, refresh: () => Promise<unknown>) {
@@ -464,10 +466,10 @@ export function QuickstartPage() {
   const templateKindExists = (templates.data?.length ?? 0) > 0 || templateItems.some((item) => isPresent(item.status));
   const noSkillTemplates = !catalog && !(templates.data?.length || templateItems.some((item) => isPresent(item.status)));
   const skillsBlock = current?.key === "templates" && noSkillTemplates;
-  // The Harness step always waits for one, even when the chart's harness can't be made here.
+  // The Harness and Templates steps wait for at least one, even when the chart's can't be made here.
   const createBlocksNext = working
     || (current?.key === "harness" && !harnessKindExists)
-    || (current?.key === "templates" && toCreate.length > 0 && !templateKindExists);
+    || (current?.key === "templates" && !templateKindExists);
 
   // The stepper opens any step up to the furthest one reached, as long as each step before it is still met.
   const [furthest, setFurthest] = useState(step);
@@ -499,6 +501,7 @@ export function QuickstartPage() {
     shownStep.current = step;
     setFormOpen(false);
     setPendingLeave(undefined);
+    setCreateRowStep(undefined);
     toast.dismiss(CREATE_TOAST);
     if (STEP_KEYS[step] === "summary" && doneNames.length > 0) toast("Quickstart complete", { id: COMPLETE_TOAST });
     else toast.dismiss(COMPLETE_TOAST);
@@ -509,6 +512,11 @@ export function QuickstartPage() {
   // No template anywhere for an agent to use, so the step can only send the reader back.
   const noTemplates = current?.key === "agents" && customAgents.length === 0
     && (templates.data?.length ?? 0) === 0 && !templateItems.some((item) => isPresent(item.status));
+  // Create all sits on its own row above Back and Next. Once shown on a step, the row keeps its room
+  // after the button goes, so Back and Next never move.
+  const footerCreate = current?.key === "templates" || (current?.key === "agents" && !noTemplates);
+  if (footerCreate && !hideCreate && createRowStep !== current.key) setCreateRowStep(current.key);
+  const createRow = footerCreate && (!hideCreate || createRowStep === current.key);
   // The list's height, kept by the finished view so Back and the main button stay where they were.
   const [doneMinHeight, setDoneMinHeight] = useState<number>();
   const doneBounded = useRef(false);
@@ -826,21 +834,21 @@ export function QuickstartPage() {
               {modelsFailed ? (
                 <ReadError resource={`the models in the ${NS} namespace`} error={modelsFailed} testId="quickstart-model-error" onRetry={models.refresh} />
               ) : (
-                <>
-                {modelsDenied ? (
-                  <Alert
-                    type="info"
-                    showIcon
-                    data-testid="quickstart-model-denied"
-                    title={<>You can't list models, so templates use <code>{model ?? DEFAULT_MODEL_CONFIG}</code> unless you create one under New.</>}
-                  />
-                ) : null}
                 <SourceTabs
                   testId="quickstart-model-tabs"
                   value={modelSource}
                   onChange={(source) => setSources((previous) => ({ ...previous, model: source }))}
-                  hasExisting={modelNames.length > 0}
-                  existing={
+                  // Denied, Existing stays open to say why it has nothing to list.
+                  hasExisting={modelNames.length > 0 || modelsDenied}
+                  existing={modelsDenied ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      data-testid="quickstart-model-denied"
+                      title="Your account can't list models in this cluster."
+                      description={<>Ask an admin for access. Templates use <code>{model ?? DEFAULT_MODEL_CONFIG}</code> unless you create one under New.</>}
+                    />
+                  ) : (
                     <>
                       <Text css={{ color: theme.color.textMuted }}>Choose a model for the agents</Text>
                       <ItemList
@@ -851,7 +859,7 @@ export function QuickstartPage() {
                         testIdPrefix="quickstart-existing"
                       />
                     </>
-                  }
+                  )}
                   created={
                     <>
                       <FormBar
@@ -868,7 +876,6 @@ export function QuickstartPage() {
                     </>
                   }
                 />
-                </>
               )}
             </StepPanel>
           ) : current?.key === "templates" ? (
@@ -983,6 +990,23 @@ export function QuickstartPage() {
           )}
 
           {loaded && !failed ? (
+            <div css={{ display: "grid", gap: theme.space(3) }}>
+            {createRow ? (
+            <div data-testid="quickstart-create-row" css={{ display: "flex", justifyContent: "flex-end", minHeight: 32 }}>
+              {hideCreate ? null : (
+                <Button
+                  type="primary"
+                  icon={<CreateIcon items={toCreate} />}
+                  data-testid="quickstart-create"
+                  loading={working}
+                  disabled={toCreate.length === 0}
+                  onClick={() => void create(toCreate)}
+                >
+                  {createLabel(current.key, toCreate)}
+                </Button>
+              )}
+            </div>
+            ) : null}
             <div css={{ display: "flex", flexWrap: "wrap", gap: theme.space(2), justifyContent: "space-between" }}>
               <Button
                 icon={<ArrowLeft size={14} aria-hidden />}
@@ -1013,7 +1037,9 @@ export function QuickstartPage() {
                       ? "Needs built-in skills. Set examples.enabled and kagent-tools.enabled in the Helm chart."
                       : modelBlocksNext
                         ? "Pick or create a model first."
-                        : createBlocksNext ? `Create ${current.key} to proceed` : null}
+                        : createBlocksNext && !working && current.key === "templates"
+                          ? "Create a template to continue."
+                          : createBlocksNext ? `Create ${current.key} to proceed` : null}
                   >
                     <Button
                       icon={<ArrowRight size={14} aria-hidden />}
@@ -1026,20 +1052,8 @@ export function QuickstartPage() {
                     </Button>
                   </Tooltip>
                 ) : null}
-                {/* The primary action sits rightmost. */}
-                {!showDone && (current?.key === "templates" || (current?.key === "agents" && !noTemplates)) && !hideCreate ? (
-                  <Button
-                    type="primary"
-                    icon={<CreateIcon items={toCreate} />}
-                    data-testid="quickstart-create"
-                    loading={working}
-                    disabled={toCreate.length === 0}
-                    onClick={() => void create(toCreate)}
-                  >
-                    {createLabel(current.key, toCreate)}
-                  </Button>
-                ) : null}
               </Space>
+            </div>
             </div>
           ) : null}
 

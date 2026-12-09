@@ -31,6 +31,29 @@ const pickHarnessKind = (page: Page, name: "Preset" | "Custom") =>
 /** A step in the stepper that opens on click; later steps are not buttons. */
 const stepButton = (page: Page, name: string) => page.getByTestId("quickstart-steps").getByRole("button", { name });
 
+/** Back and Next, in page coordinates, so a scroll does not count as a move. */
+const footerBoxes = (page: Page) =>
+  Promise.all(["quickstart-previous", "quickstart-next"].map((id) =>
+    page.getByTestId(id).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return { x: box.x + window.scrollX, y: box.y + window.scrollY, width: box.width, height: box.height };
+    })));
+
+/** Create all sits on its own row above Back and Next, right-aligned, and comes first in tab order. */
+async function expectCreateAboveFooter(page: Page, label: string) {
+  const create = page.getByTestId("quickstart-create");
+  await expect(create).toHaveText(label);
+  const [createBox, nextBox] = [await create.boundingBox(), await page.getByTestId("quickstart-next").boundingBox()];
+  expect(createBox!.y + createBox!.height).toBeLessThanOrEqual(nextBox!.y);
+  expect(Math.round(createBox!.x + createBox!.width)).toBe(Math.round(nextBox!.x + nextBox!.width));
+  expect(
+    await create.evaluate(
+      (el, other) => Boolean(el.compareDocumentPosition(other!) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await page.getByTestId("quickstart-previous").elementHandle(),
+    ),
+  ).toBe(true);
+}
+
 /** The Agents page reaches the Quickstart through its Create dialog. */
 async function openFromCreate(page: Page) {
   await page.getByTestId("agents-create").click();
@@ -97,19 +120,12 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(item(page, "platform-helm")).toContainText("helm-release-management");
     await expect(createRow(page, "platform-helm")).toHaveText("Create");
     await expect(rowCreateButtons(page)).toHaveCount(6);
-    // Next waits until at least one template exists.
+    // Next waits until at least one template exists, and says so.
     await expect(page.getByTestId("quickstart-next")).toBeDisabled();
-    await expect(page.getByTestId("quickstart-create")).toHaveText("Create all templates");
-    // The primary Create sits right of Next, and comes after it in tab order.
-    const next = await page.getByTestId("quickstart-next").boundingBox();
-    const create = await page.getByTestId("quickstart-create").boundingBox();
-    expect(create!.x).toBeGreaterThan(next!.x);
-    expect(
-      await page.getByTestId("quickstart-next").evaluate(
-        (el, other) => Boolean(el.compareDocumentPosition(other!) & Node.DOCUMENT_POSITION_FOLLOWING),
-        await page.getByTestId("quickstart-create").elementHandle(),
-      ),
-    ).toBe(true);
+    await page.getByTestId("quickstart-next").hover({ force: true });
+    await expect(page.getByRole("tooltip")).toHaveText("Create a template to continue.");
+    await page.mouse.move(0, 0);
+    await expectCreateAboveFooter(page, "Create all templates");
   });
 
   await test.step("2a. the kagent skill pill says it is built in, on hover and on keyboard focus", async () => {
@@ -163,7 +179,8 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(details).toHaveCount(0);
   });
 
-  await test.step("3. Create all creates every row left, and the row buttons go", async () => {
+  await test.step("3. Create all creates every row left, the row buttons go, and Back and Next stay put", async () => {
+    const before = await footerBoxes(page);
     await page.getByTestId("quickstart-create").click();
     for (const name of ["platform-kubernetes", "platform-helm", "platform-istio", "platform-argo-rollouts", "platform-kubescape", "platform-prometheus"]) {
       await expect(status(page, name)).toHaveText("Created");
@@ -171,6 +188,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(rowCreateButtons(page)).toHaveCount(0);
     await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
     await expect(page.getByTestId("quickstart-failures")).toHaveCount(0);
+    expect(await footerBoxes(page)).toEqual(before);
   });
 
   await test.step("3b. New agent template opens in a modal that keeps its draft; leaving asks first; Create lists it first", async () => {
@@ -238,7 +256,7 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
     await expect(page.getByTestId("quickstart-step-agents")).toBeVisible();
     await expect(createRow(page, "platform-agent")).toHaveText("Create");
     await expect(rowCreateButtons(page)).toHaveCount(7);
-    await expect(page.getByTestId("quickstart-create")).toHaveText("Create all agents");
+    await expectCreateAboveFooter(page, "Create all agents");
     await expect(item(page, "helm-agent")).toBeVisible();
     await expect(item(page, "kubescape-agent")).toBeVisible();
     await expect(item(page, "prometheus-agent")).toBeVisible();
@@ -568,13 +586,18 @@ test("quickstart: skills show where attached, and what cannot be created is said
   await test.step("3. a refused create names each failure; templates exist, so the step can still be skipped", async () => {
     await loadPage(page, "/agents/quickstart", { scenario: "denied", title: "Quickstart" });
     await page.getByTestId("quickstart-next").click();
-    // A models list the caller may not read falls back to the chart's model rather than blocking,
-    // and New still offers the form, with Existing disabled.
-    await expect(page.getByTestId("quickstart-model-denied")).toContainText("default-model-config");
-    await expect(tab(page, "model", "Existing")).toHaveAttribute("aria-disabled", "true");
+    // A models list the caller may not read falls back to the chart's model rather than blocking.
+    // The step opens on New with the form; Existing stays open and says why it lists nothing.
     await expect(tab(page, "model", "New")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("quickstart-new-model-open")).toBeVisible();
     await expect(page.getByTestId("quickstart-no-models")).toHaveCount(0);
+    await expect(page.getByTestId("quickstart-model-denied")).toBeHidden();
+    await expect(tab(page, "model", "Existing")).not.toHaveAttribute("aria-disabled", "true");
+    await tab(page, "model", "Existing").click();
+    const existing = page.getByTestId("quickstart-model-tabs").getByRole("tabpanel", { name: "Existing" });
+    await expect(existing.getByTestId("quickstart-model-denied")).toContainText("Your account can't list models in this cluster.");
+    await expect(existing.getByTestId("quickstart-model-denied")).toContainText("default-model-config");
+    await expect(existingRows(page)).toHaveCount(0);
     await page.getByTestId("quickstart-next").click();
     await page.getByTestId("quickstart-create").click();
     await expect(page.getByTestId("quickstart-denied")).toBeVisible();
