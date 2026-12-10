@@ -4,7 +4,7 @@ Temporary dependency patches must identify their upstream base, exact source and
 
 | Dependency | Upstream base | Pinned correction | Upstream tracking | Removal condition |
 |---|---|---|---|---|
-| `github.com/modelcontextprotocol/go-sdk` | `v1.9.1` | [91fdcc41b5e9b359a99c839e52220440c16b9a1d](https://github.com/QuentinBisson/go-sdk/commit/91fdcc41b5e9b359a99c839e52220440c16b9a1d) | [modelcontextprotocol/go-sdk#1586](https://github.com/modelcontextprotocol/go-sdk/issues/1586) | Select an upstream release whose allocator keeps MRTR retry IDs distinct across client recreation, remove the replacement, and retain the passing harness regression. |
+| `github.com/modelcontextprotocol/go-sdk` | `v1.9.1` | [91fdcc41b5e9b359a99c839e52220440c16b9a1d](https://github.com/QuentinBisson/go-sdk/commit/91fdcc41b5e9b359a99c839e52220440c16b9a1d) | [Issue 1586](https://github.com/modelcontextprotocol/go-sdk/issues/1586), [PR 1587](https://github.com/modelcontextprotocol/go-sdk/pull/1587) | Select an upstream release whose allocator keeps MRTR retry IDs distinct across client recreation, remove the replacement, and retain the passing harness regression. |
 
 The SDK correction uses its existing JSON-RPC allocator to generate random string IDs. It adds no public allocator API, persistent counter or transport translation. The source is upstream `v1.9.1` plus that correction and its tests.
 
