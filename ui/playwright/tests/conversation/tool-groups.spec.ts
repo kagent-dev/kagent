@@ -39,17 +39,8 @@ test("conversation: a tool group opens and closes without waiting on its animati
   });
 
   await test.step("3. Collapse all, once the group settles, closes every row and leaves the group open", async () => {
-    const button = group.getByRole("button", { name: "Collapse all" });
-    // Opening scrolls the group's top into view; click once it has settled.
-    let last = NaN;
-    await expect.poll(async () => {
-      const y = (await button.boundingBox())!.y;
-      const still = y === last;
-      last = y;
-      return still;
-    }).toBe(true);
-    const box = (await button.boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    // Opening scrolls the group's top into view; click() waits for the button to stop moving.
+    await group.getByRole("button", { name: "Collapse all" }).click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-expanded", "false");
     await expect(group.getByTestId("conversation-tool-args").first()).toBeHidden();
