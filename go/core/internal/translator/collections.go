@@ -20,4 +20,7 @@ type Collections struct {
 	ConfigMaps           krt.Collection[*corev1.ConfigMap]
 	Secrets              krt.Collection[*corev1.Secret]
 	WorkerPools          krt.Collection[*atev1.WorkerPool]
+	// EgressCredentialProviders are the external credential provider names
+	// EgressPolicies may select; the administrator sets them.
+	EgressCredentialProviders []string
 }

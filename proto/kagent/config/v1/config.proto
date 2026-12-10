@@ -127,6 +127,29 @@ message ControllerConfig {
   RuntimeDefaultsConfig runtime_defaults = 13;
   HarnessImagesConfig harness_images = 14;
   PushConfig push = 15;
+  EgressConfig egress = 16;
+}
+
+// EgressConfig limits what EgressPolicies may grant.
+message EgressConfig {
+  // External credential providers an EgressPolicy may select by name. Each
+  // must also be registered with Substrate's egress gateway. Empty allows none.
+  // k8s.io and kagent.dev names are built in and cannot be listed.
+  repeated string credential_providers = 1 [(buf.validate.field).repeated = {
+    max_items: 64
+    unique: true
+    items: {
+      string: {
+        max_len: 253
+        pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
+      }
+      cel: {
+        id: "egress.credential_provider_reserved"
+        message: "k8s.io and kagent.dev credential provider names are reserved"
+        expression: "this != 'k8s.io' && this != 'kagent.dev' && !this.endsWith('.kagent.dev')"
+      }
+    }
+  }];
 }
 
 // HarnessImagesConfig supplies release defaults for built-in Harnesses. Empty

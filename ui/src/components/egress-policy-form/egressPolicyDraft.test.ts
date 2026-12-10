@@ -26,6 +26,7 @@ const policy: EgressPolicy = {
       destinations: [
         { origin: "https://api.github.com", authentication: { header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "gh", key: "token" } } },
         { origin: "https://tools.example.com", authentication: { header: "Authorization", actorJwt: { audiences: ["tools"], expirationSeconds: 600 } } },
+        { origin: "https://git.example.com", authentication: { header: "Authorization", prefix: "token ", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } },
         { origin: "https://*.example.org" },
       ],
     },

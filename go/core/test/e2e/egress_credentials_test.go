@@ -8,11 +8,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -94,4 +98,66 @@ func startAuthenticatedEgressDestination(t *testing.T, token string) string {
 		require.Equal(t, http.StatusForbidden, response.StatusCode)
 	}
 	return origin
+}
+
+// The e2e install allows no external credential providers, which is the default.
+func TestEgressPolicyCredentialProvider(t *testing.T) {
+	t.Parallel()
+	providerPolicy := func(namespace, provider, path string) *v1alpha3.EgressPolicy {
+		return &v1alpha3.EgressPolicy{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "provider-", Namespace: namespace},
+			Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{
+				Origin: "https://api.example.com",
+				Authentication: &v1alpha3.EgressAuthentication{
+					Header:             "Authorization",
+					CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: provider, Path: path},
+				},
+			}}},
+		}
+	}
+
+	t.Run("Given no provider is allowed by the administrator, when a SandboxTemplate selects a policy naming a provider, assert that the policy is reported invalid", func(t *testing.T) {
+		t.Parallel()
+		f := newSandboxFixture(t)
+		kube := interactionKubeClient(t)
+		policy := providerPolicy(f.template.Namespace, "github-app.example.com", "my-org/token")
+		require.NoError(t, kube.Create(f.ctx, policy))
+		t.Cleanup(func() { require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), policy))) })
+		template := &v1alpha3.SandboxTemplate{}
+		key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
+		require.NoError(t, kube.Get(f.ctx, key, template))
+		base := template.DeepCopy()
+		template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+		require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(base)))
+
+		var condition *metav1.Condition
+		require.NoError(t, wait.PollUntilContextTimeout(f.ctx, 200*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+			if err := kube.Get(ctx, key, template); err != nil {
+				return false, err
+			}
+			condition = apimeta.FindStatusCondition(template.Status.Conditions, v1alpha3.SandboxTemplateConditionEgressPoliciesApplied)
+			return condition != nil && condition.ObservedGeneration == template.Generation && condition.Status == metav1.ConditionFalse, nil
+		}))
+		require.Equal(t, v1alpha3.EgressPoliciesReasonInvalidEgressPolicy, condition.Reason)
+		require.Contains(t, condition.Message, policy.Name)
+		require.Contains(t, condition.Message, `credential provider "github-app.example.com" is not allowed by the administrator`)
+	})
+
+	scenarios := []struct{ name, provider, path string }{
+		{"the Kubernetes Secret provider", "k8s.io", "default/other/secret/key"},
+		{"a kagent provider", "caller-token.kagent.dev", "token"},
+		{"a path that leaves its namespace", "github-app.example.com", "../other/token"},
+	}
+	for _, scenario := range scenarios {
+		t.Run("Given the EgressPolicy API, when a policy names "+scenario.name+", assert that admission rejects it", func(t *testing.T) {
+			t.Parallel()
+			kube := interactionKubeClient(t)
+			policy := providerPolicy("kagent", scenario.provider, scenario.path)
+			err := kube.Create(t.Context(), policy)
+			if err == nil {
+				require.NoError(t, kube.Delete(context.Background(), policy))
+			}
+			require.True(t, apierrors.IsInvalid(err), "got %v", err)
+		})
+	}
 }

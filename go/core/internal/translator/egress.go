@@ -33,7 +33,7 @@ type EgressGrantResolution struct {
 // KRT tracks policy and Secret dependencies. An unresolved policy contributes
 // no grants, without removing grants supplied by the remaining policies.
 func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, namespace string, refs []corev1.LocalObjectReference) EgressGrantResolution {
-	return compileEgressPolicies(namespace, refs, func(name string) (*v1alpha3.EgressPolicy, error) {
+	return compileEgressPolicies(namespace, refs, collections.EgressCredentialProviders, func(name string) (*v1alpha3.EgressPolicy, error) {
 		policy := krt.FetchOne(ctx, collections.EgressPolicies, krt.FilterKey(namespace+"/"+name))
 		if policy == nil {
 			return nil, apierrors.NewNotFound(schema.GroupResource{Group: "api.kagent.dev", Resource: "egresspolicies"}, name)
@@ -48,7 +48,7 @@ func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, name
 	})
 }
 
-func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference, getPolicy func(string) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
+func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference, providers []string, getPolicy func(string) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
 	var result EgressGrantResolution
 	var invalidRefs string
 	if len(refs) > 16 {
@@ -79,7 +79,7 @@ func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference,
 			result.Issues = append(result.Issues, issue)
 			continue
 		}
-		access, err := compileEgressPolicy(namespace, policy, getSecret)
+		access, err := compileEgressPolicy(namespace, policy, providers, getSecret)
 		if err != nil {
 			issue.Message = err.Error()
 			result.Issues = append(result.Issues, issue)
@@ -92,7 +92,9 @@ func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference,
 	return result
 }
 
-func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSecret func(string) (*corev1.Secret, error)) (egress.Access, error) {
+// compileEgressPolicy resolves one policy. providers are the external
+// credential provider names the administrator allows.
+func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, providers []string, getSecret func(string) (*corev1.Secret, error)) (egress.Access, error) {
 	if len(policy.Spec.Destinations) == 0 || len(policy.Spec.Destinations) > 64 {
 		return egress.Access{}, NewValidationError("requires 1 to 64 destinations")
 	}
@@ -111,8 +113,14 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		if strings.Contains(origin.Host, "*") {
 			return egress.Access{}, NewValidationError("authentication requires an exact HTTP(S) origin")
 		}
-		if (auth.SecretKeyRef == nil) == (auth.ActorJWT == nil) {
-			return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef or actorJwt")
+		sources := 0
+		for _, set := range []bool{auth.SecretKeyRef != nil, auth.ActorJWT != nil, auth.CredentialProvider != nil} {
+			if set {
+				sources++
+			}
+		}
+		if sources != 1 {
+			return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef, actorJwt or credentialProvider")
 		}
 		binding := egress.Credential{Origin: origin.String(), Header: auth.Header}
 		if auth.Prefix != nil {
@@ -120,6 +128,18 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		}
 		if auth.ActorJWT != nil {
 			binding.ActorJWT = actorJWTSource(auth.ActorJWT)
+			credentials = append(credentials, binding)
+			continue
+		}
+		if provider := auth.CredentialProvider; provider != nil {
+			uri, err := egress.ProviderCredentialURI(provider.Name, namespace, provider.Path)
+			if err != nil {
+				return egress.Access{}, NewValidationError("%s", err.Error())
+			}
+			if !slices.Contains(providers, provider.Name) {
+				return egress.Access{}, NewValidationError("credential provider %q is not allowed by the administrator", provider.Name)
+			}
+			binding.URI = uri
 			credentials = append(credentials, binding)
 			continue
 		}

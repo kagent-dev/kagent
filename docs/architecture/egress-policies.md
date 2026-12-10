@@ -80,8 +80,10 @@ access. A standalone sandbox with no references has no allowed egress.
 
 ## Call an API with a credential
 
-Policies authenticate requests using a header, an optional prefix, and a Secret
-in the same namespace. Authentication requires an exact HTTP(S) origin. HTTP
+Policies authenticate requests using a header, an optional prefix, and a
+credential source: a Secret in the same namespace, an
+[Actor JWT](credential-injection.md#actor-jwt-authentication), or an
+[external credential provider](#use-an-external-credential-provider). Authentication requires an exact HTTP(S) origin. HTTP
 supports in-cluster services whose transport is secured by a service mesh; the gateway injects the
 credential without exposing it to the guest:
 
@@ -130,6 +132,54 @@ variables. Clients must honor the projected gateway trust bundle. See
 [credential injection](credential-injection.md) for provider namespace grants,
 CA setup, inferred SDK placeholders, and rotation behavior.
 
+### Use an external credential provider
+
+A destination can instead name a credential provider registered with the
+Substrate egress gateway, for credentials that do not live in a Kubernetes
+Secret, such as short-lived tokens minted per request:
+
+```yaml
+spec:
+  destinations:
+    - origin: https://api.github.com
+      authentication:
+        header: Authorization
+        prefix: "token "
+        credentialProvider:
+          name: github-app.example.com
+          path: my-org/token
+```
+
+Kagent compiles this to `ate-secret://<name>/<policy namespace>/<path>`; the
+policy above in `team-a` yields
+`ate-secret://github-app.example.com/team-a/my-org/token`. The gateway sets the
+header to `prefix + value`, where the value is what the provider returns.
+`secretKeyRef`, `actorJwt`, and `credentialProvider` are mutually exclusive.
+
+Two rules keep one provider safe to share between teams:
+
+- **The administrator chooses the providers.** A policy may only name a provider
+  listed in the controller configuration, `config.egress.credentialProviders` in
+  the kagent chart. The list is empty by default, which refuses every
+  `credentialProvider`. `k8s.io`, `kagent.dev`, and names under `kagent.dev` are
+  reserved and can be neither listed nor named. The list applies to the whole
+  install, not per namespace.
+- **The namespace cannot be chosen.** The first path segment is always the
+  namespace of the EgressPolicy. `path` is one or more segments of letters,
+  digits, `.`, `_`, and `-`, each starting with a letter or digit, separated by
+  `/`. Empty, `.`, `..`, and percent-encoded segments are refused, so a policy
+  cannot produce a URI for another namespace.
+
+A policy that breaks either rule is refused: the API server rejects reserved
+names and malformed paths at admission, and a provider outside the
+administrator's list sets `EgressPoliciesApplied` to False with reason
+`InvalidEgressPolicy` on each Agent and SandboxTemplate that selects the policy.
+Kagent does not check that the credential exists; a provider failure fails the
+request at the gateway.
+
+See [credential injection](credential-injection.md#external-credential-providers)
+for the provider contract and how to register one.
+
 Bindings use the complete origin and a case-insensitive header name. Different
 ports can use different credentials. Identical bindings merge; conflicting
 Secret references or prefixes for the same origin/header hold new grants.
@@ -164,7 +214,7 @@ condition:
 | --- | --- | --- |
 | True | `Applied` | All requested grants are admitted. |
 | False | `EgressPolicyNotFound` | A referenced policy is missing or deleting. |
-| False | `InvalidEgressPolicy` | A policy, Secret reference, or reference list is invalid. |
+| False | `InvalidEgressPolicy` | A policy, Secret reference, credential provider, or reference list is invalid. |
 | False | `EgressGrantConflict` | New grants are held; still-requested, compatible previous grants remain. |
 
 Messages identify affected policies and conflicts. A conflict takes precedence

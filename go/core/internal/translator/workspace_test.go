@@ -8,12 +8,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/krt"
+	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kagent-dev/kagent/go/api/bootstrap"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/internal/egress"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
 )
@@ -202,6 +205,58 @@ func TestWorkspaceRejectsUnsupportedAndMissingInputs(t *testing.T) {
 			test.mutate(agent, harness, secret)
 			_, err := compiler(t, modelConfig(), template, harness, secret).CompileAgent(t.Context(), agent)
 			require.ErrorContains(t, err, test.want)
+		})
+	}
+}
+
+func TestWorkspaceCredentialProvider(t *testing.T) {
+	allowed := []string{"github-app.example.com"}
+	compile := func(t *testing.T, providers []string, namespace string, source v1alpha3.GitWorkspaceSource) (*configv1.GitWorkspaceConfig, egress.Access, error) {
+		t.Helper()
+		secrets := krttest.GetMockCollection[*corev1.Secret](krttest.NewMock(t, []any{
+			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: namespace}, Data: map[string][]byte{"authorization": []byte("Bearer private-token")}},
+		}))
+		return translator.CompileWorkspace(krt.TestingDummyContext{}, secrets, providers, namespace, &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{source}})
+	}
+	repository := func(provider, path string) v1alpha3.GitWorkspaceSource {
+		return v1alpha3.GitWorkspaceSource{URL: "https://github.com/org/repo.git", Ref: "main", CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: provider, Path: path}}
+	}
+
+	for _, namespace := range []string{"team-a", "team-b"} {
+		t.Run("Given an allowed provider, when a workspace in "+namespace+" names it, assert that preparation fetches the credential under that namespace", func(t *testing.T) {
+			config, access, err := compile(t, allowed, namespace, repository("github-app.example.com", "my-org/token"))
+			require.NoError(t, err)
+			require.True(t, config.Authorization)
+			require.Equal(t, []egress.Credential{{Origin: "https://github.com:443", Header: "authorization", URI: "ate-secret://github-app.example.com/" + namespace + "/my-org/token"}}, access.Credentials)
+		})
+	}
+
+	scenarios := []struct {
+		name      string
+		providers []string
+		source    v1alpha3.GitWorkspaceSource
+		want      string
+	}{
+		{"a provider outside the administrator's list", allowed, repository("vault.example.com", "git/token"), "not allowed by the administrator"},
+		{"a provider while no provider is allowed", nil, repository("github-app.example.com", "my-org/token"), "not allowed by the administrator"},
+		{"the Kubernetes Secret provider", []string{"k8s.io"}, repository("k8s.io", "default/team-b/git/authorization"), "reserved"},
+		{"a kagent provider", []string{"caller-token.kagent.dev"}, repository("caller-token.kagent.dev", "token"), "reserved"},
+		{"a path that leaves its namespace", allowed, repository("github-app.example.com", "../team-b/token"), "path"},
+		{"a percent-encoded path", allowed, repository("github-app.example.com", "%2e%2e/team-b/token"), "path"},
+		{"an empty path", allowed, repository("github-app.example.com", ""), "path"},
+		{"both a provider and a Secret", allowed, func() v1alpha3.GitWorkspaceSource {
+			source := repository("github-app.example.com", "my-org/token")
+			source.CredentialRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "git"}, Key: "authorization"}
+			return source
+		}(), "at most one"},
+	}
+	for _, scenario := range scenarios {
+		t.Run("Given a workspace in team-a, when it names "+scenario.name+", assert that it is refused without preparation access", func(t *testing.T) {
+			config, access, err := compile(t, scenario.providers, "team-a", scenario.source)
+			require.ErrorContains(t, err, scenario.want)
+			require.Nil(t, config)
+			require.Empty(t, access.Credentials)
+			require.Empty(t, access.Destinations)
 		})
 	}
 }

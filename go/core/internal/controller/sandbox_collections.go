@@ -78,7 +78,7 @@ func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, o
 		if !template.DeletionTimestamp.IsZero() {
 			return state
 		}
-		resolution := translator.CompileEgressPolicies(ctx, translator.Collections{EgressPolicies: inputs.EgressPolicies, Secrets: inputs.Secrets}, template.Namespace, template.Spec.EgressPolicyRefs)
+		resolution := translator.CompileEgressPolicies(ctx, translator.Collections{EgressPolicies: inputs.EgressPolicies, Secrets: inputs.Secrets, EgressCredentialProviders: inputs.egressCredentialProviders}, template.Namespace, template.Spec.EgressPolicyRefs)
 		state.EgressGrant, state.EgressIssues = resolution.Access, resolution.Issues
 		// Sandboxes have no pinned model or tool access.
 		if _, err := egress.CanonicalAccess(state.EgressGrant.Destinations, state.EgressGrant.Credentials, nil); err != nil {
@@ -88,7 +88,7 @@ func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, o
 		if pool == nil {
 			state.Failure = &ReconciliationFailure{Reason: "WorkerPoolNotFound", Message: "The referenced sandbox WorkerPool does not exist"}
 		} else {
-			workspace, goldenAccess, err := translator.CompileWorkspace(ctx, inputs.Secrets, template.Namespace, template.Spec.Workspace)
+			workspace, goldenAccess, err := translator.CompileWorkspace(ctx, inputs.Secrets, inputs.egressCredentialProviders, template.Namespace, template.Spec.Workspace)
 			if err == nil {
 				state.DesiredActorTemplate, state.RevisionID, state.SourceSnapshot, err = substrate.SandboxActorTemplate(template, (*pool).Spec.DefaultSandboxClass(), policy, workspace, goldenAccess)
 			}
