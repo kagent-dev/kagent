@@ -45,10 +45,10 @@ describe("ConversationDetailsRedirect", () => {
     // Given a distribution that serves conversations itself
     useExtensionAgentLinks.mockReturnValue({ conversation: (ref: { id: string }) => `/product/chat?instance=${ref.id}` });
 
-    // When an old record link is followed
-    const landed = landAfter(`/agents/${ID}`);
+    // When an old record link, hash and all, is followed
+    const landed = landAfter(`/agents/${ID}#x`);
 
-    // Assert that it lands there with one query, the distribution's own
+    // Assert that it lands there with only the distribution's own query, and no hash
     expect(landed).toBe(`/product/chat?instance=${ID}`);
   });
 });

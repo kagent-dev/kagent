@@ -33,7 +33,8 @@ export function AgentPageOrChatRedirect() {
 export function ConversationDetailsRedirect() {
   const { id } = useParams();
   const { search, hash } = useLocation();
+  const own = agentUrl.conversation({ id });
   const served = useConversationUrl()({ id });
-  const to = conversationDetailsTo(agentUrl.conversation({ id }), search, { served });
-  return <Navigate to={{ ...to, hash: to.hash || hash }} replace />;
+  const to = conversationDetailsTo(own, search, { served });
+  return <Navigate to={served !== own ? to : { ...to, hash: to.hash || hash }} replace />;
 }

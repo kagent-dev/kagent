@@ -56,7 +56,10 @@ function Landed() {
   return <output data-testid="landed">{JSON.stringify({ path: location.pathname, from: (location.state as { from?: string } | null)?.from })}</output>;
 }
 
-function renderModal(instance: { data?: AgentInstance; error?: ApiError }, at = "/") {
+function renderModal(
+  instance: { data?: AgentInstance; error?: ApiError; refresh?: () => Promise<void> },
+  at = "/",
+) {
   return render(
     <ThemeProvider theme={themeFor("light")}>
       <MemoryRouter initialEntries={[at]}>
@@ -117,6 +120,45 @@ describe("ConversationDetailsModal", () => {
     // Assert that the error sits above the fields rather than replacing them
     expect(screen.getByTestId("conversation-details-error")).toHaveTextContent("unavailable");
     expect(screen.getByTestId("conversation-details-fields")).toHaveTextContent(INSTANCE.id);
+  });
+
+  it("offers Try again on a failed read, and it reads again", async () => {
+    // Given a failed read that can be retried
+    useAgent.mockReturnValue(resource(agentWith()));
+    const refresh = vi.fn(async () => {});
+    renderModal({ data: INSTANCE, error: new ApiError("unavailable", { kind: "http", url: "x", status: 503 }), refresh });
+
+    // When Try again is pressed
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    // Assert that the record is read once more
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no Try again when there is no way to read again", () => {
+    // Given a failed read with no refresh
+    useAgent.mockReturnValue(resource(agentWith()));
+
+    // When its details are opened
+    renderModal({ data: INSTANCE, error: new ApiError("unavailable", { kind: "http", url: "x", status: 503 }) });
+
+    // Assert that the error offers no retry
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "says the conversation was not found on a 404", status: 404, shows: "instance-not-found", hides: "conversation-details-error" },
+    { name: "shows the error, not a skeleton, when the first read fails", status: 500, shows: "conversation-details-error", hides: "instance-loading" },
+  ])("$name", ({ status, shows, hides }) => {
+    // Given a first read that failed, so there is no record
+    useAgent.mockReturnValue(resource<Agent>(undefined));
+
+    // When its details are opened
+    renderModal({ error: new ApiError("failed", { kind: "http", url: "x", status }) });
+
+    // Assert that the dialog says which, rather than loading forever
+    expect(screen.getByTestId(shows)).toBeInTheDocument();
+    expect(screen.queryByTestId(hides)).not.toBeInTheDocument();
   });
 
   it("keys references by kind as well as name, so two that share a name both show", () => {
