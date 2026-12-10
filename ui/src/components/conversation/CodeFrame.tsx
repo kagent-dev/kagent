@@ -37,6 +37,8 @@ export function CodeFrame({ label, copyName, copyTestId, text, children, ...rest
         borderRadius: theme.radius.sm,
         overflow: "hidden",
         background: palette.codeBlockBg,
+        // The editor hides its caret, so focus shows on the frame.
+        "&:has([data-md-code-body]:focus-within)": { outline: `2px solid ${theme.color.primaryText}`, outlineOffset: 2 },
       }}
     >
       <div

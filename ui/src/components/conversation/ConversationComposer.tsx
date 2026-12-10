@@ -191,7 +191,7 @@ export function ConversationComposer({
   function takeOverFromDictation(text: string) {
     dictation.abort();
     const gap = /^[\p{L}\p{N}]/u.test(text) ? wordGap(navigator.language) : "";
-    setDraft((current) => withSpoken(current, text, gap));
+    setDraft((current) => (draftRef.current = withSpoken(current, text, gap)));
   }
 
   function addFiles(incoming: readonly File[]) {
@@ -267,7 +267,7 @@ export function ConversationComposer({
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || disabled) return;
+    if ((!text && !files.length) || disabled || loading) return;
     const sendFiles = canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
     endBrowsing();
     editsRef.current.clear();
@@ -411,7 +411,6 @@ export function ConversationComposer({
             if (box.value && height > oneLine + 4) setStacked(true);
           }}
           onKeyDown={(event) => {
-            // While dictating, only a lone character is typing. Ctrl+Alt is AltGr on Windows, so it types.
             const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
             if (nativeEvent.isComposing) return;
             if (matches(bindings.send, nativeEvent)) {
@@ -419,11 +418,12 @@ export function ConversationComposer({
               void submit();
               return;
             }
-            if (dictation.supported && matches(bindings.dictate, nativeEvent)) {
+            if (dictation.supported && !loading && matches(bindings.dictate, nativeEvent)) {
               event.preventDefault();
               toggleDictation();
               return;
             }
+            // While dictating, only a lone character is typing. Ctrl+Alt is AltGr on Windows, so it types.
             if (dictation.listening) {
               if (key === "Escape") {
                 event.preventDefault();
@@ -440,7 +440,7 @@ export function ConversationComposer({
               if (key.length !== 1 || isShortcut) return;
               event.preventDefault();
               takeOverFromDictation(key);
-  return;
+              return;
             }
             // Arrows step through sent messages.
             const box = event.currentTarget;

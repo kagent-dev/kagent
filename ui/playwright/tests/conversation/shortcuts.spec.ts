@@ -12,6 +12,8 @@ const fromReader = (page: Page, text: string) =>
 async function pressToSend(page: Page, text: string, keys: string, sends: boolean) {
   const input = page.getByTestId("conversation-input");
   const turn = sends ? await beginTurn(page) : undefined;
+  // Keys wait, like Send, until the agent has loaded.
+  await expect(page.getByTestId("conversation-composer")).not.toHaveAttribute("aria-busy");
   await input.fill(text);
   await input.press(keys);
   if (turn) {
@@ -42,8 +44,8 @@ test("conversation: the shortcuts dialog opens, and Send can be changed, cleared
     await page.keyboard.press("?");
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("h3")).toHaveText(["Message box", "Dictation", "Conversation"]);
-    await expect(dialog.locator("li")).toHaveCount(9);
-    await expect(dialog.getByTestId("shortcut-fixed")).toHaveCount(3);
+    await expect(dialog.locator("li")).toHaveCount(11);
+    await expect(dialog.getByTestId("shortcut-fixed")).toHaveCount(5);
     await expect(sendRow.locator("kbd")).toHaveText(mac ? ["⌘", "↵"] : ["Ctrl", "Enter"]);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

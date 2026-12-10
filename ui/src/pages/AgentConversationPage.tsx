@@ -537,6 +537,7 @@ export function AgentConversationPage() {
       enqueueMessage(text, files);
       return;
     }
+    setSentCount((count) => count + 1);
     await conversationSend(text, files);
   }, [conversationSend, enqueueMessage, queueForConversation, refusedHead]);
 
@@ -922,10 +923,7 @@ export function AgentConversationPage() {
             />
             <ConversationComposer
               ref={composerRef}
-              send={(text, files) => {
-                setSentCount((count) => count + 1);
-                return sendFromComposer(text, files);
-              }}
+              send={sendFromComposer}
               isStreaming={conversation.phase === "streaming"}
               onCancel={cancelTurn}
               enqueue={enqueueMessage}

@@ -135,6 +135,8 @@ test("conversation: the agent panel stays open while a new conversation starts",
         if (document.querySelector('[data-testid="conversation-agent-context-session-loading"]')) seen.skeleton = true;
       }).observe(document.body, { childList: true, subtree: true, attributes: true });
     });
+    // Enter waits, like Send, until the agent has loaded.
+    await expect(page.getByTestId("conversation-composer")).not.toHaveAttribute("aria-busy");
     await page.getByTestId("conversation-input").fill("Which pods are failing?");
     await page.getByTestId("conversation-input").press("Enter");
     await expect(page).toHaveURL(/\/conversation$/);

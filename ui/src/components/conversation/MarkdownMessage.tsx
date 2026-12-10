@@ -305,11 +305,6 @@ function markdownStyles(theme: Theme, p: MarkdownPalette) {
     & [data-md-code] {
       margin: 0.4em 0 1.1em;
     }
-    /* The editor hides its caret, so focus shows on the frame. */
-    & [data-md-code]:has([data-md-code-body]:focus-within) {
-      outline: 2px solid ${theme.color.primaryText};
-      outline-offset: 2px;
-    }
 
     & [data-md-table-frame] {
       margin: 0.4em 0 1.1em;

@@ -55,6 +55,8 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
 export const FIXED_SHORTCUTS: FixedShortcut[] = [
   { label: "Send message", group: "Message box", binding: { key: "Enter" } },
   { label: "New line", group: "Message box", binding: { key: "Enter", shift: true } },
+  { label: "Previous sent message", group: "Message box", binding: { key: "ArrowUp" } },
+  { label: "Next sent message", group: "Message box", binding: { key: "ArrowDown" } },
   { label: "Stop dictation", group: "Dictation", binding: { key: "Escape" } },
 ];
 
@@ -212,7 +214,8 @@ export function bindingProblem(id: ShortcutId, binding: Binding, bindings: Bindi
   }
   const mod = mac ? "⌘" : "Ctrl";
   // Option types characters on a Mac (⌥E is é), and Ctrl+Alt is AltGr elsewhere.
-  if (SHORTCUTS[id].scope === "composer" && typesText(binding, mac)) {
+  // Without one, a message box shortcut also takes keys the box uses, like the arrows and Backspace.
+  if (SHORTCUTS[id].scope === "composer" && ((!binding.mod && !binding.alt) || typesText(binding, mac))) {
     if (binding.alt) return mac ? "Option types characters. Add ⌘." : "Ctrl+Alt types characters on some keyboards. Drop Alt.";
     return `Add ${mod}, or it fires while you type.`;
   }
