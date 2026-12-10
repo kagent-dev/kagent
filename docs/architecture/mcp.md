@@ -87,6 +87,13 @@ reach the model. The MCP SDK caches filtered responses and owns TTL expiry and
 catalog-notification invalidation. Cached tools remain filtered. Credentials,
 approvals, and tool-call authorization continue to apply.
 
+When multiple MCP bindings on an agent expose a tool with the same name, the Go
+ADK prefixes only the colliding tool names with the server's namespace and name
+(falling back to the server host or command when unnamed, and truncating with a
+short hash when needed to stay within model function-name limits). Non-colliding
+tools keep their original names, and allowlists and MCP wire calls always use
+the original server tool names.
+
 If discovery fails, that server's toolset stays hidden for the current A2A
 execution, including subsequent model steps and subagent calls. Healthy toolsets
 remain available. The next execution retries, including an approval continuation.

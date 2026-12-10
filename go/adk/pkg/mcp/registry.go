@@ -74,6 +74,7 @@ func allowedRequestHeaders(ctx context.Context, allowed []string) map[string]str
 // reducing parameter sprawl across createTransport / initializeToolSet.
 type mcpServerParams struct {
 	Name                  string // the configured name; empty when the configuration gave none
+	Namespace             string // the server's Kubernetes namespace, when compiled from a cluster resource
 	URL                   string
 	Headers               map[string]string
 	AllowedHeaders        []string              // header names to forward from incoming request
@@ -125,7 +126,7 @@ func CreateToolsets(
 	headerProvider DynamicHeaderProvider,
 ) []tool.Toolset {
 	log := logging.FromContext(ctx)
-	var toolsets []tool.Toolset
+	var toolsets []*mcpAppToolset
 
 	log.InfoContext(ctx, "processing stdio MCP tools", "stdio_tools_count", len(stdioTools))
 	for i, stdioTool := range stdioTools {
@@ -143,6 +144,7 @@ func CreateToolsets(
 	for i, httpTool := range httpTools {
 		params := mcpServerParams{
 			Name:                  httpTool.GetName(),
+			Namespace:             httpTool.GetNamespace(),
 			URL:                   httpTool.Params.Url,
 			Headers:               httpTool.Params.Headers,
 			AllowedHeaders:        httpTool.AllowedHeaders,
@@ -167,6 +169,7 @@ func CreateToolsets(
 	for i, sseTool := range sseTools {
 		params := mcpServerParams{
 			Name:                  sseTool.GetName(),
+			Namespace:             sseTool.GetNamespace(),
 			URL:                   sseTool.Params.Url,
 			Headers:               sseTool.Params.Headers,
 			AllowedHeaders:        sseTool.AllowedHeaders,
@@ -187,11 +190,21 @@ func CreateToolsets(
 		toolsets = append(toolsets, ts)
 	}
 
-	return toolsets
+	if len(toolsets) == 0 {
+		return nil
+	}
+	if len(toolsets) > 1 {
+		bindToolsetGroup(toolsets)
+	}
+	result := make([]tool.Toolset, len(toolsets))
+	for i, ts := range toolsets {
+		result[i] = ts
+	}
+	return result
 }
 
 // addToolset logs, initializes, and returns a single MCP toolset.
-func addToolset(ctx context.Context, log *slog.Logger, params mcpServerParams, tools []string, requireApproval bool, label string, index int) (tool.Toolset, error) {
+func addToolset(ctx context.Context, log *slog.Logger, params mcpServerParams, tools []string, requireApproval bool, label string, index int) (*mcpAppToolset, error) {
 	if params.Headers == nil {
 		params.Headers = make(map[string]string)
 	}
@@ -409,5 +422,9 @@ func initializeToolSet(ctx context.Context, params mcpServerParams, toolFilter m
 		return nil, fmt.Errorf("failed to create MCP toolset for %s: %w", params.URL, err)
 	}
 
-	return &mcpAppToolset{inner: &urlElicitationToolset{inner: toolset, server: params.displayName()}, discovery: discovery}, nil
+	return &mcpAppToolset{
+		inner:      &urlElicitationToolset{inner: toolset, server: params.displayName()},
+		discovery:  discovery,
+		basePrefix: serverBasePrefix(params),
+	}, nil
 }
