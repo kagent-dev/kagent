@@ -15,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
@@ -23,20 +23,29 @@ import (
 // ToolCaller executes the exact saved MCP operation once the person allowed
 // it, by approving it or by completing the URL elicitation it asked for.
 type ToolCaller interface {
-	Call(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error)
+	Call(context.Context, string, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 }
 
-// toolNotExecutedError proves that no tools/call request was sent, or that the
-// server asked for input instead of running the tool. Other call errors remain
-// uncertain because a remote side effect may have occurred. elicitation is the
-// URL the server asked the person to open, when it sent one.
+// toolNotExecutedError proves that no tools/call request was sent.
 type toolNotExecutedError struct {
-	err         error
-	elicitation *mcp.ElicitParams
+	err error
 }
 
 func (e *toolNotExecutedError) Error() string { return e.err.Error() }
 func (e *toolNotExecutedError) Unwrap() error { return e.err }
+
+// inputRequiredContinuation stays private because requestState is opaque server data.
+type inputRequiredContinuation struct {
+	RequestState   string               `json:"request_state,omitempty"`
+	InputResponses mcp.InputResponseMap `json:"input_responses"`
+}
+
+type toolInputRequiredError struct {
+	elicitation  *mcp.ElicitParams
+	continuation *inputRequiredContinuation
+}
+
+func (*toolInputRequiredError) Error() string { return "MCP tool requires URL elicitation" }
 
 type MCPCaller struct {
 	servers     map[string]config.MCPServer
@@ -53,19 +62,19 @@ func NewMCPCaller(servers map[string]config.MCPServer, environment []string) *MC
 	return &MCPCaller{servers: servers, environment: values}
 }
 
-func (c *MCPCaller) Call(ctx context.Context, server, tool string, args map[string]any) (result *mcp.CallToolResult, returnErr error) {
+func (c *MCPCaller) Call(ctx context.Context, server string, params *mcp.CallToolParams) (result *mcp.CallToolResult, returnErr error) {
 	called := false
 	defer func() {
 		if !called && returnErr != nil {
 			returnErr = &toolNotExecutedError{err: returnErr}
 		}
 	}()
-	cfg, ok := c.servers[server]
-	if !ok || len(cfg.EnabledTools) > 0 && !slices.Contains(cfg.EnabledTools, tool) {
-		return nil, fmt.Errorf("deferred MCP tool %s.%s is not configured", server, tool)
+	serverConfig, ok := c.servers[server]
+	if params == nil || !ok || len(serverConfig.EnabledTools) > 0 && !slices.Contains(serverConfig.EnabledTools, params.Name) {
+		return nil, fmt.Errorf("deferred MCP tool is not configured for server %s", server)
 	}
-	headers := make(http.Header, len(cfg.Headers))
-	for name, value := range cfg.Headers {
+	headers := make(http.Header, len(serverConfig.Headers))
+	for name, value := range serverConfig.Headers {
 		if strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
 			variable := strings.TrimSuffix(strings.TrimPrefix(value, "${"), "}")
 			var present bool
@@ -78,9 +87,11 @@ func (c *MCPCaller) Call(ctx context.Context, server, tool string, args map[stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	// The caller answers no input requests; one returned means the tool did not run.
-	client := mcp.NewClient(&mcp.Implementation{Name: "kagent-codex", Version: "1"}, &mcp.ClientOptions{MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true}})
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: cfg.URL,
+	client := mcp.NewClient(&mcp.Implementation{Name: "kagent-codex", Version: "1"}, &mcp.ClientOptions{
+		Capabilities:   &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}},
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: serverConfig.URL,
 		HTTPClient: &http.Client{Transport: otelhttp.NewTransport(&mcpHeaderTransport{headers: headers}),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil)
 	if err != nil {
@@ -97,44 +108,57 @@ func (c *MCPCaller) Call(ctx context.Context, server, tool string, args map[stri
 		return nil, err
 	}
 	called = true
-	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-	if elicitation, asked := requestedInput(result, err); asked {
-		return nil, &toolNotExecutedError{err: fmt.Errorf("MCP server %s asked for input before running %s", server, tool), elicitation: elicitation}
+	result, err = session.CallTool(ctx, params)
+	if elicitation, continuation, asked := requestedInput(result, err); asked {
+		if elicitation == nil {
+			return nil, fmt.Errorf("MCP tool requires unsupported input")
+		}
+		return nil, &toolInputRequiredError{elicitation: elicitation, continuation: continuation}
 	}
 	return result, err
 }
 
-// requestedInput reports whether the server asked for input instead of
-// running the tool, and returns the first URL elicitation it can relay.
-func requestedInput(result *mcp.CallToolResult, err error) (*mcp.ElicitParams, bool) {
-	var elicitations []*mcp.ElicitParams
+// requestedInput retains the server's continuation and selects one URL elicitation.
+// Other safe URLs remain unanswered; forms and unsafe URLs are declined on retry.
+func requestedInput(result *mcp.CallToolResult, err error) (*mcp.ElicitParams, *inputRequiredContinuation, bool) {
 	var rpcErr *jsonrpc.Error
 	switch {
 	case errors.As(err, &rpcErr):
 		if rpcErr.Code != mcp.CodeURLElicitationRequired {
-			return nil, false
+			return nil, nil, false
 		}
 		var data struct {
 			Elicitations []*mcp.ElicitParams `json:"elicitations"`
 		}
 		if json.Unmarshal(rpcErr.Data, &data) == nil {
-			elicitations = data.Elicitations
-		}
-	case err == nil && result != nil && result.NeedsInput():
-		for _, key := range slices.Sorted(maps.Keys(result.InputRequests)) {
-			if params, ok := result.InputRequests[key].(*mcp.ElicitParams); ok {
-				elicitations = append(elicitations, params)
+			for _, elicitation := range data.Elicitations {
+				if elicitation != nil && elicitation.Mode == "url" && a2a.ValidateElicitationURL(elicitation.URL) == nil {
+					return elicitation, nil, true
+				}
 			}
 		}
-	default:
-		return nil, false
-	}
-	for _, elicitation := range elicitations {
-		if elicitation != nil && elicitation.Mode == "url" && apia2a.ValidateElicitationURL(elicitation.URL) == nil {
-			return elicitation, true
+	case err == nil && result != nil && result.NeedsInput():
+		continuation := &inputRequiredContinuation{RequestState: result.RequestState, InputResponses: make(mcp.InputResponseMap)}
+		var selected *mcp.ElicitParams
+		for _, key := range slices.Sorted(maps.Keys(result.InputRequests)) {
+			params, ok := result.InputRequests[key].(*mcp.ElicitParams)
+			if !ok || params == nil {
+				return nil, nil, true
+			}
+			if params.Mode == "url" && a2a.ValidateElicitationURL(params.URL) == nil {
+				if selected == nil {
+					selected = params
+					continuation.InputResponses[key] = &mcp.ElicitResult{Action: a2a.URLElicitationAccept}
+				}
+			} else {
+				continuation.InputResponses[key] = &mcp.ElicitResult{Action: a2a.URLElicitationDecline}
+			}
 		}
+		return selected, continuation, true
+	default:
+		return nil, nil, false
 	}
-	return nil, true
+	return nil, nil, true
 }
 
 type mcpHeaderTransport struct{ headers http.Header }

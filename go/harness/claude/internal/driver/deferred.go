@@ -424,7 +424,7 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 		return runtime.Outcome{Pending: p}, nil
 	}
 	if err != nil || outcome.Pending != nil {
-		return outcome, err // Another input request has already replaced the record.
+		return outcome, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
