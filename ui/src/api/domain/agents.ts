@@ -5,10 +5,16 @@ import type { AgentTemplate, AgentTemplateSpec } from "./agentTemplates";
 export type AgentTemplateSource =
   | { inline: AgentTemplateSpec; ref?: never }
   | { ref: { name: string }; inline?: never };
+/** Omitted `group` and `kind` mean an `api.kagent.dev` EgressPolicy. */
+export interface EgressPolicyRef {
+  group?: string;
+  kind?: string;
+  name: string;
+}
 export interface AgentSpec {
   template: AgentTemplateSource;
   harnessRef: { name: string };
-  egressPolicyRefs?: { name: string }[];
+  egressPolicyRefs?: EgressPolicyRef[];
 }
 /** One condition the controller recorded for an Agent. */
 export interface AgentCondition {
