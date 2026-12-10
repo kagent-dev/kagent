@@ -266,6 +266,68 @@ func TestInvalidEgressReferencesRevokeAll(t *testing.T) {
 	}
 }
 
+func providerEgressPolicy(namespace, provider, path string) *v1alpha3.EgressPolicy {
+	return &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "github"}, Spec: v1alpha3.EgressPolicySpec{
+		Destinations: []v1alpha3.EgressDestination{{Origin: "https://api.github.com", Authentication: &v1alpha3.EgressAuthentication{
+			Header: "Authorization", Prefix: new("token "), CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: provider, Path: path},
+		}}},
+	}}
+}
+
+func compileProviderPolicy(t *testing.T, policy *v1alpha3.EgressPolicy) translator.EgressGrantResolution {
+	t.Helper()
+	return translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy), policy.Namespace, []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+}
+
+func TestEgressPolicyCredentialProvider(t *testing.T) {
+	const provider = "github-app.example.com"
+
+	t.Run("Given a policy in team-a, when it names a provider, assert that the credential URI names the provider, the policy namespace and the path", func(t *testing.T) {
+		resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", provider, "my-org/token"))
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []egress.Credential{{Origin: "https://api.github.com:443", Header: "authorization", Prefix: "token ", URI: "ate-secret://github-app.example.com/team-a/my-org/token"}}, resolution.Access.Credentials)
+	})
+
+	t.Run("Given a policy in team-b, when it names the same provider and path, assert that its URI carries its own namespace", func(t *testing.T) {
+		resolution := compileProviderPolicy(t, providerEgressPolicy("team-b", provider, "my-org/token"))
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, "ate-secret://github-app.example.com/team-b/my-org/token", resolution.Access.Credentials[0].URI)
+	})
+
+	for _, scenario := range []struct {
+		name, provider, path, message string
+	}{
+		{"the reserved Kubernetes Secret provider", "k8s.io", "default/other/auth/token", "reserved"},
+		{"a reserved kagent provider", "caller-token.kagent.dev", "token", "reserved"},
+		{"a path that climbs to another namespace", provider, "../team-b/token", "path"},
+		{"a path with an empty segment", provider, "my-org//token", "path"},
+		{"a path with a leading slash", provider, "/team-b/token", "path"},
+		{"a percent-encoded path", provider, "..%2Fteam-b/token", "path"},
+		{"a path with a query", provider, "token?namespace=team-b", "path"},
+		{"an empty path", provider, "", "path"},
+		{"a provider name with a path", provider + "/team-b", "token", "DNS name"},
+	} {
+		t.Run("Given a policy in team-a, when it names "+scenario.name+", assert that the policy grants nothing", func(t *testing.T) {
+			resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", scenario.provider, scenario.path))
+			require.Empty(t, resolution.Access.Destinations)
+			require.Empty(t, resolution.Access.Credentials)
+			require.Len(t, resolution.Issues, 1)
+			require.Equal(t, "team-a/github", resolution.Issues[0].Policy)
+			require.Equal(t, v1alpha3.EgressPoliciesReasonInvalidEgressPolicy, resolution.Issues[0].Reason)
+			require.Contains(t, resolution.Issues[0].Message, scenario.message)
+		})
+	}
+
+	t.Run("Given a policy in team-a, when it sets a provider and a Secret on one destination, assert that the policy grants nothing", func(t *testing.T) {
+		policy := providerEgressPolicy("team-a", provider, "token")
+		policy.Spec.Destinations[0].Authentication.SecretKeyRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
+		resolution := compileProviderPolicy(t, policy)
+		require.Empty(t, resolution.Access.Credentials)
+		require.Len(t, resolution.Issues, 1)
+		require.Contains(t, resolution.Issues[0].Message, "exactly one")
+	})
+}
+
 func TestEgressPolicyReferenceKinds(t *testing.T) {
 	t.Run("Given an EgressPolicy, when a reference names its group and kind, assert that its grant applies", func(t *testing.T) {
 		policy, secret := egressPolicy()

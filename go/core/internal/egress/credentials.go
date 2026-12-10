@@ -3,6 +3,7 @@ package egress
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -133,6 +134,39 @@ func validateActorJWT(source *ActorJWT) error {
 		seen[audience] = true
 	}
 	return nil
+}
+
+var providerCredentialPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
+
+// ReservedCredentialProvider reports whether name belongs to a built-in
+// provider. Policies and administrators cannot select these: k8s.io reads
+// Secrets, and kagent.dev names serve kagent's own credentials.
+func ReservedCredentialProvider(name string) bool {
+	return name == "k8s.io" || name == "kagent.dev" || strings.HasSuffix(name, ".kagent.dev")
+}
+
+// ProviderCredentialURI is ate-secret://<provider>/<namespace>/<path> for an
+// external credential provider. The namespace is the selecting policy's, so a
+// provider can compare it with the calling Actor's identity. Path segments
+// cannot be empty, "." or "..", which keeps the namespace segment fixed.
+func ProviderCredentialURI(provider, namespace, path string) (string, error) {
+	if len(validation.IsDNS1123Subdomain(provider)) != 0 {
+		return "", fmt.Errorf("credential provider name must be a lowercase DNS name")
+	}
+	if ReservedCredentialProvider(provider) {
+		return "", fmt.Errorf("credential provider name %q is reserved", provider)
+	}
+	if len(validation.IsDNS1123Label(namespace)) != 0 {
+		return "", fmt.Errorf("invalid credential namespace %q", namespace)
+	}
+	if len(path) > 512 || !providerCredentialPath.MatchString(path) {
+		return "", fmt.Errorf("credential provider path must be 1 to 512 characters of letters, digits, '.', '_' and '-' in segments separated by '/'")
+	}
+	uri := "ate-secret://" + provider + "/" + namespace + "/" + path
+	if err := validCredentialURI(uri); err != nil {
+		return "", err
+	}
+	return uri, nil
 }
 
 // validCredentialURI accepts ate-secret://<provider>/<path>. Provider names are
