@@ -136,7 +136,7 @@ spec:
                       name:
                         default: ""
                         description: |-
-                          Name of the referent.
+                          name of the referent.
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
@@ -183,21 +183,21 @@ spec:
                             Git HTTPS Authorization value. Only golden preparation receives this grant.
                           properties:
                             key:
-                              description: The key of the secret to select from.  Must
-                                be a valid secret key.
+                              description: key is the key of the secret to select
+                                from.  Must be a valid secret key.
                               type: string
                             name:
                               default: ""
                               description: |-
-                                Name of the referent.
+                                name of the referent.
                                 This field is effectively required, but due to backwards compatibility is
                                 allowed to be empty. Instances of this type with an empty value here are
                                 almost certainly wrong.
                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                               type: string
                             optional:
-                              description: Specify whether the Secret or its key must
-                                be defined
+                              description: optional specifies whether the Secret or
+                                its key must be defined
                               type: boolean
                           required:
                           - key
@@ -256,6 +256,7 @@ spec:
                       format: date-time
                       type: string
                     message:
+                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -294,7 +295,6 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
-                  - message
                   - reason
                   - status
                   - type
