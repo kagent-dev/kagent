@@ -498,7 +498,7 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 
 	state := a2a.BuildRemoteHitlState(task, s.name)
 	if state == nil {
-		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned input_required without a valid HITL extension, canceling its task", "tool", s.name, "task_id", task.ID)
+		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned a waiting task without a valid HITL extension", "tool", s.name, "task_id", task.ID, "task_state", task.Status.State)
 		s.cancelChildTask(ctx, task.ID)
 		return remoteA2AResponse{
 			Error:             fmt.Sprintf("Remote agent '%s' requested input without a valid HITL extension.", s.name),
@@ -532,8 +532,8 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 	}
 
 	hint := a2a.RemoteHitlHint(state)
-	logging.FromContext(ctx).InfoContext(ctx, "subagent returned input_required, requesting confirmation from parent",
-		"tool", s.name, "task_id", task.ID)
+	logging.FromContext(ctx).InfoContext(ctx, "subagent requested parent input",
+		"tool", s.name, "task_id", task.ID, "task_state", task.Status.State)
 
 	if err := ctx.RequestConfirmation(hint, state.ToMap()); err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "failed to request confirmation", "tool", s.name, "error", err)
@@ -557,8 +557,7 @@ func (s *remoteA2AState) refuseURLElicitation(ctx adkagent.Context, task *a2atyp
 	}
 }
 
-// cancelChildTask makes a best-effort CancelTask call so a child task that
-// paused again on resume does not stay stranded in input_required.
+// Cancellation errors are logged so the parent can finish its own cleanup.
 func (s *remoteA2AState) cancelChildTask(ctx adkagent.Context, taskID a2atype.TaskID) {
 	if taskID == "" || s.a2aClient == nil {
 		return
