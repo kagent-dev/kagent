@@ -63,13 +63,13 @@ type AgentSpec struct {
 	// EgressPolicyRefs grants additional access to the whole runtime, including
 	// shared subagents. Policies resolve in this Agent's namespace. Integration
 	// access inferred from models and tools is always included. Changes update
-	// existing Sessions without a new invocation or runtime restart.
+	// existing Sessions without a new invocation or runtime restart. Names are
+	// unique across kinds.
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:XValidation:rule="self.all(ref, has(ref.name) && ref.name != '')",message="egressPolicyRefs requires non-empty names"
 	// +listType=map
 	// +listMapKey=name
-	EgressPolicyRefs []corev1.LocalObjectReference `json:"egressPolicyRefs,omitempty"`
+	EgressPolicyRefs []EgressPolicyReference `json:"egressPolicyRefs,omitempty"`
 }
 
 // AgentTemplateSource selects portable behavior inline or by local reference.
@@ -117,8 +117,8 @@ type AgentStatus struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Conditions report runtime readiness and independent egress grant admission.
 	// EgressPoliciesApplied is False for EgressPolicyNotFound, InvalidEgressPolicy,
-	// or EgressGrantConflict; Applied means all grants are admitted. Grant issues
-	// do not affect Ready.
+	// InvalidKind, or EgressGrantConflict; Applied means all grants are admitted.
+	// Grant issues do not affect Ready.
 	// +kubebuilder:validation:MaxItems=5
 	// +listType=map
 	// +listMapKey=type
