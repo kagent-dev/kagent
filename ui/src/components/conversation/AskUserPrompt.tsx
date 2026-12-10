@@ -128,6 +128,17 @@ export function AskUserPrompt({
     setToolDecisions((current) => new Map(current).set(id, approved));
   }
 
+  function clearToolDecision(id: string) {
+    if (isSent || isBusy) return;
+    const drop = <T,>(current: Map<string, T>) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    };
+    setToolDecisions(drop);
+    setRejectionReasons(drop);
+  }
+
   function setRejectionReason(id: string, reason: string) {
     setRejectionReasons((current) => new Map(current).set(id, reason));
   }
@@ -270,6 +281,7 @@ export function AskUserPrompt({
         controls={{
           decide: setToolDecision,
           isLocked,
+          clear: clearToolDecision,
           reset: () => {
             setToolDecisions(new Map());
             setRejectionReasons(new Map());
@@ -283,6 +295,9 @@ export function AskUserPrompt({
             ) : null,
           reasonField: (tool) => (
             <Input.TextArea
+              allowClear
+              // A softer edge at rest than a main field; hover and focus keep theirs.
+              css={{ "&&&:not(:hover):not(:focus-within)": { borderColor: theme.color.border } }}
               data-testid={`conversation-approval-reason-${tool.id}`}
               aria-label={`Reason for rejecting ${tool.name}`}
               autoFocus={isSingle}

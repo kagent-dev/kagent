@@ -1,8 +1,13 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, RotateCcw, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
-import type { HitlTool, ToolApprovalDecision } from "@/api";
+import { useLocation } from "react-router-dom";
+import { useTools, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { backLinkState } from "@/router/backLink";
+import { mcpServerTo } from "@/router/routes";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { ApprovalButton, ApprovalOutcome } from "./ApprovalButton";
 import { Collapse, ExpandAllButton } from "./Collapse";
@@ -17,6 +22,8 @@ export type ApprovalControls = {
   /** Chooses one row's outcome; rows show Allow and Deny when there are several. */
   decide: (toolId: string, approved: boolean) => void;
   isLocked: boolean;
+  /** Clears one row's choice and reason. */
+  clear: (toolId: string) => void;
   /** Clears every row's choice and reason. */
   reset: () => void;
   rowExtra?: (tool: HitlTool) => ReactNode;
@@ -89,6 +96,11 @@ export function ToolApprovalCard({
   dataKind?: string;
 }) {
   const theme = useTheme();
+  // Server and description come from the discovered tools, matched by name; a tool not found shows neither.
+  const { data: allTools } = useTools();
+  const discovered = useMemo(() => new Map(allTools?.map((tool) => [tool.id, tool])), [allTools]);
+  // Rows with anything to open: arguments, or the tool's server and description.
+  const withArgs = rows.filter((row) => hasArgs(row.tool) || discovered.has(row.tool.name)).map((row) => row.tool.id);
   const isDecided = !controls;
   const approved = rows.filter((row) => row.decision?.approved).length;
   const HeaderIcon = !isDecided ? ShieldAlert : approved === rows.length ? ShieldCheck : approved === 0 ? ShieldX : Shield;
@@ -100,7 +112,7 @@ export function ToolApprovalCard({
         ? theme.color.dangerText
         : theme.color.warningText;
   const [openIds, setOpenIds] = useState(() => new Set(rows.map((row) => row.tool.id).filter((id) => openArgs.has(id))));
-  const withArgs = rows.filter((row) => hasArgs(row.tool)).map((row) => row.tool.id);
+
   const isAllOpen = withArgs.every((id) => openIds.has(id));
   const setArgsOpen = (ids: string[], open: boolean) => {
     for (const id of ids) {
@@ -137,7 +149,7 @@ export function ToolApprovalCard({
           alignItems: "center",
           gap: PAD,
           minHeight: 24,
-          padding: `${PAD}px ${PAD}px ${theme.space(1)}`,
+          padding: `${PAD}px ${PAD}px 6px`,
           color: theme.color.text,
           fontSize: 13,
           fontWeight: 600,
@@ -182,11 +194,12 @@ export function ToolApprovalCard({
         ) : null}
       </div>
       {/* Raised tiles, inset like the rows of an open tool group. */}
-      <div css={{ display: "grid", gap: theme.space(1), padding: `${theme.space(1)} ${theme.space(2)}`, minWidth: 0 }}>
+      <div css={{ display: "grid", gap: 6, padding: `6px ${theme.space(2)}`, minWidth: 0 }}>
         {rows.map((row) => (
           <Row
             key={row.tool.id}
             row={row}
+            discovered={discovered.get(row.tool.name)}
             controls={controls}
             hasChoices={rows.length > 1}
             isOpen={openIds.has(row.tool.id)}
@@ -229,12 +242,14 @@ export function ToolApprovalCard({
 /** One tool, laid out like a tool-call row: icon and name, then its status or Allow/Deny at the right end. */
 function Row({
   row,
+  discovered,
   controls,
   hasChoices,
   isOpen,
   onToggle,
 }: {
   row: ApprovalRow;
+  discovered?: ToolsResponse;
   controls?: ApprovalControls;
   hasChoices: boolean;
   isOpen: boolean;
@@ -305,7 +320,7 @@ function Row({
           "&:has(> button[aria-expanded]:active)": { background: tile.pressBg },
         }}
       >
-        {hasArgs(tool) ? (
+        {hasArgs(tool) || discovered ? (
           <button
             type="button"
             aria-expanded={isOpen}
@@ -354,20 +369,40 @@ function Row({
             >
               Deny
             </ApprovalButton>
+            {/* Its space is kept while hidden, so choosing doesn't shift the row. */}
+            <ConfigProvider theme={{ token: { motion: false } }}>
+              <Tooltip title="Reset">
+                <ApprovalButton
+                  kind="quiet"
+                  aria-label={`Reset ${tool.name || "tool"}`}
+                  data-testid={`conversation-approval-clear-${tool.id}`}
+                  icon={<RotateCcw size={ICON} aria-hidden />}
+                  disabled={controls?.isLocked || state === "pending"}
+                  onClick={() => controls?.clear(tool.id)}
+                  css={{ visibility: state === "pending" ? "hidden" : undefined }}
+                />
+              </Tooltip>
+            </ConfigProvider>
           </div>
         ) : null}
       </div>
       <Collapse open={isOpen} lazy>
-        <div css={{ padding: `6px ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
-          <Payload label="Arguments" testId="conversation-approval-args" body={stableJson(tool.args)} />
+        <div css={{ display: "grid", gap: theme.space(2), padding: `${discovered ? 11 : 6}px ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
+          {discovered ? <ToolInfo tool={discovered} /> : null}
+          {hasArgs(tool) ? <Payload label="Arguments" testId="conversation-approval-args" body={stableJson(tool.args)} /> : null}
         </div>
       </Collapse>
       {controls?.rowExtra ? controls.rowExtra(tool) : null}
-      {state === "rejected" ? (
+      {controls ? (
+        // Slides open rather than popping in under the row.
+        <Collapse open={state === "rejected"} lazy>
+          <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
+            {controls.reasonField(tool)}
+          </div>
+        </Collapse>
+      ) : state === "rejected" ? (
         <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
-          {controls ? (
-            controls.reasonField(tool)
-          ) : (
+          {(
             <div
               data-testid="conversation-approval-reason"
               css={[reasonBoxCss(theme), { color: decision?.rejectionReason ? theme.color.text : theme.color.textMuted }]}
@@ -409,6 +444,69 @@ export function ApprovalOutcomeTag({ tool, approved }: { tool: HitlTool; approve
         </ApprovalOutcome>
       </Tooltip>
     </ConfigProvider>
+  );
+}
+
+/** Where a tool comes from, linked, and its description, two lines at most until the reader asks for the rest. */
+export function ToolInfo({ tool }: { tool: ToolsResponse }) {
+  const theme = useTheme();
+  const location = useLocation();
+  const [namespace, name] = tool.server_name.includes("/") ? tool.server_name.split("/", 2) : ["", tool.server_name];
+  const text = tool.description;
+  const ref = useRef<HTMLDivElement>(null);
+  const [isOpen, setOpen] = useState(false);
+  const [isClipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    // Measured only while clamped; once open it keeps its "See less".
+    if (!el || isOpen || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setClipped(el.scrollHeight > el.clientHeight + 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isOpen]);
+  return (
+    <div css={{ display: "grid", justifyItems: "start", gap: 2, color: theme.color.textMuted, fontSize: 12, lineHeight: 1.5 }}>
+      <div css={{ color: theme.color.text, fontWeight: 600 }}>MCP server</div>
+      {/* Opens the server's page searched to this tool. */}
+      <ResourceLink
+        mono
+        to={mcpServerTo({ namespace, name, groupKind: tool.group_kind }, tool.id)}
+        state={backLinkState(location, "Conversation")}
+        icon={resourceIcons.mcpServer}
+        aria-label={`Open ${tool.id} on MCP server ${tool.server_name}`}
+        data-testid="conversation-approval-server"
+      >
+        {tool.server_name}
+      </ResourceLink>
+      {text ? <div css={{ color: theme.color.text, fontWeight: 600, marginTop: 7 }}>Description</div> : null}
+      <div
+        ref={ref}
+        data-testid="conversation-approval-description"
+        css={isOpen ? undefined : { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+      >
+        {text}
+      </div>
+      {isClipped ? (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={() => setOpen(!isOpen)}
+          css={{
+            padding: 0,
+            border: "none",
+            background: "none",
+            color: theme.color.primaryText,
+            font: "inherit",
+            cursor: "pointer",
+            "&:hover": { textDecoration: "underline" },
+            "&:active": { opacity: 0.7 },
+            "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 2 },
+          }}
+        >
+          {isOpen ? "See less" : "See more"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
 import { ConfigProvider, Tooltip } from "antd";
 import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
-import type { ConversationDataPart } from "@/api";
+import { useTools, type ConversationDataPart, type ToolsResponse } from "@/api";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { markdownPalette, useNestedTile, type SyntaxColors } from "./markdownPalette";
@@ -12,7 +12,7 @@ import { CODE_METRICS } from "./codeMetrics";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
 import { pairToolParts, type ToolApproval, type ToolApprovals, type ToolPairing, type ToolUse } from "./toolRuns";
-import { ApprovalOutcomeTag } from "./ToolApprovalCard";
+import { ApprovalOutcomeTag, ToolInfo } from "./ToolApprovalCard";
 
 type ToolStatus = "running" | "done" | "failed" | "not run" | "no result";
 
@@ -66,6 +66,9 @@ export function ToolCallGroup({
   const [openChoice, setOpen] = useState<boolean>();
   // Indexes of the rows whose details are open; rows are keyed by index too.
   const [openRows, setOpenRows] = useState<ReadonlySet<number>>(() => new Set());
+  // Each tool's server and description, matched by name, for its details.
+  const { data: allTools } = useTools();
+  const discovered = useMemo(() => new Map(allTools?.map((tool) => [tool.id, tool])), [allTools]);
   const uses = pairing ?? pairToolParts(parts, true);
   // A result missing from the pairing is drawn with its call, which may sit in an earlier message.
   const tools = parts.flatMap((part) => {
@@ -94,6 +97,7 @@ export function ToolCallGroup({
   const row = (tool: ToolSummary, index: number) => (
     <ToolRow
       tool={tool}
+      discovered={discovered.get(tool.name)}
       approval={approvalOf(tool)}
       nested={isGroup}
       isOpen={openRows.has(index)}
@@ -149,13 +153,14 @@ export function ToolCallGroup({
           <div
             css={{
               display: "grid",
-              padding: `${theme.space(1)} ${theme.space(2)} ${theme.space(2)}`,
+              gap: 6,
+              padding: `6px ${theme.space(2)}`,
               borderTop: `1px solid ${theme.color.borderStrong}`,
               minWidth: 0,
             }}
           >
             {tools.map((tool, index) => (
-              <div key={index} css={{ paddingTop: theme.space(1) }}>{row(tool, index)}</div>
+              <div key={index}>{row(tool, index)}</div>
             ))}
           </div>
         </Collapse>
@@ -168,12 +173,14 @@ export function ToolCallGroup({
 
 function ToolRow({
   tool,
+  discovered,
   approval,
   nested,
   isOpen,
   onToggle,
 }: {
   tool: ToolSummary;
+  discovered?: ToolsResponse;
   approval?: ToolApproval;
   nested: boolean;
   isOpen: boolean;
@@ -236,6 +243,9 @@ function ToolRow({
           {tool.name}
         </span>
       </ToggleLine>
+      {reason ? (
+        <div css={{ color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5, paddingInline: `${INDENT}px 12px` }}>Denied reason</div>
+      ) : null}
       {note ? (
         <div
           data-testid="conversation-tool-error"
@@ -258,6 +268,11 @@ function ToolRow({
       <Collapse open={isOpen} lazy>
         {/* The row's own bottom padding, when nothing below the details already gives it. */}
         <div data-row-details css={{ padding: `${theme.space(2)} 12px ${hasExtras ? 0 : theme.space(3)} ${INDENT}px`, minWidth: 0, cursor: "auto" }}>
+          {discovered ? (
+            <div css={{ marginBottom: theme.space(2) }}>
+              <ToolInfo tool={discovered} />
+            </div>
+          ) : null}
           <Panel>
             {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
             {tool.result !== undefined ? <Payload label="Result" testId="conversation-tool-result" body={tool.result} /> : null}

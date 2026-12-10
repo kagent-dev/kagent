@@ -73,7 +73,8 @@ export function ApprovalButton({
   /** A toggle whose other option is chosen: muted, but still clickable unless disabled. */
   isOff?: boolean;
   icon?: ReactNode;
-  children: ReactNode;
+  /** Left out for an icon-only button, which then needs an `aria-label`. */
+  children?: ReactNode;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
   const theme = useTheme();
   const { mode } = useThemeMode();
