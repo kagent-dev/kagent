@@ -319,11 +319,11 @@ function Row({
         )}
         {!controls && state !== "pending" ? (
           // In the same slot as the buttons, so it lands where the chosen one was.
-          <div css={{ display: "flex", alignSelf: "center", marginInlineEnd: theme.space(2), flexShrink: 0 }}>
+          <div css={{ display: "flex", alignSelf: "center", marginInlineEnd: theme.space(1), flexShrink: 0 }}>
             <ApprovalOutcomeTag tool={tool} approved={state === "approved"} />
           </div>
         ) : hasChoices ? (
-          <div ref={choicesRef} css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
+          <div ref={choicesRef} css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(1), flexShrink: 0 }}>
             <ApprovalButton
               kind="allow"
               isOn={state === "approved"}

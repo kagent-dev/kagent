@@ -211,8 +211,8 @@ function ToolRow({
         nested={nested}
         aside={
           approval ? (
-            // Inside the 36px line, so the row keeps its height.
-            <span css={{ display: "inline-flex", marginBlock: -4 }}>
+            // 4px from the tile's top, bottom and end; the row keeps its 36px height.
+            <span css={{ display: "inline-flex", marginBlock: -4, marginInlineEnd: -8 }}>
               <ApprovalOutcomeTag tool={approval.tool} approved={approval.decision.approved} />
             </span>
           ) : undefined
