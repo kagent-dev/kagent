@@ -82,7 +82,8 @@ type EgressCredentialProvider struct {
 	Name string `json:"name"`
 	// Path identifies the credential within the provider, as one or more
 	// segments separated by "/". The provider defines its meaning. The
-	// EgressPolicy's namespace always precedes it and cannot be overridden.
+	// namespace of the resource naming the provider always precedes it and
+	// cannot be overridden.
 	// +required
 	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`

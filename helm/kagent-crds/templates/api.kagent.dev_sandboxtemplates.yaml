@@ -187,7 +187,8 @@ spec:
                               description: |-
                                 Path identifies the credential within the provider, as one or more
                                 segments separated by "/". The provider defines its meaning. The
-                                EgressPolicy's namespace always precedes it and cannot be overridden.
+                                namespace of the resource naming the provider always precedes it and
+                                cannot be overridden.
                               maxLength: 512
                               pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
                               type: string
