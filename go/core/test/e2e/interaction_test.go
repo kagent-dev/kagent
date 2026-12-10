@@ -13,9 +13,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	goruntime "runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,29 +24,26 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/google/uuid"
 	"github.com/kagent-dev/mockllm"
-	"github.com/kagent-dev/mockmcp"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	adka2a "github.com/kagent-dev/kagent/go/adk/pkg/a2a"
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
-	"github.com/kagent-dev/kagent/go/core/internal/translator"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
-//go:embed mocks/invoke_agent.json mocks/invoke_golang_hitl_ask_user.json mocks/invoke_mcp_agent.json mocks/invoke_shared_agent.json mocks/invoke_structured_output.json mocks/invoke_native_ask_user.json
+//go:embed mocks/invoke_agent.json mocks/invoke_golang_hitl_ask_user.json mocks/invoke_shared_agent.json mocks/invoke_structured_output.json mocks/invoke_native_ask_user.json
 //go:embed mocks/invoke_mounted_skills.json mocks/invoke_egress_skill.json
 var interactionMocks embed.FS
 
@@ -63,9 +58,9 @@ func TestSessionInteraction(t *testing.T) {
 		fixture := newInteractionFixture(t, harness, interactionTarget(t), startInteractionMock(t))
 		_, _, task := fixture.send(t, "What is 2+2?")
 		if task.Status.State != a2atype.TaskStateCompleted {
-			t.Fatalf("A2A task state = %s, text = %q, want COMPLETED", task.Status.State, taskText(task))
+			t.Fatalf("A2A task state = %s, text = %q, want COMPLETED", task.Status.State, e2efixture.TaskText(task))
 		}
-		if text := taskText(task); !strings.Contains(text, "The answer is 4.") {
+		if text := e2efixture.TaskText(task); !strings.Contains(text, "The answer is 4.") {
 			t.Fatalf("A2A response text = %q, want mock LLM response", text)
 		}
 		// Completion is visible before idle suspension finishes. Wait separately
@@ -73,7 +68,7 @@ func TestSessionInteraction(t *testing.T) {
 		assertActorSuspended(t, fixture)
 		_, _, task = fixture.send(t, "What is 2+2?")
 		if task.Status.State != a2atype.TaskStateCompleted {
-			t.Fatalf("second A2A task state = %s, text = %q, want COMPLETED", task.Status.State, taskText(task))
+			t.Fatalf("second A2A task state = %s, text = %q, want COMPLETED", task.Status.State, e2efixture.TaskText(task))
 		}
 	})
 }
@@ -87,10 +82,10 @@ func TestSessionStructuredOutput(t *testing.T) {
 			t.Skip("the compiler only supports AgentTemplate outputSchema on the kagent harness")
 		}
 		target := interactionTarget(t)
-		kube := interactionKubeClient(t)
-		mcpURL, mcpServer := startMCPMock(t)
+		kube := e2efixture.KubeClient(t)
+		mcpURL, mcpServer := e2efixture.StartMCPMock(t)
 		model := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_structured_output.json")), nil)
-		template := createStructuredOutputInteractionTemplate(t, harness, kube, reachableModelURL(t, model.URL), mcpURL)
+		template := createStructuredOutputInteractionTemplate(t, harness, kube, e2efixture.ReachableModelURL(t, model.URL), mcpURL)
 		fixture := newInteractionFixtureForHarnessTemplate(t, target, harness.name, template.Name)
 		_, _, task := fixture.send(t, "Add 3 and 5 and return the structured result.")
 		assertStructuredOutputTask(t, task, 8, "three plus five equals eight")
@@ -169,7 +164,7 @@ func TestOpaqueBYOAgentInteraction(t *testing.T) {
 	fixture := newInteractionFixtureForHarnessTemplate(t, interactionTarget(t), "byo-e2e", "byo-smoke")
 	for range 2 {
 		_, _, task := fixture.send(t, "hello")
-		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(task), "BYO agent response") {
+		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(task), "BYO agent response") {
 			t.Fatalf("BYO A2A task = %+v", task)
 		}
 	}
@@ -200,7 +195,7 @@ func TestSessionAskUserSurvivesSuspension(t *testing.T) {
 			t.Fatalf("resume A2A task: %v", err)
 		}
 		completed, ok := response.(*a2atype.Task)
-		if !ok || completed.ID != waiting.ID || completed.ContextID != waiting.ContextID || completed.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(completed), "Using PostgreSQL") {
+		if !ok || completed.ID != waiting.ID || completed.ContextID != waiting.ContextID || completed.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(completed), "Using PostgreSQL") {
 			t.Fatalf("resumed A2A task = %#v, want completed PostgreSQL response", response)
 		}
 	})
@@ -216,7 +211,7 @@ func sendResume(t *testing.T, fixture *interactionFixture, reply *a2atype.Messag
 		t.Fatalf("build resume request: %v", err)
 	}
 	request.Tenant = fixture.tenant
-	response, err := sendMessageWithRetry(fixture.ctx, fixture.client, request)
+	response, err := e2efixture.SendMessageWithRetry(fixture.ctx, fixture.client, request)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +220,7 @@ func sendResume(t *testing.T, fixture *interactionFixture, reply *a2atype.Messag
 
 func sendToolDecision(t *testing.T, fixture *interactionFixture, prompt, wantTool string, approved bool) *a2atype.Task {
 	t.Helper()
-	fixture.ctx = metadata.AppendToOutgoingContext(fixture.ctx, strings.ToLower(a2atype.SvcParamExtensions), kagenta2a.HITLExtensionURI)
+	fixture.ctx = e2efixture.HITLContext(fixture.ctx)
 	_, _, waiting := fixture.send(t, prompt)
 	if waiting.Status.State != a2atype.TaskStateInputRequired {
 		t.Fatalf("A2A task state = %s, want INPUT_REQUIRED", waiting.Status.State)
@@ -242,33 +237,11 @@ func sendToolDecision(t *testing.T, fixture *interactionFixture, prompt, wantToo
 	}
 
 	assertActorSuspended(t, fixture)
-	text := "Denied"
-	if approved {
-		text = "Approved"
-	}
-	reply := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(text))
-	reply.TaskID, reply.ContextID = waiting.ID, waiting.ContextID
-	decision := kagenta2a.ToolApproval{ID: request.Tools[0].ID, Approved: approved}
+	reason := ""
 	if !approved {
-		decision.RejectionReason = "production is serving traffic"
+		reason = "production is serving traffic"
 	}
-	if err := kagenta2a.AttachHITL(reply, kagenta2a.ToolApprovalResponse{
-		Type:      kagenta2a.HITLTypeToolApprovalResponse,
-		Approvals: []kagenta2a.ToolApproval{decision},
-	}); err != nil {
-		t.Fatalf("attach tool approval response: %v", err)
-	}
-	response, err := sendResume(t, fixture, reply)
-	if err != nil {
-		t.Fatalf("resume A2A task after tool approval: %v", err)
-	}
-	completed, ok := response.(*a2atype.Task)
-	if !ok {
-		t.Fatalf("resumed A2A response = %T, want Task", response)
-	}
-	if completed.ID != waiting.ID || completed.ContextID != waiting.ContextID {
-		t.Fatalf("resumed task = %s/%s, want %s/%s", completed.ContextID, completed.ID, waiting.ContextID, waiting.ID)
-	}
+	reply, completed := fixture.conversation().DecideTool(fixture.ctx, t, waiting, approved, reason)
 	getRequest, err := pbconv.ToProtoGetTaskRequest(&a2atype.GetTaskRequest{Tenant: fixture.tenant, ID: completed.ID})
 	if err != nil {
 		t.Fatalf("build approval history request: %v", err)
@@ -370,10 +343,10 @@ func TestSessionCheckpoint(t *testing.T) {
 		// Tags own a copy: later suspends and source deletion must not change
 		// either the retained runtime state or the history copied into a fork.
 		_, _, later := fixture.send(t, "What is 3+3?")
-		if later.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(later), "The answer is 6.") {
-			t.Fatalf("source continuation state = %s, text = %q; want a new answer after the checkpoint", later.Status.State, taskText(later))
+		if later.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(later), "The answer is 6.") {
+			t.Fatalf("source continuation state = %s, text = %q; want a new answer after the checkpoint", later.Status.State, e2efixture.TaskText(later))
 		}
-		if err := deleteIdleSession(fixture.ctx, fixture.sessions, fixture.sessionID); err != nil {
+		if err := e2efixture.DeleteIdleSession(fixture.ctx, fixture.sessions, fixture.sessionID); err != nil {
 			t.Fatalf("delete checkpoint source: %v", err)
 		}
 		forked, err := fixture.checkpoints.ForkSession(fixture.ctx, &apiv1.ForkSessionRequest{
@@ -389,7 +362,7 @@ func TestSessionCheckpoint(t *testing.T) {
 		t.Cleanup(func() {
 			cleanupCtx, cleanupCancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cleanupCancel()
-			if cleanupErr := deleteIdleSession(cleanupCtx, fixture.sessions, fork.GetId()); cleanupErr != nil {
+			if cleanupErr := e2efixture.DeleteIdleSession(cleanupCtx, fixture.sessions, fork.GetId()); cleanupErr != nil {
 				t.Errorf("delete fork Session: %v", cleanupErr)
 			}
 		})
@@ -436,17 +409,17 @@ func TestSessionCheckpoint(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cancel()
-			if err := deleteIdleSession(ctx, fixture.sessions, nestedID); err != nil {
+			if err := e2efixture.DeleteIdleSession(ctx, fixture.sessions, nestedID); err != nil {
 				t.Errorf("delete nested fork: %v", err)
 			}
 		})
 		nestedCtx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e", a2atype.SvcParamVersion, string(a2atype.Version))
 		nestedFixture := &interactionFixture{ctx: nestedCtx, client: fixture.client, tenant: fixture.tenant, sessionID: nestedID, contextID: nestedID}
 		_, _, nestedTask := nestedFixture.send(t, "What was the answer before the checkpoint?")
-		if nestedTask.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(nestedTask), "The answer is 4.") {
-			t.Fatalf("nested fork task state = %s, text = %q; want checkpoint memory", nestedTask.Status.State, taskText(nestedTask))
+		if nestedTask.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(nestedTask), "The answer is 4.") {
+			t.Fatalf("nested fork task state = %s, text = %q; want checkpoint memory", nestedTask.Status.State, e2efixture.TaskText(nestedTask))
 		}
-		if err := deleteIdleSession(nestedCtx, fixture.sessions, nestedID); err != nil {
+		if err := e2efixture.DeleteIdleSession(nestedCtx, fixture.sessions, nestedID); err != nil {
 			t.Fatalf("delete nested fork: %v", err)
 		}
 		if _, err := fixture.checkpoints.DeleteCheckpoint(forkCtx, &apiv1.DeleteCheckpointRequest{
@@ -456,10 +429,10 @@ func TestSessionCheckpoint(t *testing.T) {
 		}
 		forkFixture := &interactionFixture{ctx: forkCtx, client: fixture.client, tenant: fixture.tenant, sessionID: fork.GetId(), contextID: fork.GetId()}
 		_, _, forkTask := forkFixture.send(t, "What was the answer before the checkpoint?")
-		if forkTask.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(forkTask), "The answer is 4.") {
+		if forkTask.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(forkTask), "The answer is 4.") {
 			t.Fatalf("fork A2A task state = %s, want COMPLETED", forkTask.Status.State)
 		}
-		if err := deleteIdleSession(forkCtx, fixture.sessions, fork.GetId()); err != nil {
+		if err := e2efixture.DeleteIdleSession(forkCtx, fixture.sessions, fork.GetId()); err != nil {
 			t.Fatalf("delete fork Session: %v", err)
 		}
 		if _, err := fixture.checkpoints.DeleteCheckpoint(fixture.ctx, &apiv1.DeleteCheckpointRequest{
@@ -475,12 +448,12 @@ func TestMCPInteraction(t *testing.T) {
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		t.Parallel()
 		target := interactionTarget(t)
-		mcpURL, mcpServer := startMCPMock(t)
+		mcpURL, mcpServer := e2efixture.StartMCPMock(t)
 		template, _ := createMCPInteractionTemplate(t, harness, mcpURL, false, nil)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template)
 		_, _, task := fixture.send(t, "Add 3 and 5 using the configured MCP server.")
-		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(task), "result is 8") {
-			t.Fatalf("A2A task state = %s, text = %q, want completed task with MCP result", task.Status.State, taskText(task))
+		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(task), "result is 8") {
+			t.Fatalf("A2A task state = %s, text = %q, want completed task with MCP result", task.Status.State, e2efixture.TaskText(task))
 		}
 		for _, request := range mcpServer.Requests() {
 			if bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) && bytes.Contains(request.Body, []byte(`"name":"add_numbers"`)) {
@@ -498,7 +471,7 @@ func TestMCPToolApproval(t *testing.T) {
 		for _, action := range []string{"approve", "deny", "cancel"} {
 			t.Run(action, func(t *testing.T) {
 				target := interactionTarget(t)
-				mcpURL, mcpServer := startMCPMock(t)
+				mcpURL, mcpServer := e2efixture.StartMCPMock(t)
 				template, toolName := createMCPInteractionTemplate(t, harness, mcpURL, true, nil)
 				fixture := newInteractionFixtureForTemplate(t, harness, target, template)
 				const prompt = "Add 3 and 5 using the configured MCP server."
@@ -531,10 +504,10 @@ func TestMCPToolApproval(t *testing.T) {
 				} else {
 					completed := sendToolDecision(t, fixture, prompt, toolName, action == "approve")
 					if completed.Status.State != a2atype.TaskStateCompleted {
-						t.Fatalf("MCP task state = %s, text = %q", completed.Status.State, taskText(completed))
+						t.Fatalf("MCP task state = %s, text = %q", completed.Status.State, e2efixture.TaskText(completed))
 					}
-					if action == "approve" && !strings.Contains(taskText(completed), "result is 8") {
-						t.Fatalf("approved MCP result = %q", taskText(completed))
+					if action == "approve" && !strings.Contains(e2efixture.TaskText(completed), "result is 8") {
+						t.Fatalf("approved MCP result = %q", e2efixture.TaskText(completed))
 					}
 					// ADK emits a confirmation-required response before suspension,
 					// then the actual result on resume. Only resolved responses count
@@ -580,8 +553,8 @@ func TestSharedAgentInteraction(t *testing.T) {
 		}
 		fixture := newSharedInteractionFixture(t, harness, interactionTarget(t))
 		_, _, task := fixture.send(t, "Ask the specialist")
-		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(task), "Answer from the shared specialist.") {
-			t.Fatalf("A2A task state = %s, text = %q, want completed task with shared child response", task.Status.State, taskText(task))
+		if task.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(task), "Answer from the shared specialist.") {
+			t.Fatalf("A2A task state = %s, text = %q, want completed task with shared child response", task.Status.State, e2efixture.TaskText(task))
 		}
 		sessions, err := fixture.sessions.ListSessions(fixture.ctx, &apiv1.ListSessionsRequest{})
 		if err != nil {
@@ -673,7 +646,7 @@ func TestSessionActiveTask(t *testing.T) {
 
 func testActiveTaskCancellation(t *testing.T, fixture *interactionFixture, started <-chan struct{}) {
 	t.Helper()
-	_, request := newMessageRequest(t, "Wait for cancellation")
+	_, request := e2efixture.NewMessageRequest(t, "Wait for cancellation")
 	request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 	stream, err := fixture.client.SendStreamingMessage(fixture.ctx, request)
 	if err != nil {
@@ -702,7 +675,7 @@ func testActiveTaskCancellation(t *testing.T, fixture *interactionFixture, start
 	}
 	task := listed.Tasks[0]
 
-	_, busyRequest := newMessageRequest(t, "Second concurrent request")
+	_, busyRequest := e2efixture.NewMessageRequest(t, "Second concurrent request")
 	busyRequest.Tenant, busyRequest.Message.ContextId = fixture.tenant, fixture.sessionID
 	if _, err := fixture.client.SendMessage(fixture.ctx, busyRequest); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("concurrent message error = %v, want %s", err, codes.FailedPrecondition)
@@ -806,63 +779,20 @@ func newInteractionFixtureForTemplate(t *testing.T, harness testHarness, target,
 
 func newInteractionFixtureForHarnessTemplate(t *testing.T, target, harnessName, templateName string) *interactionFixture {
 	t.Helper()
-	conn := newControllerConn(t, target)
-	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e", a2atype.SvcParamVersion, string(a2atype.Version)), 4*time.Minute)
+	conn := e2efixture.Conn(t, target)
+	ctx, cancel := context.WithTimeout(e2efixture.OutgoingContext(t.Context()), 4*time.Minute)
 	t.Cleanup(cancel)
-	sessions := apiv1.NewSessionServiceClient(conn)
-	request := &apiv1.CreateSessionRequest{
-		Agent: &apiv1.ResourceReference{Namespace: "kagent", Name: templateName}, RequestId: uuid.NewString(),
-	}
-	var created *apiv1.CreateSessionResponse
-	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		var err error
-		created, err = sessions.CreateSession(ctx, request)
-		if status.Code(err) == codes.FailedPrecondition {
-			return false, nil
-		}
-		return err == nil, err
-	})
-	if err != nil {
-		t.Fatalf("create Session: %v", err)
-	}
-	session := created.GetSession()
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
-		defer cleanupCancel()
-		// DeleteSession waits for Substrate deletion before completing the Session.
-		if cleanupErr := deleteIdleSession(cleanupCtx, sessions, session.GetId()); cleanupErr != nil {
-			t.Errorf("delete Session: %v", cleanupErr)
-		}
-	})
-	if session.GetState() != apiv1.RuntimeState_RUNTIME_STATE_READY {
-		t.Fatalf("created Session state = %s, want READY", session.GetState())
-	}
+	session := e2efixture.NewSession(ctx, t, conn, "kagent", templateName)
 	return &interactionFixture{
 		ctx:         ctx,
-		tenant:      session.GetAgent().GetRef().GetNamespace() + "/" + session.GetAgent().GetRef().GetName(),
-		client:      a2apb.NewA2AServiceClient(conn),
-		sessions:    sessions,
-		checkpoints: apiv1.NewCheckpointServiceClient(conn),
-		system:      apiv1.NewSystemServiceClient(conn),
-		sessionID:   session.GetId(),
-		contextID:   session.GetContextId(),
+		tenant:      session.Tenant,
+		client:      session.Client,
+		sessions:    session.Sessions,
+		checkpoints: session.Checkpoints,
+		system:      session.System,
+		sessionID:   session.ID,
+		contextID:   session.ContextID,
 	}
-}
-
-// Completion is public before automatic suspension finishes. Cleanup retries
-// only the precondition indicating that lifecycle work still owns the session.
-func deleteIdleSession(ctx context.Context, sessions apiv1.SessionServiceClient, id string) error {
-	return wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
-		_, err := sessions.DeleteSession(ctx, &apiv1.DeleteSessionRequest{SessionId: id})
-		switch status.Code(err) {
-		case codes.OK, codes.NotFound:
-			return true, nil
-		case codes.FailedPrecondition:
-			return false, nil
-		default:
-			return false, err
-		}
-	})
 }
 
 func newSharedInteractionFixture(t *testing.T, harness testHarness, target string) *sharedInteractionFixture {
@@ -879,8 +809,8 @@ func newSharedInteractionFixture(t *testing.T, harness testHarness, target strin
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			t.Fatal(err)
 		}
-		kube := interactionKubeClient(t)
-		model := harness.createModel(t, kube, reachableModelURL(t, startMockLLMConfig(t, cfg)), nil)
+		kube := e2efixture.KubeClient(t)
+		model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, e2efixture.StartMockLLM(t, cfg)), nil)
 		root, child = createClaudeLocalAgentTemplates(t, kube, model, "CLAUDE_LOCAL_SPECIALIST_INSTRUCTION")
 	} else {
 		root, child = createSharedInteractionTemplates(t, harness, startSharedInteractionMock(t))
@@ -893,62 +823,13 @@ func newSharedInteractionFixture(t *testing.T, harness testHarness, target strin
 
 func (f *interactionFixture) send(t *testing.T, text string) (*a2atype.Message, *a2apb.SendMessageRequest, *a2atype.Task) {
 	t.Helper()
-	message, request := newMessageRequest(t, text)
-	message.ContextID = f.sessionID
-	request.Message.ContextId = f.sessionID
-	request.Tenant = f.tenant
-	response, err := sendMessageWithRetry(f.ctx, f.client, request)
-	if err != nil {
-		t.Fatalf("send A2A message: %v", err)
-	}
-	result, err := pbconv.FromProtoSendMessageResponse(response)
-	if err != nil {
-		t.Fatalf("decode A2A response: %v", err)
-	}
-	task, ok := result.(*a2atype.Task)
-	if !ok {
-		t.Fatalf("A2A response = %T, want Task", result)
-	}
-	return message, request, task
+	return f.conversation().Send(f.ctx, t, text)
 }
 
-// sendMessageWithRetry follows the gateway's explicit rejection contract. A
-// quiescence claim or checkpoint can keep dispatch busy past its wait. Retry the
-// same input only when the gateway proves it was never accepted; a generic
-// transport error may hide accepted work and must not cause another execution.
-func sendMessageWithRetry(ctx context.Context, client a2apb.A2AServiceClient, request *a2apb.SendMessageRequest) (*a2apb.SendMessageResponse, error) {
-	var response *a2apb.SendMessageResponse
-	// Bound retries without shortening an accepted request's deadline.
-	err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
-		var err error
-		response, err = client.SendMessage(ctx, request)
-		if sendNotAccepted(err) {
-			return false, nil
-		}
-		return err == nil, err
-	})
-	return response, err
-}
-
-func sendNotAccepted(err error) bool {
-	if status.Code(err) == codes.FailedPrecondition {
-		for _, detail := range status.Convert(err).Details() {
-			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == a2atype.ProtocolDomain && info.Metadata["reason"] == "KAGENT_SEND_NOT_ACCEPTED" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func newMessageRequest(t *testing.T, text string) (*a2atype.Message, *a2apb.SendMessageRequest) {
-	t.Helper()
-	message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(text))
-	request, err := pbconv.ToProtoSendMessageRequest(&a2atype.SendMessageRequest{Message: message})
-	if err != nil {
-		t.Fatalf("build A2A request: %v", err)
-	}
-	return message, request
+// conversation addresses the fixture's current fields, so copies that change
+// sessionID, and fixtures built without NewSession, send to their own Session.
+func (f *interactionFixture) conversation() *e2efixture.Session {
+	return &e2efixture.Session{Client: f.client, ID: f.sessionID, Tenant: f.tenant}
 }
 
 type streamReceiver interface {
@@ -993,7 +874,7 @@ func startInteractionMock(t *testing.T) string {
 
 func startMockLLM(t *testing.T, fixture string) string {
 	t.Helper()
-	return reachableModelURL(t, startMockLLMServer(t, interactionMocks, fixture))
+	return e2efixture.ReachableModelURL(t, startMockLLMServer(t, interactionMocks, fixture))
 }
 
 func startMockLLMServer(t *testing.T, fixtures fs.ReadFileFS, fixture string) string {
@@ -1002,22 +883,7 @@ func startMockLLMServer(t *testing.T, fixtures fs.ReadFileFS, fixture string) st
 	if err != nil {
 		t.Fatalf("load mock LLM response: %v", err)
 	}
-	return startMockLLMConfig(t, cfg)
-}
-
-func startMockLLMConfig(t *testing.T, cfg mockllm.Config) string {
-	t.Helper()
-	server := mockllm.NewServer(cfg)
-	baseURL, err := server.Start(t.Context())
-	if err != nil {
-		t.Fatalf("start mock LLM: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := server.Stop(context.Background()); err != nil {
-			t.Errorf("stop mock LLM: %v", err)
-		}
-	})
-	return baseURL
+	return e2efixture.StartMockLLM(t, cfg)
 }
 
 func startBlockingInteractionMock(t *testing.T) (string, <-chan struct{}) {
@@ -1027,7 +893,7 @@ func startBlockingInteractionMock(t *testing.T) (string, <-chan struct{}) {
 		t.Fatalf("load mock LLM response: %v", err)
 	}
 	baseURL, started := startBlockingMockServer(t, cfg.OpenAI[0].Response)
-	return reachableModelURL(t, baseURL), started
+	return e2efixture.ReachableModelURL(t, baseURL), started
 }
 
 func startBlockingMockServer(t *testing.T, response any) (string, <-chan struct{}) {
@@ -1065,60 +931,9 @@ func startSharedInteractionMock(t *testing.T) string {
 	return startMockLLM(t, "mocks/invoke_shared_agent.json")
 }
 
-func startMCPMock(t *testing.T) (string, *mockmcp.Server) {
-	t.Helper()
-	server, err := mockmcp.NewServer(mockmcp.Options{Addr: "0.0.0.0:0", RecordRequests: true})
-	if err != nil {
-		t.Fatalf("create mock MCP server: %v", err)
-	}
-	baseURL, err := server.Start(t.Context())
-	if err != nil {
-		t.Fatalf("start mock MCP server: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := server.Stop(context.Background()); err != nil {
-			t.Errorf("stop mock MCP server: %v", err)
-		}
-	})
-	return reachableServerURL(t, baseURL, mockmcp.MCPPath), server
-}
-
-func reachableModelURL(t *testing.T, baseURL string) string {
-	return reachableServerURL(t, baseURL, "/v1")
-}
-
-func reachableServerURL(t *testing.T, baseURL, path string) string {
-	t.Helper()
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatalf("parse mock LLM URL: %v", err)
-	}
-	_, port, err := net.SplitHostPort(parsed.Host)
-	if err != nil {
-		t.Fatalf("parse mock LLM address: %v", err)
-	}
-	host := kagentenv.KagentLocalHost.Get()
-	if host == "" {
-		switch goruntime.GOOS {
-		case "darwin":
-			host = "host.docker.internal"
-		case "linux":
-			host = "172.17.0.1"
-		default:
-			t.Fatalf("KAGENT_E2E_LOCAL_HOST is required on %s", goruntime.GOOS)
-		}
-	}
-	if net.ParseIP(host) != nil {
-		host = mockOriginService(t, host, port)
-	}
-	parsed.Host = net.JoinHostPort(host, port)
-	parsed.Path = path
-	return parsed.String()
-}
-
 func createInteractionTemplate(t *testing.T, harness testHarness, modelURL string) string {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	model := harness.createModel(t, kube, modelURL, nil)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1190,58 +1005,15 @@ func createMCPInteractionTemplate(t *testing.T, harness testHarness, mcpURL stri
 
 func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alpha3.RemoteMCPServer, requireApproval bool) (string, string) {
 	t.Helper()
-	kube := interactionKubeClient(t)
-	if err := kube.Create(t.Context(), server); err != nil {
-		t.Fatalf("create interaction RemoteMCPServer: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), server); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete interaction RemoteMCPServer: %v", err)
-		}
+	return e2efixture.CreateMCPAgent(t, e2efixture.KubeClient(t), e2efixture.MCPAgent{
+		Runtime: harness.runtime(), Harness: harness.name, Server: server,
+		RequireApproval: requireApproval, Labels: harness.labels(),
 	})
-	nativeName := translator.MCPRuntimeName("kagent", server)
-	var modelURL string
-	toolName := "add_numbers"
-	switch harness.name {
-	case codexE2EHarness:
-		toolName = nativeName + ".add_numbers"
-		modelURL = startCodexResourceMockLLM(t, codexMCPToolNamespace(nativeName))
-	case claudeE2EHarness:
-		toolName = "mcp__" + nativeName + "__add_numbers"
-		modelURL = startClaudeResourceMockLLM(t, toolName)
-	default:
-		cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_mcp_agent.json", interactionMocks)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal([]byte(`{"role":"user","content":"Add 3 and 5 using the configured MCP server."}`), &cfg.OpenAI[0].Match.Message); err != nil {
-			t.Fatal(err)
-		}
-		modelURL = reachableModelURL(t, startMockLLMConfig(t, cfg))
-	}
-	model := harness.createModel(t, kube, modelURL, nil)
-	template := &v1alpha3.AgentTemplate{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "mcp-interaction-", Namespace: "kagent",
-			Labels: harness.labels(),
-		},
-		Spec: v1alpha3.AgentTemplateSpec{
-			ModelConfig:  &v1alpha3.ModelConfigReference{Name: model.Name},
-			Description:  "MCP interaction E2E fixture",
-			SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
-			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-				Server:          v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name, Namespace: server.Namespace},
-				RequireApproval: requireApproval,
-			}}},
-		},
-	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)
-	return template.Name, toolName
 }
 
 func createSharedInteractionTemplates(t *testing.T, harness testHarness, modelURL string) (string, string) {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	rootModel := harness.createModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Agent": "root"})
 	childModel := harness.createModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Agent": "child"})
 	child := &v1alpha3.AgentTemplate{
@@ -1289,118 +1061,9 @@ func createSharedTemplate(t *testing.T, kube ctrlclient.Client, template *v1alph
 	})
 }
 
-func interactionKubeClient(t *testing.T) ctrlclient.Client {
-	t.Helper()
-	cfg, err := config.GetConfig()
-	if err != nil {
-		t.Fatalf("load Kubernetes config: %v", err)
-	}
-	kube, err := ctrlclient.New(cfg, ctrlclient.Options{Scheme: suiteKubeScheme})
-	if err != nil {
-		t.Fatalf("create Kubernetes client: %v", err)
-	}
-	return kube
-}
-
-func createInteractionModel(t *testing.T, kube ctrlclient.Client, modelURL string, headers map[string]string) *v1alpha3.ModelConfig {
-	t.Helper()
-	model := &v1alpha3.ModelConfig{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "interaction-", Namespace: "kagent"},
-		Spec: v1alpha3.ModelConfigSpec{
-			Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4.1-mini",
-			APIKeySecret: "kagent-openai", APIKeySecretKey: "OPENAI_API_KEY",
-			OpenAI: &v1alpha3.OpenAIConfig{BaseURL: modelURL}, DefaultHeaders: headers,
-		},
-	}
-	if err := kube.Create(t.Context(), model); err != nil {
-		t.Fatalf("create interaction ModelConfig: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), model); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete interaction ModelConfig: %v", err)
-		}
-	})
-	return model
-}
-
 func createAndWaitInteractionTemplate(t *testing.T, harness testHarness, kube ctrlclient.Client, template *v1alpha3.AgentTemplate) {
 	t.Helper()
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)
-}
-
-func createAndWaitInteractionTemplateForHarness(t *testing.T, kube ctrlclient.Client, template *v1alpha3.AgentTemplate, harnessName string) {
-	t.Helper()
-	if err := kube.Create(t.Context(), template); err != nil {
-		t.Fatalf("create interaction AgentTemplate: %v", err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cleanupCancel()
-		if err := kube.Delete(cleanupCtx, template); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete interaction AgentTemplate: %v", err)
-			return
-		}
-		if err := wait.PollUntilContextTimeout(cleanupCtx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-			current := &v1alpha3.AgentTemplate{}
-			if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(template), current); err == nil {
-				return false, nil
-			} else if !apierrors.IsNotFound(err) {
-				return false, err
-			}
-			return true, nil
-		}); err != nil {
-			t.Errorf("wait for interaction AgentTemplate %s/%s to be deleted: %v", template.Namespace, template.Name, err)
-			return
-		}
-	})
-
-	agent := &v1alpha3.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: template.Name, Namespace: template.Namespace},
-		Spec: v1alpha3.AgentSpec{
-			Template:   v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: template.Name}},
-			HarnessRef: corev1.LocalObjectReference{Name: harnessName},
-		},
-	}
-	if err := kube.Create(t.Context(), agent); err != nil {
-		t.Fatalf("create Agent: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), agent); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete Agent: %v", err)
-		}
-	})
-	// Independent informers can observe the Agent before its references. False
-	// conditions are intermediate observations; wait for the current generation
-	// to become ready and retain all conditions for timeout diagnostics.
-	err := wait.PollUntilContextTimeout(t.Context(), time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(agent), agent); err != nil {
-			return false, err
-		}
-		for _, condition := range agent.Status.Conditions {
-			if condition.Type == v1alpha3.AgentConditionReady && condition.ObservedGeneration == agent.Generation {
-				return condition.Status == metav1.ConditionTrue, nil
-			}
-		}
-		return false, nil
-	})
-	if err != nil {
-		t.Fatalf("wait for Agent %s/%s: %v; last conditions: %+v", agent.Namespace, agent.Name, err, agent.Status.Conditions)
-	}
-}
-
-func taskText(task *a2atype.Task) string {
-	var parts []string
-	if task.Status.Message != nil {
-		for _, part := range task.Status.Message.Parts {
-			parts = append(parts, part.Text())
-		}
-	}
-	for _, artifact := range task.Artifacts {
-		for _, part := range artifact.Parts {
-			parts = append(parts, part.Text())
-		}
-	}
-	return strings.Join(parts, "\n")
+	e2efixture.CreateAgent(t, kube, template, harness.name)
 }
 
 // The model only answers a continuation when its request contains the assistant
@@ -1422,7 +1085,7 @@ func startForkMemoryMock(t *testing.T) string {
 	config.OpenAI = append(config.OpenAI, continuation.OpenAI...)
 	config.OpenAIResponse = append(config.OpenAIResponse, continuation.OpenAIResponse...)
 	config.Anthropic = append(config.Anthropic, continuation.Anthropic...)
-	recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMConfig(t, config)), func(body []byte) error {
+	recorder := startModelRecorder(t, mockLLMProxy(t, e2efixture.StartMockLLM(t, config)), func(body []byte) error {
 		if !bytes.Contains(body, []byte("What was the answer before the checkpoint?")) {
 			return nil
 		}
@@ -1431,7 +1094,7 @@ func startForkMemoryMock(t *testing.T) string {
 		}
 		return nil
 	})
-	return reachableModelURL(t, recorder.URL)
+	return e2efixture.ReachableModelURL(t, recorder.URL)
 }
 
 // modelRecorder proxies model requests to a mock LLM and keeps a copy of each
@@ -1516,35 +1179,6 @@ func (r *modelRecorder) Requests(header, value string) []recordedModelRequest {
 	return matched
 }
 
-// Gateway credential rules match DNS names. Give host-based mocks a full
-// cluster service name without depending on public DNS or changing the gateway.
-func mockOriginService(t *testing.T, address, port string) string {
-	t.Helper()
-	number, err := strconv.ParseInt(port, 10, 32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kube := interactionKubeClient(t)
-	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{GenerateName: "mock-origin-", Namespace: "kagent"}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "http", Port: int32(number)}}}}
-	if err := kube.Create(t.Context(), service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), service); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete mock service: %v", err)
-		}
-	})
-	addressType := discoveryv1.AddressTypeIPv4
-	if net.ParseIP(address).To4() == nil {
-		addressType = discoveryv1.AddressTypeIPv6
-	}
-	endpoints := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: service.Name, Namespace: service.Namespace, Labels: map[string]string{discoveryv1.LabelServiceName: service.Name, discoveryv1.LabelManagedBy: "kagent-e2e"}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: service.Name, UID: service.UID}}}, AddressType: addressType, Ports: []discoveryv1.EndpointPort{{Name: new("http"), Port: new(int32(number)), Protocol: new(corev1.ProtocolTCP)}}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{address}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)}}}}
-	if err := kube.Create(t.Context(), endpoints); err != nil {
-		t.Fatal(err)
-	}
-	return service.Name + "." + service.Namespace + ".svc.cluster.local"
-}
-
 // Exercise first-message creation through the public API, including recovery
 // after a response is lost and the client retries without learning its context.
 func TestAgentA2ACreatesConversation(t *testing.T) {
@@ -1554,7 +1188,7 @@ func TestAgentA2ACreatesConversation(t *testing.T) {
 		fixture := newInteractionFixture(t, harness, interactionTarget(t), startInteractionMock(t))
 		send := func(messageID string) *a2apb.Task {
 			t.Helper()
-			_, request := newMessageRequest(t, "What is 2+2?")
+			_, request := e2efixture.NewMessageRequest(t, "What is 2+2?")
 			request.Tenant, request.Message.MessageId = fixture.tenant, messageID
 			response, err := fixture.client.SendMessage(fixture.ctx, request)
 			if err != nil {
@@ -1572,7 +1206,7 @@ func TestAgentA2ACreatesConversation(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 				defer cancel()
-				if err := deleteIdleSession(ctx, fixture.sessions, id); err != nil {
+				if err := e2efixture.DeleteIdleSession(ctx, fixture.sessions, id); err != nil {
 					t.Errorf("delete created conversation: %v", err)
 				}
 			})

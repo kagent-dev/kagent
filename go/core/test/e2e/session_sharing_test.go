@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestSessionSharesAreReadOnly(t *testing.T) {
@@ -31,7 +32,7 @@ func TestSessionSharesAreReadOnly(t *testing.T) {
 		_, err = fixture.client.GetTask(visitor, &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: string(task.ID)})
 		require.NoError(t, err)
 
-		_, request := newMessageRequest(t, "What is 2+2?")
+		_, request := e2efixture.NewMessageRequest(t, "What is 2+2?")
 		request.Tenant = fixture.tenant
 		request.Message.ContextId = fixture.sessionID
 		for _, mutation := range []struct {

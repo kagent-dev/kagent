@@ -11,6 +11,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Exclusive: restarting the controller disrupts other clients.
@@ -23,10 +24,10 @@ func TestExclusiveSandboxControllerRestart(t *testing.T) {
 		Command: []string{"sh", "-c", "printf once >> restart-count; sleep 5; printf survived"},
 	})
 	require.NoError(t, err)
-	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	actor, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 	require.NotNil(t, actor)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	pods := &corev1.PodList{}
 	require.NoError(t, kube.List(f.ctx, pods, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.NotEmpty(t, pods.Items)
@@ -58,7 +59,7 @@ func TestExclusiveSandboxControllerRestart(t *testing.T) {
 		response, err := f.client.GetSandbox(f.ctx, &apiv1.GetSandboxRequest{SandboxId: instance.Id})
 		return err == nil && response.Sandbox.State == apiv1.RuntimeState_RUNTIME_STATE_READY
 	}, 90*time.Second, time.Second)
-	after, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	after, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 	require.Equal(t, actor.GetMetadata().GetUid(), after.GetMetadata().GetUid(), "controller restart must preserve compute")
 	// The replacement controller can become ready before the process's sleep

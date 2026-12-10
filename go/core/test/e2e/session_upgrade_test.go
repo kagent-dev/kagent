@@ -19,6 +19,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const (
@@ -33,17 +34,17 @@ func TestSessionUpgrade(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		templateName := createInteractionTemplate(t, harness, startUpgradeMemoryMock(t))
 		fixture := newInteractionFixtureForTemplate(t, harness, target, templateName)
 		_, _, task := fixture.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task failed: %s", taskText(task))
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task failed: %s", e2efixture.TaskText(task))
 		assertActorSuspended(t, fixture)
 		read, err := fixture.sessions.GetSession(fixture.ctx, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
 		require.NoError(t, err)
 		before := read.GetSession()
 		require.Empty(t, before.GetAvailableRevision(), "a Session on the Agent's current revision has nothing to upgrade to")
-		actorBefore, err := findSubstrateActor(fixture.ctx, fixture.system, "", substrate.ActorName(fixture.sessionID))
+		actorBefore, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "", substrate.ActorName(fixture.sessionID))
 		require.NoError(t, err)
 		require.NotNil(t, actorBefore)
 
@@ -84,15 +85,15 @@ func TestSessionUpgrade(t *testing.T) {
 		require.Equal(t, available, upgraded.GetPreparedRevision())
 		require.Empty(t, upgraded.GetAvailableRevision())
 		require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, upgraded.GetState())
-		actorAfter, err := findSubstrateActor(fixture.ctx, fixture.system, "", substrate.ActorName(fixture.sessionID))
+		actorAfter, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "", substrate.ActorName(fixture.sessionID))
 		require.NoError(t, err)
 		require.NotNil(t, actorAfter)
 		require.Equal(t, actorBefore.GetMetadata().GetUid(), actorAfter.GetMetadata().GetUid(), "an upgrade must keep the Session's Actor")
 		require.NotEqual(t, actorBefore.GetActorTemplate().GetName(), actorAfter.GetActorTemplate().GetName())
 		// The mock rejects this turn unless it carries the new prompt and the earlier answer.
 		_, _, continued := fixture.send(t, upgradeContinuationPrompt)
-		require.Equal(t, a2atype.TaskStateCompleted, continued.Status.State, "task after upgrade failed: %s", taskText(continued))
-		require.Contains(t, taskText(continued), "The answer is 4.")
+		require.Equal(t, a2atype.TaskStateCompleted, continued.Status.State, "task after upgrade failed: %s", e2efixture.TaskText(continued))
+		require.Contains(t, e2efixture.TaskText(continued), "The answer is 4.")
 	})
 }
 
@@ -108,7 +109,7 @@ func startUpgradeMemoryMock(t *testing.T) string {
 	config.OpenAI = append(config.OpenAI, continuation.OpenAI...)
 	config.OpenAIResponse = append(config.OpenAIResponse, continuation.OpenAIResponse...)
 	config.Anthropic = append(config.Anthropic, continuation.Anthropic...)
-	recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMConfig(t, config)), func(body []byte) error {
+	recorder := startModelRecorder(t, mockLLMProxy(t, e2efixture.StartMockLLM(t, config)), func(body []byte) error {
 		if !bytes.Contains(body, []byte(upgradeContinuationPrompt)) {
 			return nil
 		}
@@ -120,5 +121,5 @@ func startUpgradeMemoryMock(t *testing.T) string {
 		}
 		return nil
 	})
-	return reachableModelURL(t, recorder.URL)
+	return e2efixture.ReachableModelURL(t, recorder.URL)
 }

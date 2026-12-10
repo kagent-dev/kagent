@@ -19,6 +19,7 @@ import (
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	controllerconfig "github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Exclusive: it changes controller replica count and replaces the leader. The configured API endpoint must survive pod replacement.
@@ -49,7 +50,7 @@ func TestExclusiveSessionHTTPPushSigningKeyReload(t *testing.T) {
 		keyPropagationBuffer = 30 * time.Second
 	)
 	apiTarget := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	deployments := &appsv1.DeploymentList{}
 	require.NoError(t, kube.List(t.Context(), deployments, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, deployments.Items, 1)

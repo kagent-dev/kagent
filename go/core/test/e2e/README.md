@@ -316,6 +316,8 @@ port 8083, including MCP Tasks polling, synchronous fallback, A2A task identity,
 input continuation, and cancellation.
 
 `mocks/` contains the deterministic LLM responses used by interaction tests.
+The MCP tool-call responses, which the upgrade scenario also uses, are in
+[`../e2efixture/mocks`](../e2efixture/mocks) with the shared fixtures.
 
 `TestOCISkillsSurviveSuspension` publishes a tiny skill image to the local
 registry named by `KAGENT_E2E_RUNTIME_IMAGE`. It exercises golden preparation,
@@ -367,7 +369,7 @@ For local interaction debugging, start any retained response fixture from the
 `go` directory:
 
 ```bash
-go run ./core/hack/mockllm invoke_mcp_agent.json
+go run ./core/hack/mockllm invoke_agent.json
 ```
 
 Pending-input coverage waits for a suspended Actor and a verified durable VOLUMES

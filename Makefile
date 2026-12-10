@@ -68,11 +68,6 @@ KIND_IMAGE_DIGEST ?= sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de
 # Written by use-kind-cluster. CLI installs use it so they always target the Kind
 # cluster, whatever the current kubectl context is.
 KIND_KUBECONFIG ?= /tmp/kind-config
-# Substrate settings for Kind: workers pull localhost:5001 images through the
-# registry container, and templates reconcile at the minimum interval.
-KIND_SUBSTRATE_HELM_ARGS = --set atelet.extraArgs[0]=--localhost-registry-replacement=kind-registry:5000 --set ateApi.extraArgs[0]=--template-resync-interval=250ms
-# A file only releases whose `kagent install` deploys the database contain.
-CLI_DATABASE_SENTINEL = go/core/pkg/install/bundled_postgres.yaml
 KAGENT_POSTGRES_OWNER_SECRET ?= kagent-postgres-owner
 KAGENT_POSTGRES_READWRITE_SECRET ?= kagent-postgres-readwrite
 
@@ -552,81 +547,63 @@ helm-uninstall: ## Uninstall kagent and kagent-crds Helm releases from the kind 
 	helm uninstall kagent --namespace kagent --kube-context kind-$(KIND_CLUSTER_NAME) --wait
 	helm uninstall kagent-crds --namespace kagent --kube-context kind-$(KIND_CLUSTER_NAME) --wait
 
-# Upgrade tests install a previous release with that release's own `kagent install`,
-# exactly as a user would, then upgrade it to the current build with kagent-cli-deploy.
-# The tests use a separate cluster because they change the database and deployment.
-# UPGRADE_FROM_VERSION selects the previous release; it must install its database with
-# `kagent install` (see CLI_DATABASE_SENTINEL); earlier releases are rejected.
-#
-# Prerequisite (provided by CI as a separate step; run it locally first): a kind
-# cluster (make create-kind-cluster).
-#
-# Lazily evaluated and referenced only by the upgrade targets below, so unrelated
-# make invocations never run the resolver; CI passes UPGRADE_FROM_VERSION
-# explicitly (per matrix leg), which bypasses the script entirely.
+# run-upgrade-tests installs a previous release with its own CLI against a
+# PostgreSQL that the test deploys, upgrades it to this build with Helm, and
+# rolls it back (see go/core/test/upgradetest). It needs a kind cluster: run
+# make create-kind-cluster first. UPGRADE_FROM_VERSION selects the previous
+# release; CI passes it, so the resolver runs only when it is unset.
+# KAGENT_E2E_LOCAL_HOST lets agents reach the mock LLM and MCP servers.
 UPGRADE_FROM_VERSION ?= $(shell ./scripts/upgrade-from-version.sh)
-UPGRADE_FROM_CLI = /tmp/kagent-$(UPGRADE_FROM_VERSION)-$(LOCALOS)-$(LOCALARCH)
+# A leading v is optional.
+upgrade_from = $(patsubst v%,%,$(UPGRADE_FROM_VERSION))
+UPGRADE_FROM_CLI = /tmp/kagent-$(upgrade_from)-$(LOCALOS)-$(LOCALARCH)
 
-.PHONY: install-previous-release
-install-previous-release: use-kind-cluster ## Install the previous release with its own kagent CLI
-	# Abort early (rather than let the download fail confusingly) if the upgrade-from
-	# version could not be resolved or predates the CLI-managed database.
-	[ -n "$(UPGRADE_FROM_VERSION)" ] || { echo "UPGRADE_FROM_VERSION is empty; set it explicitly or ensure git tags are fetched." >&2; exit 1; }
-	git cat-file -e "v$(UPGRADE_FROM_VERSION):$(CLI_DATABASE_SENTINEL)" 2>/dev/null || { echo "v$(UPGRADE_FROM_VERSION) predates the database kagent install manages; upgrade tests cannot start from it." >&2; exit 1; }
-	@echo "=== Installing previous release: $(UPGRADE_FROM_VERSION) ==="
-	curl -fsSL -o $(UPGRADE_FROM_CLI) https://github.com/kagent-dev/kagent/releases/download/v$(UPGRADE_FROM_VERSION)/kagent-$(LOCALOS)-$(LOCALARCH)
-	chmod +x $(UPGRADE_FROM_CLI)
-	KUBECONFIG=$(KIND_KUBECONFIG) \
-	KAGENT_DEFAULT_MODEL_PROVIDER=openAI \
-	OPENAI_API_KEY="$${OPENAI_API_KEY:-test}" \
-	KAGENT_SUBSTRATE_HELM_EXTRA_ARGS="$(KIND_SUBSTRATE_HELM_ARGS)" \
-	KAGENT_HELM_EXTRA_ARGS="--set ui.service.type=LoadBalancer --set controller.service.type=LoadBalancer $(UPGRADE_PREV_EXTRA_ARGS)" \
-	$(UPGRADE_FROM_CLI) install
-
-# run-upgrade-tests installs the previous release and upgrades it to the current build.
-# It tests previous-release behavior after the target migrations,
-# data survival, schema equality, previous/current controller startup, and a
-# complete application and schema rollback to the previous release.
-# KAGENT_E2E_LOCAL_HOST lets the agent reach the local mock LLM.
-# Prerequisite (provided by CI as a separate step; run it locally first): a kind
-# cluster (make create-kind-cluster).
 .PHONY: announce-upgrade-from
 announce-upgrade-from: ## Print the upgrade-from -> to versions (runs before the build so it is clear up front)
-	@echo "=== Upgrade test: FROM $(UPGRADE_FROM_VERSION) TO $(VERSION). Building current images next. ==="
+	@[ -n "$(upgrade_from)" ] || { echo "UPGRADE_FROM_VERSION is empty; set it explicitly or ensure git tags are fetched." >&2; exit 1; }
+	@case "$(upgrade_from)" in 0.*|1.0.0-*) echo "$(upgrade_from) predates 1.0.0, and v1 supports only fresh installs; set UPGRADE_FROM_VERSION to 1.0.0 or later, for example UPGRADE_FROM_VERSION=1.0.1." >&2; exit 1;; esac
+	@echo "=== Upgrade test: FROM $(upgrade_from) TO $(VERSION). Building current images next. ==="
 
-.PHONY: run-upgrade-tests
-run-upgrade-tests: announce-upgrade-from build install-previous-release ## Test an upgrade between Goose releases
-	@echo "=== Upgrade test: $(UPGRADE_FROM_VERSION) -> $(VERSION) (registry=$(DOCKER_REGISTRY)) ==="
+# run-upgrade-test runs the scenario; $(1) adds the previous release's inputs.
+define run-upgrade-test
 	@set -e; \
 	kind_gw="$$($(CONTAINER_RUNTIME) network inspect kind -f '{{range .IPAM.Config}}{{if .Gateway}}{{.Gateway}}{{"\n"}}{{end}}{{end}}' | grep -E '^[0-9]+\.' | head -1)"; \
 	echo "kind gateway (KAGENT_E2E_LOCAL_HOST): $$kind_gw"; \
 	cd go && \
+	KUBECONFIG=$(KIND_KUBECONFIG) \
 	KAGENT_E2E_RUN_UPGRADE_TESTS=true \
 	KAGENT_E2E_REPO_ROOT=$(CURDIR) \
 	KAGENT_E2E_LOCAL_HOST="$$kind_gw" \
-	KAGENT_E2E_UPGRADE_FROM_VERSION=$(UPGRADE_FROM_VERSION) \
+	KAGENT_E2E_CLI=$(CURDIR)/go/core/bin/kagent-local \
 	KAGENT_E2E_VERSION=$(VERSION) \
 	KAGENT_E2E_DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-	KAGENT_E2E_KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) \
+	KAGENT_E2E_SUBSTRATE_VERSION=$(SUBSTRATE_VERSION) \
 	OPENAI_API_KEY="$${OPENAI_API_KEY:-test}" \
-	go test ./core/test/upgrade -run TestUpgrade -count=1 -timeout=45m -v
+	$(1) \
+	go test ./core/test/upgrade -run TestUpgrade -count=1 -timeout=75m -v
+endef
 
-# The target-specific UPGRADE_PREV_EXTRA_ARGS propagates to the
-# install-previous-release prerequisite, so the previous release comes up with 2
-# controller replicas (needed to observe the old-code/new-schema rollout window).
-.PHONY: run-rolling-upgrade-tests
-run-rolling-upgrade-tests: UPGRADE_PREV_EXTRA_ARGS = --set controller.replicas=2
-run-rolling-upgrade-tests: announce-upgrade-from build install-previous-release ## Install the previous release with 2 controller replicas, build the current images, and run the rolling upgrade e2e test
-	@echo "=== Rolling upgrade test: $(UPGRADE_FROM_VERSION) -> $(VERSION) (registry=$(DOCKER_REGISTRY)) ==="
-	cd go && \
-	KAGENT_E2E_RUN_ROLLING_UPGRADE_TESTS=true \
-	KAGENT_E2E_REPO_ROOT=$(CURDIR) \
-	KAGENT_E2E_UPGRADE_FROM_VERSION=$(UPGRADE_FROM_VERSION) \
-	KAGENT_E2E_VERSION=$(VERSION) \
-	KAGENT_E2E_DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-	KAGENT_E2E_KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) \
-	OPENAI_API_KEY="$${OPENAI_API_KEY:-test}" \
-	go test ./core/test/upgrade -run TestRollingUpgradeCompatibility -count=1 -timeout=20m -v
+.PHONY: run-upgrade-tests
+run-upgrade-tests: announce-upgrade-from use-kind-cluster build build-cli-local helm-dev ## Test an upgrade from UPGRADE_FROM_VERSION to this build, and its rollback
+	curl -fsSL -o $(UPGRADE_FROM_CLI) https://github.com/kagent-dev/kagent/releases/download/v$(upgrade_from)/kagent-$(LOCALOS)-$(LOCALARCH)
+	chmod +x $(UPGRADE_FROM_CLI)
+	$(call run-upgrade-test,KAGENT_E2E_UPGRADE_FROM_VERSION=$(upgrade_from) KAGENT_E2E_PREVIOUS_CLI=$(UPGRADE_FROM_CLI))
+
+# run-upgrade-tests-from-ref builds the previous release from UPGRADE_FROM_REF,
+# such as origin/release/v1.0.x, in a git worktree instead of downloading it.
+# The nightly job upgrades from the tip of each release branch this way, to
+# find a fix on the branch that main does not have before it is released.
+UPGRADE_FROM_WORKTREE ?= /tmp/kagent-upgrade-from
+UPGRADE_FROM_IMAGE_TAG ?= v0.0.1-upgrade-from
+
+.PHONY: run-upgrade-tests-from-ref
+run-upgrade-tests-from-ref: use-kind-cluster build build-cli-local helm-dev ## Test an upgrade from a build of UPGRADE_FROM_REF to this build, and its rollback
+	@[ -n "$(UPGRADE_FROM_REF)" ] || { echo "Set UPGRADE_FROM_REF, for example origin/release/v1.0.x." >&2; exit 1; }
+	@echo "=== Upgrade test: FROM $(UPGRADE_FROM_REF) TO $(VERSION). Building the previous release next. ==="
+	git worktree remove --force $(UPGRADE_FROM_WORKTREE) 2>/dev/null || true
+	git worktree add --detach $(UPGRADE_FROM_WORKTREE) $(UPGRADE_FROM_REF)
+	$(MAKE) -C $(UPGRADE_FROM_WORKTREE) build build-cli-local helm-dev VERSION=$(UPGRADE_FROM_IMAGE_TAG)
+	$(call run-upgrade-test,KAGENT_E2E_UPGRADE_FROM_VERSION=$(UPGRADE_FROM_REF) KAGENT_E2E_PREVIOUS_CLI=$(UPGRADE_FROM_WORKTREE)/go/core/bin/kagent-local KAGENT_E2E_PREVIOUS_REPO_ROOT=$(UPGRADE_FROM_WORKTREE) KAGENT_E2E_PREVIOUS_IMAGE_TAG=$(UPGRADE_FROM_IMAGE_TAG))
 
 .PHONY: helm-release
 helm-release: ## Package release charts from RUNTIME_IMAGE_METADATA_DIR without modifying chart sources

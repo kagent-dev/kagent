@@ -34,6 +34,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Every harness executes this same foreground skill through its normal shell
@@ -88,7 +89,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 	image := publishSkillImage(t)
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		t.Parallel()
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		destination, requests := startEgressDestination(t)
 		modelURL, model, runs := startEgressSkillMock(t, harness.skillsRoot(), destination, "live", "checkpoint", "fresh", "resumed", "fork")
 		config := harness.createModel(t, kube, modelURL, nil)
@@ -98,7 +99,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		}}
 		createAndWaitInteractionTemplate(t, harness, kube, template)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
-		actor, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
+		actor, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
 		require.NoError(t, err)
 		actorUID := actor.GetMetadata().GetUid()
 		agent := &v1alpha3.Agent{}
@@ -165,7 +166,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		run.expect(t, "revoked", "DENIED")
 		revokedCount := requests("live_revoked")
 		require.Never(t, func() bool { return requests("live_revoked") != revokedCount }, time.Second, 100*time.Millisecond)
-		actor, err = findSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
+		actor, err = e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
 		require.NoError(t, err)
 		require.Equal(t, actorUID, actor.GetMetadata().GetUid(), "live updates must not replace the actor")
 		require.Equal(t, ateapipb.ActorState_ACTOR_STATE_RUNNING, actor.GetStatus().GetState())
@@ -202,7 +203,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		fresh := *fixture
 		fresh.sessionID, fresh.contextID = created.Session.Id, created.Session.ContextId
 		t.Cleanup(func() {
-			require.NoError(t, deleteIdleSession(context.WithoutCancel(fresh.ctx), fresh.sessions, fresh.sessionID))
+			require.NoError(t, e2efixture.DeleteIdleSession(context.WithoutCancel(fresh.ctx), fresh.sessions, fresh.sessionID))
 		})
 		run = runs("fresh")
 		finish = runEgressSkill(t, &fresh, model, run, "initial_DENIED")
@@ -215,7 +216,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		require.Zero(t, requests("resumed_initial"))
 		finish()
 		assertActorSuspended(t, fixture)
-		actor, err = findSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
+		actor, err = e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
 		require.NoError(t, err)
 		require.Equal(t, actorUID, actor.GetMetadata().GetUid())
 		forked, err := fixture.checkpoints.ForkSession(fixture.ctx, &apiv1.ForkSessionRequest{CheckpointId: checkpoint.Id, RequestId: uuid.NewString()})
@@ -226,7 +227,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(fork.ctx), time.Minute)
 			defer cancel()
-			require.NoError(t, deleteIdleSession(ctx, fork.sessions, fork.sessionID))
+			require.NoError(t, e2efixture.DeleteIdleSession(ctx, fork.sessions, fork.sessionID))
 		})
 		run = runs("fork")
 		finish = runEgressSkill(t, &fork, model, run, "initial_DENIED")
@@ -291,7 +292,7 @@ func (e *egressProbeRun) finish(ctx context.Context) error {
 func runEgressSkill(t *testing.T, fixture *interactionFixture, model *modelRecorder, run *egressProbeRun, expectedResults ...string) func() *a2atype.Task {
 	t.Helper()
 	start := len(model.Requests("", ""))
-	_, request := newMessageRequest(t, "Run egress skill "+run.name+".")
+	_, request := e2efixture.NewMessageRequest(t, "Run egress skill "+run.name+".")
 	request.Message.ContextId = fixture.sessionID
 	request.Tenant = fixture.tenant
 	done := make(chan egressInvocationResult, 1)
@@ -309,7 +310,7 @@ func runEgressSkill(t *testing.T, fixture *interactionFixture, model *modelRecor
 		}
 	})
 	go func() {
-		r, err := sendMessageWithRetry(ctx, fixture.client, request)
+		r, err := e2efixture.SendMessageWithRetry(ctx, fixture.client, request)
 		done <- egressInvocationResult{r, err}
 	}()
 	return func() *a2atype.Task {
@@ -329,8 +330,8 @@ func runEgressSkill(t *testing.T, fixture *interactionFixture, model *modelRecor
 		require.NoError(t, err)
 		task, ok := parsed.(*a2atype.Task)
 		require.True(t, ok)
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-		require.Contains(t, taskText(task), "EGRESS_"+run.name+"_DONE")
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+		require.Contains(t, e2efixture.TaskText(task), "EGRESS_"+run.name+"_DONE")
 		// Check actual tool output in fresh model inputs, not the model's fixed text
 		// or conversation history copied into a resumed session or checkpoint fork.
 		var outputs []byte
@@ -386,11 +387,11 @@ func startEgressDestination(t *testing.T) (string, func(string) int) {
 	server.Listener = listener
 	server.Start()
 	t.Cleanup(server.Close)
-	destination, err := url.Parse(reachableServerURL(t, server.URL, ""))
+	destination, err := url.Parse(e2efixture.ReachableServerURL(t, server.URL, ""))
 	require.NoError(t, err)
 	// Keep a distinct origin even on Docker Desktop, where host mocks otherwise
 	// share host.docker.internal with the implicitly allowed model endpoint.
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	alias := &corev1.Service{ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-origin-", Namespace: "kagent"}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: destination.Hostname()}}
 	require.NoError(t, kube.Create(t.Context(), alias))
 	t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), alias)) })
@@ -449,7 +450,7 @@ func startEgressSkillMock(t *testing.T, root, destination string, runNames ...st
 		run.proxy.ServeHTTP(w, r)
 	})
 	recorder := startModelRecorder(t, upstream, nil)
-	modelURL := reachableModelURL(t, recorder.URL)
+	modelURL := e2efixture.ReachableModelURL(t, recorder.URL)
 	origin := strings.TrimSuffix(modelURL, "/v1")
 	raw, err := interactionMocks.ReadFile("mocks/invoke_egress_skill.json")
 	require.NoError(t, err)
@@ -475,7 +476,7 @@ func startEgressSkillMock(t *testing.T, root, destination string, runNames ...st
 		replacements = append(replacements, `"COMMAND_ARGUMENTS"`, string(encodedArgs), `"CODEX_COMMAND_ARGUMENTS"`, string(encodedCodexArgs), `"COMMAND"`, string(encodedCommand))
 		var config mockllm.Config
 		require.NoError(t, json.Unmarshal([]byte(strings.NewReplacer(replacements...).Replace(string(raw))), &config))
-		upstream, err := url.Parse(startMockLLMConfig(t, config))
+		upstream, err := url.Parse(e2efixture.StartMockLLM(t, config))
 		require.NoError(t, err)
 		run := &egressProbeRun{name: phase, proxy: httputil.NewSingleHostReverseProxy(upstream), stopped: make(chan struct{})}
 		run.setPhase("initial")
@@ -494,10 +495,10 @@ func startEgressSkillMock(t *testing.T, root, destination string, runNames ...st
 func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	destination, requests := startEgressDestination(t)
 	instance := f.create(t, 5*time.Minute)
-	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	actor, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 	actorUID := actor.GetMetadata().GetUid()
 	probe := func(phase string) string {
@@ -555,7 +556,7 @@ func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, instance.PreparedRevision, current.Sandbox.PreparedRevision)
 	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, current.Sandbox.State)
-	actor, err = findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	actor, err = e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 	require.Equal(t, actorUID, actor.GetMetadata().GetUid())
 }
@@ -570,11 +571,11 @@ func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {
 			reachedDenied.Store(true)
 			return nil
 		})
-		denied, err := url.Parse(reachableModelURL(t, origin.URL))
+		denied, err := url.Parse(e2efixture.ReachableModelURL(t, origin.URL))
 		require.NoError(t, err)
 		// Give the destination a distinct hostname even when host mocks use
 		// host.docker.internal. The gateway allowlist is keyed by hostname.
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		alias := &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "denied-origin-", Namespace: "kagent"},
 			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: denied.Hostname()},
@@ -588,7 +589,7 @@ func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {
 		control := newInteractionFixture(t, harness, target, denied.String())
 		_, _, task := control.send(t, "What is 2+2?")
 		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-		require.Contains(t, taskText(task), "The answer is 4.")
+		require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 		require.True(t, reachedDenied.Load())
 		reachedDenied.Store(false)
 
@@ -612,7 +613,7 @@ func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {
 		server.Listener = listener
 		server.Start()
 		t.Cleanup(server.Close)
-		fixture := newInteractionFixture(t, harness, target, reachableModelURL(t, server.URL))
+		fixture := newInteractionFixture(t, harness, target, e2efixture.ReachableModelURL(t, server.URL))
 		// TODO: Revisit this deadline and the one-request assertion when native
 		// retries are restored after https://github.com/agent-substrate/substrate/issues/2663.
 		// A timeout or cancellation must not count as a successful denial.
@@ -624,7 +625,7 @@ func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {
 		})
 		_, _, task = fixture.send(t, "What is 2+2?")
 		require.Equal(t, int32(1), modelRequests.Load(), "expected one model request without retries")
-		require.Equal(t, a2atype.TaskStateFailed, task.Status.State, "redirect task text = %q", taskText(task))
+		require.Equal(t, a2atype.TaskStateFailed, task.Status.State, "redirect task text = %q", e2efixture.TaskText(task))
 		require.False(t, reachedDenied.Load(), "redirect reached an unconfigured destination")
 	})
 }

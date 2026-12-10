@@ -7,6 +7,8 @@ import (
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Exclusive: each resume is one unretried send bounded by the discovery parking
@@ -25,7 +27,7 @@ func TestExclusiveSlowMCPDiscoveryDoesNotBlockResume(t *testing.T) {
 					assertActorSuspended(t, fixture)
 				}
 				// Use one SendMessage call: retries would hide a parking timeout.
-				_, request := newMessageRequest(t, "Add 3 and 5 using the configured MCP server.")
+				_, request := e2efixture.NewMessageRequest(t, "Add 3 and 5 using the configured MCP server.")
 				request.Message.ContextId = fixture.sessionID
 				request.Tenant = fixture.tenant
 				response, err := fixture.client.SendMessage(fixture.ctx, request)
@@ -34,8 +36,8 @@ func TestExclusiveSlowMCPDiscoveryDoesNotBlockResume(t *testing.T) {
 				require.NoError(t, err)
 				task, ok := result.(*a2atype.Task)
 				require.True(t, ok, "A2A response = %T, want Task", result)
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-				require.Contains(t, taskText(task), "result is 8")
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+				require.Contains(t, e2efixture.TaskText(task), "result is 8")
 			}
 			require.Positive(t, runtimeDiscovery.Load(), "successful invocations must actually discover the slow server")
 		})

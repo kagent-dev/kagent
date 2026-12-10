@@ -11,6 +11,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Exclusive: restarting the controller disrupts other clients.
@@ -52,7 +53,7 @@ func TestExclusiveScheduledRunControllerRestart(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	pods := &corev1.PodList{}
 	require.NoError(t, kube.List(ctx, pods, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, pods.Items, 1, "restart test requires a single controller replica")
@@ -75,6 +76,6 @@ func TestExclusiveScheduledRunControllerRestart(t *testing.T) {
 		}
 		return false, nil
 	}), "wait for replacement controller")
-	newControllerConn(t, interactionTarget(t))
+	e2efixture.Conn(t, interactionTarget(t))
 	restarted = true
 }

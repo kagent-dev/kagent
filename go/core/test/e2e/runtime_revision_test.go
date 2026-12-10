@@ -2,7 +2,6 @@ package e2e_test
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +10,6 @@ import (
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -22,6 +20,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // TestRuntimeRevisionLifecycle exercises actual Substrate runtimes through
@@ -34,8 +33,8 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 		target := interactionTarget(t)
 		modelURL := startInteractionMock(t)
 		templateName := createInteractionTemplate(t, harness, modelURL)
-		kube := interactionKubeClient(t)
-		conn := newControllerConn(t, target)
+		kube := e2efixture.KubeClient(t)
+		conn := e2efixture.Conn(t, target)
 		ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e", a2atype.SvcParamVersion, string(a2atype.Version)), 6*time.Minute)
 		t.Cleanup(cancel)
 		sessions := apiv1.NewSessionServiceClient(conn)
@@ -51,7 +50,7 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 			t.Helper()
 			cleanupCtx, cleanupCancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cleanupCancel()
-			require.NoError(t, deleteIdleSession(cleanupCtx, sessions, id))
+			require.NoError(t, e2efixture.DeleteIdleSession(cleanupCtx, sessions, id))
 		}
 		send := func(id string) string {
 			t.Helper()
@@ -62,8 +61,8 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 				ctx: ctx, client: a2apb.NewA2AServiceClient(conn), sessionID: id, contextID: id, tenant: ref.GetNamespace() + "/" + ref.GetName(),
 			}
 			_, _, task := fixture.send(t, "What is 2+2?")
-			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task response: %s", taskText(task))
-			require.True(t, strings.Contains(taskText(task), "The answer is 4."))
+			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task response: %s", e2efixture.TaskText(task))
+			require.True(t, strings.Contains(e2efixture.TaskText(task), "The answer is 4."))
 			return string(task.ID)
 		}
 		// No FailedPrecondition retry: Ready must already be backed by a persisted
@@ -77,7 +76,7 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 
 		// Observe the actual runtime through the public inventory API before deleting
 		// references, so an empty response cannot falsely prove cleanup later.
-		actor, err := findSubstrateActor(ctx, system, "", substrate.ActorName(source.GetId()))
+		actor, err := e2efixture.FindSubstrateActor(ctx, system, "", substrate.ActorName(source.GetId()))
 		require.NoError(t, err)
 		require.NotNil(t, actor)
 		runtimeName := actor.GetActorTemplate().GetName()
@@ -153,7 +152,7 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 			}
 			id := created.GetSession().GetId()
 			t.Cleanup(func() { deleteSession(id) })
-			return false, deleteIdleSession(ctx, sessions, id)
+			return false, e2efixture.DeleteIdleSession(ctx, sessions, id)
 		}), "Agent deletion must eventually block fresh sessions")
 		forked, err := checkpoints.ForkSession(ctx, &apiv1.ForkSessionRequest{CheckpointId: checkpointID, RequestId: uuid.NewString()})
 		require.NoError(t, err, "a checkpoint must retain runnable inputs after its source and template are deleted")
@@ -177,7 +176,7 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 					return false, nil
 				}
 			}
-			actor, err := findSubstrateActor(ctx, system, "ate-golden", goldenActorID)
+			actor, err := e2efixture.FindSubstrateActor(ctx, system, "ate-golden", goldenActorID)
 			return actor == nil, err
 		}), "final checkpoint deletion must eventually collect its runtime without template changes")
 
@@ -193,28 +192,4 @@ func TestRuntimeRevisionLifecycle(t *testing.T) {
 		t.Cleanup(func() { deleteSession(nextSession.GetSession().GetId()) })
 		send(nextSession.GetSession().GetId())
 	})
-}
-
-func findSubstrateActor(ctx context.Context, system apiv1.SystemServiceClient, atespace, name string) (*ateapipb.Actor, error) {
-	for token := ""; ; {
-		page, err := system.ListSubstrateActors(ctx, &apiv1.ListSubstrateActorsRequest{
-			Atespace: atespace,
-			Page:     &apiv1.PageRequest{Limit: 100, PageToken: token},
-		})
-		if err != nil {
-			return nil, err
-		}
-		if page.GetAteApiError() != "" {
-			return nil, fmt.Errorf("Substrate actors: %s", page.GetAteApiError())
-		}
-		for _, actor := range page.GetActors() {
-			if actor.GetMetadata().GetName() == name {
-				return actor, nil
-			}
-		}
-		token = page.GetPage().GetNextPageToken()
-		if token == "" {
-			return nil, nil
-		}
-	}
 }
