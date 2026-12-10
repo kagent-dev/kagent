@@ -76,7 +76,7 @@ test("extension points: configured components mount where the point promises", a
     // conversations sit inside one. The point's id and its context are unchanged —
     // it was always a point about an instance — which is the property this step is
     // really protecting: a contribution written against it keeps working.
-    await loadPage(page, agentPage(agents.k8s));
+    await loadPage(page, `${agentPage(agents.k8s)}?tab=conversations`);
     // One per row, whatever the list holds — counted from the table rather than
     // written down, so a fixture gaining a conversation is not a false failure while
     // a slot that mounted twice or not at all still fails. Waited for, because
@@ -229,6 +229,14 @@ test("extension points: configured components mount where the point promises", a
   });
 });
 
+
+test("extension points: a contributed agent page tab renders with its Agent", async ({ page }) => {
+  await loadPage(page, agentPage(agents.k8s));
+  const tabs = page.getByTestId("agent-activity-tabs");
+  await tabs.getByRole("tab", { name: "Example" }).click();
+  await expect(page).toHaveURL(/[?&]tab=example(&|$)/);
+  await expect(page.getByTestId("example-agent-page-tab")).toContainText(agents.k8s.name);
+});
 
 test("extension points: rail receives Agent identity before a conversation exists", async ({ page }) => {
   for (const path of [agentPage(agents.k8s), `${agentPage(agents.k8s)}/new`]) {

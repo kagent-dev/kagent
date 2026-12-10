@@ -68,3 +68,74 @@ func TestFetchThenRestoreWithoutServer(t *testing.T) {
 	_, err = Load(t.Context(), string(raw), directory, "")
 	require.Error(t, err)
 }
+
+// serveBundle starts a bootstrap server and returns the descriptor pinning bundle.
+func serveBundle(t *testing.T, bundle *runtimev1.BootstrapBundle) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	svc := grpc.NewServer()
+	runtimev1.RegisterBootstrapServiceServer(svc, &server{bundle: bundle})
+	go func() { _ = svc.Serve(listener) }()
+	t.Cleanup(svc.Stop)
+	raw, err := json.Marshal(contract.Descriptor{FormatVersion: 1, ControlPlaneURL: "http://" + listener.Addr().String(), Revision: bundle.Revision, SHA256: bundle.Sha256})
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func TestLoadAfterRevisionChange(t *testing.T) {
+	newBundle := func(t *testing.T, revision, instruction string) *runtimev1.BootstrapBundle {
+		t.Helper()
+		bundle, err := contract.NewBundle(strings.Repeat(revision, 64), []byte(`{"instruction":"`+instruction+`"}`), []byte(`{"name":"agent"}`))
+		require.NoError(t, err)
+		return bundle
+	}
+	// store saves the bundle a previous start left on the durable volume.
+	store := func(t *testing.T, bundle *runtimev1.BootstrapBundle) string {
+		t.Helper()
+		directory := filepath.Join(t.TempDir(), "bootstrap")
+		require.NoError(t, saveBundle(filepath.Join(directory, "bundle.pb"), bundle))
+		return directory
+	}
+
+	t.Run("Given a durable bundle of an earlier revision, when the runtime starts pinned to a newer revision, assert that the newer bundle is fetched and kept", func(t *testing.T) {
+		directory := store(t, newBundle(t, "a", "old"))
+		target := newBundle(t, "b", "new")
+		descriptor := serveBundle(t, target)
+
+		loaded, err := Load(t.Context(), descriptor, directory, "")
+
+		require.NoError(t, err)
+		require.Equal(t, target.Sha256, loaded.Sha256)
+		durable, err := readBundle(filepath.Join(directory, "bundle.pb"))
+		require.NoError(t, err)
+		require.Equal(t, target.Sha256, durable.Sha256, "the next start must restore the newer bundle offline")
+	})
+
+	t.Run("Given a durable bundle of the pinned revision with other contents, when the runtime starts, assert that startup fails without replacing it", func(t *testing.T) {
+		tampered := newBundle(t, "b", "tampered")
+		directory := store(t, tampered)
+		descriptor := serveBundle(t, newBundle(t, "b", "new"))
+
+		_, err := Load(t.Context(), descriptor, directory, "")
+
+		require.ErrorContains(t, err, "does not match expected revision and digest")
+		durable, readErr := readBundle(filepath.Join(directory, "bundle.pb"))
+		require.NoError(t, readErr)
+		require.Equal(t, tampered.Sha256, durable.Sha256)
+	})
+
+	t.Run("Given a durable bundle of an earlier revision whose digest is wrong, when the runtime starts pinned to a newer revision, assert that startup fails without replacing it", func(t *testing.T) {
+		damaged := newBundle(t, "a", "old")
+		damaged.ConfigJson = []byte(`{"instruction":"edited"}`)
+		directory := store(t, damaged)
+		descriptor := serveBundle(t, newBundle(t, "b", "new"))
+
+		_, err := Load(t.Context(), descriptor, directory, "")
+
+		require.ErrorContains(t, err, "digest mismatch")
+		durable, readErr := readBundle(filepath.Join(directory, "bundle.pb"))
+		require.NoError(t, readErr)
+		require.Equal(t, damaged.ConfigJson, durable.ConfigJson)
+	})
+}

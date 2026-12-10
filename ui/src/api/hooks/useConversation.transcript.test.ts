@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetConversationClient, setConversationClientFactory } from "../conversation";
 import type { PendingRequest } from "../conversation/hitl";
 import type {
@@ -68,6 +68,63 @@ afterEach(() => {
 });
 
 describe("useConversation and the reader's own message", () => {
+  it("treats a named task as accepted even if its stream fails afterwards", async () => {
+    setConversationClientFactory(() =>
+      client({
+        reply: () => [
+          { type: "status", state: "working", taskId: "task-accepted" },
+          { type: "error", error: new Error("the runtime failed after accepting") },
+        ],
+      }),
+    );
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    const onAccepted = vi.fn();
+    let accepted = false;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], onAccepted);
+    });
+
+    expect(accepted).toBe(true);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(result.current.turnPhase).toBe("failed");
+  });
+
+  it("reports a send refused before a task is named as unaccepted", async () => {
+    setConversationClientFactory(() =>
+      client({
+        reply: () => [{ type: "error", error: new Error("conversation is unavailable") }],
+      }),
+    );
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    const onAccepted = vi.fn();
+    let accepted = true;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], onAccepted);
+    });
+
+    expect(accepted).toBe(false);
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
+  it("takes an unaccepted queued message off the transcript even when it was not refused", async () => {
+    // A stream that ends before naming a task, as an abort or timeout does.
+    setConversationClientFactory(() => client({ reply: () => [] }));
+    const { result } = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+    let accepted = true;
+
+    await act(async () => {
+      accepted = await result.current.sendQueued(QUESTION, [], undefined, "queued-1");
+    });
+
+    expect(accepted).toBe(false);
+    expect(result.current.messages.map(textOf)).not.toContain(QUESTION);
+  });
+
   it("puts it in the transcript on send, without waiting for the server", async () => {
     // The exact shape of the cluster's turn: two status frames and no content.
     setConversationClientFactory(() =>

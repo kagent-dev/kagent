@@ -68,6 +68,27 @@ func TestRevisionDigestExcludesProvenance(t *testing.T) {
 	}
 }
 
+// Recording the harness must not rename the revisions existing Sessions run on.
+func TestRevisionDigestExcludesHarnessType(t *testing.T) {
+	t.Run("Given a compiled revision, when its harness type is set, assert that its identity is unchanged", func(t *testing.T) {
+		revision := &Revision{Namespace: "agents", AgentName: "helper"}
+		without, err := revision.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		revision.HarnessType = HarnessTypeCodex
+		with, err := revision.Digest()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if without != with {
+			t.Fatal("harness type altered runtime revision identity")
+		}
+	})
+}
+
 func TestRevisionDigestIncludesConfig(t *testing.T) {
 	revision := &Revision{Namespace: "agents", AgentName: "helper", ConfigJSON: []byte(`{"version":5,"runtime_telemetry":{"capture_content":false}}`)}
 	first, err := revision.Digest()

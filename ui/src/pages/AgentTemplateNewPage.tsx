@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Skeleton, Space } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -71,8 +71,42 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
   }, [namespaces.data]);
 
   const namespace = searchParams.get("namespace") ?? fallbackNamespace;
+
+  return (
+    <>
+      <BackLink to={agentTemplatesTab} resource="Templates" />
+      <PageFrame title="New agent template" icon={resourceIcons.template}>
+        <AgentTemplateCreateForm
+          initial={initial ?? emptyDraft(namespace)}
+          notice={copyNotice}
+          // The list narrows on `ns`; `paths.agentTemplates` is a redirect that drops the query.
+          onCreated={(created) => void navigate(`${agentTemplatesTab}&ns=${encodeURIComponent(created.namespace)}`)}
+          cancel={{ to: agentTemplatesTab }}
+        />
+      </PageFrame>
+    </>
+  );
+}
+
+/** The create form and its write, for this page and for surfaces that create in place, like the Quickstart. */
+export function AgentTemplateCreateForm({
+  initial,
+  notice,
+  namespaceLocked = false,
+  onCreated,
+  cancel,
+  onDirtyChange,
+}: {
+  initial: AgentTemplateDraft;
+  notice?: ReactNode;
+  namespaceLocked?: boolean;
+  onCreated: (created: { namespace: string; name: string }) => void;
+  cancel: { to: string } | { onClick: () => void };
+  /** Told whenever the draft starts or stops differing from `initial`. */
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const invalidateTemplates = useInvalidateAgentTemplates();
-  const [draft, setDraft] = useState(() => initial ?? emptyDraft(namespace));
+  const [draft, setDraft] = useState(initial);
   const [isSubmitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<unknown>();
 
@@ -80,7 +114,9 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
 
   // Compared by value against the draft the form opened with.
   const [baseline] = useState(() => JSON.stringify(draft));
-  const { blocker, release } = useUnsavedChangesGuard(JSON.stringify(draft) !== baseline);
+  const dirty = JSON.stringify(draft) !== baseline;
+  const { blocker, release } = useUnsavedChangesGuard(dirty);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   const update = (next: AgentTemplateDraft) => {
     setDraft(next);
@@ -108,9 +144,8 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
       // Refreshes any list still on screen. Guarded, not load-bearing.
       await invalidateTemplates().catch(() => {});
       toastSaved("created", "agent template", created.name);
-      // The list narrows on `ns`; `paths.agentTemplates` is a redirect that drops the query.
       release();
-      navigate(`${agentTemplatesTab}&ns=${encodeURIComponent(draft.namespace)}`);
+      onCreated({ namespace: draft.namespace, name: created.name });
     } catch (cause: unknown) {
       setFailure(cause);
     } finally {
@@ -120,55 +155,53 @@ function TemplateCreateForm({ initial, copyNotice }: { initial?: AgentTemplateDr
 
   return (
     <>
-      <BackLink to={agentTemplatesTab} resource="Templates" />
-      <PageFrame title="New agent template" icon={resourceIcons.template}>
-        <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 860 }}>
-          {copyNotice}
-          <AgentTemplateForm
-            draft={draft}
-            onChange={update}
-            isCreate
-            namespace={draft.namespace}
-            fieldFor={validation.field}
-            namespaceField={
-              <FormField
-                label="Namespace"
-                required
-                {...validation.field("namespace")}
-                help="Pick the namespace to create the template in."
-              >
-                <NamespaceSelect
-                  data-testid="template-form-namespace"
-                  value={draft.namespace}
-                  // Local references resolve in the new namespace, so the model and sub-agents are cleared.
-                  onChange={(value) => update({ ...draft, namespace: value, modelConfig: undefined, subAgentTools: [] })}
-                />
-              </FormField>
-            }
-          />
+      <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 860 }}>
+        {notice}
+        <AgentTemplateForm
+          draft={draft}
+          onChange={update}
+          isCreate
+          namespace={draft.namespace}
+          fieldFor={validation.field}
+          namespaceField={
+            <FormField
+              label="Namespace"
+              required
+              {...validation.field("namespace")}
+              // Every create form keeps a help line here, so the field lines up with Name's.
+              help={namespaceLocked ? "You can't change it here." : "Pick the namespace to create the template in."}
+            >
+              <NamespaceSelect
+                data-testid="template-form-namespace"
+                value={draft.namespace}
+                disabled={namespaceLocked}
+                // Local references resolve in the new namespace, so the model and sub-agents are cleared.
+                onChange={(value) => update({ ...draft, namespace: value, modelConfig: undefined, subAgentTools: [] })}
+              />
+            </FormField>
+          }
+        />
 
-          <FormActions
-            submitLabel="Create"
-            onSubmit={() => void create()}
-            submitting={isSubmitting}
-            cancel={{ to: agentTemplatesTab }}
-            testIdPrefix="template"
-            blocked={!validation.valid}
-            error={
-              failure !== undefined ? (
-                <SubmitError
-                  error={failure}
-                  what="agent template"
-                  onRetry={() => void create()}
-                  data-testid="template-create-error"
-                />
-              ) : null
-            }
-          />
-        </Space>
-
-        <UnsavedChangesModal blocker={blocker} testIdPrefix="template" />
-      </PageFrame>
+        <FormActions
+          submitLabel="Create"
+          onSubmit={() => void create()}
+          submitting={isSubmitting}
+          cancel={cancel}
+          testIdPrefix="template"
+          blocked={!validation.valid}
+          error={
+            failure !== undefined ? (
+              <SubmitError
+                error={failure}
+                what="agent template"
+                onRetry={() => void create()}
+                data-testid="template-create-error"
+              />
+            ) : null
+          }
+        />
+      </Space>
+      <UnsavedChangesModal blocker={blocker} testIdPrefix="template" />
     </>
   );
 }

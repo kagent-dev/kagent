@@ -15,6 +15,9 @@ from google.genai import Client, types
 from ._ssl import KAgentTLSMixin
 
 _CREDENTIAL_PLACEHOLDER = "kagent-gemini-placeholder"
+# ADK targets the beta Gemini API surface. google-genai 3 defaults to v1, so
+# the version is pinned here the same way ADK's own client pins it.
+_GEMINI_API_VERSION = "v1beta"
 
 
 def _remove_placeholder(request: httpx.Request) -> None:
@@ -115,6 +118,8 @@ class KAgentGeminiLlm(KAgentTLSMixin, _GeminiGenerationConfigMixin, GeminiLLM):
             }
         if self.base_url:
             api_version = ""
+        elif api_version is None:
+            api_version = self._configured_api_version() or _GEMINI_API_VERSION
         return types.HttpOptions(
             headers=_merge_headers(self.extra_headers),
             retry_options=self.retry_options,

@@ -53,6 +53,10 @@ func (w gatewayTestWorkflow) QueueResumeRecovery(_ context.Context, sessionID st
 	w.store.queuedResumes = append(w.store.queuedResumes, sessionID)
 }
 
+func (gatewayTestWorkflow) Upgrade(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	return session, nil
+}
+
 func (w gatewayTestWorkflow) Revert(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
 	w.store.reverts++
 	if w.store.revertErr != nil {

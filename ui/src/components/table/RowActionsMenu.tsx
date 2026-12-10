@@ -55,11 +55,13 @@ export function RowActionsMenu({
   kind,
   namespace,
   name,
+  label,
   detailsTo,
   detailsState,
   editTo,
   editState,
   editLabel = "Edit",
+  onEdit,
   copyTo,
   links = [],
   remove,
@@ -68,6 +70,8 @@ export function RowActionsMenu({
   /** Left out for a resource without one; the row's test ids then use the name alone. */
   namespace?: string;
   name: string;
+  /** What the reader calls the row, where that is not its id; used in the button's name and the confirmation. */
+  label?: string;
   /** First item, for a row whose own click does something other than open it. */
   detailsTo?: To;
   detailsState?: unknown;
@@ -76,10 +80,12 @@ export function RowActionsMenu({
   /** Router state for the edit page, such as where its Back button leads. */
   editState?: unknown;
   editLabel?: string;
-  /** The "new" form's address, carrying `?from=` so it opens prefilled. */
-  copyTo: string;
+  /** Edit in place, such as a rename dialog, for a row with no edit page. */
+  onEdit?: () => void;
+  /** The "new" form's address, carrying `?from=` so it opens prefilled. Left out for a resource that cannot be copied. */
+  copyTo?: string;
   links?: RowMenuLink[];
-  remove: Pick<DeleteConfirmProps, "onDelete" | "onDeleted" | "description">;
+  remove: Pick<DeleteConfirmProps, "onDelete" | "onDeleted" | "description" | "forceLabel">;
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -101,7 +107,8 @@ export function RowActionsMenu({
       return to === undefined ? [] : [{ action, to }];
     });
   // Where each link item goes, by menu key.
-  const linkTargets: Record<string, { to: To; state?: unknown }> = { copy: { to: copyTo } };
+  const linkTargets: Record<string, { to: To; state?: unknown }> = {};
+  if (copyTo) linkTargets.copy = { to: copyTo };
   if (detailsTo) linkTargets.details = { to: detailsTo, state: detailsState };
   if (editTo) linkTargets.edit = { to: editTo, state: editState };
   for (const link of links) linkTargets[`link:${link.key}`] = { to: link.to, state: link.state };
@@ -117,8 +124,12 @@ export function RowActionsMenu({
               : []),
             ...(editTo
               ? [{ key: "edit", label: linkLabel(editTo, `${editLabel} ${kind}`, `row-edit-${id}`, editState), icon: <Pencil size={14} /> }]
+              : onEdit
+                ? [{ key: "edit-inline", label: `${editLabel} ${kind}`, icon: <Pencil size={14} />, "data-testid": `row-edit-${id}` }]
+                : []),
+            ...(copyTo
+              ? [{ key: "copy", label: linkLabel(copyTo, `New ${kind} from this`, `row-copy-${id}`), icon: <Copy size={14} /> }]
               : []),
-            { key: "copy", label: linkLabel(copyTo, `New ${kind} from this`, `row-copy-${id}`), icon: <Copy size={14} /> },
             ...links.map((link) => ({ key: `link:${link.key}`, label: linkLabel(link.to, link.label, `${link.testId}-${id}`, link.state), icon: link.icon })),
             // Prefixed, so an extension's id can never collide with the built-in keys.
             ...extensionActions.map(({ action, to }) => {
@@ -137,6 +148,7 @@ export function RowActionsMenu({
               // The anchor already navigated for a click on it; anything else lands here.
               if (!(domEvent.target instanceof Element && domEvent.target.closest("a"))) void navigate(linkTargets[key].to, { state: linkTargets[key].state });
             } else if (key === "delete") modal.show();
+            else if (key === "edit-inline") onEdit?.();
             else {
               const action = extensionActions.find((candidate) => `extension:${candidate.action.id}` === key)?.action;
               if (action?.onClick) runRowAction(action, row);
@@ -148,7 +160,7 @@ export function RowActionsMenu({
           type="text"
           icon={<MoreHorizontal size={16} />}
           data-testid={`row-actions-${id}`}
-          aria-label={`Actions for ${kind} ${name}`}
+          aria-label={`Actions for ${kind} ${label ?? name}`}
           // 32px square whose hit area fills the cell padding, so rows keep their height; hover is the press at half strength.
           css={{
             "&&": { width: 32, height: 32, minWidth: 32, padding: 0, position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", transition: "none", color: theme.color.text },
@@ -159,7 +171,7 @@ export function RowActionsMenu({
           }}
         />
       </Dropdown>
-      {modal.mounted && <DeleteConfirmModal kind={kind} name={id} {...remove} open={modal.open} onClose={modal.hide} afterClose={modal.afterClose} />}
+      {modal.mounted && <DeleteConfirmModal kind={kind} name={label ?? id} {...remove} open={modal.open} onClose={modal.hide} afterClose={modal.afterClose} />}
     </>
   );
 }

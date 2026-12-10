@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Editor, loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/editor/editor.api";
 import "monaco-editor/basic-languages/monaco.contribution";
@@ -105,6 +105,32 @@ function defineTheme(mode: ThemeMode, palette: MarkdownPalette): string {
 const definedThemes = new Map<string, string>();
 const mix40 = (value: string) => `${value}40`;
 
+const grammars = new Map<string, Promise<boolean>>();
+
+/**
+ * Imports a language's grammar before the editor names it. Monaco's own lazy import leaves a
+ * failure uncaught (as when the page closes mid-load), so a failed one shows as plain text.
+ */
+function loadGrammar(id: string): Promise<boolean> {
+  let loading = grammars.get(id);
+  if (!loading) {
+    const entry = monaco.languages.getLanguages().find((language) => language.id === id) as
+      | { loader?: () => Promise<unknown> }
+      | undefined;
+    loading = Promise.resolve()
+      .then(() => entry?.loader?.())
+      .then(
+        () => true,
+        () => {
+          grammars.delete(id);
+          return false;
+        },
+      );
+    grammars.set(id, loading);
+  }
+  return loading;
+}
+
 interface MonacoCodeViewProps {
   code: string;
   language: string;
@@ -127,10 +153,21 @@ export default function MonacoCodeView({
 }: MonacoCodeViewProps) {
   const theme = useMemo(() => defineTheme(mode, palette), [mode, palette]);
   const options = useMemo(() => ({ ...OPTIONS, fontFamily, ariaLabel: label }), [fontFamily, label]);
+  const [grammar, setGrammar] = useState<{ language: string; id: string }>();
+  useEffect(() => {
+    let live = true;
+    void loadGrammar(language).then((ok) => {
+      if (live) setGrammar({ language, id: ok ? language : "plaintext" });
+    });
+    return () => {
+      live = false;
+    };
+  }, [language]);
+  if (grammar?.language !== language) return <>{loading}</>;
   return (
     <Editor
       value={code}
-      language={language}
+      language={grammar.id}
       theme={theme}
       options={options}
       loading={loading}

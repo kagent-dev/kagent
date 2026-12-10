@@ -69,6 +69,8 @@ export function ConversationTranscript({
   onManageTaskPush,
   onRecover,
   isRecovering = false,
+  retryLabel = "Retry",
+  footInset = 0,
   checkpointsById,
   checkpointByMessage,
   sentCount = 0,
@@ -103,6 +105,10 @@ export function ConversationTranscript({
   onRecover?: () => void;
   /** A revert from `onRecover` is in flight. */
   isRecovering?: boolean;
+  /** "Dismiss" when `retry` only clears the failure because its message is gone. */
+  retryLabel?: "Retry" | "Dismiss";
+  /** Height in px of what floats over the transcript's foot (the queue), kept clear of the last message and the scroll-down button. */
+  footInset?: number;
   /** The boundaries the controller has described, for the line to name itself by. */
   checkpointsById?: ReadonlyMap<string, Checkpoint>;
   /** Which boundary each message sits inside, for the messages that sit inside one. */
@@ -440,6 +446,8 @@ export function ConversationTranscript({
          */
         alignContent: "end",
         minHeight: "100%",
+        // Room under the last message for whatever floats over the foot.
+        paddingBlockEnd: footInset || undefined,
       }}
     >
       {messages.length === 0 ? (
@@ -566,7 +574,7 @@ export function ConversationTranscript({
                   Recover
                 </Button>
                 <Button size="small" disabled={isRecovering} onClick={act(conversation.retry)}>
-                  Retry
+                  {retryLabel}
                 </Button>
               </span>
             }
@@ -580,7 +588,7 @@ export function ConversationTranscript({
             description={conversation.turnError.message}
             action={!readOnly && (
               <Button size="small" onClick={act(conversation.retry)}>
-                Retry
+                {retryLabel}
               </Button>
             )}
           />
@@ -618,7 +626,7 @@ export function ConversationTranscript({
         <div
           css={{
             position: "sticky",
-            bottom: theme.space(3),
+            bottom: `calc(${theme.space(3)} + ${footInset}px)`,
             display: "flex",
             justifyContent: "center",
             // No height of its own, so it does not add a row to the bottom of the

@@ -14,12 +14,13 @@ interface CodeFrameProps extends HTMLAttributes<HTMLElement> {
   label: string;
   /** What the copy button and its toast call the text, e.g. "Arguments". */
   copyName: string;
+  copyTestId?: string;
   text: string;
   children: ReactNode;
 }
 
 /** A code surface: a header strip with its label and copy button over the code. Code blocks and tool payloads share it. */
-export function CodeFrame({ label, copyName, text, children, ...rest }: CodeFrameProps) {
+export function CodeFrame({ label, copyName, copyTestId, text, children, ...rest }: CodeFrameProps) {
   const theme = useTheme();
   const { mode } = useThemeMode();
   const palette = useMemo(() => markdownPalette(theme, mode), [theme, mode]);
@@ -65,6 +66,7 @@ export function CodeFrame({ label, copyName, text, children, ...rest }: CodeFram
         <button
           type="button"
           aria-label={`Copy ${copyName.toLowerCase()}`}
+          data-testid={copyTestId}
           onClick={() => void copy()}
           css={{
             display: "inline-grid",

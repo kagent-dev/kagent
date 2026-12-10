@@ -647,6 +647,7 @@ esac
 	require.Nil(t, recovered)
 	// A fresh driver reusing the DATA directory must not reserve the old task.
 	fresh := NewProcessDriver(d.config)
+	require.NoError(t, fresh.recordThreadInstruction(), "the thread was started under these instructions")
 	next, err := fresh.Run(t.Context(), runtime.Turn{TaskID: "next-task", ContextID: r.ContextID, ContinuationID: r.ThreadID, Prompt: "next task"}, &recordingSink{})
 	require.NoError(t, err)
 	require.Nil(t, next.Pending)

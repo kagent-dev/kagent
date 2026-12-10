@@ -103,14 +103,14 @@ func TestDiscoveryStaticModelCatalog(t *testing.T) {
 
 	require.Len(t, models, 11)
 	require.NotEmpty(t, models[v1alpha3.ModelProviderOpenAI])
-	assert.Equal(t, "gpt-5.6-terra", models[v1alpha3.ModelProviderOpenAI][0].Name)
+	assert.Equal(t, "gpt-6.1-terra", models[v1alpha3.ModelProviderOpenAI][0].Name)
 	assert.True(t, models[v1alpha3.ModelProviderOpenAI][0].FunctionCalling)
 	assert.Equal(t, model.ModelInfo{Name: "glm-5.3-flash", FunctionCalling: true}, models[v1alpha3.ModelProviderOllama][6])
 	assert.Equal(t, model.ModelInfo{Name: "us.amazon.nova-2-lite-v1:0", FunctionCalling: false}, models[v1alpha3.ModelProviderBedrock][10])
 
 	encoded, err := json.Marshal(models[v1alpha3.ModelProviderOpenAI][0])
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"name":"gpt-5.6-terra","function_calling":true}`, string(encoded))
+	assert.JSONEq(t, `{"name":"gpt-6.1-terra","function_calling":true}`, string(encoded))
 
 	foundry := map[string]bool{}
 	for _, info := range models[v1alpha3.ModelProviderFoundry] {

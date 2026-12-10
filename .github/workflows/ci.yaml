@@ -16,6 +16,9 @@ on:
           - "4"
           - "8"
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -304,6 +307,8 @@ jobs:
   # The live UI specs run against a deployed UI here rather than in test-e2e, so
   # their flakes and run time stay out of that job.
   ui-e2e:
+    permissions:
+      contents: read
     env:
       VERSION: v0.0.1-test
       KIND_SANDBOX_CLASS: gvisor
@@ -657,6 +662,8 @@ jobs:
   windows-install-script:
     name: Windows CLI install script
     runs-on: windows-2025
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

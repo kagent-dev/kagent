@@ -1,21 +1,25 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Card, Skeleton, Space, Table, Tooltip, Typography } from "antd";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { Alert, Button, Checkbox, Select, Skeleton, Space, Switch, Table, Tabs, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Copy, Pencil } from "lucide-react";
+import toast from "react-hot-toast";
+import { Copy, LayoutDashboard, MessageSquarePlus, MessagesSquare, Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
+import { checkboxStyles } from "@/components/agent/controlStyles";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { AgentSchedules } from "@/components/agent/AgentSchedules";
-import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
-import { AgentContextAside, agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { useAgentSchedules } from "@/components/agent/useAgentSchedules";
+import { AgentStructure, AgentStructureSkeleton } from "@/components/agent/AgentStructure";
+import { agentSurfaceRow } from "@/components/conversation/AgentContextAside";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
-import { backLinkState } from "@/router/backLink";
-import { ResourceLink } from "@/components/common/ResourceLink";
+import { useUrlState, useUrlStateWriter } from "@/router/useUrlState";
 import {
   ExtensionSlot,
   useExtensionAgentLinks,
+  useExtensionAgentPageTabs,
   useExtensionTableColumns,
   withExtensionColumns,
 } from "@/appExtensions";
@@ -27,26 +31,27 @@ import {
   useAgentConversations,
   useAgent,
   useInvalidateAgents,
-  type Agent,
   type AgentInstance,
 } from "@/api";
 import { useConversationTitles } from "@/api/hooks/useConversationTitles";
 import { agentPageUrl, agentUrl } from "@/components/agent/agentUrl";
+import { byNewestFirst } from "@/components/agent-instances/conversationOrder";
 import { StateTag, ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
 import {
   conversationTitle,
-  hasConversationName,
   isConversationTitlePending,
-  relativeAge,
   shortInstanceId,
+  shortRelativeAge,
 } from "@/components/agent-instances/instanceLabels";
-import { RenameConversationButton } from "@/components/agent-instances/RenameConversationButton";
+import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
 import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView, type SortState } from "@/components/table/useListView";
-import { clickableRow } from "@/components/table/rowClick";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import {
   byText,
   listTableChange,
@@ -55,11 +60,28 @@ import {
   sortOrderFor,
 } from "@/components/table/listTable";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { CORE_AGENT_PAGE_TABS, mergeAgentPageTabs, type CoreAgentPageTabKey } from "@/components/agent/agentPageTabs";
+import { SlotErrorBoundary } from "@/appExtensions/SlotErrorBoundary";
 
-const { Paragraph, Text } = Typography;
+const { Text, Title } = Typography;
 
+/** A muted field name with its value below it, for the row under the page title. */
+function MetaField({ label, children }: { label: string; children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <span css={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: theme.space(1), minWidth: 0 }}>
+      <span>{label}</span>
+      {/* One height and font size for every value, so a tag and plain text share a centre line. */}
+      <span css={{ color: theme.color.text, display: "inline-flex", alignItems: "center", height: 24, fontSize: 12, lineHeight: 1 }}>{children}</span>
+    </span>
+  );
+}
+
+const coreTabOrder = (key: CoreAgentPageTabKey) =>
+  CORE_AGENT_PAGE_TABS.find((tab) => tab.key === key)!.order;
 const FILTER_IDS: readonly string[] = ["state"];
 const PAGE_SIZE = 25;
+const PAGE_SIZES = [10, 25, 50, 100];
 // Most recently active first until the reader picks another order.
 const DEFAULT_SORT: SortState = { column: "updatedAt", direction: "desc" };
 
@@ -73,6 +95,14 @@ export function AgentPage() {
   const invalidateAgents = useInvalidateAgents();
   const conversations = useAgentConversations(namespace, name);
   const agent = definition.data;
+  const [tab, setTab] = useUrlState("tab", "overview");
+  const extensionTabs = useExtensionAgentPageTabs();
+  // An unknown `?tab=` shows the default tab.
+  const activeTab =
+    CORE_AGENT_PAGE_TABS.some((core) => core.key === tab) || extensionTabs.some((ext) => ext.key === tab)
+      ? tab
+      : "overview";
+  const schedules = useAgentSchedules({ namespace: namespace ?? "", name: name ?? "" });
   const agentMissing = definition.error !== undefined && isNotFound(definition.error);
 
   /*
@@ -81,7 +111,11 @@ export function AgentPage() {
    * filter, the state options and the columns would all rebuild continuously, and
    * antd rebuilds a table's internal column state whenever its columns change.
    */
-  const rows = useMemo(() => conversations.data?.all ?? [], [conversations.data]);
+  // Newest first, so the title reads cover the newest conversations, as in the rail. The table sorts itself.
+  const rows = useMemo(
+    () => [...(conversations.data?.all ?? [])].sort(byNewestFirst),
+    [conversations.data],
+  );
   const openableIds = useMemo(
     () => conversations.data && new Set(conversations.data.own.map((row) => row.id)),
     [conversations.data],
@@ -108,10 +142,18 @@ export function AgentPage() {
   }, [rows]);
 
   const selectedStates = view.selected("state");
+  const writeUrl = useUrlStateWriter();
+  // Only the reader's own conversations by default; `?show=all` lists everyone's.
+  const [shown] = useUrlState("show", "mine");
+  const ownOnly = shown !== "all";
+  const setOwnOnly = (next: boolean) => writeUrl({ show: next ? null : "all", page: null });
+  const [sizeParam] = useUrlState("size", String(PAGE_SIZE));
+  const setPageSize = (next: string) => writeUrl({ size: next === String(PAGE_SIZE) ? null : next, page: null });
 
   const filtered = useMemo(
     () =>
       rows.filter((row) => {
+        if (ownOnly && openableIds && !openableIds.has(row.id)) return false;
         if (selectedStates.length > 0 && !selectedStates.includes(row.state)) {
           return false;
         }
@@ -123,8 +165,11 @@ export function AgentPage() {
           row.creator,
         ]);
       }),
-    [rows, selectedStates, view.query, titleOf],
+    [rows, ownOnly, openableIds, selectedStates, view.query, titleOf],
   );
+  const showAll = sizeParam === "all";
+  const parsedSize = Number(sizeParam);
+  const pageSize = showAll ? Math.max(filtered.length, 1) : PAGE_SIZES.includes(parsedSize) ? parsedSize : PAGE_SIZE;
 
   /**
    * Where a conversation row leads.
@@ -176,11 +221,22 @@ export function AgentPage() {
    */
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [isBulkDeleting, setBulkDeleting] = useState(false);
+  const [renaming, setRenaming] = useState<AgentInstance>();
+  // Every own row the filters leave, across all pages; a ticked row the filters hide is not selected.
+  const selectableIds = useMemo(
+    () => filtered.filter((row) => openableIds?.has(row.id) ?? true).map((row) => row.id),
+    [filtered, openableIds],
+  );
+  const selection = useMemo(
+    () => selectedIds.filter((id) => selectableIds.includes(id)),
+    [selectedIds, selectableIds],
+  );
+  const allSelected = selectableIds.length > 0 && selection.length === selectableIds.length;
 
   async function deleteSelected(force = false): Promise<void> {
     setBulkDeleting(true);
     try {
-      const targets = rows.filter((row) => selectedIds.includes(row.id));
+      const targets = rows.filter((row) => selection.includes(row.id));
       await Promise.all(
         targets.map((row) => apiClient.agentInstances.remove(row.id, { force })),
       );
@@ -217,17 +273,13 @@ export function AgentPage() {
           return (
             <Space size={8}>
               {openable ? (
-                <Link
+                <RowLink
                   to={conversationPath(row)}
                   aria-label={`Open conversation ${title}`}
                   data-testid={`conversation-link-${row.id}`}
-                  css={{
-                    color: theme.color.primaryText,
-                    fontStyle: hasConversationName(row) ? undefined : "italic",
-                  }}
                 >
                   {shown}
-                </Link>
+                </RowLink>
               ) : (
                 /* No link, deliberately. `GetAgentInstance` is scoped to its
                    creator and the A2A gateway reads through the same call, so this
@@ -238,7 +290,7 @@ export function AgentPage() {
                 >
                   <Text
                     data-testid={`conversation-unopenable-${row.id}`}
-                    css={{ color: theme.color.textMuted, fontStyle: "italic" }}
+                    css={{ color: theme.color.textMuted }}
                   >
                     {shown}
                   </Text>
@@ -255,13 +307,18 @@ export function AgentPage() {
       {
         title: "ID",
         key: "id",
-        width: 110,
+        width: 130,
         render: (_, row) => (
-          <Tooltip title={row.id}>
-            <Text css={{ fontFamily: theme.font.mono, fontSize: 12, whiteSpace: "nowrap" }}>
-              {shortInstanceId(row.id)}
-            </Text>
-          </Tooltip>
+          // The same copy button as the header's revision, with the tooltip on the text only.
+          <Text
+            copyable={{ text: row.id, tooltips: ["Copy conversation ID", "Copied"], onCopy: () => toast.success("Conversation ID copied") }}
+            css={{ fontFamily: theme.font.mono, fontSize: 12, whiteSpace: "nowrap" }}
+            data-testid={`conversation-id-${row.id}`}
+          >
+            <Tooltip title={row.id}>
+              <span>{shortInstanceId(row.id)}</span>
+            </Tooltip>
+          </Text>
         ),
       },
       {
@@ -285,6 +342,7 @@ export function AgentPage() {
         title: "Last active",
         key: "updatedAt",
         width: 140,
+        onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byText<AgentInstance>((row) => row.updatedAt),
         sortOrder: sortOrderFor(view, "updatedAt"),
         // Clearing returns to the newest-first default, so the click cycle starts there.
@@ -292,7 +350,7 @@ export function AgentPage() {
         render: (_, row) =>
           row.updatedAt ? (
             <Tooltip title={row.updatedAt}>
-              <Text css={{ fontSize: 12 }}>{relativeAge(row.updatedAt)}</Text>
+              <Text css={{ fontSize: 12, whiteSpace: "nowrap" }}>{shortRelativeAge(row.updatedAt)}</Text>
             </Tooltip>
           ) : (
             <ValueOrNotReported value={undefined} />
@@ -302,25 +360,26 @@ export function AgentPage() {
       {
         title: actionsColumnTitle,
         key: "actions",
-        width: 96,
+        width: 64,
+        align: "center",
         render: (_, row) => {
-          // Both writes are scoped to the creator exactly as the read is, so a
-          // conversation somebody else started can be neither retitled nor deleted.
-          // Offered and refused would be worse than plainly unavailable.
+          // Both writes are scoped to the creator exactly as the read is, so somebody
+          // else's conversation gets no menu.
           const mine = openableIds === undefined || openableIds.has(row.id);
-          return (
-            <Space size={0}>
-              <RenameConversationButton instance={row} disabled={!mine} />
-              <DeleteResourceButton
-                kind="conversation"
-                name={titleOf(row)}
-                disabled={!mine}
-                forceLabel="Stop active turns and delete"
-                onDelete={(force) => apiClient.agentInstances.remove(row.id, { force })}
-                onDeleted={conversations.refresh}
-              />
-            </Space>
-          );
+          return mine ? (
+            <RowActionsMenu
+              kind="conversation"
+              name={row.id}
+              label={titleOf(row)}
+              editLabel="Rename"
+              onEdit={() => setRenaming(row)}
+              remove={{
+                forceLabel: "Stop active turns and delete",
+                onDelete: (force) => apiClient.agentInstances.remove(row.id, { force }),
+                onDeleted: conversations.refresh,
+              }}
+            />
+          ) : null;
         },
       },
     ],
@@ -336,48 +395,15 @@ export function AgentPage() {
   ).length;
 
   return (
-    // No heading and no actions row.
-    //
-    // The rail beside this page names the agent and carries both the way back to the
-    // agents list and New conversation, so a title repeating the name, a subtitle repeating the
-    // harness, and three buttons duplicating rail entries cost a band across the top and
-    // said nothing new.
-    //
-    // The one thing that row carried alone was *why* a new conversation cannot be
-    // started, which was a tooltip on its disabled button. That is an alert on the page
-    // now: a reason attached to a control the reader may never hover is a reason they
-    // never read.
     <PageFrame>
-      {/*
-        The same rail as the conversation surfaces.
-
-        This page was the one agent surface without it, so arriving here from a conversation
-        took the navigation away — and arriving from the agents list gave a reader no
-        way onward except back. The rail is the navigation *within* an agent, so a
-        surface that drops it is a dead end.
-
-        Mounted with no conversation selected, which is what this page is: nothing is
-        current, so the rail highlights nothing, and the two entries that are about one
-        conversation — its record, and the switcher — are withheld rather than pointed
-        at an id that does not exist.
-
-        Its list is the caller's own conversations, as on every agent surface, so opening
-        one keeps the same rows. The table also lists others' conversations, which only
-        their creators can open.
-      */}
+      {/* The rail is the navigation within an agent, so this page keeps it like every other
+          agent surface. Nothing is current here, so it highlights nothing. */}
       <div
         data-testid="agent-surface"
         css={{
           display: "flex",
           ...agentSurfaceRow,
-          /*
-           * `flex-start`, not `stretch`.
-           *
-           * Stretched, each sidebar is as tall as the whole conversation — and a sticky
-           * element as tall as its scroll container has nowhere to stick, so on a long
-           * conversation both rails scrolled away with the page. At `flex-start` they keep
-           * their own height and stay put, which is the entire reason they are sticky.
-           */
+          // `flex-start` so the sticky rail keeps its own height and stays put on scroll.
           alignItems: "flex-start",
         }}
       >
@@ -399,15 +425,128 @@ export function AgentPage() {
 
       <Space
         orientation="vertical"
-        size="middle"
+        size="large"
         css={{ display: "flex", flex: 1, minWidth: 0 }}
       >
+        <header
+          data-testid="agent-header"
+          css={{
+            display: "grid",
+            gap: theme.space(3),
+            padding: `${theme.space(4)} ${theme.space(5)}`,
+            background: theme.color.surfaceCard,
+            border: `1px solid ${theme.color.border}`,
+            borderRadius: theme.radius.lg,
+          }}
+        >
+          <div
+            css={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              columnGap: theme.space(4),
+              rowGap: theme.space(3),
+            }}
+          >
+            <Title level={4} css={{ margin: 0, minWidth: 0, wordBreak: "break-word" }} data-testid="agent-name">
+              {name}
+            </Title>
+            <div
+              data-testid="agent-actions"
+              css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(2) }}
+            >
+              {agent ? (
+                <>
+                  <DeleteResourceButton kind="agent" name={agent.name} label="Delete agent" outlined
+                    onDelete={removeAgent}
+                    // Navigate first: re-reading here would flash "does not exist" for the deleted agent.
+                    onDeleted={() => {
+                      navigate(paths.agents);
+                      void invalidateAgents().catch(() => {});
+                    }}
+                    description="Stops new conversations. Existing conversations keep their prepared revisions. Agent templates and harnesses are preserved."
+                  />
+                  {/* A wide gap and a rule keep the destructive action away from the other two. */}
+                  <span
+                    aria-hidden
+                    css={{
+                      width: 1,
+                      height: 24,
+                      background: theme.color.borderStrong,
+                      marginInline: theme.space(3),
+                      // When the buttons wrap, a lone rule reads as a stray mark; the gap stays.
+                      "@media (max-width: 900px)": { background: "transparent" },
+                    }}
+                  />
+                  <Link to={copyPath(paths.agentNew, agent)}>
+                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
+                  </Link>
+                  <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
+                    <Button icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
+                  </Link>
+                </>
+              ) : null}
+              <Button
+                type="primary"
+                icon={<MessageSquarePlus size={14} />}
+                onClick={startConversation}
+                data-testid="agent-new-chat"
+              >
+                New conversation
+              </Button>
+            </div>
+          </div>
+            <div
+              css={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                columnGap: theme.space(3),
+                rowGap: theme.space(1),
+                color: theme.color.textMuted,
+                fontSize: 12,
+              }}
+            >
+              <MetaField label="Status">
+                {agent ? (
+                  <AgentStatusTag agent={agent} testId="agent-revision-state" />
+                ) : (
+                  <Skeleton.Button active size="small" css={{ width: 56, height: 22 }} />
+                )}
+              </MetaField>
+              <MetaField label="Namespace">{namespace}</MetaField>
+              {agent ? (
+                <MetaField label="Revision">
+                  {agent.resource.status?.latestSuccessfulRevision ? (
+                    // Shortened, with the full value in a tooltip on the text only and one copy away.
+                    <Text
+                      copyable={{ text: agent.resource.status.latestSuccessfulRevision, onCopy: () => toast.success("Revision copied") }}
+                      css={{ fontFamily: theme.font.mono, fontSize: 12 }}
+                      data-testid="agent-revision"
+                    >
+                      <Tooltip title={agent.resource.status.latestSuccessfulRevision}>
+                        <span>
+                          {agent.resource.status.latestSuccessfulRevision.length > 12
+                            ? `${agent.resource.status.latestSuccessfulRevision.slice(0, 12)}…`
+                            : agent.resource.status.latestSuccessfulRevision}
+                        </span>
+                      </Tooltip>
+                    </Text>
+                  ) : (
+                    <span>None yet</span>
+                  )}
+                </MetaField>
+              ) : null}
+            </div>
+        </header>
+
         {agentMissing ? (
           <Alert
             type="warning"
             showIcon
             title="This Agent does not exist"
-            description={`No Agent ${name ?? ""} was found in ${namespace ?? "that namespace"}. Conversations cut from it keep running — an instance runs from the revision it was built against — but no new ones can be started and this page has nothing to describe.`}
+            description={`No Agent ${name ?? ""} was found in ${namespace ?? "that namespace"}. Existing conversations keep running — an instance runs from the revision it was built against — but no new ones can be started and this page has nothing to describe.`}
             data-testid="agent-template-missing"
             action={
               <Link to={paths.agents}>
@@ -478,7 +617,7 @@ export function AgentPage() {
             narrowing it. Answering with the reader's own conversations and saying so
             is better than answering with nothing — but it must be said, or a partial
             list reads as the whole one. */}
-        {conversations.data?.widerReadRefused ? (
+        {conversations.data?.widerReadRefused && !ownOnly ? (
           <Alert
             type="info"
             showIcon
@@ -488,325 +627,216 @@ export function AgentPage() {
           />
         ) : null}
 
-        {agent || definition.isLoading ? (
-          <AgentIdentityCard
-            agent={agent}
-            // Here rather than under the agent panel, which folds away on narrower windows.
-            actions={agent ? (
-              <Space size={8} wrap>
-                  <DeleteResourceButton kind="agent" name={agent.name} label="Delete agent" outlined
-                    onDelete={removeAgent}
-                    // Navigate first: re-reading here would flash "does not exist" for the deleted agent.
-                    onDeleted={() => {
-                      navigate(paths.agents);
-                      void invalidateAgents().catch(() => {});
-                    }}
-                    description="Stops new conversations. Existing conversations keep their prepared revisions. Agent templates and harnesses are preserved."
+        <Tabs
+          data-testid="agent-activity-tabs"
+          activeKey={activeTab}
+          onChange={setTab}
+          items={mergeAgentPageTabs([
+            { order: coreTabOrder("overview"), tab: {
+              key: "overview",
+              label: "Overview",
+              icon: <LayoutDashboard size={14} aria-hidden />,
+              children: agent ? (
+                <AgentStructure key={`${agent.namespace}/${agent.name}`} agent={agent} />
+              ) : definition.isLoading ? (
+                <AgentStructureSkeleton />
+              ) : null,
+            } },
+            { order: coreTabOrder("conversations"), tab: {
+              key: "conversations",
+              label: conversations.data ? `Conversations (${rows.length})` : "Conversations",
+              icon: <MessagesSquare size={14} aria-hidden />,
+              children: (
+                <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+
+                <FilterBar
+                  testId="conversations-filters"
+                  view={view}
+                  search={{
+                    label: "Search conversations by name, id or who started them",
+                    placeholder: "Search conversations",
+                  }}
+                  filters={[
+                    {
+                      id: "state",
+                      label: "State",
+                      allLabel: "Any state",
+                      options: stateOptions,
+                      minWidth: 180,
+                    },
+                  ]}
+                  afterFilters={
+                    othersCount > 0 || conversations.data?.widerReadRefused ? (
+                      <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), cursor: "pointer", whiteSpace: "nowrap" }}>
+                        <Switch
+                          size="small"
+                          checked={ownOnly}
+                          onChange={setOwnOnly}
+                          data-testid="conversations-own-only-toggle"
+                        />
+                        Show only your conversations
+                      </label>
+                    ) : null
+                  }
+                  trailing={
+                    !conversations.error && !conversations.isLoading ? (
+                      <Text
+                        data-testid="conversations-summary"
+                        css={{ color: theme.color.textMuted }}
+                      >
+                        {filtered.length} of {rows.length}{" "}
+                        {rows.length === 1 ? "conversation" : "conversations"}
+                      </Text>
+                    ) : null
+                  }
+                />
+
+                {othersCount > 0 && !ownOnly ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    data-testid="conversations-others-note"
+                    title={`${othersCount} of these ${othersCount === 1 ? "conversation was" : "conversations were"} started by somebody else`}
+                    description="They are listed because this is a shared agent and hiding them would understate what it is doing. They cannot be opened, renamed or deleted from here: the controller reads an instance as its creator, so it answers “not found” to anybody else. A share link from the person who started one is the only other way in."
                   />
-                  <Link to={copyPath(paths.agentNew, agent)}>
-                    <Button icon={<Copy size={14} />} data-testid="agent-copy">New agent from this</Button>
-                  </Link>
-                  <Link to={buildPath(paths.agentEdit, { namespace: agent.namespace, name: agent.name })}>
-                    <Button type="primary" icon={<Pencil size={14} />} data-testid="agent-edit">Edit agent</Button>
-                  </Link>
+                ) : null}
+
+                {/* Always drawn once there are rows, so ticking one moves nothing below it.
+                    One tri-state box, as in the rail: "Select all", then the count. */}
+                {!conversations.error && rows.length > 0 ? (
+                  <div
+                    data-testid="conversations-bulk-bar"
+                    css={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: theme.space(3),
+                      minHeight: 32,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <Checkbox
+                      checked={allSelected}
+                      indeterminate={selection.length > 0 && !allSelected}
+                      disabled={selectableIds.length === 0}
+                      onChange={() => setSelectedIds(allSelected ? [] : selectableIds)}
+                      data-testid="conversations-select-all"
+                      css={checkboxStyles(theme)}
+                    >
+                      <Text data-testid="conversations-selection-count" css={{ color: theme.color.textMuted }}>
+                        {selection.length > 0 ? `${selection.length} selected` : "Select all"}
+                      </Text>
+                    </Checkbox>
+                    {selection.length > 0 ? (
+                      <DeleteResourceButton
+                        kind="conversations"
+                        name={`${selection.length} selected`}
+                        label="Delete selected"
+                        outlined
+                        disabled={isBulkDeleting}
+                        forceLabel="Stop active turns and delete"
+                        onDelete={deleteSelected}
+                        onDeleted={() => undefined}
+                        description="Everything said in them goes too, and none of it can be recovered. The workers they hold are released."
+                      />
+                    ) : null}
+                    <label css={{ display: "inline-flex", alignItems: "center", gap: theme.space(2), marginInlineStart: "auto", color: theme.color.textMuted }}>
+                      Rows per page
+                      <Select
+                        size="small"
+                        value={showAll ? "all" : String(pageSize)}
+                        onChange={setPageSize}
+                        data-testid="conversations-page-size"
+                        popupMatchSelectWidth={false}
+                        options={[
+                          ...PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) })),
+                          // "All" only once the rows run past one page, or while it is chosen.
+                          ...(showAll || filtered.length > pageSize ? [{ value: "all", label: "Show all" }] : []),
+                        ]}
+                      />
+                    </label>
+                  </div>
+                ) : null}
+
+                <Table<AgentInstance>
+                  data-testid="conversations-table"
+                  scroll={{ x: "max-content" }}
+                  /* A bigger target than antd's default 16px box.
+
+                     The row is selected by hitting a square barely larger than the tick drawn
+                     inside it, which is a miss more often than it should be — and the cell
+                     around it is already the width of a column, so the space costs nothing.
+                     The padding is on the wrapper rather than the box, so the clickable area
+                     grows without the tick itself changing size. */
+                  css={{
+                    "& .ant-table-selection-column .ant-checkbox-wrapper": {
+                      padding: theme.space(2),
+                      margin: `-${theme.space(2)}`,
+                    },
+                    "& .ant-table-selection-column .ant-checkbox .ant-checkbox-inner": {
+                      width: 18,
+                      height: 18,
+                    },
+                  }}
+                  rowSelection={{
+                    selectedRowKeys: selection,
+                    // The bar above holds select all, across every page.
+                    hideSelectAll: true,
+                    // Kept across pages: antd's `onChange` reports only the rows it knows.
+                    preserveSelectedRowKeys: true,
+                    onChange: (keys) => setSelectedIds(keys.map(String)),
+                    // Somebody else's conversation cannot be deleted from here, so it cannot be
+                    // ticked either — a checkbox that leads to a refusal is worse than none.
+                    getCheckboxProps: (row) => ({
+                      disabled: !(openableIds?.has(row.id) ?? true),
+                    }),
+                  }}
+                  rowKey={(row) => row.id}
+                  columns={columns}
+                  dataSource={conversations.error ? [] : filtered}
+                  loading={conversations.isLoading}
+                  onChange={listTableChange<AgentInstance>(view)}
+                  pagination={paginationFor(view, filtered.length, pageSize)}
+                  locale={{
+                    emptyText: conversations.error
+                      ? " "
+                      : view.isNarrowed
+                        ? "No conversations match those filters."
+                        : conversations.data
+                          ? "No conversations with this agent yet. Start one with “New conversation”."
+                          : " ",
+                  }}
+                  onRow={(row) => (openableIds === undefined || openableIds.has(row.id) ? linkRow() : {})}
+                />
+
+                {renaming ? (
+                  <RenameConversationDialog instance={renaming} onClose={() => setRenaming(undefined)} />
+                ) : null}
                 </Space>
-            ) : null}
-          />
-        ) : null}
-
-        <FilterBar
-          testId="conversations-filters"
-          view={view}
-          search={{
-            label: "Search conversations by name, id or who started them",
-            placeholder: "Search conversations",
-          }}
-          filters={[
-            {
-              id: "state",
-              label: "State",
-              allLabel: "Any state",
-              options: stateOptions,
-              minWidth: 180,
-            },
-          ]}
-          trailing={
-            !conversations.error && !conversations.isLoading ? (
-              <Text
-                data-testid="conversations-summary"
-                css={{ color: theme.color.textMuted }}
-              >
-                {filtered.length} of {rows.length}{" "}
-                {rows.length === 1 ? "conversation" : "conversations"}
-              </Text>
-            ) : null
-          }
+              ),
+            } },
+            { order: coreTabOrder("schedules"), tab: {
+              key: "schedules",
+              label: schedules.rows ? `Schedules (${schedules.rows.length})` : "Schedules",
+              icon: <resourceIcons.schedule size={14} aria-hidden />,
+              children:
+                namespace && name ? <AgentSchedules agent={{ namespace, name }} /> : null,
+            } },
+          ], extensionTabs.map(({ key, order, label, icon, Component }) => ({ order, tab: {
+            key,
+            label,
+            icon,
+            // A crashing contribution empties its own tab, not the whole page.
+            children: agent ? (
+              <SlotErrorBoundary key={`${agent.namespace}/${agent.name}`}>
+                <Component agent={agent} />
+              </SlotErrorBoundary>
+            ) : definition.isLoading ? (
+              <AgentStructureSkeleton />
+            ) : null,
+          } })))}
         />
-
-        {othersCount > 0 ? (
-          <Alert
-            type="info"
-            showIcon
-            data-testid="conversations-others-note"
-            title={`${othersCount} of these ${othersCount === 1 ? "conversation was" : "conversations were"} started by somebody else`}
-            description="They are listed because this is a shared agent and hiding them would understate what it is doing. They cannot be opened, renamed or deleted from here: the controller reads an instance as its creator, so it answers “not found” to anybody else. A share link from the person who started one is the only other way in."
-          />
-        ) : null}
-
-        {/* Offered above the table only when something is ticked: a bar that is always
-            there costs a row of the page for an action most visits never take. */}
-        {selectedIds.length > 0 ? (
-          <div
-            data-testid="conversations-bulk-bar"
-            css={{
-              display: "flex",
-              alignItems: "center",
-              gap: theme.space(3),
-              // The count and the button drop onto separate lines rather than the
-              // button being pushed off the edge of a narrow page.
-              flexWrap: "wrap",
-            }}
-          >
-            <Text css={{ color: theme.color.textMuted }}>
-              {selectedIds.length}{" "}
-              {selectedIds.length === 1 ? "conversation" : "conversations"} selected
-            </Text>
-            <DeleteResourceButton
-              kind="conversations"
-              name={`${selectedIds.length} selected`}
-              label="Delete selected"
-              outlined
-              disabled={isBulkDeleting}
-              forceLabel="Stop active turns and delete"
-              onDelete={deleteSelected}
-              onDeleted={() => undefined}
-              description="Everything said in them goes too, and none of it can be recovered. The workers they hold are released."
-            />
-          </div>
-        ) : null}
-
-        <Table<AgentInstance>
-          data-testid="conversations-table"
-          scroll={{ x: "max-content" }}
-          /* A bigger target than antd's default 16px box.
-
-             The row is selected by hitting a square barely larger than the tick drawn
-             inside it, which is a miss more often than it should be — and the cell
-             around it is already the width of a column, so the space costs nothing.
-             The padding is on the wrapper rather than the box, so the clickable area
-             grows without the tick itself changing size. */
-          css={{
-            "& .ant-table-selection-column .ant-checkbox-wrapper": {
-              padding: theme.space(2),
-              margin: `-${theme.space(2)}`,
-            },
-            "& .ant-table-selection-column .ant-checkbox .ant-checkbox-inner": {
-              width: 18,
-              height: 18,
-            },
-          }}
-          rowSelection={{
-            selectedRowKeys: selectedIds as string[],
-            onChange: (keys) => setSelectedIds(keys.map(String)),
-            // Somebody else's conversation cannot be deleted from here, so it cannot be
-            // ticked either — a checkbox that leads to a refusal is worse than none.
-            getCheckboxProps: (row) => ({
-              disabled: !(openableIds?.has(row.id) ?? true),
-            }),
-          }}
-          rowKey={(row) => row.id}
-          columns={columns}
-          dataSource={conversations.error ? [] : filtered}
-          loading={conversations.isLoading}
-          onChange={listTableChange<AgentInstance>(view)}
-          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-          locale={{
-            emptyText: conversations.error
-              ? " "
-              : view.isNarrowed
-                ? "No conversations match those filters."
-                : conversations.data
-                  ? "No conversations with this agent yet. Start one with “New conversation”."
-                  : " ",
-          }}
-          onRow={(row) =>
-            clickableRow(() => void navigate(conversationPath(row)), {
-              enabled: openableIds === undefined || openableIds.has(row.id),
-            })
-          }
-        />
-
-        {/* Below the conversations, because a conversation is what a reader came here
-            for and a schedule is how some of them got started. */}
-        {namespace && name ? (
-          <AgentSchedules agent={{ namespace, name }} />
-        ) : null}
       </Space>
-
-      {/*
-        What this agent is, beside the conversations it has had.
-
-        The same panel the conversation page carries, given the Agent reference rather than a conversation: the
-        model, the instructions and the tools all live on the template, so this page can
-        show them without an instance to read them through. Only the prepared revision
-        needs a conversation, and it is left out here rather than guessed at.
-      */}
-      <AgentContextAside>
-      <div data-testid="agent-context-aside">
-        <AgentContextPanel agentRef={{ namespace: namespace ?? "", name }} />
-
-      </div>
-      </AgentContextAside>
       </div>
     </PageFrame>
-  );
-}
-
-/**
- * One labelled value in the identity card.
- *
- * A block rather than a table row, so each can wrap on its own — which is the whole
- * point of the grid above.
- */
-function IdentityField({ label, children }: { label: string; children: ReactNode }) {
-  const theme = useTheme();
-
-  return (
-    // `minWidth: 0` because a grid item will not shrink below its content otherwise,
-    // and a long value would then push its column wider than its share instead of
-    // truncating inside it.
-    <div css={{ minWidth: 0 }}>
-      <div
-        css={{
-          color: theme.color.textMuted,
-          fontSize: 12,
-          marginBlockEnd: theme.space(1),
-        }}
-      >
-        {label}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** A value still loading, as tall as the line it stands in for: 22px for text, 23px for a tag. */
-function IdentityPlaceholder({ height }: { height: number }) {
-  return (
-    <div css={{ height, display: "flex", alignItems: "center" }}>
-      <Skeleton.Input active size="small" style={{ height: 14, minWidth: 0, width: 120 }} />
-    </div>
-  );
-}
-
-/**
- * What this agent is made of: each half is a shared resource or inline in the Agent.
- * Without an agent it holds the same layout with placeholders, so the table below stays put.
- */
-function AgentIdentityCard({ agent, actions }: { agent?: Agent; actions?: ReactNode }) {
-  const theme = useTheme();
-
-  return (
-    <Card data-testid={agent ? "agent-identity" : "agent-identity-loading"} size="small">
-      <div
-        css={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-          gap: theme.space(4),
-        }}
-      >
-        {agent ? (
-          <AgentIdentityFields agent={agent} />
-        ) : (
-          ["Agent template", "Harness", "Revision", "Status"].map((label) => (
-            <IdentityField key={label} label={label}>
-              <IdentityPlaceholder height={label === "Status" ? 23 : 22} />
-            </IdentityField>
-          ))
-        )}
-      </div>
-      <div
-        css={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: theme.space(3),
-          marginTop: theme.space(3),
-        }}
-      >
-        <Paragraph
-          css={{ "&&": { margin: 0 }, color: theme.color.textMuted, fontSize: 12, flex: "1 1 280px" }}
-          data-testid="agent-identity-note"
-        >
-          The template says what this agent does and the Harness says how it runs.
-          Templates may be inline or shared; Harnesses are always referenced.
-        </Paragraph>
-        {actions}
-      </div>
-    </Card>
-  );
-}
-
-function AgentIdentityFields({ agent }: { agent: Agent }) {
-  const theme = useTheme();
-  const back = backLinkState(useLocation(), "Agent");
-  const { spec, status } = agent.resource;
-  const mono = { fontFamily: theme.font.mono, fontSize: 12 };
-
-  return (
-    <>
-      <IdentityField label="Agent template">
-        {spec.template.ref ? (
-          <ResourceLink
-            mono
-            to={buildPath(paths.agentTemplateDetail, {
-              namespace: agent.namespace,
-              name: spec.template.ref.name,
-            })}
-            state={back}
-            data-testid="agent-template-link"
-            css={{ fontSize: 12 }}
-          >
-            {spec.template.ref.name}
-          </ResourceLink>
-        ) : (
-          <Text data-testid="agent-template-inline">Inline</Text>
-        )}
-      </IdentityField>
-
-      <IdentityField label="Harness">
-        <ResourceLink
-          mono
-          to={buildPath(paths.harness, { namespace: agent.namespace, name: spec.harnessRef.name })}
-          state={back}
-          data-testid="agent-harness-link"
-          css={{ fontSize: 12 }}
-        >
-          {spec.harnessRef.name}
-        </ResourceLink>
-      </IdentityField>
-
-      <IdentityField label="Revision">
-        {status?.latestSuccessfulRevision ? (
-          // Truncated with a copy button: a revision is a long hash people copy, not read.
-          <Text
-            ellipsis={{ tooltip: status.latestSuccessfulRevision }}
-            copyable={{ text: status.latestSuccessfulRevision }}
-            // One line before antd measures the ellipsis, or the first frame wraps the hash.
-            css={{ ...mono, whiteSpace: "nowrap" }}
-            data-testid="agent-revision"
-          >
-            {status.latestSuccessfulRevision}
-          </Text>
-        ) : (
-          <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>None yet</Text>
-        )}
-      </IdentityField>
-
-      <IdentityField label="Status">
-        <AgentStatusTag agent={agent} testId="agent-revision-state" />
-      </IdentityField>
-    </>
   );
 }

@@ -301,6 +301,7 @@ function markdownStyles(theme: Theme, p: MarkdownPalette) {
       padding: 0;
     }
 
+    /* CodeBlock draws its own frame; the transcript sets only its spacing. */
     & [data-md-code] {
       margin: 0.4em 0 1.1em;
     }
