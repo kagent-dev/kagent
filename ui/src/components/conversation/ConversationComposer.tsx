@@ -293,14 +293,16 @@ export function ConversationComposer({
     await send(text, sendFiles);
   }
 
-  const attach = loading || canAttach ? (
+  // Always in its place; a harness that takes no files keeps it disabled and says why.
+  const noFiles = canAttach === false;
+  const attach = (
     <>
       <input
         ref={pickerRef}
         type="file"
         multiple
         hidden
-        disabled={disabled || loading}
+        disabled={disabled || loading || noFiles}
         accept={ACCEPTED_FILES}
         data-testid="conversation-file-input"
         onChange={(event) => {
@@ -309,18 +311,29 @@ export function ConversationComposer({
           event.target.value = "";
         }}
       />
-      <Tooltip title="Attach files">
+      <Tooltip title={noFiles ? "This agent can't take files" : "Attach files"}>
         <Button
           data-testid="conversation-attach"
           aria-label="Attach files"
+          aria-disabled={noFiles || undefined}
           icon={<Paperclip size={14} />}
           disabled={disabled || loading}
-          onClick={() => pickerRef.current?.click()}
-          css={{ "&:disabled": { opacity: 1 } }}
+          onClick={() => {
+            if (!noFiles) pickerRef.current?.click();
+          }}
+          css={{
+            "&:disabled": { opacity: 1 },
+            "&[aria-disabled='true'], &[aria-disabled='true']:hover, &[aria-disabled='true']:active": {
+              color: theme.color.textMuted,
+              background: "transparent",
+              borderColor: theme.color.border,
+              cursor: "not-allowed",
+            },
+          }}
         />
       </Tooltip>
     </>
-  ) : null;
+  );
 
   return (
     <div

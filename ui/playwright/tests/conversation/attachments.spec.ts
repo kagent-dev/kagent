@@ -136,11 +136,14 @@ test("conversation: files dropped anywhere on the page are staged", async ({ pag
   });
 });
 
-test("conversation: a harness that cannot read files offers no attach control", async ({ page }) => {
+test("conversation: a harness that cannot read files keeps attach disabled and says why", async ({ page }) => {
   // fast-lane runs Codex, which takes one text part only.
   await loadPage(page, agentNewConversation(agents.sharedOnFastLane));
   await expect(page.getByTestId("conversation-composer")).toHaveAttribute("data-can-attach", "false");
-  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
+  const attach = page.getByRole("button", { name: "Attach files" });
+  await expect(attach).toHaveAttribute("aria-disabled", "true");
+  await attach.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("This agent can't take files");
 
   // Still claimed, so the browser does not open the file, but nothing is staged.
   await drag(page, "dragenter", ["a.txt"]);
