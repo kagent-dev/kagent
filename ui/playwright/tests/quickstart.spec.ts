@@ -130,12 +130,14 @@ test("quickstart: a fresh install gets example templates and agents, and lands o
 
   await test.step("2a. the kagent skill pill says it is built in, on hover and on keyboard focus", async () => {
     const skill = page.getByTestId("quickstart-item-platform-helm-skill");
+    // The pill's own tooltip: the disabled Next button's can still be closing when the pointer moves here.
+    const tip = page.getByRole("tooltip").filter({ hasText: "Built into kagent." });
     await skill.hover();
-    await expect(page.getByRole("tooltip")).toHaveText("Built into kagent. The kagent-tools image ships this skill, so there's nothing to install.");
+    await expect(tip).toHaveText("Built into kagent. The kagent-tools image ships this skill, so there's nothing to install.");
     await page.mouse.move(0, 0);
-    await expect(page.getByRole("tooltip")).toBeHidden();
+    await expect(tip).toBeHidden();
     await skill.focus();
-    await expect(page.getByRole("tooltip")).toContainText("Built into kagent.");
+    await expect(tip).toBeVisible();
     await skill.blur();
   });
 
