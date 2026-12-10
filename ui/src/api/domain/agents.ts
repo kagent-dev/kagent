@@ -5,10 +5,16 @@ import type { AgentTemplate, AgentTemplateSpec } from "./agentTemplates";
 export type AgentTemplateSource =
   | { inline: AgentTemplateSpec; ref?: never }
   | { ref: { name: string }; inline?: never };
+/** Omitted `group` and `kind` mean an `api.kagent.dev` EgressPolicy. */
+export interface EgressPolicyRef {
+  group?: string;
+  kind?: string;
+  name: string;
+}
 export interface AgentSpec {
   template: AgentTemplateSource;
   harnessRef: { name: string };
-  egressPolicyRefs?: { name: string }[];
+  egressPolicyRefs?: EgressPolicyRef[];
 }
 /** One condition the controller recorded for an Agent. */
 export interface AgentCondition {
@@ -68,6 +74,19 @@ export function agentRevisionState({ resource: { metadata, status } }: Agent): A
   }
   if (failed) return "failed";
   return status?.desiredRevision || behind ? "preparing" : "notReported";
+}
+
+/** How long a new Agent may go unreported before polling stops; an unwatched controller never will. */
+const NOT_REPORTED_GRACE_MS = 2 * 60 * 1000;
+
+/** Whether the controller is still working toward a revision, so the status will change on its own. */
+export function isAgentSettling(agent: Agent): boolean {
+  const state = agentRevisionState(agent);
+  if (state === "notReported") {
+    const created = Date.parse(agent.resource.metadata.creationTimestamp ?? "");
+    return !Number.isNaN(created) && Date.now() - created < NOT_REPORTED_GRACE_MS;
+  }
+  return state === "preparing" || state === "updating";
 }
 
 /** A conversation starts from the last successful revision, even while a newer one is failing. */

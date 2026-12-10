@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,7 +9,6 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	v1alpha3 "github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -32,13 +32,13 @@ type EgressGrantResolution struct {
 // CompileEgressPolicies resolves each same-namespace policy independently.
 // KRT tracks policy and Secret dependencies. An unresolved policy contributes
 // no grants, without removing grants supplied by the remaining policies.
-func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, namespace string, refs []corev1.LocalObjectReference) EgressGrantResolution {
-	return compileEgressPolicies(namespace, refs, func(name string) (*v1alpha3.EgressPolicy, error) {
-		policy := krt.FetchOne(ctx, collections.EgressPolicies, krt.FilterKey(namespace+"/"+name))
-		if policy == nil {
-			return nil, apierrors.NewNotFound(schema.GroupResource{Group: "api.kagent.dev", Resource: "egresspolicies"}, name)
+func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, namespace string, refs []v1alpha3.EgressPolicyReference) EgressGrantResolution {
+	return compileEgressPolicies(namespace, refs, func(ref v1alpha3.EgressPolicyReference) (*v1alpha3.EgressPolicy, error) {
+		policy, err := fetchEgressPolicy(ctx, collections, namespace, ref)
+		if err == nil && policy == nil {
+			err = apierrors.NewNotFound(v1alpha3.GroupVersion.WithResource("egresspolicies").GroupResource(), ref.Name)
 		}
-		return *policy, nil
+		return policy, err
 	}, func(name string) (*corev1.Secret, error) {
 		secret := krt.FetchOne(ctx, collections.Secrets, krt.FilterKey(namespace+"/"+name))
 		if secret == nil {
@@ -48,7 +48,7 @@ func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, name
 	})
 }
 
-func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference, getPolicy func(string) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
+func compileEgressPolicies(namespace string, refs []v1alpha3.EgressPolicyReference, getPolicy func(v1alpha3.EgressPolicyReference) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
 	var result EgressGrantResolution
 	var invalidRefs string
 	if len(refs) > 16 {
@@ -67,10 +67,13 @@ func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference,
 			result.Issues = append(result.Issues, issue)
 			continue
 		}
-		policy, err := getPolicy(ref.Name)
+		policy, err := getPolicy(ref)
 		if err != nil || !policy.DeletionTimestamp.IsZero() {
-			if err == nil || apierrors.IsNotFound(err) {
+			switch {
+			case err == nil || apierrors.IsNotFound(err):
 				issue.Reason = v1alpha3.EgressPoliciesReasonNotFound
+			case errors.Is(err, ErrInvalidKind):
+				issue.Reason = v1alpha3.EgressPoliciesReasonInvalidKind
 			}
 			issue.Message = "EgressPolicy is being deleted"
 			if err != nil {

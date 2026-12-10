@@ -3,7 +3,7 @@ import { useTheme } from "@emotion/react";
 import { Puzzle } from "lucide-react";
 import { StatTile } from "@/components/dashboard/StatTile";
 import { EXTENSION_POINT_IDS } from "@/appExtensions";
-import type { ExtensionPointProps } from "@/appExtensions";
+import type { ExtensionAgentPageTabProps, ExtensionPointProps } from "@/appExtensions";
 
 /**
  * What this extension mounts at each point.
@@ -18,6 +18,19 @@ import type { ExtensionPointProps } from "@/appExtensions";
  * belong on the page should look like it does. Nothing here needs custom styling
  * to sit correctly.
  */
+
+/** A tab on the agent page, after the application's own. */
+export function ExampleAgentPageTab({ agent }: ExtensionAgentPageTabProps) {
+  return (
+    <Alert
+      type="info"
+      showIcon
+      icon={<Puzzle size={16} />}
+      data-testid="example-agent-page-tab"
+      title={`Example tab for ${agent.namespace}/${agent.name}`}
+    />
+  );
+}
 
 /** Mounted inline at the top of the content area on every page. */
 export function ExampleBanner() {

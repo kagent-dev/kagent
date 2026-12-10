@@ -1,6 +1,6 @@
 /** `EgressPolicy`, field for field with `go/api/v1alpha3/egresspolicy_types.go`. */
 import type { ActorJWT, ResourceMetadata, SecretKeySelector } from "./common";
-import type { Agent, AgentCondition } from "./agents";
+import type { Agent, AgentCondition, EgressPolicyRef } from "./agents";
 import type { SandboxTemplate } from "./sandboxTemplates";
 
 /** One credential of an external credential provider. The policy's namespace always precedes `path`. */
@@ -242,12 +242,17 @@ export function appliedState(
   };
 }
 
+/** Whether a reference selects an EgressPolicy rather than another kind. */
+export function isEgressPolicyRef({ group, kind }: EgressPolicyRef): boolean {
+  return (group ?? "api.kagent.dev") === "api.kagent.dev" && (kind ?? "EgressPolicy") === "EgressPolicy";
+}
+
 /** Whether `refs` names the policy. Refs resolve in the owner's own namespace. */
 function references(
-  owner: { namespace: string; refs?: readonly { name: string }[] },
+  owner: { namespace: string; refs?: readonly EgressPolicyRef[] },
   policy: { namespace: string; name: string },
 ): boolean {
-  return owner.namespace === policy.namespace && (owner.refs ?? []).some((ref) => ref.name === policy.name);
+  return owner.namespace === policy.namespace && (owner.refs ?? []).some((ref) => ref.name === policy.name && isEgressPolicyRef(ref));
 }
 
 /** Every Agent and SandboxTemplate that references the policy, sorted by kind then name. */

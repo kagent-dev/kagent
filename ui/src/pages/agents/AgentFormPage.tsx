@@ -1,5 +1,6 @@
 import {
   apiClient,
+  isEgressPolicyRef,
   useAgent,
   useAgentTemplates,
   useHarnesses,
@@ -45,7 +46,7 @@ import { paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
 import { Alert, Button, Form, Modal, Radio, Select, Skeleton } from "antd";
 import { Plus } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 type Source = "reference" | "inline";
@@ -117,20 +118,36 @@ export function AgentFormPage() {
 
 type AgentField = "name" | "namespace" | "harness" | "template" | `inline:${TemplateField}`;
 
-function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
+/** The agent form, on its own page or in place, such as in the Quickstart. */
+export function AgentForm({
+  agent,
+  copyOf,
+  start,
+  readOnly = false,
+  inPlace,
+}: {
+  agent?: Agent;
+  copyOf?: Agent;
+  /** Prefills a new agent in a fixed namespace. */
+  start?: { namespace: string; spec: AgentSpec };
+  /** Shows `agent` with every control disabled and no actions. */
+  readOnly?: boolean;
+  /** Calls back after save or Cancel instead of going to the agents list, and on each change of dirtiness. */
+  inPlace?: { onSaved: (saved: Agent) => void; onCancel: () => void; onDirtyChange?: (dirty: boolean) => void };
+}) {
   const theme = useTheme();
   const navigate = useNavigate();
   const namespaces = useNamespaces();
   const invalidateAgents = useInvalidateAgents();
   const base = agent ?? copyOf;
-  const spec = base?.resource.spec;
+  const spec = base?.resource.spec ?? start?.spec;
 
   const fallbackNamespace = useMemo(() => {
     const names = (namespaces.data ?? []).map((entry) => entry.name);
     return names.includes("kagent") ? "kagent" : (names[0] ?? "");
   }, [namespaces.data]);
 
-  const [chosenNamespace, setNamespace] = useState(base?.namespace);
+  const [chosenNamespace, setNamespace] = useState(base?.namespace ?? start?.namespace);
   const namespace = chosenNamespace ?? fallbackNamespace;
   const [name, setName] = useState(agent?.name ?? (copyOf ? copyName(copyOf.name) : ""));
 
@@ -142,8 +159,12 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
 
   const [chosenHarness, setHarnessRef] = useState(spec?.harnessRef.name);
   const [creatingHarness, setCreatingHarness] = useState(false);
+  // The picker manages EgressPolicy refs only; refs to other kinds are saved unchanged.
   const [egressRefs, setEgressRefs] = useState<string[]>(
-    () => (spec?.egressPolicyRefs ?? []).map((ref) => ref.name),
+    () => (spec?.egressPolicyRefs ?? []).filter(isEgressPolicyRef).map((ref) => ref.name),
+  );
+  const [otherEgressRefs, setOtherEgressRefs] = useState(
+    () => (spec?.egressPolicyRefs ?? []).filter((ref) => !isEgressPolicyRef(ref)),
   );
 
   const templates = useAgentTemplates(namespace || undefined);
@@ -197,14 +218,25 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
   const contents = () =>
     JSON.stringify([chosenNamespace, name, templateSource, templateRef, { ...templateDraft, namespace: "" }, chosenHarness, egressRefs]);
   const [baseline] = useState(contents);
-  const { blocker, release } = useUnsavedChangesGuard(contents() !== baseline);
+  const dirty = contents() !== baseline;
+  const { blocker, release } = useUnsavedChangesGuard(dirty);
+  const onDirtyChange = inPlace?.onDirtyChange;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function save() {
     setFailure(undefined);
     if (!validation.attempt()) return;
     setSaving(true);
     const agentSpec = {
-      ...(egressRefs.length > 0 ? { egressPolicyRefs: egressRefs.map((ref) => ({ name: ref })) } : {}),
+      ...(egressRefs.length + otherEgressRefs.length > 0
+        ? {
+            egressPolicyRefs: [
+              // Keep an existing ref as written, so explicit group and kind survive the save.
+              ...egressRefs.map((name) => spec?.egressPolicyRefs?.find((ref) => ref.name === name) ?? { name }),
+              ...otherEgressRefs,
+            ],
+          }
+        : {}),
       template: templateSource === "reference"
         ? { ref: { name: templateRef! } }
         : { inline: specFromDraft(inlineTemplate, spec?.template.inline) },
@@ -225,7 +257,8 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
       await invalidateAgents().catch(() => {});
       toastSaved(agent ? "saved" : "created", "agent", result.name);
       release();
-      void navigate(agentsTab);
+      if (inPlace) inPlace.onSaved(result);
+      else void navigate(agentsTab);
     } catch (cause: unknown) {
       setFailure(cause);
     } finally {
@@ -268,7 +301,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
             required
             htmlFor="agent-form-name"
             {...validation.field("name")}
-            help={agent ? "You can't change the name." : "Pick a name to refer to this agent."}
+            help={readOnly ? undefined : agent ? "You can't change the name." : "Pick a name to refer to this agent."}
           >
             <NameInput
               dots
@@ -285,19 +318,21 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
             required
             htmlFor="agent-form-namespace"
             {...validation.field("namespace")}
-            help={agent ? "Fixed once the agent exists." : "Pick the namespace to create the agent in."}
+            // Name always has a help line outside read-only, so Namespace keeps one too and the fields line up.
+            help={readOnly ? undefined : start ? "You can't change it here." : agent ? "Fixed once the agent exists." : "Pick the namespace to create the agent in."}
           >
             <NamespaceSelect
               id="agent-form-namespace"
               data-testid="agent-form-namespace"
               value={namespace}
-              disabled={Boolean(agent)}
+              disabled={Boolean(agent) || Boolean(start)}
               onChange={(value) => {
                 // Refs resolve in the agent's namespace, so a new one clears them, sub-agents included.
                 setNamespace(value);
                 setTemplateRef(undefined);
                 setHarnessRef(undefined);
                 setEgressRefs([]);
+                setOtherEgressRefs([]);
                 setTemplateDraft({ ...templateDraft, modelConfig: undefined, subAgentTools: [] });
               }}
             />
@@ -312,7 +347,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
           hint="Where the agent runs: the runtime adapter, its image, and the Substrate worker pool."
           actions={
             // An agent can only reference a harness, so creating one is a side action rather than a source toggle.
-            <Button
+            readOnly ? undefined : <Button
               data-testid="agent-form-harness-create"
               icon={<Plus size={14} aria-hidden />}
               disabled={!namespace}
@@ -327,6 +362,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
           label="Existing harness"
           value={harnessRef}
           onChange={setHarnessRef}
+          disabled={readOnly}
           loading={harnesses.isLoading}
           loadError={harnesses.error?.message}
           {...validation.field("harness")}
@@ -392,6 +428,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
               optionType="button"
               aria-label="Agent template source"
               data-testid="agent-form-template-source"
+              disabled={readOnly}
               value={templateSource}
               onChange={(event) => setTemplateSource(event.target.value)}
               options={[
@@ -407,6 +444,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
             label="Existing template"
             value={templateRef}
             onChange={setTemplateRef}
+            disabled={readOnly}
             loading={templates.isLoading}
             loadError={templates.error?.message}
             {...validation.field("template")}
@@ -415,6 +453,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
         ) : (
           <AgentTemplateForm
             embedded
+            readOnly={readOnly}
             draft={inlineTemplate}
             onChange={setTemplateDraft}
             isCreate={false}
@@ -440,24 +479,30 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
               autoComplete="off"
               mode="multiple"
               allowClear
+              disabled={readOnly}
               data-testid="agent-form-egress-refs"
               placeholder={egressCopy.agent.placeholder}
               value={egressRefs}
               onChange={setEgressRefs}
               loading={egressPolicies.isLoading}
               maxCount={16}
-              options={(egressPolicies.data ?? []).map((policy) => ({ value: policy.name, label: policy.name }))}
+              // Names are unique across kinds, so a name held by another kind cannot be picked.
+              options={(egressPolicies.data ?? []).map((policy) => ({
+                value: policy.name,
+                label: policy.name,
+                disabled: otherEgressRefs.some((ref) => ref.name === policy.name),
+              }))}
               notFoundContent={egressPolicies.isLoading ? undefined : egressCopy.agent.empty}
             />
           </FormField>
         </Form>
       </section>
 
-      <FormActions
+      {readOnly ? null : <FormActions
         submitLabel={agent ? "Save" : "Create"}
         onSubmit={() => void save()}
         submitting={saving}
-        cancel={{ to: agentsTab }}
+        cancel={inPlace ? { onClick: inPlace.onCancel } : { to: agentsTab }}
         testIdPrefix="agent-form"
         blocked={!validation.valid}
         error={
@@ -471,7 +516,7 @@ function AgentForm({ agent, copyOf }: { agent?: Agent; copyOf?: Agent }) {
             />
           ) : null
         }
-      />
+      />}
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="agent-form" />
     </div>
@@ -495,11 +540,13 @@ function RefSelect({
   onTouch,
   names,
   empty,
+  disabled,
 }: {
   kind: string;
   label: string;
   value?: string;
   onChange: (next: string) => void;
+  disabled?: boolean;
   loading: boolean;
   /** A failed read of the list. */
   loadError?: string;
@@ -524,6 +571,7 @@ function RefSelect({
           data-testid={`agent-form-${kind}-ref`}
           value={value}
           onChange={onChange}
+          disabled={disabled}
           loading={loading}
           error={loadError}
           names={names}

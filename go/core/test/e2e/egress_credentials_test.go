@@ -43,7 +43,7 @@ func TestEgressPolicyCredentialDelivery(t *testing.T) {
 		require.NoError(t, kube.Create(t.Context(), secret))
 		t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), secret))) })
 		ref := corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret.Name}, Key: "token"}
-		var refs []corev1.LocalObjectReference
+		var refs []v1alpha3.EgressPolicyReference
 		for _, authentication := range []*v1alpha3.EgressAuthentication{
 			{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &ref},
 			{Header: "X-API-Key", SecretKeyRef: &ref},
@@ -51,7 +51,7 @@ func TestEgressPolicyCredentialDelivery(t *testing.T) {
 			policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-header-", Namespace: "kagent"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: destination, Authentication: authentication}}}}
 			require.NoError(t, kube.Create(t.Context(), policy))
 			t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), policy))) })
-			refs = append(refs, corev1.LocalObjectReference{Name: policy.Name})
+			refs = append(refs, v1alpha3.EgressPolicyReference{Name: policy.Name})
 		}
 		run := runs("credentials")
 		finish := runEgressSkill(t, fixture, model, run, "initial_DENIED", "authenticated_ALLOWED")
@@ -126,7 +126,7 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 		key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
 		require.NoError(t, kube.Get(f.ctx, key, template))
 		base := template.DeepCopy()
-		template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+		template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 		require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(base)))
 
 		var condition *metav1.Condition

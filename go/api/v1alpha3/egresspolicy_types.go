@@ -127,4 +127,5 @@ const (
 	EgressPoliciesReasonNotFound            = "EgressPolicyNotFound"
 	EgressPoliciesReasonInvalidEgressPolicy = "InvalidEgressPolicy"
 	EgressPoliciesReasonConflict            = "EgressGrantConflict"
+	EgressPoliciesReasonInvalidKind         = "InvalidKind"
 )
