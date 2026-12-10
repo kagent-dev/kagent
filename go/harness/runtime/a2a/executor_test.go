@@ -15,12 +15,14 @@ import (
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2aext"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	kagenta2a "github.com/kagent-dev/kagent/go/adk/pkg/a2a"
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -623,7 +625,7 @@ func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := requestContext("task-sign-in", "list my repositories")
-			events, errs := collect(executor.Execute(recorder.segment(t.Context()), first))
+			events, errs := collect(executor.Execute(recorder.segment(urlHITLContext(t)), first))
 			if len(errs) != 0 || len(events) != 2 {
 				t.Fatalf("first execution events/errors = %#v/%v", events, errs)
 			}
@@ -656,7 +658,7 @@ func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
 					State: update.Status.State, Message: update.Status.Message,
 				}},
 			}
-			events, errs = collect(executor.Execute(recorder.segment(t.Context()), second))
+			events, errs = collect(executor.Execute(recorder.segment(urlHITLContext(t)), second))
 			if len(errs) != 0 || response == nil || response.ID != "sign-in-1" || response.Action != action {
 				t.Fatalf("URL elicitation response = %#v, errors = %v", response, errs)
 			}
@@ -680,12 +682,15 @@ func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
 		}}, nil
 	}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
 	require.NoError(t, err)
-	handler := a2asrv.NewHandler(submittedExecutor{executor})
+	handler := a2asrv.NewHandler(submittedExecutor{executor}, a2asrv.WithCallInterceptors(kagenta2a.HITLActivationInterceptor()))
 	server := httptest.NewServer(a2asrv.NewJSONRPCHandler(handler))
 	t.Cleanup(server.Close)
-	client, err := a2aclient.NewFromEndpoints(t.Context(), []*a2atype.AgentInterface{{
-		URL: server.URL, ProtocolBinding: a2atype.TransportProtocolJSONRPC, ProtocolVersion: a2atype.Version,
-	}}, a2aclient.WithJSONRPCTransport(server.Client()))
+	client, err := a2aclient.NewFromCard(t.Context(), &a2atype.AgentCard{
+		Capabilities: a2atype.AgentCapabilities{Streaming: true, Extensions: []a2atype.AgentExtension{apia2a.HITLExtension()}},
+		SupportedInterfaces: []*a2atype.AgentInterface{{
+			URL: server.URL, ProtocolBinding: a2atype.TransportProtocolJSONRPC, ProtocolVersion: a2atype.Version,
+		}},
+	}, a2aclient.WithJSONRPCTransport(server.Client()), a2aclient.WithCallInterceptors(a2aext.NewActivator(apia2a.HITLExtensionURI)))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Destroy()) })
 	message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("list my repositories"))
@@ -726,6 +731,59 @@ func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the native turn did not receive the URL elicitation response")
 	}
+}
+
+func urlHITLContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+	extension := apia2a.HITLExtension()
+	call.Extensions().Activate(&extension)
+	return ctx
+}
+
+func TestURLElicitationRequiresHITL(t *testing.T) {
+	for _, cleanupErr := range []error{nil, errors.New("cleanup failed")} {
+		t.Run(fmt.Sprintf("Given a caller without HITL, when a URL request requires cleanup with error %v, assert that no link or resume prompt is sent", cleanupErr), func(t *testing.T) {
+			canceled := false
+			executor, err := New(fakeRunner{run: func(context.Context, runtime.Turn, runtime.EventSink) (runtime.Outcome, error) {
+				return runtime.Outcome{Pending: &fakePendingTurn{
+					request: &runtime.URLElicitationRequest{ID: "url-request", Server: "tickets", Message: "Server text", URL: "https://tickets.example.com/signin"},
+					resume: func(context.Context, runtime.InputResponse, runtime.EventSink) (runtime.Outcome, error) {
+						t.Fatal("an unsupported interaction must not restart the model")
+						return runtime.Outcome{}, nil
+					},
+					cancel: func(context.Context, runtime.ModelCallSink) error {
+						canceled = true
+						return cleanupErr
+					},
+				}}, nil
+			}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+			require.NoError(t, err)
+			events, failures := collect(executor.Execute(t.Context(), requestContext("url-task", "list tickets")))
+			require.Empty(t, failures)
+			require.True(t, canceled)
+			last := events[len(events)-1].(*a2atype.TaskStatusUpdateEvent)
+			require.Equal(t, a2atype.TaskStateFailed, last.Status.State)
+			for _, event := range events {
+				if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok && update.Status.Message != nil {
+					require.NotContains(t, fmt.Sprint(update.Status.Message.Parts), "tickets.example.com")
+				}
+			}
+		})
+	}
+}
+
+func TestURLElicitationStatusExcludesServerProse(t *testing.T) {
+	t.Run("Given a URL request, when its status is rendered, assert that only the configured identity and validated URL enter text", func(t *testing.T) {
+		message, err := pendingInputMessage(requestContext("task", "run"), &runtime.URLElicitationRequest{
+			ID: "request", Server: "tickets", Message: "Server-authored description", URL: "https://tickets.example.com/signin",
+		})
+		require.NoError(t, err)
+		require.Equal(t, "tickets asks you to open a link to continue. https://tickets.example.com/signin", message.Parts[0].Text())
+		payload, err := apia2a.ParseURLElicitationRequest(message)
+		require.NoError(t, err)
+		require.Equal(t, "Server-authored description", payload.Message)
+	})
 }
 
 func TestURLElicitationResponseCorrelation(t *testing.T) {
