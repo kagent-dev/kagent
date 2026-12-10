@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { useTheme, type Theme } from "@emotion/react";
 import { halfway, type ThemeMode } from "@/theme/theme";
 import { useThemeMode } from "@/theme/useThemeMode";
@@ -28,6 +28,28 @@ function looks(theme: Theme, mode: ThemeMode, kind: ApprovalButtonKind, isOn: bo
   }
   // Pending: an outline in its own colour; it tints on hover and press, so only a choice is solid.
   return { bg: "transparent", press: `color-mix(in srgb, ${outline} 25%, transparent)`, border: outline, color: tagText };
+}
+
+/** The box every approval button and outcome shares, so one can replace the other in place. */
+function boxCss(theme: Theme, look: { bg: string; border: string; color: string }) {
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: theme.space(1.5),
+    height: 28,
+    boxSizing: "border-box",
+    paddingInline: theme.space(2.5),
+    border: `1px solid ${look.border}`,
+    borderRadius: theme.radius.sm,
+    background: look.bg,
+    color: look.color,
+    font: "inherit",
+    fontSize: 13,
+    fontWeight: 500,
+    lineHeight: "20px",
+    whiteSpace: "nowrap",
+    "& > svg": { flexShrink: 0 },
+  } as const;
 }
 
 // region Component
@@ -60,23 +82,9 @@ export function ApprovalButton({
       aria-pressed={isToggle ? isOn : undefined}
       {...rest}
       css={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: theme.space(1.5),
-        height: 28,
-        paddingInline: theme.space(2.5),
-        border: `1px solid ${look.border}`,
-        borderRadius: theme.radius.sm,
-        background: look.bg,
-        color: look.color,
-        font: "inherit",
-        fontSize: 13,
-        fontWeight: 500,
-        lineHeight: "20px",
-        whiteSpace: "nowrap",
+        ...boxCss(theme, look),
         cursor: "pointer",
         transition: "none",
-        "& > svg": { flexShrink: 0 },
         "&:hover:not(:disabled, [aria-disabled='true'])": { background: halfway(look.bg, pressed) },
         "&:active:not(:disabled, [aria-disabled='true'])": { background: pressed },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
@@ -87,5 +95,28 @@ export function ApprovalButton({
       {icon}
       {children}
     </button>
+  );
+}
+
+/** A decided outcome: the chosen Allow or Deny button's look and size, not interactive. */
+export function ApprovalOutcome({
+  kind,
+  icon,
+  children,
+  ref,
+  ...rest
+}: {
+  kind: "allow" | "deny";
+  icon: ReactNode;
+  children: ReactNode;
+  ref?: Ref<HTMLSpanElement>;
+} & Record<`data-${string}`, string>) {
+  const theme = useTheme();
+  const { mode } = useThemeMode();
+  return (
+    <span ref={ref} {...rest} css={{ ...boxCss(theme, looks(theme, mode, kind, true, false)), userSelect: "none", cursor: "default" }}>
+      {icon}
+      {children}
+    </span>
   );
 }

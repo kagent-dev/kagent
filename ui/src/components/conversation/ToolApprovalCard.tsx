@@ -4,7 +4,7 @@ import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldChec
 import { ConfigProvider, Tooltip } from "antd";
 import type { HitlTool, ToolApprovalDecision } from "@/api";
 import { visuallyHidden } from "@/theme/visuallyHidden";
-import { ApprovalButton } from "./ApprovalButton";
+import { ApprovalButton, ApprovalOutcome } from "./ApprovalButton";
 import { Collapse, ExpandAllButton } from "./Collapse";
 import { Payload } from "./ToolCallCard";
 import { mix, useNestedTile } from "./markdownPalette";
@@ -48,8 +48,8 @@ const reasonBoxCss = (theme: Theme) =>
 // Shared by the prompt and its record, so open arguments stay open when one replaces the other.
 const openArgs = new Set<string>();
 
-// When each tool's prompt closed; a record that replaces it soon after animates its outcome in.
-const promptClosedAt = new Map<string, number>();
+// When each tool's prompt closed, and where its chosen button sat; a record that replaces it soon after slides its outcome in from there.
+const promptClosed = new Map<string, { at: number; right?: number }>();
 const REPLACED_WITHIN_MS = 1000;
 
 const hasArgs = (tool: HitlTool) => Object.keys(tool.args ?? {}).length > 0;
@@ -214,20 +214,27 @@ function Row({
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
   // Layout effects: the prompt's unmount cleanup runs before the record's mount effect reads it.
   const tagRef = useRef<HTMLSpanElement>(null);
+  const choicesRef = useRef<HTMLDivElement>(null);
   const hasControls = Boolean(controls);
   useLayoutEffect(() => {
     if (hasControls) {
+      const choices = choicesRef.current;
       return () => {
         const now = Date.now();
-        for (const [id, at] of promptClosedAt) if (now - at >= REPLACED_WITHIN_MS) promptClosedAt.delete(id);
-        promptClosedAt.set(tool.id, now);
+        for (const [id, closed] of promptClosed) if (now - closed.at >= REPLACED_WITHIN_MS) promptClosed.delete(id);
+        const chosen = choices?.querySelector("[aria-pressed='true']");
+        promptClosed.set(tool.id, { at: now, right: chosen?.getBoundingClientRect().right });
       };
     }
-    const replaced = Date.now() - (promptClosedAt.get(tool.id) ?? -Infinity) < REPLACED_WITHIN_MS;
-    promptClosedAt.delete(tool.id);
-    if (replaced && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      tagRef.current?.animate?.([{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
-    }
+    const closed = promptClosed.get(tool.id);
+    promptClosed.delete(tool.id);
+    const tag = tagRef.current;
+    if (!tag || !closed || Date.now() - closed.at >= REPLACED_WITHIN_MS) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // From the chosen button's spot; a single tool had no buttons, so it fades in.
+    const dx = closed.right === undefined ? 0 : closed.right - tag.getBoundingClientRect().right;
+    const from = closed.right === undefined ? { opacity: 0 } : { transform: `translateX(${dx}px)` };
+    tag.animate?.([from, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
   }, [hasControls, tool.id]);
   const line = (
     <>
@@ -300,32 +307,23 @@ function Row({
           </div>
         )}
         {!controls && state !== "pending" ? (
-          <ConfigProvider theme={{ token: { motion: false } }}>
-            <Tooltip title={outcomeNote(state, tool)} placement="left">
-              <span
-                ref={tagRef}
-                data-testid="conversation-approval-outcome"
-                css={{
-                  alignSelf: "center",
-                  flexShrink: 0,
-                  marginInlineEnd: PAD,
-                  padding: "1px 8px",
-                  borderRadius: 999,
-                  border: `1px solid ${state === "approved" ? theme.color.successBorder : theme.color.dangerBorder}`,
-                  background: state === "approved" ? theme.color.successBg : theme.color.dangerBg,
-                  color: state === "approved" ? theme.color.successText : theme.color.dangerText,
-                  fontSize: 12,
-                  fontWeight: 500,
-                  lineHeight: "18px",
-                  userSelect: "none",
-                }}
-            >
-                {outcomeLabel(state, tool)}
-              </span>
-            </Tooltip>
-          </ConfigProvider>
+          // In the same slot as the buttons, so it lands where the chosen one was.
+          <div css={{ display: "flex", alignSelf: "center", marginInlineEnd: theme.space(2), flexShrink: 0 }}>
+            <ConfigProvider theme={{ token: { motion: false } }}>
+              <Tooltip title={outcomeNote(state, tool)} placement="left">
+                <ApprovalOutcome
+                  ref={tagRef}
+                  data-testid="conversation-approval-outcome"
+                  kind={state === "approved" ? "allow" : "deny"}
+                  icon={state === "approved" ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
+                >
+                  {outcomeLabel(state, tool)}
+                </ApprovalOutcome>
+              </Tooltip>
+            </ConfigProvider>
+          </div>
         ) : hasChoices ? (
-          <div css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
+          <div ref={choicesRef} css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
             <ApprovalButton
               kind="allow"
               isOn={state === "approved"}
