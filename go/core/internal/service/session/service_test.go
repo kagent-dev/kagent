@@ -143,6 +143,10 @@ func (w serviceTestWorkflow) Delete(_ context.Context, session *apiv1.Session, _
 
 func (serviceTestWorkflow) QueueResumeRecovery(context.Context, string) {}
 
+func (serviceTestWorkflow) RuntimeCrashed(context.Context, *apiv1.Session) (bool, error) {
+	return false, nil
+}
+
 func serviceTestContext(userID string) context.Context {
 	return auth.AuthSessionTo(context.Background(), serviceTestSession{userID: userID})
 }

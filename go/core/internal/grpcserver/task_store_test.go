@@ -780,3 +780,7 @@ func (healthyRuntimeWorkflow) Delete(_ context.Context, session *apiv1.Session, 
 }
 
 func (healthyRuntimeWorkflow) QueueResumeRecovery(context.Context, string) {}
+
+func (healthyRuntimeWorkflow) RuntimeCrashed(context.Context, *apiv1.Session) (bool, error) {
+	return false, nil
+}

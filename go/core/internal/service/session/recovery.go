@@ -85,14 +85,15 @@ func (w *ActorWorkflow) recordLost(ctx context.Context, sessionID string, operat
 	if err != nil {
 		return fmt.Errorf("runtime is lost because %s, but recording it failed: %w", reason, err)
 	}
+	w.wakePush()
 	return fmt.Errorf("%s: %w", message, errRuntimeUnrecoverable)
 }
 
 // Revert restores a confirmed crashed runtime without replaying its interrupted turn.
-// Nothing retries an admitted recovery in the background; the caller retries until
-// it succeeds. A runtime that is not crashed, including after a revert whose
-// response was lost, is returned unchanged. A lost runtime is recorded once and
-// then answered from the stored Session.
+// The caller retries an admitted recovery until it succeeds; with automatic
+// recovery on, CrashSweeper is one such caller. A runtime that is not crashed,
+// including after a revert whose response was lost, is returned unchanged. A lost
+// runtime is recorded once and then answered from the stored Session.
 func (w *ActorWorkflow) Revert(ctx context.Context, session *apiv1.Session) (*apiv1.Session, error) {
 	if database.RuntimeLost(session) {
 		return nil, fmt.Errorf("%s: %w", session.GetFailure().GetMessage(), errRuntimeUnrecoverable)
@@ -110,6 +111,21 @@ func (w *ActorWorkflow) Revert(ctx context.Context, session *apiv1.Session) (*ap
 	// run bounds a joined attempt. Admission bounds its own reads and execution.
 	ctx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
 	defer cancel()
+	operation, err := w.admitCrashRecovery(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	if operation == nil {
+		return session, nil
+	}
+	return w.execute(ctx, operation)
+}
+
+// admitCrashRecovery settles the open work of a Session whose recorded Actor
+// crashed and admits its revert, without executing it. It returns nil without an
+// error for a runtime that did not crash. A missing or replaced Actor is recorded
+// as lost, which also settles its work, and reported as errRuntimeUnrecoverable.
+func (w *ActorWorkflow) admitCrashRecovery(ctx context.Context, session *apiv1.Session) (*database.SessionOperation, error) {
 	observed, err := w.observeCrash(ctx, session)
 	if lost, ok := errors.AsType[*actorLostError](err); ok {
 		return nil, w.recordLost(ctx, session.Id, lost.operationID, lost.reason)
@@ -118,7 +134,7 @@ func (w *ActorWorkflow) Revert(ctx context.Context, session *apiv1.Session) (*ap
 		return nil, err
 	}
 	if !observed.crashed() {
-		return session, nil
+		return nil, nil
 	}
 	actor := observed.actor
 	snapshot := substrate.LatestDurableActorSnapshot(actor)
@@ -126,8 +142,34 @@ func (w *ActorWorkflow) Revert(ctx context.Context, session *apiv1.Session) (*ap
 		Atespace: actor.GetMetadata().GetAtespace(), URI: substrate.SnapshotURI(snapshot),
 		Fidelity: snapshot.GetFidelity().String(),
 	})
-	if err != nil {
-		return nil, err
+	if err == nil {
+		// Admission failed the turn and queued its push notification.
+		w.wakePush()
 	}
-	return w.execute(ctx, operation)
+	return operation, err
+}
+
+// RuntimeCrashed reports whether Substrate confirms that the Session's recorded
+// Actor crashed. It changes nothing: a missing or replaced Actor is an error here
+// and is recorded only by Revert or Delete.
+func (w *ActorWorkflow) RuntimeCrashed(ctx context.Context, session *apiv1.Session) (bool, error) {
+	observed, err := w.observeCrash(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	return observed.crashed(), nil
+}
+
+// settleCrashedRuntimeForDelete lets a plain Delete proceed when only a crashed
+// runtime's unsettled work refused it: a dead runtime never finishes its turn, so
+// the refusal would otherwise last until a client sent another message. It reports
+// whether the work was settled, and so whether admission is worth one more try.
+func (w *ActorWorkflow) settleCrashedRuntimeForDelete(ctx context.Context, session *apiv1.Session) bool {
+	if !database.LifecycleIdle(session) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
+	defer cancel()
+	operation, err := w.admitCrashRecovery(ctx, session)
+	return operation != nil || errors.Is(err, errRuntimeUnrecoverable)
 }

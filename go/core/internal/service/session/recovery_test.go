@@ -261,6 +261,50 @@ func TestSessionRecoveryRequiresConfirmedRecordedActorCrash(t *testing.T) {
 
 // A Session at rest outside READY has nothing to recover, so Revert returns it
 // rather than ABORTED forever. Only an active operation is contention.
+// Naming a lost send's failure must not recover anything: with automatic recovery
+// off, only an explicit RevertSession may change the Session.
+func TestRuntimeCrashedOnlyObserves(t *testing.T) {
+	t.Run("Given a turn whose runtime crashed, when the crash is observed, assert that it is reported and the turn is left open", func(t *testing.T) {
+		store, actors, session, task, _ := crashedTurnFixture(t)
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+
+		crashed, err := workflow.RuntimeCrashed(t.Context(), session)
+
+		require.NoError(t, err)
+		require.True(t, crashed)
+		open, _, err := store.GetVersionedSessionTask(t.Context(), session.Id, string(task.ID))
+		require.NoError(t, err)
+		require.Equal(t, a2a.TaskStateWorking, open.Status.State)
+		current, err := store.GetSessionByID(t.Context(), session.Id)
+		require.NoError(t, err)
+		require.True(t, database.LifecycleIdle(current))
+	})
+
+	t.Run("Given a turn on a healthy runtime, when the crash is observed, assert that none is reported", func(t *testing.T) {
+		store, actors, session, _, _ := crashedTurnFixture(t)
+		actors.actors[actorKey("team-a", substrate.ActorName(session.Id))].Status.State = ateapipb.ActorState_ACTOR_STATE_RUNNING
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+
+		crashed, err := workflow.RuntimeCrashed(t.Context(), session)
+
+		require.NoError(t, err)
+		require.False(t, crashed)
+	})
+
+	t.Run("Given a turn whose Actor is gone, when the crash is observed, assert that the loss is an error and is not recorded", func(t *testing.T) {
+		store, actors, session, _, _ := crashedTurnFixture(t)
+		delete(actors.actors, actorKey("team-a", substrate.ActorName(session.Id)))
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+
+		_, err := workflow.RuntimeCrashed(t.Context(), session)
+
+		require.Error(t, err)
+		current, err := store.GetSessionByID(t.Context(), session.Id)
+		require.NoError(t, err)
+		require.False(t, database.RuntimeLost(current))
+	})
+}
+
 func TestExplicitRevertSeparatesContentionFromRestingState(t *testing.T) {
 	for _, test := range []struct {
 		name      string

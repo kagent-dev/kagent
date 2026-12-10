@@ -109,6 +109,11 @@ block deletion. Set `force: true` (CLI: `kagent session delete ID --force`) to
 bypass these activity checks. Authorization and checks for conflicting checkpoint
 or lifecycle work still apply.
 
+A plain `DeleteSession` refused for unsettled work reads the Actor once. If it is
+CRASHED, missing, or replaced, the workflow fails the interrupted turn, publishes
+its push notification, and retries the deletion. A healthy runtime keeps the
+refusal. This does not depend on `sessions.automaticRecovery`.
+
 Both modes call Substrate `DeleteActor` directly with a UID precondition, without
 suspension or a final snapshot. An Actor in `RESUMING` does not need to resume first.
 
@@ -389,8 +394,9 @@ input. A runtime without a durable snapshot returns to its initial state.
 An interrupted revert continues from REVERTING; a lost response can be reconciled
 from SUSPENDED. An admitted recovery survives API restarts as a durable REVERT
 operation, and the client continues it by retrying RevertSession, as with Create
-and Delete. Nothing retries it in the background. While it is
-pending, `GetSession` reports FAILED/REVERT with failure reason `RuntimeCrashed`.
+and Delete. Without `sessions.automaticRecovery` nothing retries it in the
+background. While it is pending, `GetSession` reports FAILED/REVERT with failure
+reason `RuntimeCrashed`.
 
 With `sessions.automaticRecovery` enabled in controller config, an A2A send also
 starts recovery, so chat and API clients recover with the retry they already
@@ -426,6 +432,34 @@ existing clients keep retrying. Reverting needs Session update access, as
 contention, or an outage, the send keeps the answer it would give without
 recovery, unless a recovery is already admitted, which answers RECOVERING. No
 Session read calls Substrate.
+
+A client waiting on a task or its push notification sends nothing more, so with
+the setting on, a leader-elected sweeper also recovers crashes in the background.
+Every `sessions.automaticRecoveryInterval` (one minute by default) it reads the
+Actor of each Session a crash can leave stuck and runs the same Revert:
+
+- Selected: a READY Session with an active task, an unpublished result, or a held
+  suspension claim, and any Session with an unfinished recovery.
+- Healthy Actor: left alone.
+- CRASHED Actor: the turn fails, its push notification is sent at once, and the
+  runtime is restored.
+- Missing or replaced Actor: recorded as lost.
+
+Substrate marks an Actor CRASHED when its worker reports the sandbox died or the
+worker's pod object is deleted. On a node that stops responding while its pod
+object remains, the Actor stays RUNNING and nothing recovers it until Kubernetes
+removes the pod.
+
+An accepted send that ends without a result from the runtime is not retryable.
+The gateway reads the Actor once, with or without the setting, and names the
+failure in the internal error's ErrorInfo metadata:
+
+- `KAGENT_RUNTIME_CRASHED`: Substrate confirms the crash; the turn will not finish.
+- `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not confirmed; the turn may still finish.
+
+The task and its push notification carry the outcome. Errors with an A2A reason,
+transport statuses with their own meaning, and the caller's own cancellation or
+deadline pass through unchanged.
 
 The setting is off by default. Sends then keep the refusals they had before
 recovery existed, and only an explicit `RevertSession` recovers. Chat retries a

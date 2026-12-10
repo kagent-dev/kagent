@@ -56,6 +56,14 @@ reads `READY` until something reverts it. Call `RevertSession`, then send again:
 - While a recovery is pending, sends are refused because a lifecycle operation is
   active. Call `RevertSession` again to finish it.
 
+An accepted send that gets no result from its runtime fails with an internal
+error whose ErrorInfo metadata names the cause. Do not resend the message; read
+the task or wait for its push notification:
+
+- `KAGENT_RUNTIME_CRASHED`: the runtime crashed, so the turn will not finish.
+- `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not confirmed, so the turn may still
+  finish.
+
 With `sessions.automaticRecovery: true` in controller config, a send recovers the
 runtime itself:
 
@@ -68,6 +76,9 @@ runtime itself:
   `retryAfterMs: 1000`. Keep retrying; the retry continues the recovery.
 - Recovering through a send needs Session update access. Without it, or when
   Substrate is unavailable, the send gets the answer it would get by default.
+- Crashes are also recovered in the background every
+  `sessions.automaticRecoveryInterval` (one minute by default): the task becomes
+  `FAILED` and its push notification is sent without another message.
 
 Call `SessionService.RevertSession` with the Session ID to restore the recorded runtime to its last durable snapshot without sending.
 The caller needs Session update access. The operation verifies Substrate's CRASHED state and the recorded Actor identity.
@@ -76,7 +87,7 @@ It preserves durable terminal results and returns the Session to READY with its 
 It discards runtime changes since that snapshot and does not replay input.
 A runtime without a snapshot restarts from its initial state.
 
-Retry an interrupted revert against the same Session ID; nothing retries it in the background.
+Retry an interrupted revert against the same Session ID. Nothing retries it in the background unless `sessions.automaticRecovery` is on.
 Pending recovery retains its operation across API restarts, and a retry joins it.
 While recovery is pending, `GetSession` reports state `FAILED`, operation `REVERT`, and failure reason `RuntimeCrashed`.
 Call `RevertSession` again to finish the recovery. With automatic recovery on, a retried send also continues it.
@@ -112,7 +123,9 @@ file transfers can be interrupted.
 `DeleteSession` without `force` returns an error while the session has active
 turns, without entering `DELETING`. Use `force: true` (CLI:
 `kagent session delete ID --force`) to delete despite active turns. Authorization
-and checks for conflicting checkpoint or lifecycle work still apply. Once deletion
+and checks for conflicting checkpoint or lifecycle work still apply. A Session
+whose runtime crashed mid-turn can be deleted without `force`: the crash fails the
+turn first. Once deletion
 is admitted, client retries do not require `force` again, including after a
 preparation failure or controller restart. Both modes call `DeleteActor` directly;
 suspension is not required.

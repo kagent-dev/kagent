@@ -63,6 +63,9 @@ type gatewayTestStore struct {
 	reverts          int
 	onRevert         func()
 	revertErr        error
+	crashed          bool
+	crashErr         error
+	crashChecks      int
 	session          *apiv1.Session
 	revision         *database.RuntimeRevision
 	err              error
@@ -827,6 +830,114 @@ func TestGatewayReportsOnlyRevokedAttemptsAsNotAccepted(t *testing.T) {
 		if want := map[bool]int{false: 0, true: 1}[revoked]; store.reverts != want {
 			t.Fatalf("reverts = %d, want %d: only a refused send checks for a crashed runtime", store.reverts, want)
 		}
+	}
+}
+
+// An accepted send is not retryable, so a connection lost mid-turn must say
+// whether the runtime crashed. An error the runtime itself returned is passed on.
+func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
+	connectionLost := func() error {
+		failure := a2atype.NewError(a2atype.ErrInternalError, "upstream connection failed")
+		failure.TransportCode = "UNAVAILABLE"
+		return failure
+	}
+	routerTimeout := func() error {
+		failure := a2atype.NewError(context.DeadlineExceeded, "upstream connection failed")
+		failure.TransportCode = "DEADLINE_EXCEEDED"
+		return failure
+	}
+	runtimeError := func() error { return a2atype.NewError(a2atype.ErrInternalError, "model call failed") }
+	scenarios := []struct {
+		name     string
+		failure  func() error
+		crashed  bool
+		crashErr error
+		reason   string
+		checks   int
+	}{
+		{name: "Given a crashed runtime, when the connection is lost, assert that the send reports the crash",
+			failure: connectionLost, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
+		{name: "Given a running runtime, when the connection is lost, assert that the send reports an unknown outcome",
+			failure: connectionLost, reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given an unreadable runtime, when the connection is lost, assert that the send reports an unknown outcome",
+			failure: connectionLost, crashErr: status.Error(codes.Unavailable, "control plane unavailable"), reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given a crashed runtime, when the router times out while the caller still waits, assert that the send reports the crash",
+			failure: routerTimeout, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
+		{name: "Given a running runtime, when the router times out while the caller still waits, assert that the send reports an unknown outcome",
+			failure: routerTimeout, reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given a crashed runtime, when the runtime returned its own error, assert that the error is passed on unchanged",
+			failure: runtimeError, crashed: true},
+	}
+	for _, scenario := range scenarios {
+		for _, streaming := range []bool{false, true} {
+			name := scenario.name
+			if streaming {
+				name += " to a streaming caller"
+			}
+			t.Run(name, func(t *testing.T) {
+				store := &gatewayTestStore{session: gatewayTestSession(), taskErr: database.ErrNotFound, crashed: scenario.crashed, crashErr: scenario.crashErr}
+				runtime := &gatewayTestRuntime{onSend: scenario.failure, streamErr: scenario.failure()}
+				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+				var err error
+				if streaming {
+					for _, err = range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					}
+				} else {
+					_, err = gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+				}
+
+				require.ErrorIs(t, err, a2atype.ErrInternalError, "an accepted send must not become retryable")
+				require.Equal(t, scenario.reason, errorInfoReason(err))
+				require.Equal(t, scenario.checks, store.crashChecks)
+				require.Zero(t, store.reverts, "naming the failure must not recover the runtime")
+				if scenario.reason == sessionsvc.ReasonRuntimeUnavailable {
+					require.ErrorContains(t, err, "upstream connection failed", "the cause is kept for an unconfirmed crash")
+				}
+			})
+		}
+	}
+}
+
+// A caller that gives up on a healthy turn must not cost a Substrate read, and a
+// transport status that says something else must keep its meaning.
+func TestGatewayDoesNotProbeTheRuntimeForACanceledSend(t *testing.T) {
+	transportError := func(base error, code string) error {
+		failure := a2atype.NewError(base, "transport status")
+		failure.TransportCode = code
+		return failure
+	}
+	for _, scenario := range []struct {
+		name       string
+		failure    error
+		callerGone bool
+		want       error
+	}{
+		{name: "Given a crashed runtime, when the send was canceled, assert that the cancellation is passed on without a runtime read",
+			failure: transportError(context.Canceled, "CANCELLED"), want: context.Canceled},
+		{name: "Given a crashed runtime, when the caller's own deadline ended the send, assert that the deadline is passed on without a runtime read",
+			failure: transportError(context.DeadlineExceeded, "DEADLINE_EXCEEDED"), callerGone: true, want: context.DeadlineExceeded},
+		{name: "Given a crashed runtime, when the transport reports invalid arguments, assert that the error is passed on without a runtime read",
+			failure: transportError(a2atype.ErrInvalidParams, "INVALID_ARGUMENT"), want: a2atype.ErrInvalidParams},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &gatewayTestStore{session: gatewayTestSession(), taskErr: database.ErrNotFound, crashed: true}
+			ctx, cancel := context.WithCancel(gatewayTestContext())
+			defer cancel()
+			runtime := &gatewayTestRuntime{onSend: func() error {
+				if scenario.callerGone {
+					cancel()
+				}
+				return scenario.failure
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+			_, err := gateway.SendMessage(ctx, gatewayTestRequest())
+
+			require.ErrorIs(t, err, scenario.want)
+			require.Empty(t, errorInfoReason(err))
+			require.Zero(t, store.crashChecks)
+		})
 	}
 }
 
