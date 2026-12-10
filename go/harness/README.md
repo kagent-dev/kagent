@@ -102,6 +102,12 @@ this is a session retry, not a suspended MCP request. A server must keep the URL
 usable after that cancellation and support a fresh tool call. Neither native
 callback exposes MCP `requestState` and input request IDs to the harness. MCP URL
 input continuation is supported only for calls made by the Codex harness itself.
+Those calls use a fresh SDK connection after suspension. The pinned Go MCP SDK
+restarts JSON-RPC request IDs on each connection, so a resumed request can reuse
+its initial ID. This does not meet the
+[MRTR distinct-ID requirement](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr#client-requirements-basic-workflow).
+Durable request-ID allocation needs SDK support; the current adapter retains
+the input payload but cannot guarantee this wire-level requirement.
 Automatic `notifications/elicitation/complete` handling is not implemented.
 
 The executor also serializes access to the Actor's one native conversation. Its
