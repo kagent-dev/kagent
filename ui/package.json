@@ -68,7 +68,7 @@
   },
   "resolutions": {
     "minimatch": "^11.0.1",
-    "dompurify": "^3.4.18"
+    "dompurify": "^3.5.0"
   },
   "msw": {
     "workerDirectory": [
