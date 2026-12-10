@@ -115,9 +115,11 @@ runtimeDefaults:
     level: info
 ```
 
-`sessions.automaticRecovery` enables recovery of crashed runtimes during sends.
-It defaults to false. The chart renders it only when set, so a rollback to a
-release that predates the setting can still read the default config. Explicit
+`sessions.automaticRecovery` enables recovery of crashed runtimes during sends
+and in the background, every `sessions.automaticRecoveryInterval` (one minute by
+default). It defaults to false. The chart renders both only when set, so a
+rollback to a release that predates the settings can still read the default
+config. Explicit
 `RevertSession` calls remain available with either value. The setting does not
 change migrations or stored data.
 

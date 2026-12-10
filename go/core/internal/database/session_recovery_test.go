@@ -456,3 +456,101 @@ func TestResumeRecoveryYields(t *testing.T) {
 		})
 	}
 }
+
+// The crash sweep asks Substrate about every Session it lists, so the list must
+// hold every Session a crashed runtime can leave stuck and no idle one.
+func TestCrashSweepListsSessionsACrashCanLeaveStuck(t *testing.T) {
+	scenarios := []struct {
+		name    string
+		arrange func(t *testing.T, client *Client, session *apiv1.Session)
+		listed  bool
+	}{
+		{name: "Given a session with no turn, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(*testing.T, *Client, *apiv1.Session) {}},
+		{name: "Given a session with a working turn, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+			}},
+		{name: "Given a session waiting for input, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateInputRequired, true)
+			}},
+		{name: "Given a session with a result saved but not published, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateCompleted, false)
+			}},
+		{name: "Given a session with a held suspension claim, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateCompleted, true)
+				_, err := client.ClaimSessionQuiescence(t.Context())
+				require.NoError(t, err)
+			}},
+		{name: "Given a session with an unfinished crash recovery, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+				_, err := client.BeginCrashedSessionRecovery(t.Context(), observedGeneration(t, client, session.Id, "actor-"+session.Id), SessionTaskSnapshot{})
+				require.NoError(t, err)
+			}},
+		{name: "Given a session being deleted during a turn, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+				_, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, true)
+				require.NoError(t, err)
+			}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			client := NewClient(setupTestDB(t), "public")
+			session := sweepSession(t, client)
+			scenario.arrange(t, client, session)
+
+			listed, err := client.ListCrashSweepSessions(t.Context(), "", 10)
+
+			require.NoError(t, err)
+			if scenario.listed {
+				require.Equal(t, []string{session.Id}, listed)
+			} else {
+				require.Empty(t, listed)
+			}
+		})
+	}
+
+	t.Run("Given more candidates than one page, when the sweep pages by the last ID, assert that each is listed once", func(t *testing.T) {
+		client := NewClient(setupTestDB(t), "public")
+		var want []string
+		for range 3 {
+			session := sweepSession(t, client)
+			sweepTask(t, client, session, a2a.TaskStateWorking, false)
+			want = append(want, session.Id)
+		}
+
+		first, err := client.ListCrashSweepSessions(t.Context(), "", 2)
+		require.NoError(t, err)
+		require.Len(t, first, 2)
+		rest, err := client.ListCrashSweepSessions(t.Context(), first[1], 2)
+
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, append(first, rest...))
+	})
+}
+
+func sweepSession(t *testing.T, client *Client) *apiv1.Session {
+	t.Helper()
+	sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
+	session, _, err := client.CreateSession(t.Context(), newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
+	require.NoError(t, err)
+	session, err = markSessionReady(t.Context(), client, session.Id, "runtime.example")
+	require.NoError(t, err)
+	return session
+}
+
+func sweepTask(t *testing.T, client *Client, session *apiv1.Session, state a2a.TaskState, published bool) {
+	t.Helper()
+	task := newSessionTask(uuid.NewString(), "original input")
+	task.ContextID, task.Status.State = session.ContextId, state
+	version, err := client.CreateRuntimeTask(t.Context(), session.Id, taskMutationHash("create"), task, "")
+	require.NoError(t, err)
+	if published {
+		require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+	}
+}

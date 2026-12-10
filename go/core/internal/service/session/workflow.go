@@ -53,6 +53,9 @@ type ActorWorkflow struct {
 	recoveryInterval time.Duration
 	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
+	// pushWake hints the push worker after crash recovery fails a turn; nil
+	// leaves delivery to the worker's recovery scan.
+	pushWake         chan<- struct{}
 	meterProvider    metric.MeterProvider
 	resumeRecoveries chan string
 	// Tracks queued, waiting, and running resume recoveries on this replica.
@@ -85,6 +88,18 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
 		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
 		resumeRecoveryDrops: drops, quiescenceFailures: failures}
+}
+
+// WakePushOnRecovery makes crash recovery hint the push worker through wake, a
+// shared single-slot channel, so the failed turn's notification is not left to
+// the worker's recovery scan. Call it before the workflow is used.
+func (w *ActorWorkflow) WakePushOnRecovery(wake chan<- struct{}) { w.pushWake = wake }
+
+func (w *ActorWorkflow) wakePush() {
+	select {
+	case w.pushWake <- struct{}{}:
+	default:
+	}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
@@ -161,9 +176,16 @@ func (w *ActorWorkflow) Suspend(ctx context.Context, session *apiv1.Session) (*a
 
 // Delete closes admission before stopping and deleting compute. It can supersede
 // unissued work and any crash recovery, but never deletes a session while another
-// issued call is uncertain.
+// issued call is uncertain. A plain Delete refused for unsettled work settles the
+// work of a crashed runtime and tries admission once more; a healthy runtime keeps
+// the refusal.
 func (w *ActorWorkflow) Delete(ctx context.Context, session *apiv1.Session, force bool) (*apiv1.Session, error) {
-	return w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, force)
+	deleted, err := w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, force)
+	refused := errors.Is(err, database.ErrConflict) || errors.Is(err, database.ErrFailedPrecondition)
+	if force || !refused || !w.settleCrashedRuntimeForDelete(ctx, session) {
+		return deleted, err
+	}
+	return w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
 }
 
 func (w *ActorWorkflow) run(ctx context.Context, sessionID string, requestedKind apiv1.RuntimeOperation, force bool) (*apiv1.Session, error) {
