@@ -397,6 +397,9 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 				return
 			}
 			state := a2atype.TaskStateInputRequired
+			if _, ok := outcome.Pending.Request().(*runtime.URLElicitationRequest); ok {
+				state = a2atype.TaskStateAuthRequired
+			}
 			result = tracing.Result{TaskState: string(state)}
 			endInvocation()
 			apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())

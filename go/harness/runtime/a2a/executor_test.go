@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
@@ -308,9 +310,10 @@ type submittedExecutor struct{ *Executor }
 
 func (e submittedExecutor) Execute(ctx context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
 	return func(yield func(a2atype.Event, error) bool) {
-		if yield(a2atype.NewSubmittedTask(input, input.Message), nil) {
-			e.Executor.Execute(ctx, input)(yield)
+		if input.StoredTask == nil && !yield(a2atype.NewSubmittedTask(input, input.Message), nil) {
+			return
 		}
+		e.Executor.Execute(ctx, input)(yield)
 	}
 }
 
@@ -599,9 +602,10 @@ func TestExecutePublishesAndConsumesAskUser(t *testing.T) {
 	}
 }
 
-func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
+func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
 	for _, action := range []string{apia2a.URLElicitationAccept, apia2a.URLElicitationDecline, apia2a.URLElicitationCancel} {
 		t.Run(action, func(t *testing.T) {
+			recorder := newTraceRecorder(t)
 			var response *runtime.URLElicitationResponse
 			executor, err := New(fakeRunner{run: func(_ context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
 				return runtime.Outcome{Pending: &fakePendingTurn{
@@ -614,19 +618,22 @@ func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
 						return runtime.Outcome{}, nil
 					},
 				}}, nil
-			}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+			}}, &fakeContinuation{}, captureTelemetry(0))
 			if err != nil {
 				t.Fatal(err)
 			}
 			first := requestContext("task-sign-in", "list my repositories")
-			events, errs := collect(executor.Execute(t.Context(), first))
+			events, errs := collect(executor.Execute(recorder.segment(t.Context()), first))
 			if len(errs) != 0 || len(events) != 2 {
 				t.Fatalf("first execution events/errors = %#v/%v", events, errs)
 			}
 			update, ok := events[1].(*a2atype.TaskStatusUpdateEvent)
-			if !ok || update.Status.State != a2atype.TaskStateInputRequired {
-				t.Fatalf("input-required event = %#v", events[1])
+			if !ok || update.Status.State != a2atype.TaskStateAuthRequired {
+				t.Fatalf("auth-required event = %#v", events[1])
 			}
+			span := recorder.spans(t, 1)[0]
+			require.Equal(t, string(a2atype.TaskStateAuthRequired), stringAttribute(t, span, tracing.AttributeTaskState))
+			require.Equal(t, tracing.OutputMessages("", tracing.FinishReasonToolCall), stringAttribute(t, span, tracing.AttributeOutputMessages))
 			request, err := apia2a.ParseURLElicitationRequest(update.Status.Message)
 			if err != nil || request == nil || request.Server != "github" || request.URL != "https://gateway.example/oauth/proxy/start?s=1" || request.ElicitationID != "e1" {
 				t.Fatalf("URL elicitation request = %#v, %v", request, err)
@@ -646,86 +653,121 @@ func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
 			second := &a2asrv.ExecutorContext{
 				TaskID: first.TaskID, ContextID: first.ContextID, Message: answer,
 				StoredTask: &a2atype.Task{ID: first.TaskID, ContextID: first.ContextID, Status: a2atype.TaskStatus{
-					State: a2atype.TaskStateInputRequired, Message: update.Status.Message,
+					State: update.Status.State, Message: update.Status.Message,
 				}},
 			}
-			_, errs = collect(executor.Execute(t.Context(), second))
+			events, errs = collect(executor.Execute(recorder.segment(t.Context()), second))
 			if len(errs) != 0 || response == nil || response.ID != "sign-in-1" || response.Action != action {
 				t.Fatalf("URL elicitation response = %#v, errors = %v", response, errs)
 			}
+			require.NotEmpty(t, events)
+			require.Equal(t, a2atype.TaskStateCompleted, events[len(events)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+			require.Empty(t, reservedTaskID(t, executor))
+			require.Equal(t, tracing.SegmentResumed, stringAttribute(t, recorder.spans(t, 2)[1], tracing.AttributeSegment))
 		})
 	}
 }
 
-// An A2A server ends a streamed execution only on a terminal or an
-// input-required state: a sign-in pause must end the turn there, or the
-// caller's stream stays open until its deadline.
 func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
+	responses := make(chan runtime.InputResponse, 1)
 	executor, err := New(fakeRunner{run: func(_ context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
 		return runtime.Outcome{Pending: &fakePendingTurn{
 			request: &runtime.URLElicitationRequest{ID: "sign-in-1", Server: "github", URL: "https://gateway.example/oauth/proxy/start?s=1"},
+			resume: func(_ context.Context, response runtime.InputResponse, _ runtime.EventSink) (runtime.Outcome, error) {
+				responses <- response
+				return runtime.Outcome{}, nil
+			},
 		}}, nil
 	}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
 	require.NoError(t, err)
-	handler := a2asrv.NewHandler(submittedFirst{executor})
+	handler := a2asrv.NewHandler(submittedExecutor{executor})
+	server := httptest.NewServer(a2asrv.NewJSONRPCHandler(handler))
+	t.Cleanup(server.Close)
+	client, err := a2aclient.NewFromEndpoints(t.Context(), []*a2atype.AgentInterface{{
+		URL: server.URL, ProtocolBinding: a2atype.TransportProtocolJSONRPC, ProtocolVersion: a2atype.Version,
+	}}, a2aclient.WithJSONRPCTransport(server.Client()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, client.Destroy()) })
 	message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("list my repositories"))
 	message.ContextID = testContextID
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var last a2atype.Event
-	for event, err := range handler.SendStreamingMessage(ctx, &a2atype.SendMessageRequest{Message: message}) {
+	for event, err := range client.SendStreamingMessage(ctx, &a2atype.SendMessageRequest{Message: message}) {
 		require.NoError(t, err)
 		last = event
 	}
 	require.NoError(t, ctx.Err(), "the stream ended only at the deadline")
 	update, ok := last.(*a2atype.TaskStatusUpdateEvent)
 	require.True(t, ok, "last event = %#v", last)
-	require.Equal(t, a2atype.TaskStateInputRequired, update.Status.State)
+	require.Equal(t, a2atype.TaskStateAuthRequired, update.Status.State)
 	request, err := apia2a.ParseURLElicitationRequest(update.Status.Message)
 	require.NoError(t, err)
+	require.NotNil(t, request)
 	require.Equal(t, "sign-in-1", request.ID)
-}
-
-// submittedFirst yields the submitted task ahead of the executor's events,
-// as the runtime task store that wraps the executor does.
-type submittedFirst struct{ *Executor }
-
-func (s submittedFirst) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
-	return func(yield func(a2atype.Event, error) bool) {
-		if !yield(a2atype.NewSubmittedTask(reqCtx, reqCtx.Message), nil) {
-			return
-		}
-		for event, err := range s.Executor.Execute(ctx, reqCtx) {
-			if !yield(event, err) {
-				return
-			}
-		}
+	stored, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: update.TaskID})
+	require.NoError(t, err)
+	require.Equal(t, a2atype.TaskStateAuthRequired, stored.Status.State)
+	answer := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("I've finished"))
+	answer.TaskID, answer.ContextID = update.TaskID, update.ContextID
+	require.NoError(t, apia2a.AttachHITL(answer, apia2a.URLElicitationResponse{
+		Type: apia2a.HITLTypeURLElicitationResponse, ID: request.ID, Action: apia2a.URLElicitationAccept,
+	}))
+	result, err := client.SendMessage(ctx, &a2atype.SendMessageRequest{Message: answer})
+	require.NoError(t, err)
+	completed, ok := result.(*a2atype.Task)
+	require.True(t, ok, "resume result = %#v", result)
+	require.Equal(t, update.TaskID, completed.ID)
+	require.Equal(t, a2atype.TaskStateCompleted, completed.Status.State)
+	select {
+	case response := <-responses:
+		require.Equal(t, &runtime.URLElicitationResponse{ID: request.ID, Action: apia2a.URLElicitationAccept}, response)
+	case <-ctx.Done():
+		t.Fatal("the native turn did not receive the URL elicitation response")
 	}
 }
 
-func TestExecuteRefusesAMismatchedURLElicitationResponse(t *testing.T) {
+func TestURLElicitationResponseCorrelation(t *testing.T) {
 	request := a2atype.NewMessage(a2atype.MessageRoleAgent)
 	if err := apia2a.AttachHITL(request, apia2a.URLElicitationRequest{
 		Type: apia2a.HITLTypeURLElicitationRequest, ID: "sign-in-1", Server: "github", URL: "https://gateway.example/s",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	answer := a2atype.NewMessage(a2atype.MessageRoleUser)
-	answer.TaskID, answer.ContextID = "task-sign-in", testContextID
-	if err := apia2a.AttachHITL(answer, apia2a.URLElicitationResponse{
-		Type: apia2a.HITLTypeURLElicitationResponse, ID: "other", Action: apia2a.URLElicitationAccept,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	reqCtx := &a2asrv.ExecutorContext{
-		TaskID: "task-sign-in", ContextID: testContextID, Message: answer,
-		StoredTask: &a2atype.Task{ID: "task-sign-in", ContextID: testContextID, Status: a2atype.TaskStatus{
-			State: a2atype.TaskStateInputRequired, Message: request,
-		}},
-	}
-	if _, err := validateRequest(reqCtx); err == nil {
-		t.Fatal("validateRequest() accepted a response for another URL elicitation")
+	for _, state := range []a2atype.TaskState{a2atype.TaskStateInputRequired, a2atype.TaskStateAuthRequired} {
+		t.Run(string(state), func(t *testing.T) {
+			for _, scenario := range []struct {
+				name       string
+				responseID string
+				wantErr    bool
+			}{
+				{name: "Given a pending URL elicitation, when its matching response arrives, assert that the decision is accepted", responseID: "sign-in-1"},
+				{name: "Given a pending URL elicitation, when a response for another request arrives, assert that the decision is rejected", responseID: "other", wantErr: true},
+			} {
+				t.Run(scenario.name, func(t *testing.T) {
+					answer := a2atype.NewMessage(a2atype.MessageRoleUser)
+					answer.TaskID, answer.ContextID = "task-sign-in", testContextID
+					require.NoError(t, apia2a.AttachHITL(answer, apia2a.URLElicitationResponse{
+						Type: apia2a.HITLTypeURLElicitationResponse, ID: scenario.responseID, Action: apia2a.URLElicitationAccept,
+					}))
+					input := &a2asrv.ExecutorContext{
+						TaskID: "task-sign-in", ContextID: testContextID, Message: answer,
+						StoredTask: &a2atype.Task{ID: "task-sign-in", ContextID: testContextID, Status: a2atype.TaskStatus{
+							State: state, Message: request,
+						}},
+					}
+					turn, err := validateRequest(input)
+					if scenario.wantErr {
+						require.Error(t, err)
+						require.Nil(t, turn.InputResponse)
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, &runtime.URLElicitationResponse{ID: scenario.responseID, Action: apia2a.URLElicitationAccept}, turn.InputResponse)
+				})
+			}
+		})
 	}
 }
 
