@@ -20,6 +20,7 @@ type Config struct {
 	CAFile string
 	// ClientCertFile contains the PEM client certificate and private key used for mTLS.
 	ClientCertFile string
-	DialTimeout    time.Duration
-	CallTimeout    time.Duration
+	DialTimeout time.Duration
+	// RequestTimeout bounds one ate-api request.
+	RequestTimeout time.Duration
 }

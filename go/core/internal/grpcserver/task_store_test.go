@@ -693,12 +693,12 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 		require.NoError(t, err)
 	})
 	t.Run("Given a session runtime, when ReportIdle is called, assert that only the session's actor identity can enqueue quiescence", func(t *testing.T) {
-		if existing, err := store.ClaimSessionQuiescence(t.Context()); err == nil {
+		if existing, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute); err == nil {
 			require.NoError(t, store.FinishSessionQuiescence(t.Context(), existing, &database.SessionTaskSnapshot{
 				Atespace: "team-a", URI: "s3://snapshots/prior", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES",
 			}))
 		}
-		_, err := store.ClaimSessionQuiescence(t.Context())
+		_, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.ErrorIs(t, err, database.ErrNotFound)
 
 		userCtx := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "alice"))
@@ -717,7 +717,7 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 
 		_, err = private.ReportIdle(authenticated, &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: id})
 		require.NoError(t, err)
-		work, err := store.ClaimSessionQuiescence(t.Context())
+		work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		require.Equal(t, id, work.Session.Id)
 		require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{

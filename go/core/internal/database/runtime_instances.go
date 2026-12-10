@@ -134,6 +134,7 @@ func beginRuntimeOperation(ctx context.Context, tx pgx.Tx, row runtimeInstanceRo
 
 // RuntimeOperationTimeout bounds one inline attempt and its execution claim.
 // A client can retry an abandoned attempt after this bound without a sweeper.
+// Sandbox SUSPEND uses its configured attempt deadline instead of this cap.
 const RuntimeOperationTimeout = 2 * time.Minute
 
 func claimRuntimeOperation(ctx context.Context, db dbExecutor, id, kind string, operationID, executorID uuid.UUID) (bool, error) {
@@ -141,19 +142,25 @@ func claimRuntimeOperation(ctx context.Context, db dbExecutor, id, kind string, 
 		return false, ErrFailedPrecondition
 	}
 	lifetime := RuntimeOperationTimeout
+	suspendLifetime := RuntimeOperationTimeout
 	if deadline, ok := ctx.Deadline(); ok {
-		lifetime = min(lifetime, time.Until(deadline))
+		remaining := max(time.Duration(0), time.Until(deadline))
+		lifetime = min(lifetime, remaining)
+		suspendLifetime = remaining
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	tag, err := db.Exec(ctx, `
 		UPDATE runtime_instance SET executor_id = $4,
-		    executor_expires_at = clock_timestamp() + $5 * interval '1 millisecond'
+		    executor_expires_at = clock_timestamp() + (
+		        CASE WHEN kind = $7 AND operation = $8 THEN $6::bigint ELSE $5::bigint END
+		    ) * interval '1 millisecond'
 		WHERE id = $1 AND kind = $2 AND operation_id = $3
 		    AND (executor_id IS NULL OR executor_expires_at <= clock_timestamp())
 		    AND operation <> 'RUNTIME_OPERATION_NONE' AND state <> 'RUNTIME_STATE_DELETED'
-	`, id, kind, operationID, executorID, lifetime.Milliseconds()+1)
+	`, id, kind, operationID, executorID, lifetime.Milliseconds()+1, suspendLifetime.Milliseconds()+1,
+		runtimeKindSandbox, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND.String())
 	return tag.RowsAffected() == 1, err
 }
 

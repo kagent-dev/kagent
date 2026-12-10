@@ -42,7 +42,7 @@ func DefaultController(cfg *configv1.ControllerConfig) {
 		Kubernetes:       &configv1.KubernetesConfig{Namespace: new("kagent"), LeaderElection: new(true)},
 		Server:           &configv1.ControllerServerConfig{BindAddress: new(":8083"), Auth: &configv1.AuthenticationConfig{Mode: new("insecure")}},
 		Database:         defaultDatabase(),
-		Substrate:        &configv1.SubstrateConfig{ApiEndpoint: new("dns:///api.ate-system.svc:443"), RouterUrl: new("https://atenet-router.ate-system.svc:443"), ActorJwtIssuer: new("https://idp.ate-system.svc")},
+		Substrate:        &configv1.SubstrateConfig{ApiEndpoint: new("dns:///api.ate-system.svc:443"), RouterUrl: new("https://atenet-router.ate-system.svc:443"), ActorJwtIssuer: new("https://idp.ate-system.svc"), RequestTimeout: durationpb.New(30 * time.Second), SuspendTimeout: durationpb.New(90 * time.Second)},
 		Sessions:         &configv1.SessionsConfig{IdleTtl: durationpb.New(7 * 24 * time.Hour), ExpirationInterval: durationpb.New(time.Minute), QuiescenceRecoveryInterval: durationpb.New(time.Minute)},
 		Gateway:          &configv1.GatewayConfig{PublicUrl: new("http://localhost:8083")},
 		Push:             &configv1.PushConfig{SigningKeyActivationDelay: durationpb.New(5 * time.Minute), RecoveryInterval: durationpb.New(time.Minute), MaxConcurrency: new(int32(10)), SendTimeout: durationpb.New(5 * time.Second)},

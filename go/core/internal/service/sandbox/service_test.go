@@ -84,14 +84,17 @@ func (s testSession) Principal() auth.Principal {
 
 type testActors struct {
 	substrate.LifecycleClient
-	mu             sync.Mutex
-	actor          *ateapipb.Actor
-	egressRevision string
-	calls          []string
-	readErr        error
-	mutationErr    error
-	suspendStarted chan struct{}
-	suspendRelease <-chan struct{}
+	mu              sync.Mutex
+	actor           *ateapipb.Actor
+	egressRevision  string
+	calls           []string
+	readErr         error
+	mutationErr     error
+	suspendStarted  chan struct{}
+	suspendRelease  <-chan struct{}
+	suspendDeadline time.Duration
+	resumeDeadline  time.Duration
+	onSuspend       func(context.Context)
 }
 
 func (a *testActors) GetActor(context.Context, string, string) (*ateapipb.Actor, error) {
@@ -122,16 +125,25 @@ func (a *testActors) EnsureActorEgressPolicy(_ context.Context, _, _ string, rev
 	a.egressRevision = revision
 	return a.mutationErr
 }
-func (a *testActors) ResumeActor(context.Context, string, string) (*ateapipb.Actor, error) {
+func (a *testActors) ResumeActor(ctx context.Context, _ string, _ string) (*ateapipb.Actor, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		a.resumeDeadline = time.Until(deadline)
+	}
 	a.calls = append(a.calls, "resume")
 	a.actor.Status.State = ateapipb.ActorState_ACTOR_STATE_RUNNING
 	return proto.CloneOf(a.actor), a.mutationErr
 }
-func (a *testActors) SuspendActor(context.Context, string, string) (*ateapipb.Actor, error) {
+func (a *testActors) SuspendActor(ctx context.Context, _ string, _ string) (*ateapipb.Actor, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		a.suspendDeadline = time.Until(deadline)
+	}
+	if a.onSuspend != nil {
+		a.onSuspend(ctx)
+	}
 	if a.suspendStarted != nil {
 		close(a.suspendStarted)
 		a.suspendStarted = nil
@@ -513,4 +525,53 @@ func TestSandboxViewPermissionCannotMutateLifecycleOrGuest(t *testing.T) {
 		})
 	}
 	require.Equal(t, before, actors.observedCalls())
+}
+
+func TestSandboxSuspendUsesConfiguredTimeoutAndClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		suspendTimeout time.Duration
+		wantDeadline   time.Duration
+	}{
+		{name: "default 90s", wantDeadline: 90 * time.Second},
+		{name: "custom 5m", suspendTimeout: 5 * time.Minute, wantDeadline: 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, ctx, actors := serviceFixture(t)
+			svc.config.SuspendTimeout = tc.suspendTimeout
+			instance, err := svc.Create(ctx, createRequest())
+			require.NoError(t, err)
+
+			// Observe the claim while SUSPEND is active (before Finish clears it):
+			// a second SUSPEND attempt cannot take over before the attempt deadline.
+			var activeOp *database.RuntimeOperation[*apiv1.Sandbox]
+			actors.onSuspend = func(suspendCtx context.Context) {
+				var opErr error
+				activeOp, opErr = svc.config.Store.GetSandboxOperation(suspendCtx, instance.Id)
+				require.NoError(t, opErr)
+			}
+
+			suspended, err := svc.Suspend(ctx, instance.Id)
+			require.NoError(t, err)
+			require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED, suspended.State)
+			require.NotNil(t, activeOp)
+			require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, activeOp.Instance.Operation)
+
+			actors.mu.Lock()
+			suspendRemaining := actors.suspendDeadline
+			actors.mu.Unlock()
+			require.Greater(t, suspendRemaining, tc.wantDeadline-10*time.Second)
+			require.LessOrEqual(t, suspendRemaining, tc.wantDeadline)
+
+			// Non-suspend operations keep RuntimeOperationTimeout (2m).
+			resumed, err := svc.Resume(ctx, instance.Id)
+			require.NoError(t, err)
+			require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, resumed.State)
+			actors.mu.Lock()
+			resumeRemaining := actors.resumeDeadline
+			actors.mu.Unlock()
+			require.Greater(t, resumeRemaining, database.RuntimeOperationTimeout-10*time.Second)
+			require.LessOrEqual(t, resumeRemaining, database.RuntimeOperationTimeout)
+		})
+	}
 }

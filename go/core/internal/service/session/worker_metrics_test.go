@@ -139,13 +139,13 @@ type telemetryQuiescenceStore struct {
 
 var _ workflowStore = (*telemetryQuiescenceStore)(nil)
 
-func (s *telemetryQuiescenceStore) ClaimSessionQuiescence(ctx context.Context) (*database.SessionQuiescence, error) {
+func (s *telemetryQuiescenceStore) ClaimSessionQuiescence(ctx context.Context, lease time.Duration) (*database.SessionQuiescence, error) {
 	for remaining := s.remaining.Load(); remaining > 0; remaining = s.remaining.Load() {
 		if s.remaining.CompareAndSwap(remaining, remaining-1) {
 			return &database.SessionQuiescence{Session: &apiv1.Session{Id: "private-session"}}, nil
 		}
 	}
-	return s.idleQuiescenceStore.ClaimSessionQuiescence(ctx)
+	return s.idleQuiescenceStore.ClaimSessionQuiescence(ctx, lease)
 }
 
 func (s *telemetryQuiescenceStore) GetRuntimeRevision(ctx context.Context, _ string) (*database.RuntimeRevision, error) {

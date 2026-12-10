@@ -296,7 +296,7 @@ func TestCrashedSessionRecoversAnOlderResumedTask(t *testing.T) {
 	waitingVersion, err := store.UpdateSessionTask(t.Context(), session.Id, version, hash[:], older, older, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(older.ID), waitingVersion))
-	work, err := store.ClaimSessionQuiescence(t.Context())
+	work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 		Atespace: "team-a", URI: "s3://snapshots/waiting-turn", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
@@ -310,7 +310,7 @@ func TestCrashedSessionRecoversAnOlderResumedTask(t *testing.T) {
 	newerVersion, err := store.CreateRuntimeTask(t.Context(), session.Id, hash[:], newer, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(newer.ID), newerVersion))
-	work, err = store.ClaimSessionQuiescence(t.Context())
+	work, err = store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 		Atespace: "team-a", URI: "s3://snapshots/newer-completed-turn", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
@@ -340,7 +340,7 @@ func TestExplicitRevertRespectsCheckpointCreation(t *testing.T) {
 	version, err := store.UpdateSessionTask(t.Context(), session.Id, version, hash[:], task, task, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	work, err := store.ClaimSessionQuiescence(t.Context())
+	work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 		Atespace: "team-a", URI: "s3://snapshots/completed", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
@@ -369,7 +369,7 @@ func TestExplicitRevertRetiresIdleSuspensionOfCrashedActor(t *testing.T) {
 	version, err := store.UpdateSessionTask(t.Context(), session.Id, version, hash[:], task, task, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	work, err := store.ClaimSessionQuiescence(t.Context())
+	work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
 	recovered, err := workflow.Revert(t.Context(), session)
@@ -384,7 +384,7 @@ func TestExplicitRevertRetiresIdleSuspensionOfCrashedActor(t *testing.T) {
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 		Atespace: "team-a", URI: "s3://snapshots/late", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
 	}), "a late finish of the retired claim is a no-op")
-	_, err = store.ClaimSessionQuiescence(t.Context())
+	_, err = store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, database.ErrNotFound)
 }
 
@@ -431,7 +431,7 @@ func TestExplicitRevertCannotCheckpointDiscardedTerminalState(t *testing.T) {
 	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
 	_, err = workflow.Revert(t.Context(), session)
 	require.NoError(t, err)
-	_, err = store.ClaimSessionQuiescence(t.Context())
+	_, err = store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, database.ErrNotFound, "the reverted snapshot cannot represent discarded terminal state")
 	_, _, err = store.ReserveSessionCheckpoint(t.Context(), &apiv1.Checkpoint{
 		Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID),
@@ -453,7 +453,7 @@ func TestExplicitRevertPreservesOnlyCapturedWaits(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
 				if captured {
-					work, err := store.ClaimSessionQuiescence(t.Context())
+					work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 					require.NoError(t, err)
 					require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 						Atespace: "team-a", URI: "s3://snapshots/waiting", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
@@ -494,7 +494,7 @@ func TestExplicitRevertRetainsWaitCapturedByLaterTurn(t *testing.T) {
 	version, err = store.CreateRuntimeTask(t.Context(), session.Id, hash[:], later, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(later.ID), version))
-	work, err := store.ClaimSessionQuiescence(t.Context())
+	work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), work, &database.SessionTaskSnapshot{
 		Atespace: "team-a", URI: "s3://snapshots/later-turn", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),

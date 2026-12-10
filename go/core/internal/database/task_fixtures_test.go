@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
@@ -36,7 +37,7 @@ func saveRuntimeTask(t *testing.T, client *Client, sessionID string, task *a2a.T
 	if err := client.SettleSessionTask(ctx, sessionID, string(task.ID), version); err != nil {
 		return err
 	}
-	work, err := client.ClaimSessionQuiescence(ctx)
+	work, err := client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 	if err != nil {
 		return err
 	}

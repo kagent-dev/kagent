@@ -234,6 +234,18 @@ message SubstrateConfig {
     uri: true
     pattern: "^https://[^/?#]+"
   }];
+  // Deadline for one ate-api request.
+  google.protobuf.Duration request_timeout = 6 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
+  // Deadline for one whole suspend attempt, including the snapshot upload.
+  // Applies to idle, post-turn, and drain suspends and to Sandbox Suspend.
+  // At most 10m, matching ate-api's per-request ceiling.
+  google.protobuf.Duration suspend_timeout = 7 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 600}
+  }];
 }
 
 message SessionsConfig {

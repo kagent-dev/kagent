@@ -21,13 +21,13 @@ func TestReportSessionIdle(t *testing.T) {
 
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		require.Equal(t, session.Id, work.Session.Id)
 		require.Empty(t, work.TaskID, "no task boundary exists to receive the snapshot")
 		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, nil), "an already suspended actor may have no snapshot")
-		_, err = client.ClaimSessionQuiescence(t.Context())
+		_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.ErrorIs(t, err, ErrNotFound)
 		require.Equal(t, quiescenceColumns{}, readQuiescenceColumns(t, client, session.Id))
 		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
@@ -73,7 +73,7 @@ func TestReportSessionIdle(t *testing.T) {
 		public, err := client.GetSessionTask(t.Context(), session.Id, string(task.ID), nil)
 		require.NoError(t, err)
 		require.Equal(t, a2a.TaskStateCompleted, public.Status.State, "the idle report publishes the saved result")
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		require.Equal(t, session.Id, work.Session.Id)
 		require.Equal(t, string(task.ID), work.TaskID)
@@ -112,7 +112,7 @@ func TestReportSessionIdle(t *testing.T) {
 	t.Run("Given a claimed suspension, when the runtime reports idle, assert that it succeeds idempotently", func(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
-		_, err := client.ClaimSessionQuiescence(t.Context())
+		_, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
@@ -139,7 +139,7 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 		dispatchID := uuid.New()
 		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, ""), "an unclaimed request never blocks sends")
-		_, err := client.ClaimSessionQuiescence(t.Context())
+		_, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.ErrorIs(t, err, ErrNotFound, "a live dispatch defers suspension")
 
 		task := newSessionTask(uuid.NewString(), "accepted")
@@ -159,7 +159,7 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 		_, err := client.RevokeSessionDispatch(t.Context(), session.Id, dispatchID, "unused")
 
 		require.NoError(t, err)
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		require.Equal(t, session.Id, work.Session.Id)
 	})
@@ -167,7 +167,7 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 	t.Run("Given a claimed suspension, when a send arrives, assert that admission waits for the suspension to finish", func(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 
 		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
@@ -183,7 +183,7 @@ func TestIdleSuspensionRefreshesLatestBoundarySnapshot(t *testing.T) {
 	session, task := completedTaskFixture(t, client)
 	// The post-turn suspension recorded the first snapshot; a later wakeup woke the actor.
 	require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
-	work, err := client.ClaimSessionQuiescence(t.Context())
+	work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, string(task.ID), work.TaskID)
 
@@ -212,7 +212,7 @@ func TestIdleSuspensionRefreshesLatestBoundarySnapshot(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, client.ReportSessionIdle(t.Context(), fork.Id))
-		forkWork, err := client.ClaimSessionQuiescence(t.Context())
+		forkWork, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		require.Equal(t, fork.Id, forkWork.Session.Id)
 		require.NotEmpty(t, forkWork.TaskID, "forked boundary must be selected to refresh its snapshot")
@@ -258,7 +258,7 @@ func TestClaimSessionQuiescenceOrderingAndNonStarvation(t *testing.T) {
 				}
 				require.NoError(t, client.ReportSessionIdle(t.Context(), high.Id))
 
-				work, err := client.ClaimSessionQuiescence(t.Context())
+				work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 				require.NoError(t, err)
 				require.Equal(t, high.Id, work.Session.Id)
@@ -283,7 +283,7 @@ func TestClaimSessionQuiescenceOrderingAndNonStarvation(t *testing.T) {
 		_, err = client.db.Exec(t.Context(), `UPDATE session SET quiescence_requested_at = clock_timestamp() - INTERVAL '1 minute' WHERE id = $1`, olderHighUUID.Id)
 		require.NoError(t, err)
 
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, olderHighUUID.Id, work.Session.Id)
@@ -293,7 +293,7 @@ func TestClaimSessionQuiescenceOrderingAndNonStarvation(t *testing.T) {
 func TestIdleSuspensionLeaseTakeover(t *testing.T) {
 	client, session := readySessionFixture(t)
 	require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
-	first, err := client.ClaimSessionQuiescence(t.Context())
+	first, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	pending, err := client.HasPendingSessionQuiescence(t.Context())
 	require.NoError(t, err)
@@ -305,7 +305,7 @@ func TestIdleSuspensionLeaseTakeover(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, pending)
 
-		second, err := client.ClaimSessionQuiescence(t.Context())
+		second, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.NotEqual(t, first.ExecutorID, second.ExecutorID)
@@ -325,7 +325,7 @@ func TestIdleSuspensionHonorsLegacyBoundaryMarkers(t *testing.T) {
 		_, err := client.db.Exec(t.Context(), `UPDATE session SET quiescence_requested_at = NULL WHERE id = $1`, session.Id)
 		require.NoError(t, err)
 
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, version, work.Version)
@@ -348,7 +348,7 @@ func TestIdleSuspensionHonorsLegacyBoundaryMarkers(t *testing.T) {
 		_, err = client.db.Exec(t.Context(), `UPDATE session_task_event SET quiescence_executor_id = $2 WHERE sequence = $1`, version, uuid.New())
 		require.NoError(t, err)
 
-		_, err = client.ClaimSessionQuiescence(t.Context())
+		_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.ErrorIs(t, err, ErrNotFound)
 		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
@@ -364,7 +364,7 @@ func TestIdleSuspensionHonorsLegacyBoundaryMarkers(t *testing.T) {
 		_, err = client.db.Exec(t.Context(), `UPDATE session SET quiescence_requested_at = clock_timestamp() WHERE id = $1`, session.Id)
 		require.NoError(t, err)
 
-		_, err = client.ClaimSessionQuiescence(t.Context())
+		_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.ErrorIs(t, err, ErrNotFound)
 		require.Nil(t, readQuiescenceColumns(t, client, session.Id).RequestedAt)
@@ -466,7 +466,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 
-		_, err = client.ClaimSessionQuiescence(ctx)
+		_, err = client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 
 		require.ErrorIs(t, err, ErrNotFound, "the claim must not spin until the turn ends")
 		pending, err := queryOne(t.Context(), client.db, `SELECT quiescence_pending FROM session_task_event WHERE sequence = $1`, pgx.RowTo[bool], version)
@@ -477,7 +477,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 	t.Run("Given an expired claim and a turn an older replica admitted, when a worker claims, assert that it clears the claim promptly and the turn can save", func(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		// An older replica cannot see a session-only claim and admits a turn.
 		// New controllers refuse that save, so stage it with the claim hidden.
@@ -496,7 +496,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 
-		_, err = client.ClaimSessionQuiescence(ctx)
+		_, err = client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 
 		require.ErrorIs(t, err, ErrNotFound, "the claim must not spin on the active turn")
 		require.Equal(t, quiescenceColumns{}, readQuiescenceColumns(t, client, session.Id))
@@ -509,7 +509,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		client := NewClient(setupTestDB(t), "public")
 		sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
 		leased, version := settledCompletionFixture(t, client)
-		_, err := client.ClaimSessionQuiescence(t.Context())
+		_, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		// An older controller settled a boundary without seeing the session lease.
 		_, err = client.db.Exec(t.Context(), `UPDATE session_task_event SET quiescence_executor_id = NULL WHERE sequence = $1`, version)
@@ -522,7 +522,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), waiting.Id))
 
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, waiting.Id, work.Session.Id)
@@ -534,7 +534,7 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		session, _ := completedTaskFixture(t, client)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 
-		work, err := client.ClaimSessionQuiescence(t.Context())
+		work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.NotZero(t, work.Version)
@@ -554,5 +554,34 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, pending)
 		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+	})
+}
+
+func TestClaimSessionQuiescenceFollowsLease(t *testing.T) {
+	t.Run("Given a custom lease, when a worker claims quiescence, assert that the lease expiry follows the configured duration", func(t *testing.T) {
+		client, session := readySessionFixture(t)
+		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
+
+		lease := 5*time.Minute + 30*time.Second
+		before := time.Now()
+		work, err := client.ClaimSessionQuiescence(t.Context(), lease)
+		require.NoError(t, err)
+		require.Equal(t, session.Id, work.Session.Id)
+
+		cols := readQuiescenceColumns(t, client, session.Id)
+		require.NotNil(t, cols.ExpiresAt)
+		remaining := cols.ExpiresAt.Sub(before)
+		require.Greater(t, remaining, lease-10*time.Second)
+		require.Less(t, remaining, lease+10*time.Second)
+	})
+
+	t.Run("Given a non-positive lease, when claiming quiescence, assert that it is rejected", func(t *testing.T) {
+		client, session := readySessionFixture(t)
+		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
+
+		_, err := client.ClaimSessionQuiescence(t.Context(), 0)
+		require.Error(t, err)
+		_, err = client.ClaimSessionQuiescence(t.Context(), -time.Second)
+		require.Error(t, err)
 	})
 }

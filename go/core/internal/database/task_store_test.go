@@ -3,6 +3,7 @@ package database
 import (
 	"crypto/sha256"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
@@ -183,17 +184,17 @@ func TestRuntimeCompletionDoesNotWaitForSnapshot(t *testing.T) {
 	_, err = client.GetSettledSessionTask(t.Context(), session.Id, string(waiting.ID), nil)
 	require.ErrorIs(t, err, ErrConflict)
 	require.ErrorIs(t, deleteSession(t.Context(), client, session.Id), ErrFailedPrecondition)
-	_, err = client.ClaimSessionQuiescence(t.Context())
+	_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound) // The native cleanup callback has not finished.
 	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(waiting.ID), version))
 	public, err = client.GetSettledSessionTask(t.Context(), session.Id, string(waiting.ID), nil)
 	require.NoError(t, err)
 	require.Equal(t, a2a.TaskStateCompleted, public.Status.State)
 	require.Len(t, public.History, 3)
-	work, err := client.ClaimSessionQuiescence(t.Context())
+	work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, version, work.Version)
-	_, err = client.ClaimSessionQuiescence(t.Context())
+	_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound) // Claims cannot expire into a second suspend.
 	require.Error(t, client.FinishSessionQuiescence(t.Context(), work, nil))
 	// Even an unfinished or failed snapshot never hides the completed task.
@@ -214,7 +215,7 @@ func TestRuntimeCompletionDoesNotWaitForSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, a2a.TaskStateCompleted, public.Status.State)
 	require.Len(t, public.History, 3)
-	_, err = client.ClaimSessionQuiescence(t.Context())
+	_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -232,7 +233,7 @@ func TestRuntimeForkRetainsOnlyTheCheckpointBoundary(t *testing.T) {
 	_, _, err = client.ReserveSessionCheckpoint(t.Context(), &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: source.Id, HeadTaskId: string(completed.ID)}, "alice", uuid.NewString())
 	require.ErrorIs(t, err, ErrFailedPrecondition)
 	require.NoError(t, client.SettleSessionTask(t.Context(), source.Id, string(completed.ID), version))
-	boundary, err := client.ClaimSessionQuiescence(t.Context())
+	boundary, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, client.FinishSessionQuiescence(t.Context(), boundary, &SessionTaskSnapshot{Atespace: "team-a", URI: "turn-N", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}))
 	checkpoint, _, err := client.ReserveSessionCheckpoint(t.Context(), &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: source.Id, HeadTaskId: string(completed.ID)}, "alice", uuid.NewString())
@@ -317,7 +318,7 @@ func TestNewExecutionRacesIdleClaim(t *testing.T) {
 		claimErrors, writeErrors := make(chan error, 1), make(chan error, 1)
 		go func() {
 			<-start
-			work, err := client.ClaimSessionQuiescence(ctx)
+			work, err := client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 			claimed <- work
 			claimErrors <- err
 		}()
@@ -339,13 +340,13 @@ func TestNewExecutionRacesIdleClaim(t *testing.T) {
 			require.ErrorIs(t, claimErr, ErrNotFound)
 			require.NoError(t, writeErr)
 		}
-		_, err = client.ClaimSessionQuiescence(ctx)
+		_, err = client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 		require.ErrorIs(t, err, ErrNotFound, "dispatch must protect the network gap before persistence")
 		_, err = client.CreateRuntimeTask(ctx, session.Id, taskMutationHash("next"), next, dispatchID.String())
 		require.NoError(t, err)
 		// A lost cleanup acknowledgement cannot requeue an obsolete suspension.
 		require.NoError(t, client.SettleSessionTask(ctx, session.Id, string(task.ID), version))
-		_, err = client.ClaimSessionQuiescence(ctx)
+		_, err = client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 		require.ErrorIs(t, err, ErrNotFound)
 		visible, err := client.GetSettledSessionTask(ctx, session.Id, string(task.ID), nil)
 		require.NoError(t, err)
@@ -382,7 +383,7 @@ func TestDispatchFencesIdleWorkAndLateAcceptance(t *testing.T) {
 	session, waiting := waitingTaskFixture(t, client)
 	dispatchID := uuid.New()
 	require.NoError(t, client.ReserveSessionDispatch(ctx, session.Id, dispatchID, ""))
-	_, err := client.ClaimSessionQuiescence(ctx)
+	_, err := client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, client.ReserveSessionDispatch(ctx, session.Id, uuid.New(), ""), ErrDispatchBusy)
 	revoked, err := client.RevokeSessionDispatch(ctx, session.Id, dispatchID, "new-input")
@@ -400,7 +401,7 @@ func TestDispatchFencesIdleWorkAndLateAcceptance(t *testing.T) {
 	// SDKs may first append input while retaining the waiting state.
 	version, err = client.UpdateSessionTask(ctx, session.Id, version, taskMutationHash("input-only"), waiting, waiting, dispatchID.String())
 	require.NoError(t, err)
-	_, err = client.ClaimSessionQuiescence(ctx)
+	_, err = client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = client.UpdateSessionTask(ctx, session.Id, version, taskMutationHash("active"), &resumed, &resumed, dispatchID.String())
 	require.NoError(t, err)
@@ -471,7 +472,7 @@ func TestCheckpointPinsExpectedTaskWhileSnapshotIsPending(t *testing.T) {
 	request := &apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID)}
 	_, _, err = client.ReserveSessionCheckpoint(ctx, request, "alice", "checkpoint")
 	require.ErrorIs(t, err, ErrSnapshotPending)
-	work, err := client.ClaimSessionQuiescence(ctx)
+	work, err := client.ClaimSessionQuiescence(ctx, 2*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, client.FinishSessionQuiescence(ctx, work, &SessionTaskSnapshot{Atespace: "team-a", URI: "snapshot", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}))
 	saved, _, err := client.ReserveSessionCheckpoint(ctx, request, "alice", "saved")

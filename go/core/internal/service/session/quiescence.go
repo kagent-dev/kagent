@@ -10,7 +10,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/kagent-dev/kagent/go/core/internal/database"
-	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 )
@@ -41,7 +40,7 @@ func (w *ActorWorkflow) Start(ctx context.Context) error {
 			defer timer.Stop()
 			trigger := workStartup
 			for ctx.Err() == nil {
-				work, err := w.store.ClaimSessionQuiescence(ctx)
+				work, err := w.store.ClaimSessionQuiescence(ctx, w.quiescenceLease())
 				if err == nil {
 					// Hand off a hint before runtime I/O so a single settlement
 					// burst can enlist all workers, even if this actor is slow.
@@ -87,14 +86,22 @@ func (w *ActorWorkflow) Start(ctx context.Context) error {
 	return nil
 }
 
-// quiesceAttemptTimeout bounds one suspension attempt. It ends 30s before the
-// claim lease, so a worker that takes over the claim does not overlap this
-// attempt. Substrate cannot reject a late SuspendActor from an old claim.
-const quiesceAttemptTimeout = database.SessionQuiescenceLease - 30*time.Second
+const (
+	// defaultSuspendTimeout bounds one suspension attempt when no timeout is configured.
+	defaultSuspendTimeout = 90 * time.Second
+	// quiescenceLeaseMargin keeps the claim lease 30s longer than the attempt
+	// deadline so a worker that takes over the claim does not overlap this
+	// attempt. Substrate cannot reject a late SuspendActor from an old claim.
+	quiescenceLeaseMargin = 30 * time.Second
+)
 
-// quiesceIdleSession serves post-turn and idle-report suspension alike.
+func (w *ActorWorkflow) quiescenceLease() time.Duration {
+	return w.suspendTimeout + quiescenceLeaseMargin
+}
+
+// quiesceIdleSession serves idle, post-turn, and drain suspension alike.
 func (w *ActorWorkflow) quiesceIdleSession(ctx context.Context, work *database.SessionQuiescence) {
-	runtimeCtx, cancel := context.WithTimeout(substrate.WithCallerDeadline(ctx), quiesceAttemptTimeout)
+	runtimeCtx, cancel := context.WithTimeout(ctx, w.suspendTimeout)
 	snapshot, err := w.suspendRuntime(runtimeCtx, work.Session, work.UpgradeTarget, work.TaskID != "")
 	cancel()
 	if err != nil {

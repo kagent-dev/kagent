@@ -2,6 +2,7 @@ package database
 
 import (
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
@@ -244,7 +245,7 @@ func TestInterruptedSessionUpgradeIdleSuspension(t *testing.T) {
 		require.NoError(t, fixture.client.ReleaseRuntimeOperation(t.Context(), fixture.session.Id, upgrade.ID, executor))
 
 		require.NoError(t, fixture.client.ReportSessionIdle(t.Context(), fixture.session.Id))
-		work, err := fixture.client.ClaimSessionQuiescence(t.Context())
+		work, err := fixture.client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		err = fixture.client.FinishSessionQuiescence(t.Context(), work,
 			&SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/interrupted", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"})
@@ -269,7 +270,7 @@ func TestInterruptedSessionUpgradeIdleSuspension(t *testing.T) {
 		fixture.begin()
 
 		require.NoError(t, fixture.client.ReportSessionIdle(t.Context(), fixture.session.Id))
-		work, err := fixture.client.ClaimSessionQuiescence(t.Context())
+		work, err := fixture.client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, "second", work.UpgradeTarget)
@@ -282,7 +283,7 @@ func TestInterruptedSessionUpgradeIdleSuspension(t *testing.T) {
 		err := fixture.client.ReportSessionIdle(t.Context(), fixture.session.Id)
 
 		require.ErrorIs(t, err, ErrConflict)
-		_, err = fixture.client.ClaimSessionQuiescence(t.Context())
+		_, err = fixture.client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 
@@ -290,7 +291,7 @@ func TestInterruptedSessionUpgradeIdleSuspension(t *testing.T) {
 		fixture := newUpgradeFixture(t)
 		upgrade := fixture.begin()
 		require.NoError(t, fixture.client.ReportSessionIdle(t.Context(), fixture.session.Id))
-		work, err := fixture.client.ClaimSessionQuiescence(t.Context())
+		work, err := fixture.client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 
 		claimed, err := fixture.client.ClaimSessionOperation(t.Context(), fixture.session.Id, upgrade.ID, uuid.New())

@@ -31,6 +31,7 @@ type Config struct {
 	DefaultTTL             time.Duration
 	MaxTTL                 time.Duration
 	ExpirationPollInterval time.Duration
+	SuspendTimeout         time.Duration
 }
 
 type Service struct {

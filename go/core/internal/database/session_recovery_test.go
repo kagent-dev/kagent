@@ -2,6 +2,7 @@ package database
 
 import (
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
@@ -45,7 +46,7 @@ func TestCrashedRecoverySettlesTasksAtomically(t *testing.T) {
 			}
 			snapshot := SessionTaskSnapshot{}
 			if test.captured {
-				work, err := client.ClaimSessionQuiescence(t.Context())
+				work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 				require.NoError(t, err)
 				snapshot = SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/captured", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}
 				require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, &snapshot))
@@ -165,7 +166,7 @@ func TestDispatchReportsUnsettledSuspension(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	_, err = client.ClaimSessionQuiescence(t.Context())
+	_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	suspending := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "")
 	require.ErrorIs(t, suspending, ErrDispatchSuspending)
@@ -190,7 +191,7 @@ func TestCrashedRecoveryRetiresIssuedIdleSuspension(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	work, err := client.ClaimSessionQuiescence(t.Context())
+	work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	uid := "actor-" + session.Id
 
@@ -212,7 +213,7 @@ func TestCrashedRecoveryRetiresIssuedIdleSuspension(t *testing.T) {
 	`, pgx.RowTo[bool], row.HistoryID, late.URI)
 	require.NoError(t, err)
 	require.False(t, recorded, "a late finish of the retired claim records nothing")
-	_, err = client.ClaimSessionQuiescence(t.Context())
+	_, err = client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.ErrorIs(t, err, ErrNotFound)
 	next := newSessionTask(uuid.NewString(), "next input")
 	next.ContextID, next.Status.State = session.ContextId, a2a.TaskStateWorking
@@ -280,7 +281,7 @@ func TestCrashedRecoveryAdmissionRollsBackOnMalformedTask(t *testing.T) {
 	require.Nil(t, current.Failure)
 	_, err = client.db.Exec(t.Context(), `UPDATE session_task SET data = $2 WHERE history_id = $1 AND id = $3`, row.HistoryID, before.Data, string(task.ID))
 	require.NoError(t, err)
-	work, err := client.ClaimSessionQuiescence(t.Context())
+	work, err := client.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, string(task.ID), work.TaskID)
 }

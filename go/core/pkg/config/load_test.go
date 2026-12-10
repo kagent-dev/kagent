@@ -19,6 +19,13 @@ func TestControllerConfig(t *testing.T) {
 		{"actor JWT issuer", "substrate: {actorJwtIssuer: https://actors.example}", false},
 		{"empty actor JWT issuer", "substrate: {actorJwtIssuer: ''}", true},
 		{"HTTP actor JWT issuer", "substrate: {actorJwtIssuer: http://actors.example}", true},
+		{"substrate timeouts", "substrate: {requestTimeout: 10s, suspendTimeout: 600s}", false},
+		{"zero substrate request timeout", "substrate: {requestTimeout: 0s}", true},
+		{"negative substrate request timeout", "substrate: {requestTimeout: -1s}", true},
+		{"zero substrate suspend timeout", "substrate: {suspendTimeout: 0s}", true},
+		{"negative substrate suspend timeout", "substrate: {suspendTimeout: -1s}", true},
+		{"overlong substrate suspend timeout", "substrate: {suspendTimeout: 601s}", true},
+		{"overlong fractional substrate suspend timeout", "substrate: {suspendTimeout: 600.000000001s}", true},
 		{"partial images", "harnessImages: {kagent: 'registry/image@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}", false},
 		{"empty image", "harnessImages: {codex: ''}", false},
 		{"image tag", "harnessImages: {claude: 'registry/image:latest'}", true},
@@ -238,6 +245,8 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 			require.Equal(t, tc.limit, cfg.GetRuntimeDefaults().MaxContentLength)
 			require.Equal(t, tc.runtimeIdle, cfg.GetRuntimeDefaults().GetIdleTimeout().AsDuration())
 			require.Equal(t, 20*time.Minute, cfg.GetRuntimeDefaults().GetDrainTimeout().AsDuration())
+			require.Equal(t, 30*time.Second, cfg.GetSubstrate().GetRequestTimeout().AsDuration())
+			require.Equal(t, 90*time.Second, cfg.GetSubstrate().GetSuspendTimeout().AsDuration())
 			require.Zero(t, cfg.GetDatabase().GetPool().GetMinConns())
 			require.Zero(t, cfg.GetSessions().GetShareMaxTtl().AsDuration())
 		})

@@ -13,10 +13,6 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 )
 
-// SessionQuiescenceLease is how long a suspension claim lasts before another
-// worker may take it over. Workers bound each suspension attempt well within it.
-const SessionQuiescenceLease = 2 * time.Minute
-
 // SessionQuiescence grants one worker a lease to suspend an idle session. TaskID
 // and Version identify the latest settled task boundary whose snapshot fields
 // follow the suspension. Both are empty when the session has no such boundary,
@@ -142,17 +138,22 @@ func (c *Client) HasPendingSessionQuiescence(ctx context.Context) (bool, error) 
 	`, pgx.RowTo[bool])
 }
 
-// ClaimSessionQuiescence leases one idle session for suspension. It honors
-// session-level requests and legacy task-boundary markers written by older
-// controllers, takes over expired leases, and never takes a claim held by an
-// older controller. The claim is mirrored onto a pending task boundary so older
-// controllers keep admission closed. ErrNotFound means no claimable work.
+// ClaimSessionQuiescence leases one idle session for suspension for lease.
+// Workers size lease above their attempt deadline so an attempt ends before
+// another worker can take it over. It honors session-level requests and legacy
+// task-boundary markers written by older controllers, takes over expired leases,
+// and never takes a claim held by an older controller. The claim is mirrored
+// onto a pending task boundary so older controllers keep admission closed.
+// ErrNotFound means no claimable work.
 //
 // A Session whose upgrade is pending with no attempt in flight is claimable:
 // the suspension leaves the upgrade as it is for the next attempt to continue.
 //
 // TODO(remove-legacy): see mirrorQuiescenceClaim; removable in release v1.2.x.
-func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence, error) {
+func (c *Client) ClaimSessionQuiescence(ctx context.Context, lease time.Duration) (*SessionQuiescence, error) {
+	if lease <= 0 {
+		return nil, fmt.Errorf("session quiescence lease must be positive")
+	}
 	for {
 		var result *SessionQuiescence
 		superseded := false
@@ -244,7 +245,7 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 				    quiescence_executor_id = $2,
 				    quiescence_executor_expires_at = clock_timestamp() + $3 * INTERVAL '1 millisecond'
 				WHERE id = $1
-			`, session.ID, work.ExecutorID, SessionQuiescenceLease.Milliseconds()); err != nil {
+			`, session.ID, work.ExecutorID, max(int64(1), lease.Milliseconds())); err != nil {
 				return err
 			}
 			if err := mirrorQuiescenceClaim(ctx, tx, session, work); err != nil {

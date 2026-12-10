@@ -147,6 +147,13 @@ func TestHelmControllerConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, tools.GetRuntimeDefaults().GetBuiltinTools().GetDisableAskUser())
 	require.NotEqual(t, checksum, toolsChecksum)
+	require.Equal(t, 30*time.Second, base.GetSubstrate().GetRequestTimeout().AsDuration())
+	require.Equal(t, 90*time.Second, base.GetSubstrate().GetSuspendTimeout().AsDuration())
+	substrateTimeouts, substrateChecksum, err := render("config:\n  substrate: {requestTimeout: 45s, suspendTimeout: 600s}\n")
+	require.NoError(t, err)
+	require.Equal(t, 45*time.Second, substrateTimeouts.GetSubstrate().GetRequestTimeout().AsDuration())
+	require.Equal(t, 10*time.Minute, substrateTimeouts.GetSubstrate().GetSuspendTimeout().AsDuration())
+	require.NotEqual(t, checksum, substrateChecksum)
 	_, _, err = render("config:\n  loging: {level: debug}\n")
 	require.ErrorContains(t, err, "unknown field")
 }

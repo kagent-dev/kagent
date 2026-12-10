@@ -41,7 +41,7 @@ func (w *ActorWorkflow) wakeQuiescence() {
 	}
 }
 
-func (s *idleQuiescenceStore) ClaimSessionQuiescence(context.Context) (*database.SessionQuiescence, error) {
+func (s *idleQuiescenceStore) ClaimSessionQuiescence(context.Context, time.Duration) (*database.SessionQuiescence, error) {
 	s.claims.Add(1)
 	if s.claimErr != nil {
 		return nil, s.claimErr
@@ -204,7 +204,7 @@ func TestIdleLifecycleDoesNotOwnTaskPublication(t *testing.T) {
 				visible, err = store.GetSettledSessionTask(t.Context(), session.Id, string(task.ID), nil)
 				require.NoError(t, err)
 				require.Equal(t, a2a.TaskStateCompleted, visible.Status.State)
-				_, err = store.ClaimSessionQuiescence(t.Context())
+				_, err = store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 				require.ErrorIs(t, err, database.ErrNotFound, "an uncertain suspension cannot be reassigned")
 				pending, err := store.HasPendingSessionQuiescence(t.Context())
 				require.NoError(t, err)
@@ -232,4 +232,116 @@ func (s *quiescenceRetryStore) FinishSessionQuiescence(ctx context.Context, work
 		return status.Error(codes.Unavailable, "database unavailable")
 	}
 	return s.Client.FinishSessionQuiescence(ctx, work, snapshot)
+}
+
+type deadlineRecordingActors struct {
+	*lifecycleTestActors
+	mu               sync.Mutex
+	suspendRemaining time.Duration
+	hasDeadline      bool
+	suspended        chan struct{}
+	suspendOnce      sync.Once
+}
+
+func (a *deadlineRecordingActors) SuspendActor(ctx context.Context, atespace, name string) (*ateapipb.Actor, error) {
+	deadline, ok := ctx.Deadline()
+	a.mu.Lock()
+	a.hasDeadline = ok
+	if ok {
+		a.suspendRemaining = time.Until(deadline)
+	}
+	a.mu.Unlock()
+	actor, err := a.lifecycleTestActors.SuspendActor(ctx, atespace, name)
+	a.suspendOnce.Do(func() { close(a.suspended) })
+	return actor, err
+}
+
+type leaseRecordingStore struct {
+	*lifecycleTestStore
+	mu          sync.Mutex
+	claimedWith []time.Duration
+}
+
+func (s *leaseRecordingStore) ClaimSessionQuiescence(ctx context.Context, lease time.Duration) (*database.SessionQuiescence, error) {
+	work, err := s.Client.ClaimSessionQuiescence(ctx, lease)
+	if err == nil {
+		s.mu.Lock()
+		s.claimedWith = append(s.claimedWith, lease)
+		s.mu.Unlock()
+	}
+	return work, err
+}
+
+func TestQuiescenceSuspendDeadlineAndLease(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		suspendTimeout time.Duration
+		wantDeadline   time.Duration
+		wantLease      time.Duration
+	}{
+		{name: "default", wantDeadline: 90 * time.Second, wantLease: 2 * time.Minute},
+		{name: "custom 5m", suspendTimeout: 5 * time.Minute, wantDeadline: 5 * time.Minute, wantLease: 5*time.Minute + 30*time.Second},
+	} {
+		for _, trigger := range []string{"idle", "post-turn", "drain"} {
+			t.Run(tc.name+"/"+trigger, func(t *testing.T) {
+				store, session := lifecycleFixture(t)
+				base := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
+				session, err := NewActorWorkflow(store, base, make(chan struct{}, 1), time.Second, noop.NewMeterProvider()).Create(t.Context(), session)
+				require.NoError(t, err)
+
+				switch trigger {
+				case "idle":
+					require.NoError(t, store.ReportSessionIdle(t.Context(), session.Id))
+				case "post-turn":
+					message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hello"))
+					message.ContextID = session.ContextId
+					task := a2a.NewSubmittedTask(message, message)
+					task.Status.State = a2a.TaskStateCompleted
+					hash := sha256.Sum256([]byte("completed"))
+					version, err := store.CreateRuntimeTask(t.Context(), session.Id, hash[:], task, "")
+					require.NoError(t, err)
+					require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+				case "drain":
+					message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("draining"))
+					message.ContextID = session.ContextId
+					task := a2a.NewSubmittedTask(message, message)
+					task.Status.State = a2a.TaskStateFailed
+					hash := sha256.Sum256([]byte("drained"))
+					version, err := store.CreateRuntimeTask(t.Context(), session.Id, hash[:], task, "")
+					require.NoError(t, err)
+					require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+				}
+
+				recordingStore := &leaseRecordingStore{lifecycleTestStore: store}
+				actors := &deadlineRecordingActors{lifecycleTestActors: base, suspended: make(chan struct{})}
+				var opts []WorkflowOption
+				if tc.suspendTimeout > 0 {
+					opts = append(opts, WithSuspendTimeout(tc.suspendTimeout))
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				workflow := NewActorWorkflow(recordingStore, actors, make(chan struct{}, 1), time.Hour, noop.NewMeterProvider(), opts...)
+				go func() { done <- workflow.Start(ctx) }()
+				t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+
+				select {
+				case <-actors.suspended:
+				case <-time.After(5 * time.Second):
+					t.Fatal("quiescence suspension did not run")
+				}
+
+				actors.mu.Lock()
+				hasDeadline, remaining := actors.hasDeadline, actors.suspendRemaining
+				actors.mu.Unlock()
+				require.True(t, hasDeadline, "SuspendActor must receive an attempt deadline")
+				require.Greater(t, remaining, tc.wantDeadline-10*time.Second)
+				require.LessOrEqual(t, remaining, tc.wantDeadline)
+
+				recordingStore.mu.Lock()
+				leases := append([]time.Duration(nil), recordingStore.claimedWith...)
+				recordingStore.mu.Unlock()
+				require.Equal(t, []time.Duration{tc.wantLease}, leases)
+			})
+		}
+	}
 }

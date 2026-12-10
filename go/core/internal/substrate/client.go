@@ -119,22 +119,22 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) callCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	if c.cfg.CallTimeout <= 0 {
+	if c.cfg.RequestTimeout <= 0 {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, c.cfg.CallTimeout)
+	return context.WithTimeout(ctx, c.cfg.RequestTimeout)
 }
 
 type callerDeadlineKey struct{}
 
-// WithCallerDeadline lets ResumeActor and SuspendActor run until ctx's deadline
-// instead of CallTimeout. Resume recovery and idle suspension bound their own
-// attempts and need longer than CallTimeout; other callers keep the default.
+// WithCallerDeadline lets ResumeActor run until ctx's deadline instead of
+// RequestTimeout. Resume recovery and session upgrade bound their own attempts
+// and need longer than RequestTimeout; other callers keep the default.
 func WithCallerDeadline(ctx context.Context) context.Context {
 	return context.WithValue(ctx, callerDeadlineKey{}, true)
 }
 
-// lifecycleCallCtx applies CallTimeout unless the caller opted in to its own
+// lifecycleCallCtx applies RequestTimeout unless the caller opted in to its own
 // deadline with WithCallerDeadline.
 func (c *Client) lifecycleCallCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, ok := ctx.Deadline(); ok && ctx.Value(callerDeadlineKey{}) != nil {
@@ -250,9 +250,13 @@ func (c *Client) RevertActor(ctx context.Context, atespace, actorID string) (*at
 
 // SuspendActor waits for durable storage, including an upload left by an earlier
 // attempt. Substrate's synchronous mode returns already-suspended Actors as-is.
+// Callers supply the attempt deadline in ctx; when ctx has none, RequestTimeout applies.
 func (c *Client) SuspendActor(ctx context.Context, atespace, actorID string) (*ateapipb.Actor, error) {
-	ctx, cancel := c.lifecycleCallCtx(ctx)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = c.callCtx(ctx)
+		defer cancel()
+	}
 	resp, err := c.ControlClient.SuspendActor(ctx, &ateapipb.SuspendActorRequest{
 		Actor:   actorRef(atespace, actorID),
 		Options: &ateapipb.SuspendOptions{Mode: ateapipb.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS},

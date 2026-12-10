@@ -88,7 +88,7 @@ func TestWaitingSessionExpirationDeletesRuntime(t *testing.T) {
 			require.NoError(t, err)
 			request := stageQuiescenceTask(t, store.Client, session, state)
 			require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, request.TaskId, request.Version))
-			work, err := store.ClaimSessionQuiescence(t.Context())
+			work, err := store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 			require.NoError(t, err)
 			snapshot, err := workflow.Quiesce(t.Context(), session)
 			require.NoError(t, err)

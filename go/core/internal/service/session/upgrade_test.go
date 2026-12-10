@@ -107,7 +107,7 @@ func TestSessionUpgrade(t *testing.T) {
 		fixture.actors.resumeErr = nil
 
 		require.NoError(t, fixture.store.ReportSessionIdle(t.Context(), fixture.session.Id))
-		work, err := fixture.store.ClaimSessionQuiescence(t.Context())
+		work, err := fixture.store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.NoError(t, err)
 		fixture.workflow.quiesceIdleSession(t.Context(), work)
 
@@ -117,7 +117,7 @@ func TestSessionUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE, pending.Operation)
 		require.Equal(t, "revision-1", pending.PreparedRevision)
-		_, err = fixture.store.ClaimSessionQuiescence(t.Context())
+		_, err = fixture.store.ClaimSessionQuiescence(t.Context(), 2*time.Minute)
 		require.ErrorIs(t, err, database.ErrNotFound, "the suspension must be recorded, not left to repeat")
 		upgraded, err := fixture.workflow.Upgrade(t.Context(), fixture.session)
 		require.NoError(t, err)

@@ -24,7 +24,7 @@ type workflowStore interface {
 	ResumeRecoveryYields(context.Context, string, string) (bool, error)
 	BeginCrashedSessionRecovery(context.Context, *database.SessionGeneration, database.SessionTaskSnapshot) (*database.SessionOperation, error)
 	RecordLostSessionRuntime(context.Context, string, uuid.UUID, string) (*apiv1.Session, error)
-	ClaimSessionQuiescence(context.Context) (*database.SessionQuiescence, error)
+	ClaimSessionQuiescence(context.Context, time.Duration) (*database.SessionQuiescence, error)
 	HasPendingSessionQuiescence(context.Context) (bool, error)
 	FinishSessionQuiescence(context.Context, *database.SessionQuiescence, *database.SessionTaskSnapshot) error
 	GetSessionForRuntime(context.Context, string, string) (*apiv1.Session, error)
@@ -51,6 +51,7 @@ type ActorWorkflow struct {
 	store            workflowStore
 	actors           actorClient
 	recoveryInterval time.Duration
+	suspendTimeout   time.Duration
 	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
 	meterProvider    metric.MeterProvider
@@ -64,9 +65,23 @@ type ActorWorkflow struct {
 	quiescenceFailures  metric.Int64Counter
 }
 
+// WorkflowOption configures an ActorWorkflow built by NewActorWorkflow.
+type WorkflowOption func(*ActorWorkflow)
+
+// WithSuspendTimeout bounds each idle, post-turn, or drain suspension attempt
+// and sizes the quiescence claim lease to timeout + 30s. Non-positive values
+// keep the 90s default.
+func WithSuspendTimeout(timeout time.Duration) WorkflowOption {
+	return func(w *ActorWorkflow) {
+		if timeout > 0 {
+			w.suspendTimeout = timeout
+		}
+	}
+}
+
 // quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
 // the workflow stops through context cancellation.
-func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
+func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider, opts ...WorkflowOption) *ActorWorkflow {
 	if provider == nil {
 		provider = noop.NewMeterProvider()
 	}
@@ -82,9 +97,13 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
 		failures = noop.Int64Counter{}
 	}
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
+	workflow := &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, suspendTimeout: defaultSuspendTimeout, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
 		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
 		resumeRecoveryDrops: drops, quiescenceFailures: failures}
+	for _, opt := range opts {
+		opt(workflow)
+	}
+	return workflow
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
