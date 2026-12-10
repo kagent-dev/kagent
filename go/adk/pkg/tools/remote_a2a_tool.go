@@ -165,6 +165,10 @@ const (
 // agent when its caller gives up on a delegation.
 const cancelRemoteTimeout = 10 * time.Second
 
+// errCallTimeout is the cause attached to the delegation's own deadline, so an
+// abandoned call can tell its timeout apart from the caller's deadline.
+var errCallTimeout = errors.New("remote agent call timed out")
+
 // remoteClient is the part of *a2aclient.Client a delegation uses. It is an
 // interface so tests can stand in for the remote agent.
 type remoteClient interface {
@@ -454,16 +458,24 @@ func (s *remoteA2AState) handleResume(ctx adkagent.Context) (remoteA2AResponse, 
 }
 
 // withCallTimeout derives a context bounded by callTimeout, or ctx itself
-// (with a no-op cancel) when no bound is configured.
+// (with a no-op cancel) when no bound is configured. The deadline carries
+// errCallTimeout as its cause.
 func (s *remoteA2AState) withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.callTimeout <= 0 {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, s.callTimeout)
+	return context.WithTimeoutCause(ctx, s.callTimeout, errCallTimeout)
+}
+
+// endsCall reports whether a remote task in state ends a delegation call: a
+// terminal state, or a pause (input-required, auth-required) that the caller
+// surfaces. It matches endsTurn in adk/pkg/a2a/executor.go.
+func endsCall(state a2atype.TaskState) bool {
+	return state.Terminal() || state == a2atype.TaskStateInputRequired || state == a2atype.TaskStateAuthRequired
 }
 
 // sendAndWait sends req and waits until the remote agent answers with a message
-// or its task reaches a terminal or input-required state, like a blocking
+// or its task reaches a terminal or paused (endsCall) state, like a blocking
 // SendMessage. It streams so that the remote task ID is known while the task
 // runs (a blocking call only returns it at the end). If ctx ends first (the
 // delegation timeout, or the calling agent being cancelled), the remote task is
@@ -492,7 +504,7 @@ func (s *remoteA2AState) sendAndWait(ctx context.Context, client remoteClient, r
 	case *a2atype.Message:
 		return r, nil
 	case *a2atype.Task:
-		if r.Status.State.Terminal() || r.Status.State == a2atype.TaskStateInputRequired {
+		if endsCall(r.Status.State) {
 			return r, nil
 		}
 	}
@@ -504,7 +516,7 @@ func (s *remoteA2AState) sendAndWait(ctx context.Context, client remoteClient, r
 	if err != nil {
 		return nil, s.abandoned(ctx, client, taskID, err)
 	}
-	if !task.Status.State.Terminal() && task.Status.State != a2atype.TaskStateInputRequired {
+	if !endsCall(task.Status.State) {
 		return nil, fmt.Errorf("remote task %s is still %s after its stream ended", taskID, task.Status.State)
 	}
 	return task, nil
@@ -520,8 +532,11 @@ func (s *remoteA2AState) abandoned(ctx context.Context, client remoteClient, tas
 		return err
 	}
 	cause := "cancelled by its caller"
-	if errors.Is(ctxErr, context.DeadlineExceeded) {
+	switch c := context.Cause(ctx); {
+	case errors.Is(c, errCallTimeout):
 		cause = fmt.Sprintf("no result within %s", s.callTimeout)
+	case errors.Is(c, context.DeadlineExceeded):
+		cause = "caller's deadline exceeded"
 	}
 	if taskID == "" {
 		return fmt.Errorf("%s: %w", cause, err)
