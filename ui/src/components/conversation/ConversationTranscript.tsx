@@ -59,6 +59,18 @@ const EXPANDABLE_ITEM = [
 ].join(", ");
 const REVEAL_GAP = 12;
 
+/** Drops the calls an approval prompt is asking about; the prompt lists them, and a message left empty goes too. */
+function withoutCalls(messages: ConversationMessage[], calls: ReadonlySet<string> | undefined): ConversationMessage[] {
+  if (!calls?.size) return messages;
+  return messages.flatMap((message) => {
+    const parts = message.parts.filter(
+      (part) => !(part.kind === "data" && part.dataKind === "tool_call" && calls.has(String(part.data.id))),
+    );
+    if (parts.length === message.parts.length) return [message];
+    return parts.length ? [{ ...message, parts }] : [];
+  });
+}
+
 /**
  * The conversation itself: history, the turn in flight, and whatever went wrong.
  *
@@ -149,9 +161,14 @@ export function ConversationTranscript({
   const isLive = conversation.phase === "streaming" || Boolean(conversation.pendingQuestion);
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
+  const pending = conversation.pendingQuestion;
+  const awaitingCalls = useMemo(
+    () => (pending?.kind === "tool_approval" ? new Set(pending.tools.map((tool) => tool.callId ?? tool.id)) : undefined),
+    [pending],
+  );
   const { groups, toolPairing } = useMemo(() => {
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
-    const merged = mergeToolMessages(messages, byMessage);
+    const merged = withoutCalls(mergeToolMessages(messages, byMessage), awaitingCalls);
     // Pairs only the tool parts the core draws; an extension draws the rest itself.
     const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
     // A message holding only results already drawn under their calls has nothing left to show.
@@ -161,7 +178,7 @@ export function ConversationTranscript({
         !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
     );
     return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing };
-  }, [messages, checkpointByMessage, isLive, partRenderers]);
+  }, [messages, checkpointByMessage, isLive, partRenderers, awaitingCalls]);
   // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();

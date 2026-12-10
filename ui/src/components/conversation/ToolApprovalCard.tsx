@@ -181,8 +181,10 @@ export function ToolApprovalCard({
       >
         {controls ? (
           <>
-            {controls.secondary}
-            <div css={{ display: "flex", gap: theme.space(2), marginInlineStart: "auto" }}>{controls.actions}</div>
+            <div css={{ display: "flex", gap: theme.space(2), marginInlineStart: "auto" }}>
+              {controls.secondary}
+              {controls.actions}
+            </div>
           </>
         ) : (
           <span data-testid="conversation-approval-summary" css={{ color: theme.color.text }}>

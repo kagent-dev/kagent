@@ -21,7 +21,7 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Radio, Space } from "antd";
 import { useTheme } from "@emotion/react";
-import { Check, ExternalLink, X } from "lucide-react";
+import { ArrowLeft, Ban, Check, ExternalLink, Send, X } from "lucide-react";
 import type { HitlTool, PendingRequest, ToolApprovalDecision, URLElicitationAction } from "@/api";
 import { ApprovalButton } from "./ApprovalButton";
 import { APPROVAL_NESTED_PADDING, ToolApprovalCard } from "./ToolApprovalCard";
@@ -215,6 +215,8 @@ export function AskUserPrompt({
       toolDecisions.get(single.id) === false ? (
         <>
           <ApprovalButton
+            kind="neutral"
+            icon={<ArrowLeft size={14} aria-hidden />}
             disabled={isLocked}
             onClick={() => {
               setToolDecisions(new Map());
@@ -223,7 +225,7 @@ export function AskUserPrompt({
           >
             Back
           </ApprovalButton>
-          <ApprovalButton kind="danger" data-testid="conversation-approval-submit" disabled={isLocked} onClick={submitToolDecisions}>
+          <ApprovalButton kind="danger" data-testid="conversation-approval-submit" icon={<Send size={14} aria-hidden />} disabled={isLocked} onClick={submitToolDecisions}>
             Send rejection
           </ApprovalButton>
         </>
@@ -253,6 +255,7 @@ export function AskUserPrompt({
         kind="primary"
         data-testid="conversation-approval-submit"
         disabled={isLocked || !request.tools.every((tool) => toolDecisions.has(tool.id))}
+        icon={<Send size={14} aria-hidden />}
         onClick={submitToolDecisions}
       >
         Submit decisions
@@ -288,7 +291,7 @@ export function AskUserPrompt({
             />
           ),
           secondary: (
-            <ApprovalButton data-testid="conversation-dismiss-question" onClick={onDismiss}>
+            <ApprovalButton kind="neutral" data-testid="conversation-dismiss-question" icon={<Ban size={14} aria-hidden />} onClick={onDismiss}>
               Cancel request
             </ApprovalButton>
           ),

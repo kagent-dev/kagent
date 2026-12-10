@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useTheme } from "@emotion/react";
 import { ConfigProvider, Tooltip } from "antd";
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { ListChevronsDownUp, ListChevronsUpDown } from "lucide-react";
 
 const DURATION = "50ms";
 
@@ -47,7 +47,7 @@ export function ExpandAllButton({
 }) {
   const theme = useTheme();
   const label = isAllOpen ? "Collapse all" : "Expand all";
-  const Icon = isAllOpen ? ChevronsDownUp : ChevronsUpDown;
+  const Icon = isAllOpen ? ListChevronsDownUp : ListChevronsUpDown;
   return (
     <ConfigProvider theme={{ token: { motion: false } }}>
       <Tooltip title={label}>

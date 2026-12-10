@@ -4,7 +4,7 @@ import { halfway, type ThemeMode } from "@/theme/theme";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { mix } from "./markdownPalette";
 
-export type ApprovalButtonKind = "primary" | "danger" | "default" | "allow" | "deny";
+export type ApprovalButtonKind = "primary" | "neutral" | "danger" | "default" | "allow" | "deny";
 
 // region Styles
 
@@ -15,15 +15,17 @@ function looks(theme: Theme, mode: ThemeMode, kind: ApprovalButtonKind, isOn: bo
   if (kind === "danger") {
     return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
   }
+  // A solid secondary action beside a primary one.
+  if (kind === "neutral") return { bg: c.border, press: c.borderStrong, border: c.borderStrong, color: c.text };
   if (kind === "default") return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
   // Not chosen: a quiet solid edge and muted text, over 4.5:1.
   if (isOff) return { bg: "transparent", press: c.rowPressBg, border: c.border, color: c.textMuted };
   // The status tag's border colour, nudged toward its text for 3:1 on a row tile.
   const [tagBorder, tagText] = kind === "allow" ? [c.successBorder, c.successText] : [c.dangerBorder, c.dangerText];
   const outline = mix(tagBorder, tagText, 0.4);
-  // Chosen: a muted solid fill with light ink, over 4.5:1; darkened on the light theme.
+  // Chosen: a solid fill with light ink, over 4.5:1. On light, Allow darkens its tag colour; Deny sits between it and the full red.
   if (isOn) {
-    const fill = mode === "light" ? mix(tagBorder, "#000000", 0.25) : tagBorder;
+    const fill = mode === "dark" ? tagBorder : kind === "deny" ? mix(mix(tagBorder, c.danger, 0.5), "#000000", 0.1) : mix(tagBorder, "#000000", 0.25);
     return { bg: fill, press: `color-mix(in srgb, ${fill} 80%, ${c.text})`, border: outline, color: c.textOnPrimary };
   }
   // Pending: an outline in its own colour; it tints on hover and press, so only a choice is solid.

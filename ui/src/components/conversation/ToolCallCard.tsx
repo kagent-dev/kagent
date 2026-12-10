@@ -99,7 +99,7 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
             isOpen={isOpen}
             onToggle={() => setOpen(!isOpen)}
             label={isOpen ? "Hide tools" : "Show tools"}
-            aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH }} />}
+            aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH + 9 }} />}
           >
             <StatusIcon status={isRunning ? "running" : "done"} neutral />
             <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
@@ -113,8 +113,13 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
               setOpen(true);
               setOpenRows(new Set(isAllOpen ? [] : withDetails));
             }}
-            // Centred on the 36px line, past the 12px padding, chevron and gap.
-            css={{ position: "absolute", top: 4, insetInlineEnd: 38 }}
+            // Centred on the 36px line, past the 12px padding, chevron, gap and divider.
+            css={{ position: "absolute", top: 4, insetInlineEnd: 46 }}
+          />
+          {/* Sets Expand all apart from the chevron, which opens only the group. */}
+          <span
+            aria-hidden
+            css={{ position: "absolute", top: 10, insetInlineEnd: 37, width: 1, height: 16, background: theme.color.borderStrong }}
           />
         </div>
       ) : null}
