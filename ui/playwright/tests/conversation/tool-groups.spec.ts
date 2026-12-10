@@ -62,6 +62,8 @@ test("conversation: a decided approval shows each outcome in place of its choice
   await expect(record.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
   await record.getByTestId("conversation-approval-outcome").first().hover();
   await expect(page.getByRole("tooltip")).toHaveText("The request to run this tool was allowed.");
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toBeHidden();
   await expect(record.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
   await expect(record.getByRole("img", { name: "Allowed" })).toBeVisible();
   await expect(record.getByRole("img", { name: "Denied" })).toBeVisible();

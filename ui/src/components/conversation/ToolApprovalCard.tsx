@@ -218,7 +218,9 @@ function Row({
   useLayoutEffect(() => {
     if (hasControls) {
       return () => {
-        promptClosedAt.set(tool.id, Date.now());
+        const now = Date.now();
+        for (const [id, at] of promptClosedAt) if (now - at >= REPLACED_WITHIN_MS) promptClosedAt.delete(id);
+        promptClosedAt.set(tool.id, now);
       };
     }
     const replaced = Date.now() - (promptClosedAt.get(tool.id) ?? -Infinity) < REPLACED_WITHIN_MS;
@@ -299,7 +301,7 @@ function Row({
         )}
         {!controls && state !== "pending" ? (
           <ConfigProvider theme={{ token: { motion: false } }}>
-            <Tooltip title={outcomeNote(state, tool)}>
+            <Tooltip title={outcomeNote(state, tool)} placement="left">
               <span
                 ref={tagRef}
                 data-testid="conversation-approval-outcome"

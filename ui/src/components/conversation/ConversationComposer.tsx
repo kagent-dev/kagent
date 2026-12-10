@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
-import { Button, Input, Space, Tooltip } from "antd";
+import { Button, ConfigProvider, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
 import { ListPlus, Mic, Paperclip, Save, Send, Square } from "lucide-react";
@@ -311,28 +311,31 @@ export function ConversationComposer({
           event.target.value = "";
         }}
       />
-      <Tooltip title={noFiles ? "This agent can't take files" : "Attach files"}>
-        <Button
-          data-testid="conversation-attach"
-          aria-label="Attach files"
-          aria-disabled={noFiles || undefined}
-          icon={<Paperclip size={14} />}
-          disabled={disabled || loading}
-          onClick={() => {
-            if (!noFiles) pickerRef.current?.click();
-          }}
-          css={{
-            "&:disabled": { opacity: 1 },
-            // Tripled to outrank antd's own hover and active rules.
-            "&&&[aria-disabled='true'], &&&[aria-disabled='true']:not(:disabled):hover, &&&[aria-disabled='true']:not(:disabled):active": {
-              color: theme.color.textMuted,
-              background: "transparent",
-              borderColor: theme.color.border,
-              cursor: "not-allowed",
-            },
-          }}
-        />
-      </Tooltip>
+      {/* No click ripple on a button that shows as disabled. */}
+      <ConfigProvider wave={{ disabled: noFiles }}>
+        <Tooltip title={noFiles ? "This agent can't take files" : "Attach files"}>
+          <Button
+            data-testid="conversation-attach"
+            aria-label="Attach files"
+            aria-disabled={noFiles || undefined}
+            icon={<Paperclip size={14} />}
+            disabled={disabled || loading}
+            onClick={() => {
+              if (!noFiles) pickerRef.current?.click();
+            }}
+            css={{
+              "&:disabled": { opacity: 1 },
+              // Tripled to outrank antd's own hover and active rules.
+              "&&&[aria-disabled='true'], &&&[aria-disabled='true']:not(:disabled):hover, &&&[aria-disabled='true']:not(:disabled):active": {
+                color: theme.color.textMuted,
+                background: "transparent",
+                borderColor: theme.color.border,
+                cursor: "not-allowed",
+              },
+            }}
+          />
+        </Tooltip>
+      </ConfigProvider>
     </>
   );
 
