@@ -102,8 +102,8 @@ describe("AskUserPrompt tool approval", () => {
       </ThemeProvider>,
     );
 
-    const allow = screen.getAllByRole("button", { name: /allow/i });
-    const deny = screen.getAllByRole("button", { name: /deny/i });
+    const allow = screen.getAllByRole("button", { name: "Allow" });
+    const deny = screen.getAllByRole("button", { name: "Deny" });
     fireEvent.click(allow[0]);
     fireEvent.click(deny[1]);
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));
@@ -149,7 +149,7 @@ describe("AskUserPrompt tool approval", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
 
     fireEvent.click(screen.getByRole("button", { name: /done/i }));
-    fireEvent.click(screen.getByRole("button", { name: /allow/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));
 
     expect(onToolApproval).toHaveBeenCalledWith([

@@ -12,7 +12,8 @@ test("conversation: a tool group opens and closes without waiting on its animati
   const group = page.getByTestId("conversation-tool-group").last();
   const toggle = group.getByTestId("conversation-tool-group-toggle");
   const rows = group.getByTestId("conversation-tool-toggle");
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  // It holds decided approvals, so it starts open.
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   // Scrolled up off the bottom, so the transcript stops following it and the group grows downward, under a still header.
   await expect(page.getByText("I left the cart running")).toBeVisible();
   const top = await toggle.evaluate((el) => {
@@ -24,10 +25,22 @@ test("conversation: a tool group opens and closes without waiting on its animati
   await expect.poll(() => toggle.evaluate((el) => el.getBoundingClientRect().top)).toBe(top);
 
   await test.step("1. a second click on the toggle's first frame closes it again", async () => {
-    await toggle.click();
-    const box = (await toggle.boundingBox())!;
-    await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // The first group, which can sit at the top of the view, so opening it has no need to scroll.
+    const first = mixed.getByTestId("conversation-tool-group-toggle");
+    await first.click();
+    await expect(first).toHaveAttribute("aria-expanded", "false");
+    await first.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    let last = NaN;
+    await expect.poll(async () => {
+      const y = await first.evaluate((el) => el.getBoundingClientRect().top);
+      const still = y === last;
+      last = y;
+      return still;
+    }).toBe(true);
+    // The second click as an event: a pointer press can straddle the open's reveal scroll.
+    await first.click();
+    await first.dispatchEvent("click");
+    await expect(first).toHaveAttribute("aria-expanded", "false");
   });
 
   await test.step("2. Expand all opens the group and every tool's details", async () => {

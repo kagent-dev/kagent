@@ -193,8 +193,8 @@ test("conversation: a tool approval is decided and its outcomes land on the tool
   await expect(prompt).toHaveAttribute("data-kind", "tool_approval", { timeout: 20_000 });
 
   // Allow one, deny the other with a reason.
-  await prompt.getByRole("button", { name: "Allow" }).first().click();
-  await prompt.getByRole("button", { name: "Deny" }).nth(1).click();
+  await prompt.getByRole("button", { name: "Allow", exact: true }).first().click();
+  await prompt.getByRole("button", { name: "Deny", exact: true }).nth(1).click();
   await prompt.getByTestId(/conversation-approval-reason-/).fill("Cart must stay up");
 
   await prompt.getByTestId("conversation-approval-submit").click();

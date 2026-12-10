@@ -68,7 +68,7 @@ describe("ToolCallGroup", () => {
     },
   ];
 
-  it("collapses several tools into one line, keeping failures and images visible", () => {
+  it("opens several tools when one failed, and collapses them all into one line", () => {
     render(
       <ThemeProvider theme={themeFor("light")}>
         <ToolCallGroup parts={parts} />
@@ -79,10 +79,10 @@ describe("ToolCallGroup", () => {
     expect(screen.getByText("1 failed")).toBeTruthy();
     expect(screen.getByTestId("conversation-tool-error")).toHaveTextContent(/^pod not found$/);
     expect(screen.getByTestId("conversation-tool-image")).toHaveAttribute("src", `data:image/png;base64,${PIXEL}`);
-    expect(visibleRows().map((row) => row.dataset.toolName)).toEqual([
-      "get_logs",
-      "screenshot",
-    ]);
+    // Opens on its own for the failure; once closed, the header's counts stand in for the rows.
+    expect(visibleRows()).toHaveLength(3);
+    fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
+    expect(screen.queryAllByTestId("conversation-tool-call").filter((row) => !row.closest("[inert]"))).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("conversation-tool-group-toggle"));
     const pods = screen.getAllByTestId("conversation-tool-call")[0]!;

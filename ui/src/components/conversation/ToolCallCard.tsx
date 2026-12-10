@@ -62,7 +62,8 @@ export function ToolCallGroup({
   approvals?: ToolApprovals;
 }) {
   const theme = useTheme();
-  const [isOpen, setOpen] = useState(false);
+  // Undefined until the reader toggles it; until then it opens when a row needs a look.
+  const [openChoice, setOpen] = useState<boolean>();
   // Indexes of the rows whose details are open; rows are keyed by index too.
   const [openRows, setOpenRows] = useState<ReadonlySet<number>>(() => new Set());
   const uses = pairing ?? pairToolParts(parts, true);
@@ -77,9 +78,11 @@ export function ToolCallGroup({
   const failed = tools.filter((tool) => tool.status === "failed").length;
   const isRunning = tools.some((tool) => tool.status === "running");
   const approvalOf = (tool: ToolSummary) => (tool.callId ? approvals?.get(tool.callId) : undefined);
-  // Failed, decided and image rows stay visible while the group is collapsed.
-  const isShown = (tool: ToolSummary) =>
-    isOpen || tool.status === "failed" || tool.images.length > 0 || Boolean(approvalOf(tool));
+  const needsLook = (tool: ToolSummary) => tool.status === "failed" || tool.images.length > 0 || Boolean(approvalOf(tool));
+  const opensItself = tools.some(needsLook);
+  const isOpen = openChoice ?? opensItself;
+  const allowed = tools.filter((tool) => approvalOf(tool)?.decision.approved === true).length;
+  const denied = tools.filter((tool) => approvalOf(tool)?.decision.approved === false).length;
   const withDetails = tools.flatMap((tool, index) => (hasDetails(tool) ? [index] : []));
   const isAllOpen = isOpen && withDetails.every((index) => openRows.has(index));
   const toggleRow = (index: number) =>
@@ -115,13 +118,17 @@ export function ToolCallGroup({
           <ToggleLine
             testId="conversation-tool-group-toggle"
             isOpen={isOpen}
-            onToggle={() => setOpen(!isOpen)}
+            // From the latest state, so two quick clicks open and close it.
+            onToggle={() => setOpen((prev) => !(prev ?? opensItself))}
             label={isOpen ? "Hide tools" : "Show tools"}
             aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH - 6 }} />}
           >
             <StatusIcon status={isRunning ? "running" : failed > 0 ? "failed" : tools.every((tool) => tool.status === "done") ? "done" : "no result"} neutral />
             <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
+            {/* What the rows say, for when the group is closed. */}
             {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
+            {allowed > 0 ? <span css={{ color: theme.color.successText }}>{`${allowed} allowed`}</span> : null}
+            {denied > 0 ? <span css={{ color: theme.color.dangerText }}>{`${denied} denied`}</span> : null}
           </ToggleLine>
           <ExpandAllButton
             testId="conversation-tool-group-expand-all"
@@ -138,7 +145,7 @@ export function ToolCallGroup({
       ) : null}
       {/* A group's rows are raised tiles on the card, under a 3:1 divider. */}
       {isGroup ? (
-        <Collapse open={tools.some(isShown)}>
+        <Collapse open={isOpen}>
           <div
             css={{
               display: "grid",
@@ -148,9 +155,7 @@ export function ToolCallGroup({
             }}
           >
             {tools.map((tool, index) => (
-              <Collapse key={index} open={isShown(tool)}>
-                <div css={{ paddingTop: theme.space(1) }}>{row(tool, index)}</div>
-              </Collapse>
+              <div key={index} css={{ paddingTop: theme.space(1) }}>{row(tool, index)}</div>
             ))}
           </div>
         </Collapse>
@@ -177,13 +182,26 @@ function ToolRow({
   const theme = useTheme();
   const reason = approval?.decision.rejectionReason;
   const note = reason ? `Reason: ${reason}` : tool.note;
+  const tile = useNestedTile();
   const hasExtras = Boolean(note) || tool.images.length > 0;
   return (
     <div
       data-testid="conversation-tool-call"
       data-tool-name={tool.name}
       data-status={tool.status}
-      css={{ display: "grid", minWidth: 0, paddingBottom: hasExtras ? theme.space(3) : 0 }}
+      css={{
+        display: "grid",
+        minWidth: 0,
+        paddingBottom: hasExtras ? theme.space(3) : 0,
+        // A nested row is one tile holding its line, note and details; the line's hover lights it all.
+        ...(nested
+          ? {
+              ...tile.rest,
+              "&:has(> button[aria-expanded]:hover)": { background: tile.hoverBg },
+              "&:has(> button[aria-expanded]:active)": { background: tile.pressBg },
+            }
+          : null),
+      }}
     >
       <ToggleLine
         testId="conversation-tool-toggle"
@@ -209,7 +227,6 @@ function ToolRow({
         <div
           data-testid="conversation-tool-error"
           css={{
-            marginTop: theme.space(2),
             color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted,
             fontSize: 12,
             lineHeight: 1.5,
@@ -277,7 +294,6 @@ function ToggleLine({
   children: ReactNode;
 }) {
   const theme = useTheme();
-  const tile = useNestedTile();
   const line = {
     position: "relative",
     display: "flex",
@@ -290,7 +306,6 @@ function ToggleLine({
     border: "none",
     borderRadius: 0,
     background: "transparent",
-    ...(nested ? tile.rest : null),
     color: theme.color.textMuted,
     fontSize: 13,
     lineHeight: "20px",
@@ -317,8 +332,9 @@ function ToggleLine({
         ...line,
         cursor: "pointer",
         transition: "none",
-        "&:hover": { background: nested ? tile.hoverBg : theme.color.rowHoverBg },
-        "&:active": { background: nested ? tile.pressBg : theme.color.rowPressBg },
+        // A nested row's tile takes the hover instead.
+        "&:hover": nested ? undefined : { background: theme.color.rowHoverBg },
+        "&:active": nested ? undefined : { background: theme.color.rowPressBg },
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
       }}
     >

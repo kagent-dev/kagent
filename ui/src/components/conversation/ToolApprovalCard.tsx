@@ -143,12 +143,31 @@ export function ToolApprovalCard({
       >
         <HeaderIcon size={ICON} aria-hidden css={{ flexShrink: 0, color: headerColor }} />
         {titleOf(rows.length, askedBy, isDecided)}
+        <span css={{ marginInlineStart: "auto" }} />
+        {/* Marks every row; Submit still sends, so a denial can carry a reason. */}
+        {controls && rows.length > 1 ? (
+          <div css={{ display: "flex", gap: theme.space(1), marginBlock: -4 }}>
+            {([true, false] as const).map((approved) => (
+              <ApprovalButton
+                key={String(approved)}
+                kind={approved ? "allow" : "deny"}
+                data-testid={approved ? "conversation-approval-allow-all" : "conversation-approval-deny-all"}
+                isOn={rows.every((row) => row.decision?.approved === approved)}
+                icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
+                disabled={controls.isLocked}
+                onClick={() => rows.forEach((row) => controls.decide(row.tool.id, approved))}
+              >
+                {approved ? "Allow all" : "Deny all"}
+              </ApprovalButton>
+            ))}
+          </div>
+        ) : null}
         {withArgs.length > 1 ? (
           <ExpandAllButton
             testId="conversation-approval-expand-all"
             isAllOpen={isAllOpen}
             onClick={() => setArgsOpen(withArgs, !isAllOpen)}
-            css={{ marginInlineStart: "auto", marginBlock: -4 }}
+            css={{ marginBlock: -4 }}
           />
         ) : null}
       </div>
@@ -182,7 +201,7 @@ export function ToolApprovalCard({
       >
         {controls ? (
           <>
-            <div css={{ display: "flex", gap: theme.space(2), marginInlineStart: "auto" }}>
+            <div css={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: theme.space(2), marginInlineStart: "auto" }}>
               {controls.secondary}
               {controls.actions}
             </div>
