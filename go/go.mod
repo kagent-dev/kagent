@@ -39,7 +39,7 @@ require (
 	github.com/kagent-dev/mockllm v0.1.0
 	github.com/kagent-dev/mockmcp v0.0.0-20260520211643-dcd475b74085
 	github.com/lestrrat-go/jwx v1.2.31
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/muesli/reflow v0.3.0
 	github.com/muesli/termenv v0.16.0
 	github.com/ollama/ollama v0.40.21
@@ -515,3 +515,5 @@ tool (
 )
 
 replace go.ate.dev/substrate => github.com/kagent-dev/substrate v1.1.0-alpha2
+
+replace github.com/modelcontextprotocol/go-sdk => github.com/QuentinBisson/go-sdk v1.8.1-0.20261210110107-91fdcc41b5e9

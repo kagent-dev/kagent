@@ -108,9 +108,11 @@ supplies a standalone named output in a new turn; its original call ID is kept
 in harness events only. Legacy standalone `elicitation/create` upcalls are
 declined; they do not carry the durable MRTR continuation.
 
-The pinned Go MCP SDK resets JSON-RPC IDs on reconnect, so a resumed call can
-reuse its initial ID. It needs the allocator correction to satisfy the
+The Go MCP SDK is pinned to a v1.9.1 backport that generates fresh string
+JSON-RPC IDs across client recreation, satisfying the
 [MRTR distinct-ID requirement](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr#client-requirements-basic-workflow).
+The [dependency patch ledger](../../docs/dependency-patches.md) records its exact
+source and upstream removal condition.
 Legacy `notifications/elicitation/complete` messages do not automatically resume
 a task; this interaction requires the person's explicit response.
 
