@@ -13,7 +13,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
@@ -23,6 +26,7 @@ const (
 	phaseWaiting   = "waiting"
 	phaseResuming  = "resuming"
 	phaseExecuting = "executing"
+	phaseResult    = "result"
 	phaseReleased  = "released"
 	phaseComplete  = "complete"
 	phaseCanceled  = "canceled"
@@ -37,21 +41,23 @@ type DeferredTool struct {
 }
 
 type deferredRecord struct {
-	Version   int                       `json:"version"`
-	TaskID    string                    `json:"taskId"`
-	ContextID string                    `json:"contextId"`
-	Origin    runtime.TraceOrigin       `json:"origin,omitzero"`
-	SessionID string                    `json:"sessionId"`
-	RequestID string                    `json:"requestId"`
-	Canceling bool                      `json:"canceling,omitempty"`
-	Phase     string                    `json:"phase"`
-	Tool      DeferredTool              `json:"tool,omitzero"`
-	Decision  *runtime.ApprovalDecision `json:"decision,omitempty"`
-	Answer    *runtime.AskUserResponse  `json:"answer,omitempty"`
-	// Elicitation replaces Tool when the session waits on a URL elicitation:
-	// the call that asked for it already ended. Action is the person's answer.
-	Elicitation *runtime.URLElicitationRequest  `json:"elicitation,omitempty"`
-	Action      *runtime.URLElicitationResponse `json:"action,omitempty"`
+	Version           int                             `json:"version"`
+	TaskID            string                          `json:"taskId"`
+	ContextID         string                          `json:"contextId"`
+	Origin            runtime.TraceOrigin             `json:"origin,omitzero"`
+	SessionID         string                          `json:"sessionId"`
+	RequestID         string                          `json:"requestId"`
+	Canceling         bool                            `json:"canceling,omitempty"`
+	Phase             string                          `json:"phase"`
+	Tool              DeferredTool                    `json:"tool,omitzero"`
+	Decision          *runtime.ApprovalDecision       `json:"decision,omitempty"`
+	Answer            *runtime.AskUserResponse        `json:"answer,omitempty"`
+	Elicitation       *runtime.URLElicitationRequest  `json:"elicitation,omitempty"`
+	Action            *runtime.URLElicitationResponse `json:"action,omitempty"`
+	InputContinuation *mcpclient.Continuation         `json:"input_continuation,omitempty"`
+	Result            *mcp.CallToolResult             `json:"result,omitempty"`
+	ToolRunResult     *toolRunResult                  `json:"tool_run_result,omitempty"`
+	PolicyApproved    bool                            `json:"policy_approved,omitempty"`
 }
 
 type nativeQuestion struct {
@@ -107,11 +113,36 @@ func (r *deferredRecord) validate() error {
 	if r.Version != 1 || r.TaskID == "" || r.ContextID == "" || r.SessionID == "" || r.RequestID == "" {
 		return fmt.Errorf("invalid Claude deferred identity")
 	}
-	if r.Elicitation != nil {
-		return r.validateElicitation()
-	}
-	if r.Tool.ID == "" || r.Tool.Name == "" || r.Action != nil {
+	if r.Tool.ID == "" || r.Tool.Name == "" {
 		return fmt.Errorf("invalid Claude deferred identity")
+	}
+	if r.Elicitation != nil {
+		prefix := "mcp__" + r.Elicitation.Server + "__"
+		if r.Elicitation.ID != r.RequestID || r.Elicitation.Server == "" || !strings.HasPrefix(r.Tool.Name, prefix) || len(r.Tool.Name) <= len(prefix) || a2a.ValidateElicitationURL(r.Elicitation.URL) != nil || r.Decision != nil || r.Answer != nil || r.PolicyApproved {
+			return fmt.Errorf("invalid Claude URL elicitation")
+		}
+	} else if r.Action != nil || r.InputContinuation != nil {
+		return fmt.Errorf("Claude input continuation requires a URL elicitation")
+	}
+	if r.PolicyApproved && r.Tool.Name == "AskUserQuestion" {
+		return fmt.Errorf("Claude question cannot be approved by tool policy")
+	}
+	if r.Result != nil && (r.Tool.Name == "AskUserQuestion" || r.Result.NeedsInput()) {
+		return fmt.Errorf("invalid saved Claude tool result")
+	}
+	if r.Phase == phaseResult && r.Result == nil {
+		return fmt.Errorf("Claude result phase requires a saved result")
+	}
+	if r.ToolRunResult != nil && (r.Result == nil || (r.ToolRunResult.Deny == "") == (len(r.ToolRunResult.Result) == 0)) {
+		return fmt.Errorf("invalid native Claude result")
+	}
+	if r.InputContinuation != nil {
+		if err := r.InputContinuation.Validate(); err != nil {
+			return err
+		}
+	}
+	if r.Action != nil && (r.Action.ID != r.RequestID || r.Action.Action != a2a.URLElicitationAccept && r.Action.Action != a2a.URLElicitationDecline && r.Action.Action != a2a.URLElicitationCancel) {
+		return fmt.Errorf("invalid Claude URL elicitation action")
 	}
 	request, err := r.request()
 	if err != nil {
@@ -135,11 +166,11 @@ func (r *deferredRecord) validate() error {
 	}
 	switch r.Phase {
 	case phaseWaiting:
-		if r.Decision != nil || r.Answer != nil || r.Canceling {
+		if r.Decision != nil || r.Answer != nil || r.Action != nil || r.Result != nil || r.Canceling {
 			return fmt.Errorf("waiting Claude input already has a response")
 		}
-	case phaseResuming, phaseExecuting, phaseReleased, phaseComplete:
-		if r.Decision == nil && r.Answer == nil && !r.Canceling {
+	case phaseResuming, phaseExecuting, phaseResult, phaseReleased, phaseComplete:
+		if r.Decision == nil && r.Answer == nil && r.Action == nil && !r.Canceling {
 			return fmt.Errorf("Claude continuation has no response")
 		}
 	case phaseCanceled, phaseAbandoned:
@@ -214,6 +245,9 @@ func (r *deferredRecord) hookDecision() (string, map[string]any, error) {
 	if r.Canceling {
 		return "deny", nil, nil
 	}
+	if r.Result != nil {
+		return "allow", r.Tool.Input, nil
+	}
 	if r.Decision != nil {
 		if r.Decision.Approved {
 			return "allow", r.Tool.Input, nil
@@ -237,10 +271,10 @@ func (r *deferredRecord) hookDecision() (string, map[string]any, error) {
 // RestorePending reads DATA lazily, including after restoring into a golden
 // harness whose executor and ephemeral hook listener already exist.
 func (d *ProcessDriver) RestorePending() (string, string, runtime.PendingTurn, error) {
-	if d.config.ApprovalBroker == nil {
+	if d.config.ToolBroker == nil {
 		return "", "", nil, nil
 	}
-	b := d.config.ApprovalBroker
+	b := d.config.ToolBroker
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := loadDeferred(b.directory, d.config.MaxEventBytes)
@@ -250,14 +284,11 @@ func (d *ProcessDriver) RestorePending() (string, string, runtime.PendingTurn, e
 	if r.Phase == phaseComplete || r.Phase == phaseCanceled {
 		return "", "", nil, nil
 	}
-	if r.Elicitation != nil {
-		return d.restoreElicitation(r)
-	}
-	if r.Phase == phaseAbandoned || r.Phase == phaseResuming || r.Phase == phaseExecuting || r.Phase == phaseReleased {
+	if r.Phase != phaseWaiting && r.Phase != phaseResult {
 		return "", "", nil, runtime.ErrSessionAbandoned
 	}
-	if !b.protects(r.Tool.Name) {
-		return "", "", nil, fmt.Errorf("Claude deferred tool is no longer protected")
+	if !b.handles(r.Tool.Name) {
+		return "", "", nil, fmt.Errorf("Claude deferred tool is no longer configured")
 	}
 	request, err := r.request()
 	if err != nil {
@@ -267,13 +298,24 @@ func (d *ProcessDriver) RestorePending() (string, string, runtime.PendingTurn, e
 }
 
 func (d *ProcessDriver) parkDeferred(turn runtime.Turn, session string, tool *DeferredTool) (runtime.Outcome, error) {
-	b := d.config.ApprovalBroker
-	if b == nil || !b.protects(tool.Name) {
+	b := d.config.ToolBroker
+	if b == nil || !b.handles(tool.Name) {
 		return runtime.Outcome{}, fmt.Errorf("unsupported Claude deferred tool")
 	}
-	r := deferredRecord{Version: 1, TaskID: turn.TaskID, ContextID: turn.ContextID, SessionID: session, RequestID: uuid.NewString(), Origin: turn.Origin, Phase: phaseWaiting, Tool: *tool}
+	r := deferredRecord{Version: 1, TaskID: turn.TaskID, ContextID: turn.ContextID, SessionID: session, RequestID: uuid.NewString(), Origin: turn.Origin, Phase: phaseWaiting, Tool: *tool, PolicyApproved: tool.Name != "AskUserQuestion" && !b.requiresApproval(tool.Name)}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	previous, err := loadDeferred(b.directory, d.config.MaxEventBytes)
+	if err != nil {
+		return runtime.Outcome{}, err
+	}
+	if previous != nil && previous.Phase == phaseWaiting && previous.SessionID == session && previous.Tool.ID == tool.ID && previous.Tool.Name == tool.Name && equalArguments(previous.Tool.Input, tool.Input) {
+		request, err := previous.request()
+		if err != nil {
+			return runtime.Outcome{}, err
+		}
+		return runtime.Outcome{Pending: &deferredTurn{driver: d, record: *previous, request: request}}, nil
+	}
 	if err := saveDeferred(b.directory, d.config.MaxEventBytes, &r); err != nil {
 		return runtime.Outcome{}, err
 	}
@@ -296,7 +338,7 @@ func (p *deferredTurn) TraceOrigin() runtime.TraceOrigin { return p.record.Origi
 
 // current requires the broker mutex. Disk is authoritative after DATA restore.
 func (p *deferredTurn) current() (*deferredRecord, error) {
-	b := p.driver.config.ApprovalBroker
+	b := p.driver.config.ToolBroker
 	r, err := loadDeferred(b.directory, p.driver.config.MaxEventBytes)
 	if err != nil {
 		return nil, err
@@ -310,7 +352,7 @@ func (p *deferredTurn) current() (*deferredRecord, error) {
 // cancelReplay leaves the release phase intact: a tool already in flight must
 // finish, while the hooks deny any further tool and stop after its result.
 func (d *ProcessDriver) cancelReplay(tool *DeferredTool) error {
-	b := d.config.ApprovalBroker
+	b := d.config.ToolBroker
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := loadDeferred(b.directory, d.config.MaxEventBytes)
@@ -327,12 +369,23 @@ func (d *ProcessDriver) cancelReplay(tool *DeferredTool) error {
 // beginResume commits the response before native replay. Its lock covers only
 // the journal transition; process execution and failure cleanup happen outside it.
 func (p *deferredTurn) beginResume(response runtime.InputResponse) (*deferredRecord, error) {
-	b := p.driver.config.ApprovalBroker
+	b := p.driver.config.ToolBroker
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := p.current()
 	if err != nil {
 		return nil, err
+	}
+	if r.Phase == phaseResult && r.Result != nil {
+		previous, err := json.Marshal(p.recordResponse(r))
+		if err != nil {
+			return nil, err
+		}
+		supplied, err := json.Marshal(response)
+		if err != nil || !bytes.Equal(previous, supplied) {
+			return nil, fmt.Errorf("Claude response changed after execution")
+		}
+		return r, nil
 	}
 	if r.Phase != phaseWaiting {
 		return nil, fmt.Errorf("Claude continuation is resolved or uncertain; automatic replay is disabled")
@@ -342,6 +395,8 @@ func (p *deferredTurn) beginResume(response runtime.InputResponse) (*deferredRec
 		r.Decision = value
 	case *runtime.AskUserResponse:
 		r.Answer = value
+	case *runtime.URLElicitationResponse:
+		r.Action = value
 	default:
 		return nil, fmt.Errorf("unsupported Claude deferred response %T", response)
 	}
@@ -355,7 +410,7 @@ func (p *deferredTurn) beginResume(response runtime.InputResponse) (*deferredRec
 // beginCancel retains the previous state so a proven process-start failure can
 // leave cancellation retryable without holding the journal lock during replay.
 func (p *deferredTurn) beginCancel() (*deferredRecord, deferredRecord, error) {
-	b := p.driver.config.ApprovalBroker
+	b := p.driver.config.ToolBroker
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := p.current()
@@ -373,7 +428,19 @@ func (p *deferredTurn) beginCancel() (*deferredRecord, deferredRecord, error) {
 	return r, previous, nil
 }
 
-func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (outcome runtime.Outcome, returnErr error) {
+func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (runtime.Outcome, error) {
+	outcome, err := p.resume(ctx, response, sink)
+	return p.driver.resumeAutomaticCalls(ctx, outcome, err, sink)
+}
+
+func (p *deferredTurn) resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (outcome runtime.Outcome, returnErr error) {
+	if err := p.ensureResultModule(ctx, sink); err != nil {
+		var startErr *processStartError
+		if errors.As(err, &startErr) {
+			return runtime.Outcome{Pending: p}, nil
+		}
+		return runtime.Outcome{}, p.abandon(err)
+	}
 	defer func() {
 		// Only the explicit successful tombstone path returns context.Canceled.
 		// All other errors during cancellation leave cleanup unacknowledged.
@@ -393,18 +460,23 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 	if err != nil {
 		return runtime.Outcome{}, err
 	}
-	b := p.driver.config.ApprovalBroker
+	if r.Tool.Name != "AskUserQuestion" {
+		if outcome, err, stopped := p.executeMCP(ctx, r, sink); stopped {
+			return outcome, err
+		}
+	}
+	b := p.driver.config.ToolBroker
 	telemetry, observed := sink.(runtime.ToolExecutionSink)
-	executing := r.Decision == nil || r.Decision.Approved
-	if observed && executing {
+	executing := !r.Canceling && (r.Decision == nil || r.Decision.Approved) && (r.Action == nil || r.Action.Action == a2a.URLElicitationAccept)
+	if observed && executing && r.Tool.Name == "AskUserQuestion" {
 		server, tool := splitMCPName(r.Tool.Name)
 		telemetry.ToolExecutionStarted(runtime.ToolCall{ID: r.Tool.ID, Name: r.Tool.Name, Arguments: r.Tool.Input, MCPServer: server, MCPTool: tool})
 	}
-	sink = deferredResultSink{EventSink: sink, callID: r.Tool.ID, declined: !executing}
+	sink = deferredResultSink{EventSink: sink, callID: r.Tool.ID, declined: !executing, result: r.Result, broker: b}
 	outcome, err = p.driver.run(ctx, runtime.Turn{TaskID: r.TaskID, ContextID: r.ContextID, ContinuationID: r.SessionID, Origin: r.Origin}, sink, &r.Tool)
 	var startErr *processStartError
 	if errors.As(err, &startErr) {
-		if observed && executing {
+		if observed && executing && r.Tool.Name == "AskUserQuestion" {
 			telemetry.ToolExecutionFinished(runtime.ToolResult{ID: r.Tool.ID, Status: runtime.ToolDeclined})
 		}
 		b.mu.Lock()
@@ -416,7 +488,11 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 		if current.Phase != phaseResuming {
 			return runtime.Outcome{}, fmt.Errorf("Claude input changed before process launch: %w", err)
 		}
-		current.Phase, current.Decision, current.Answer, current.Canceling = phaseWaiting, nil, nil, false
+		if current.Result != nil {
+			current.Phase = phaseResult
+		} else {
+			current.Phase, current.Decision, current.Answer, current.Canceling = phaseWaiting, nil, nil, false
+		}
 		if restoreErr := saveDeferred(b.directory, p.driver.config.MaxEventBytes, current); restoreErr != nil {
 			return runtime.Outcome{}, errors.Join(err, restoreErr)
 		}
@@ -462,7 +538,7 @@ func (p *deferredTurn) Cancel(ctx context.Context, sink runtime.ModelCallSink) (
 	if err != nil {
 		return err
 	}
-	b := p.driver.config.ApprovalBroker
+	b := p.driver.config.ToolBroker
 	outcome, err := p.driver.run(ctx, runtime.Turn{TaskID: r.TaskID, ContextID: r.ContextID, ContinuationID: r.SessionID, Origin: r.Origin}, discardSink{ModelCallSink: sink}, &r.Tool)
 	var startErr *processStartError
 	if errors.As(err, &startErr) {
@@ -500,7 +576,7 @@ func (p *deferredTurn) Cancel(ctx context.Context, sink runtime.ModelCallSink) (
 
 // abandon prevents a failed task from being restored as pending input.
 func (p *deferredTurn) abandon(cause error) error {
-	b := p.driver.config.ApprovalBroker
+	b := p.driver.config.ToolBroker
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := p.current()
@@ -532,9 +608,27 @@ type deferredResultSink struct {
 	runtime.EventSink
 	callID   string
 	declined bool
+	result   *mcp.CallToolResult
+	broker   *ToolBroker
 }
 
 func (s deferredResultSink) ToolResult(result runtime.ToolResult) error {
+	if result.ID == s.callID && s.result != nil {
+		s.broker.mu.Lock()
+		record, err := loadDeferred(s.broker.directory, int(s.broker.maxBody))
+		served := err == nil && record != nil && record.Tool.ID == s.callID && record.ToolRunResult != nil
+		s.broker.mu.Unlock()
+		if !served {
+			return fmt.Errorf("Claude did not retrieve the saved MCP tool result")
+		}
+	}
+	if result.ID == s.callID && s.result != nil && !s.result.IsError && result.IsError {
+		return fmt.Errorf("Claude failed to consume the saved MCP tool result")
+	}
+	if result.ID == s.callID && s.result != nil {
+		result.Result = s.result
+		result.IsError = s.result.IsError
+	}
 	if result.ID == s.callID && s.declined {
 		result.Status = runtime.ToolDeclined
 	}

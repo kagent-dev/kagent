@@ -20,9 +20,9 @@ import (
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
-func newTestBroker(t *testing.T) *ApprovalBroker {
+func newTestBroker(t *testing.T) *ToolBroker {
 	t.Helper()
-	broker, err := NewApprovalBroker([]string{"protected"}, t.TempDir(), 1<<20)
+	broker, err := NewToolBroker([]string{"protected"}, []string{"protected"}, t.TempDir(), 1<<20)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = broker.Close() })
 	return broker
@@ -34,14 +34,14 @@ func testRecord() deferredRecord {
 
 func TestDeferredTraceOriginSurvivesRestoreAndAnotherPause(t *testing.T) {
 	b := newTestBroker(t)
-	d := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20})
+	d := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20})
 	origin := runtime.NewTraceOrigin(trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled}))
 	turn := runtime.Turn{TaskID: "task", ContextID: "context", Origin: origin}
 	for _, id := range []string{"call-1", "call-2"} {
 		_, err := d.parkDeferred(turn, "session", &DeferredTool{ID: id, Name: "mcp__protected__write", Input: map[string]any{"value": 7}})
 		require.NoError(t, err)
 		// A new driver reads the record instead of retaining the pending handle.
-		restored := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20})
+		restored := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20})
 		_, _, pending, err := restored.RestorePending()
 		require.NoError(t, err)
 		require.NotNil(t, pending)
@@ -51,7 +51,7 @@ func TestDeferredTraceOriginSurvivesRestoreAndAnotherPause(t *testing.T) {
 	}
 }
 
-func postHook(t *testing.T, b *ApprovalBroker, input hookInput) hookOutput {
+func postHook(t *testing.T, b *ToolBroker, input hookInput) hookOutput {
 	t.Helper()
 	raw, err := json.Marshal(input)
 	require.NoError(t, err)
@@ -80,13 +80,11 @@ func TestApprovalHookDefersAndConsumesSavedDecisionOnce(t *testing.T) {
 			require.Equal(t, "defer", postHook(t, b, input).Specific.Decision)
 			r.Phase = "resuming"
 			r.Decision = &runtime.ApprovalDecision{ID: r.RequestID, Approved: approved}
+			r.Result = &mcp.CallToolResult{IsError: !approved, Content: []mcp.Content{&mcp.TextContent{Text: "saved outcome"}}}
+			postBroker(t, b, "/module-ready", map[string]any{"session_id": "session"}, nil)
 			require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
 			output := postHook(t, b, input)
-			want := "deny"
-			if approved {
-				want = "allow"
-			}
-			require.Equal(t, want, output.Specific.Decision)
+			require.Equal(t, "allow", output.Specific.Decision)
 			saved, err := loadDeferred(b.directory, 1<<20)
 			require.NoError(t, err)
 			require.Equal(t, "executing", saved.Phase)
@@ -118,7 +116,7 @@ func TestApprovalHookRejectsChangedToolAndCorruptData(t *testing.T) {
 	require.Equal(t, "deny", postHook(t, b, input).Specific.Decision)
 	require.NoError(t, os.WriteFile(filepath.Join(b.directory, "claude-pending.json"), []byte(`{"broken":true}`), 0o600))
 	require.Equal(t, "deny", postHook(t, b, input).Specific.Decision)
-	driver := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20})
+	driver := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20})
 	task, contextID, pending, err := driver.RestorePending()
 	require.Error(t, err)
 	require.Empty(t, task)
@@ -134,7 +132,7 @@ func TestDeferredRecoveryRefusesUnfinishedReplay(t *testing.T) {
 			r.Phase = phase
 			r.Decision = &runtime.ApprovalDecision{ID: r.RequestID, Approved: true}
 			require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
-			driver := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20})
+			driver := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20})
 			task, contextID, pending, err := driver.RestorePending()
 			require.ErrorIs(t, err, runtime.ErrSessionAbandoned)
 			require.Empty(t, task)
@@ -291,7 +289,7 @@ func TestDeferredLaunchFailureKeepsOriginalInputWaiting(t *testing.T) {
 	require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
 	expected, err := loadDeferred(b.directory, 1<<20)
 	require.NoError(t, err)
-	d := NewProcessDriver(ProcessConfig{Executable: filepath.Join(t.TempDir(), "missing-claude"), Workspace: t.TempDir(), ApprovalBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
+	d := NewProcessDriver(ProcessConfig{Executable: filepath.Join(t.TempDir(), "missing-claude"), Workspace: t.TempDir(), ToolBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
 	_, _, pending, err := d.RestorePending()
 	require.NoError(t, err)
 	for range 2 {
@@ -326,7 +324,7 @@ func TestDeferredFailureAbandonsSession(t *testing.T) {
 			directory := t.TempDir()
 			executable := filepath.Join(directory, "claude")
 			require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\nexit 17\n"), 0o700))
-			driver := NewProcessDriver(ProcessConfig{Executable: executable, Workspace: directory, ApprovalBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
+			driver := NewProcessDriver(ProcessConfig{Executable: executable, Workspace: directory, ToolBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
 			_, _, pending, err := driver.RestorePending()
 			require.NoError(t, err)
 			if cancel {
@@ -338,7 +336,7 @@ func TestDeferredFailureAbandonsSession(t *testing.T) {
 			saved, err := loadDeferred(b.directory, 1<<20)
 			require.NoError(t, err)
 			require.Equal(t, "abandoned", saved.Phase)
-			restored := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20})
+			restored := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20})
 			taskID, contextID, pending, err := restored.RestorePending()
 			require.ErrorIs(t, err, runtime.ErrSessionAbandoned)
 			require.Empty(t, taskID)
@@ -356,7 +354,7 @@ func TestDeferredInvalidAnswerAbandonsSessionBeforeReplay(t *testing.T) {
 			r.Tool.Name = "AskUserQuestion"
 			r.Tool.Input = map[string]any{"questions": []any{map[string]any{"question": "Which database?", "multiSelect": false}}}
 			require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
-			d := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20, Executable: "must-not-run"})
+			d := NewProcessDriver(ProcessConfig{ToolBroker: b, MaxEventBytes: 1 << 20, Executable: "must-not-run"})
 			_, _, pending, err := d.RestorePending()
 			require.NoError(t, err)
 			_, err = pending.Resume(t.Context(), &runtime.AskUserResponse{ID: r.RequestID, Answers: answers}, &recordingSink{})

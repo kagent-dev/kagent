@@ -99,15 +99,19 @@ sequenceDiagram
 
 ### MCP URL elicitation
 
-An MCP server can ask the person to open a URL during a tool call, such as a
-sign-in link. App Server relays it as an `mcpServer/elicitation/request` of
-mode `url`. The driver parks it like an approval: it interrupts the turn,
-saves the elicitation with the call that asked for it, and returns a pending
-handle. The shared executor publishes `auth-required` with a
-`url_elicitation_request`. After `accept` the harness calls the saved tool
-again; after `decline` or `cancel` the tool output tells the model the person
-declined. Either result resumes the thread through `turn/start.toolOutput`.
-The harness-generated tool output omits the URL.
+Every root MCP call uses Codex's native tool-approval callback before execution.
+The harness checkpoints the call and exits App Server. Calls without
+`requireApproval` proceed automatically through this boundary. The harness-owned
+MCP client can then retain a server's URL elicitation before returning
+`input-required` with the kagent HITL extension's `url_elicitation_request`.
+After `accept` it retries the saved operation; after `decline` or `cancel` it
+supplies an error result without retrying. Native URL callbacks are declined
+because they omit the continuation needed for durable resumption.
+
+Results resume the thread through `turn/start.toolOutput`. This upstream API
+supplies a standalone named tool output in a new turn; it does not reattach the
+result to the interrupted native call ID. The harness retains the original ID
+in its own tool events. Its generated output omits the elicitation URL.
 
 The harness runs the saved call itself after `accept`, and after the approval of
 a protected tool. This client advertises URL elicitation support without form
@@ -117,9 +121,11 @@ across suspension. The retry echoes that continuation. Other safe URLs remain
 unanswered until their own interaction completes; forms and unsafe URLs in the
 same result are declined on retry. An approval already given stays given.
 
-A form elicitation is declined: what the person typed into it would reach the
-model's context. So is a URL elicitation from a child thread, or one whose
-server has no single active call on the root thread to attribute it to.
+A form elicitation is declined because its content would reach the model.
+Native URL callbacks from child threads are also declined. URL elicitation can
+request authorization, payment or another external interaction. Acceptance is
+the person's response, and the MCP server verifies completion. This mechanism
+does not implement OAuth authorization to the MCP server.
 
 ## Key limitations
 

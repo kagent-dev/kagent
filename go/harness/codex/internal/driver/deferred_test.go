@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
 
@@ -39,7 +40,7 @@ func TestPendingTraceOriginSurvivesRestoreAndRepark(t *testing.T) {
 	r.Origin = runtime.NewTraceOrigin(trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled}))
 	d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), MaxFrameBytes: 4096})
 	d.config.Tools = fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
-		return nil, &toolNotExecutedError{err: errors.New("connection unavailable")}
+		return nil, &mcpclient.NotExecutedError{Err: errors.New("connection unavailable")}
 	}}
 	require.NoError(t, d.savePending(&r))
 	_, _, pending, err := d.RestorePending()
@@ -179,7 +180,7 @@ func TestDeferredMCPUsesCurrentCredentialsAndAllowedTools(t *testing.T) {
 	}))
 	t.Cleanup(endpoint.Close)
 	servers := map[string]config.MCPServer{"protected": {URL: endpoint.URL, RequireApproval: true, EnabledTools: []string{"write"}, Headers: map[string]string{"Authorization": "${TOOL_TOKEN}"}}}
-	caller := NewMCPCaller(servers, []string{"TOOL_TOKEN=restored-secret"})
+	caller := newTestMCPCaller(servers, []string{"TOOL_TOKEN=restored-secret"})
 	for _, tool := range []string{"not-allowed", "write"} {
 		result, err := caller.Call(t.Context(), "protected", &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
 		if tool == "not-allowed" {
@@ -190,11 +191,11 @@ func TestDeferredMCPUsesCurrentCredentialsAndAllowedTools(t *testing.T) {
 			t.Fatalf("approved call failed: %v result=%#v calls=%d", err, result, calls.Load())
 		}
 	}
-	missing := NewMCPCaller(servers, nil)
+	missing := newTestMCPCaller(servers, nil)
 	if _, err := missing.Call(t.Context(), "protected", &mcp.CallToolParams{Name: "write"}); err == nil || !strings.Contains(err.Error(), "unavailable") || calls.Load() != 1 {
 		t.Fatalf("missing credential was not rejected before execution: %v", err)
 	}
-	var notExecuted *toolNotExecutedError
+	var notExecuted *mcpclient.NotExecutedError
 	_, err := caller.Call(t.Context(), "unknown", &mcp.CallToolParams{Name: "write"})
 	require.ErrorAs(t, err, &notExecuted)
 	require.Equal(t, int32(1), calls.Load())
@@ -203,7 +204,7 @@ func TestDeferredMCPUsesCurrentCredentialsAndAllowedTools(t *testing.T) {
 func TestDeferredTurnReparksKnownMCPNonExecution(t *testing.T) {
 	r := waitingRecord()
 	d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), MaxFrameBytes: 4096,
-		Tools: NewMCPCaller(map[string]config.MCPServer{"protected": {
+		Tools: newTestMCPCaller(map[string]config.MCPServer{"protected": {
 			URL: "http://127.0.0.1:1", RequireApproval: true, Headers: map[string]string{"Authorization": "${MISSING_TOKEN}"},
 		}}, nil)})
 	require.NoError(t, d.savePending(&r))
@@ -288,7 +289,7 @@ func TestDeferredMCPKeepsReceivedResultWhenSessionCloseFails(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(endpoint.Close)
-	caller := NewMCPCaller(map[string]config.MCPServer{"protected": {URL: endpoint.URL, RequireApproval: true}}, nil)
+	caller := newTestMCPCaller(map[string]config.MCPServer{"protected": {URL: endpoint.URL, RequireApproval: true}}, nil)
 	result, err := caller.Call(t.Context(), "protected", &mcp.CallToolParams{Name: "write"})
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -337,4 +338,12 @@ func TestDeferredTurnAbandonsChangedCachedAnswerAfterStartupFailure(t *testing.T
 			require.Nil(t, restored)
 		})
 	}
+}
+
+func newTestMCPCaller(servers map[string]config.MCPServer, environment []string) *mcpclient.Client {
+	configured := make(map[string]mcpclient.Server, len(servers))
+	for name, server := range servers {
+		configured[name] = mcpclient.Server{URL: server.URL, Headers: server.Headers, EnabledTools: server.EnabledTools}
+	}
+	return mcpclient.New(configured, environment)
 }

@@ -28,6 +28,7 @@ func TestNewMaterializesCompilerOwnedConfiguration(t *testing.T) {
 	cfg.MCPServers = map[string]config.MCPServer{"tools": {
 		URL: "https://mcp.example.com/mcp", Headers: map[string]string{"X-Tenant": "test", "Authorization": "${KAGENT_CODEX_MCP_CREDENTIAL_ABC}"}, EnabledTools: []string{"read"}, RequireApproval: true,
 	}}
+	cfg.MCPServers["automatic"] = config.MCPServer{URL: "https://mcp.example.com/automatic"}
 	cfg.Telemetry = &config.Telemetry{
 		CaptureContent: true,
 		Traces:         &config.OTLPExporter{Endpoint: "http://collector:4318/v1/traces", Protocol: "http/protobuf"},
@@ -87,6 +88,9 @@ func TestNewMaterializesCompilerOwnedConfiguration(t *testing.T) {
 	}
 	if server.DefaultToolsApprovalMode != "prompt" || server.EnvHTTPHeaders["Authorization"] != "KAGENT_CODEX_MCP_CREDENTIAL_ABC" || server.HTTPHeaders["X-Tenant"] != "test" || len(server.EnabledTools) != 1 || server.EnabledTools[0] != "read" {
 		t.Fatalf("generated MCP server configuration = %#v", server)
+	}
+	if native.MCPServers["automatic"].DefaultToolsApprovalMode != "prompt" {
+		t.Fatal("automatic MCP calls must reach the harness before execution")
 	}
 	if agent.Description != "Review carefully" || agent.ConfigFile != agentPath {
 		t.Fatalf("generated agent registration = %#v", agent)

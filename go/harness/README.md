@@ -78,7 +78,7 @@ keeps it while the task is `input-required` or `auth-required`, then calls eithe
 another pending handle for sequential questions.
 
 An MCP server's URL mode elicitation, such as a sign-in link, is a
-`runtime.URLElicitationRequest`. The executor parks it as `auth-required` with
+`runtime.URLElicitationRequest`. The executor parks it as `input-required` with
 a `url_elicitation_request` payload of the HITL extension. The native process
 exits before the pause, and its continuation survives suspension. Approvals and
 user questions use `input-required`. The client answers with a
@@ -97,18 +97,22 @@ callers receive a failed task after local pending-input cleanup, without a model
 retry or URL in status text. Status text omits server-authored prose; the typed
 HITL payload retains it for clients that can render it safely.
 
-Native elicitation callbacks are interrupted or canceled before the task pauses;
-this is a session retry, not a suspended MCP request. A server must keep the URL
-usable after that cancellation and support a fresh tool call. Neither native
-callback exposes MCP `requestState` and input request IDs to the harness. MCP URL
-input continuation is supported only for calls made by the Codex harness itself.
-Those calls use a fresh SDK connection after suspension. The pinned Go MCP SDK
-restarts JSON-RPC request IDs on each connection, so a resumed request can reuse
-its initial ID. This does not meet the
+Both native harnesses intercept root MCP calls before execution and execute
+the retained operation through the shared MCP client. An `input_required` result
+keeps its `requestState` and correlated `inputResponses` in private durable
+storage. Responses retry that operation rather than asking the model to invent
+a replacement call. Native URL callbacks are declined because they omit the
+state needed for durable continuation. Claude's `tool.run` mod supplies the
+saved result to the original native call. Codex's `turn/start.toolOutput`
+supplies a standalone named output in a new turn; its original call ID is kept
+in harness events only. Legacy standalone `elicitation/create` upcalls are
+declined; they do not carry the durable MRTR continuation.
+
+The pinned Go MCP SDK resets JSON-RPC IDs on reconnect, so a resumed call can
+reuse its initial ID. It needs the allocator correction to satisfy the
 [MRTR distinct-ID requirement](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr#client-requirements-basic-workflow).
-Durable request-ID allocation needs SDK support; the current adapter retains
-the input payload but cannot guarantee this wire-level requirement.
-Automatic `notifications/elicitation/complete` handling is not implemented.
+Legacy `notifications/elicitation/complete` messages do not automatically resume
+a task; this interaction requires the person's explicit response.
 
 The executor also serializes access to the Actor's one native conversation. Its
 state is either active, parked on a `PendingTurn`, canceling that handle, or
