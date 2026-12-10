@@ -65,8 +65,7 @@ import {
   railItemIsActive,
   type RailItem,
 } from "./railItems";
-import { agentPageUrl, agentUrl, type AgentInstanceRef } from "./agentUrl";
-import { conversationDetailsTo } from "@/router/routes";
+import { agentPageUrl, openConversationDetailsTo, useConversationUrl, type AgentInstanceRef } from "./agentUrl";
 import { AgentSwitcher } from "./AgentSwitcher";
 import {
   checkboxStyles,
@@ -201,9 +200,7 @@ export function AgentRail({
    * back to this application's own route.
    */
   const links = useExtensionAgentLinks();
-  const url = {
-    conversation: (ref: AgentInstanceRef) => links?.conversation?.(ref) ?? agentUrl.conversation(ref),
-  };
+  const url = { conversation: useConversationUrl() };
 
   const conversations = instances;
   // A conversation route has only its instance ID. Resolve its Agent from the
@@ -1445,11 +1442,9 @@ function ConversationEntry({
   const navigate = useNavigate();
   const location = useLocation();
   const showDetails = () => {
-    if (isActive && href === agentUrl.conversation({ id: instance.id })) {
-      navigate(conversationDetailsTo(href, location.search), { replace: true });
-    } else {
-      setShowingDetails(true);
-    }
+    const pageDetails = openConversationDetailsTo({ id: instance.id, href, isActive }, location.search);
+    if (pageDetails) navigate(pageDetails, { replace: true });
+    else setShowingDetails(true);
   };
   const [isSharing, setSharing] = useState(false);
   const [isMenuOpen, setMenuOpen] = useState(false);

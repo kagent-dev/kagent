@@ -7,14 +7,12 @@ import { instanceFields } from "@/components/agent-instances/instanceFields";
 import { OperationTag, StateTag, ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
 import { stateAppearance } from "@/components/agent-instances/instanceLabels";
 import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
-import { agentPageUrl, agentUrl } from "@/components/agent/agentUrl";
-import { useExtensionAgentLinks } from "@/appExtensions/hooks";
-import { MOCK_SCENARIO_PARAM } from "@/mocks/scenario";
+import { agentPageUrl, agentUrl, useConversationUrl } from "@/components/agent/agentUrl";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError, type EgressPolicyRef } from "@/api";
 import { backLinkState } from "@/router/backLink";
-import { buildPath, conversationDetailsTo, paths } from "@/router/routes";
+import { buildPath, conversationDetailsTo, paths, STICKY_QUERY_PARAMS } from "@/router/routes";
 
 const { Paragraph, Text } = Typography;
 
@@ -23,9 +21,13 @@ function egressRefKey(ref: EgressPolicyRef): string {
   return `${ref.group ?? ""}/${ref.kind ?? ""}/${ref.name}`;
 }
 
-/** A reference this app has no page for, named in full: its group when it has no kind. */
+/**
+ * A reference this app has no page for, named in full: its group whenever that is not
+ * this app's, and its kind, defaulted as `isEgressPolicyRef` defaults it.
+ */
 function egressRefLabel(ref: EgressPolicyRef): string {
-  return `${ref.kind ?? ref.group ?? ""}/${ref.name}`;
+  const group = ref.group && ref.group !== "api.kagent.dev" ? ref.group : undefined;
+  return [group, ref.kind ?? "EgressPolicy", ref.name].filter(Boolean).join("/");
 }
 
 /**
@@ -71,25 +73,28 @@ export function ConversationDetailsModal({
   const [isRenaming, setRenaming] = useState(false);
   /*
    * Back from a linked resource returns to this record, open — on the conversation it
-   * belongs to, at the address a distribution serves it from. Only the mock scenario is
-   * carried over: the rest of the current query belongs to whichever page opened this.
+   * belongs to. Where a distribution serves the conversation, back goes to its address
+   * as given. Only the sticky parameters of the current query come along: the rest
+   * belongs to whichever page opened this.
    */
-  const links = useExtensionAgentLinks();
-  const conversationPath = data
-    ? (links?.conversation?.({ id: data.id }) ?? agentUrl.conversation({ id: data.id }))
-    : agentUrl.conversation({});
-  const scenario = new URLSearchParams(useLocation().search).get(MOCK_SCENARIO_PARAM);
+  const served = useConversationUrl()({ id: data?.id });
+  const own = agentUrl.conversation({ id: data?.id });
   const back = backLinkState(
-    conversationDetailsTo(conversationPath, scenario ? `?${MOCK_SCENARIO_PARAM}=${scenario}` : ""),
-    "Conversation details",
+    conversationDetailsTo(own, useLocation().search, { served, keep: STICKY_QUERY_PARAMS }),
+    served === own ? "Conversation details" : "Conversation",
   );
 
   const agentNamespace = data?.agent?.split("/")[0];
   const agentName = data?.agent ? bareName(data.agent) : undefined;
   const agentHref = agentPageUrl({ namespace: agentNamespace, name: agentName });
-  // Read whenever there is a record, not only while open: a key that went null on close
-  // emptied these rows mid-fade. The context panel reads the same key, so it costs nothing.
-  const agent = useAgent(agentNamespace, agentName);
+  /*
+   * Read while the dialog is on screen, including its closing fade: a key that went null
+   * on close emptied these rows mid-fade, and one held while closed polls an Agent that
+   * is settling for nothing. Shown on open; hidden once antd reports the fade is over.
+   */
+  const [isOnScreen, setOnScreen] = useState(open);
+  if (open && !isOnScreen) setOnScreen(true);
+  const agent = useAgent(isOnScreen ? agentNamespace : undefined, isOnScreen ? agentName : undefined);
   const agentSpec = agent.data?.resource.spec;
   const egressRefs = agentSpec?.egressPolicyRefs ?? [];
 
@@ -184,6 +189,7 @@ export function ConversationDetailsModal({
     <Modal
       open={open}
       onCancel={onClose}
+      afterClose={() => setOnScreen(false)}
       footer={null}
       width={720}
       title="Conversation details"

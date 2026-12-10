@@ -146,11 +146,41 @@ export const egressPoliciesTab = `${paths.policies}?tab=egress`;
  */
 export const CONVERSATION_DETAILS_PARAM = "details";
 
-/** A conversation's address with its details dialog open, keeping any other query. */
-export function conversationDetailsTo(pathname: string, search = "") {
-  const params = new URLSearchParams(search);
+/**
+ * Query parameters that follow a reader from page to page: the mock backend's scenario
+ * (`MOCK_SCENARIO_PARAM`, which this module does not import so that routing never pulls
+ * in the mock layer).
+ */
+export const STICKY_QUERY_PARAMS: readonly string[] = ["mock"];
+
+/** An address split into the parts `<Navigate>` and `navigate` take; it may carry a query. */
+function splitHref(href: string): { pathname: string; search: string; hash: string } {
+  const url = new URL(href, "http://app.invalid");
+  return { pathname: url.pathname, search: url.search, hash: url.hash };
+}
+
+/**
+ * Where to send a reader to see one conversation's details.
+ *
+ * `own` is the app's conversation address, whose page opens the dialog from `?details`.
+ * A distribution that serves the conversation elsewhere (`served`) gets its address back
+ * unchanged: nothing there reads that parameter, and its query is its own. Otherwise
+ * `search` is merged into `own`'s query — only the `keep` parameters, when given — and
+ * `details` is set.
+ */
+export function conversationDetailsTo(
+  own: string,
+  search = "",
+  { served, keep }: { served?: string; keep?: readonly string[] } = {},
+) {
+  if (served && served !== own) return splitHref(served);
+  const to = splitHref(own);
+  const params = new URLSearchParams(to.search);
+  new URLSearchParams(search).forEach((value, key) => {
+    if (!keep || keep.includes(key)) params.set(key, value);
+  });
   params.set(CONVERSATION_DETAILS_PARAM, "");
-  return { pathname, search: `?${params}` };
+  return { ...to, search: `?${params}` };
 }
 
 /** The query parameter naming an MCP server's kind on its details page. */

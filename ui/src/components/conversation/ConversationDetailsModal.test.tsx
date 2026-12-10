@@ -90,8 +90,9 @@ describe("ConversationDetailsModal", () => {
 
   it.each([
     { name: "lists the agent's egress policies", agent: resource(agentWith([{ name: "web" }])), shows: "web" },
-    { name: "names a reference of another kind without linking it", agent: resource(agentWith([{ name: "edge", group: "example.com", kind: "Gateway" }])), shows: "Gateway/edge" },
-    { name: "names a reference with a group and no kind by its group", agent: resource(agentWith([{ name: "edge", group: "example.com" }])), shows: "example.com/edge" },
+    { name: "names a reference of another kind without linking it", agent: resource(agentWith([{ name: "edge", group: "example.com", kind: "Gateway" }])), shows: "example.com/Gateway/edge" },
+    { name: "names an EgressPolicy from another group by its group", agent: resource(agentWith([{ name: "edge", group: "example.com", kind: "EgressPolicy" }])), shows: "example.com/EgressPolicy/edge" },
+    { name: "names a reference with a group and no kind by its group", agent: resource(agentWith([{ name: "edge", group: "example.com" }])), shows: "example.com/EgressPolicy/edge" },
     { name: "says None when the agent has none", agent: resource(agentWith([])), shows: "None" },
     { name: "says Not reported when the agent cannot be read", agent: resource<Agent>(undefined, new ApiError("boom", { kind: "http", url: "x", status: 500 })), shows: "Not reported" },
   ])("$name", ({ agent, shows }) => {
@@ -129,7 +130,7 @@ describe("ConversationDetailsModal", () => {
     // Assert that both render and React saw no duplicate key
     const row = screen.getByText("Egress policies").closest("tr");
     expect(row).toHaveTextContent("web");
-    expect(row).toHaveTextContent("Gateway/web");
+    expect(row).toHaveTextContent("example.com/Gateway/web");
     expect(warn.mock.calls.flat().join(" ")).not.toMatch(/same key/);
     warn.mockRestore();
   });
@@ -142,10 +143,10 @@ describe("ConversationDetailsModal", () => {
       from: `/agents/${INSTANCE.id}/conversation?mock=ok&details=`,
     },
     {
-      name: "returns to the conversation where a distribution serves it",
-      links: { conversation: (ref: { id: string }) => `/product/chat/${ref.id}` },
-      at: "/",
-      from: `/product/chat/${INSTANCE.id}?details=`,
+      name: "returns to the conversation where a distribution serves it, address unchanged",
+      links: { conversation: (ref: { id: string }) => `/product/chat?instance=${ref.id}` },
+      at: "/?mock=ok",
+      from: `/product/chat?instance=${INSTANCE.id}`,
     },
   ])("the way back from a linked resource $name", async ({ links, at, from }) => {
     // Given the dialog open where a reader opened it
