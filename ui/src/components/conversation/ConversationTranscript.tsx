@@ -49,12 +49,13 @@ const PHASE_LABEL: Partial<Record<ConversationTurnPhase, string>> = {
   canceled: "Cancelled",
 };
 
-// What an expand toggle opens, innermost first: a tool row, an approval row, then their cards.
+// What an expand toggle opens; closest() picks the innermost match.
 const EXPANDABLE_ITEM = [
   "[data-testid='conversation-tool-call']",
   "[data-testid='conversation-approval-row']",
   "[data-testid='conversation-tool-group']",
   "[data-testid='conversation-tool-approval-record']",
+  "[data-testid='conversation-awaiting-reply']",
 ].join(", ");
 const REVEAL_GAP = 12;
 
@@ -189,6 +190,10 @@ export function ConversationTranscript({
    * closure over it would hold whatever was true when the effect was set up.
    */
   const pinnedRef = useRef(true);
+  const footInsetRef = useRef(footInset);
+  useLayoutEffect(() => {
+    footInsetRef.current = footInset;
+  }, [footInset]);
 
   /*
    * A return to the foot the reader asked for, still travelling.
@@ -291,6 +296,7 @@ export function ConversationTranscript({
     if (box.firstElementChild) resize.observe(box.firstElementChild);
     // Opening an item stops following the foot and scrolls only as far as keeps its top in view.
     let reveal: ResizeObserver | undefined;
+    let revealTimer: number | undefined;
     const expand = (event: MouseEvent) => {
       const toggle = (event.target as Element).closest("button[aria-expanded='false'], button[aria-label='Expand all']");
       const item = toggle?.closest(EXPANDABLE_ITEM);
@@ -298,20 +304,25 @@ export function ConversationTranscript({
       pinnedRef.current = false;
       returningRef.current = false;
       reveal?.disconnect();
+      window.clearTimeout(revealTimer);
       const fit = () => {
         const view = box.getBoundingClientRect();
         const rect = item.getBoundingClientRect();
-        const by = Math.min(rect.bottom - view.bottom + REVEAL_GAP, rect.top - view.top - REVEAL_GAP);
+        // The queue floats over the foot, so the visible bottom sits above it.
+        const bottom = view.bottom - footInsetRef.current;
+        const by = Math.min(rect.bottom - bottom + REVEAL_GAP, rect.top - view.top - REVEAL_GAP);
         if (by > 0) box.scrollTop += by;
       };
-      reveal = new ResizeObserver(fit);
-      reveal.observe(item);
-      window.setTimeout(() => reveal?.disconnect(), 400);
+      const observer = new ResizeObserver(fit);
+      observer.observe(item);
+      reveal = observer;
+      revealTimer = window.setTimeout(() => observer.disconnect(), 400);
     };
     box.addEventListener("click", expand, true);
     return () => {
       box.removeEventListener("click", expand, true);
       reveal?.disconnect();
+      window.clearTimeout(revealTimer);
       box.removeEventListener("scroll", measure);
       box.removeEventListener("wheel", release);
       box.removeEventListener("touchstart", release);

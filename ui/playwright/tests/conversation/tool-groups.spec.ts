@@ -38,7 +38,7 @@ test("conversation: a tool group opens and closes without waiting on its animati
     await expect(group.getByTestId("conversation-tool-args").first()).toBeVisible();
   });
 
-  await test.step("3. Collapse all, clicked on its first frame, closes them all", async () => {
+  await test.step("3. Collapse all, once the group settles, closes every row and leaves the group open", async () => {
     const button = group.getByRole("button", { name: "Collapse all" });
     // Opening scrolls the group's top into view; click once it has settled.
     let last = NaN;
@@ -50,9 +50,9 @@ test("conversation: a tool group opens and closes without waiting on its animati
     }).toBe(true);
     const box = (await button.boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
     for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-expanded", "false");
-    await expect(rows.first()).toBeHidden();
+    await expect(group.getByTestId("conversation-tool-args").first()).toBeHidden();
   });
 });
 
@@ -60,6 +60,8 @@ test("conversation: a decided approval shows each outcome in place of its choice
   await page.goto(WITH_TOOL_GROUP);
   const record = page.getByTestId("conversation-tool-approval-record");
   await expect(record.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
+  await record.getByTestId("conversation-approval-outcome").first().hover();
+  await expect(page.getByRole("tooltip")).toHaveText("The request to run this tool was allowed.");
   await expect(record.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
   await expect(record.getByRole("img", { name: "Allowed" })).toBeVisible();
   await expect(record.getByRole("img", { name: "Denied" })).toBeVisible();

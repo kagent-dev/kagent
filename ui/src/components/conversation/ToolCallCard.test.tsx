@@ -98,7 +98,7 @@ describe("ToolCallGroup", () => {
     expect(within(screen.getAllByTestId("conversation-tool-call")[0]!).getByTestId("conversation-tool-result")).toBeTruthy();
   });
 
-  it("opens the group and every row's details with Expand all, and closes them with Collapse all", () => {
+  it("opens the group and every row's details with Expand all, and closes only the rows with Collapse all", () => {
     render(
       <ThemeProvider theme={themeFor("light")}>
         <ToolCallGroup parts={parts} />
@@ -114,14 +114,14 @@ describe("ToolCallGroup", () => {
     expect(screen.getAllByTestId("conversation-tool-result").filter((el) => !el.closest("[inert]"))).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
-    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
     expect(rowToggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
     expect(screen.getAllByTestId("conversation-tool-result").filter((el) => !el.closest("[inert]"))).toHaveLength(0);
-    expect(visibleRows().map((row) => row.dataset.toolName)).toEqual(["get_logs", "screenshot"]);
+    expect(visibleRows()).toHaveLength(3);
 
     // The header still toggles on its own, leaving each row's details as they were.
     fireEvent.click(groupToggle);
-    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
+    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Expand all" })).toBeTruthy();
     expect(rowToggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
   });

@@ -48,8 +48,9 @@ const reasonBoxCss = (theme: Theme) =>
 // Shared by the prompt and its record, so open arguments stay open when one replaces the other.
 const openArgs = new Set<string>();
 
-// Tools shown as a prompt on this page; their record animates its outcome in once.
-const prompted = new Set<string>();
+// When each tool's prompt closed; a record that replaces it soon after animates its outcome in.
+const promptClosedAt = new Map<string, number>();
+const REPLACED_WITHIN_MS = 1000;
 
 const settle = keyframes({ from: { opacity: 0, transform: "scale(0.9)" }, to: { opacity: 1, transform: "none" } });
 
@@ -213,14 +214,16 @@ function Row({
   const tile = useNestedTile();
   const { tool, decision } = row;
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
-  const [animate] = useState(() => !controls && prompted.has(tool.id));
+  const [animate] = useState(() => !controls && Date.now() - (promptClosedAt.get(tool.id) ?? -Infinity) < REPLACED_WITHIN_MS);
   useEffect(() => {
-    if (controls) prompted.add(tool.id);
-    else prompted.delete(tool.id);
+    if (!controls) return;
+    return () => {
+      promptClosedAt.set(tool.id, Date.now());
+    };
   }, [controls, tool.id]);
   const line = (
     <>
-      <StatusIcon state={state} />
+      <StatusIcon state={state} label={outcomeLabel(state, tool)} />
       <span
         data-testid={controls ? "conversation-approval-tool" : undefined}
         css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}
@@ -289,48 +292,52 @@ function Row({
           </div>
         )}
         {!controls && state !== "pending" ? (
-          <span
-            data-testid="conversation-approval-outcome"
-            css={{
-              alignSelf: "center",
-              flexShrink: 0,
-              marginInlineEnd: PAD,
-              padding: "1px 8px",
-              borderRadius: 999,
-              border: `1px solid ${state === "approved" ? theme.color.successBorder : theme.color.dangerBorder}`,
-              background: state === "approved" ? theme.color.successBg : theme.color.dangerBg,
-              color: state === "approved" ? theme.color.successText : theme.color.dangerText,
-              fontSize: 12,
-              fontWeight: 500,
-              lineHeight: "18px",
-              animation: animate ? `${settle} 160ms ease-out` : undefined,
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-            }}
-          >
-            {state === "approved" ? (tool.urlElicitation ? "Done" : "Allowed") : "Denied"}
-          </span>
+          <ConfigProvider theme={{ token: { motion: false } }}>
+            <Tooltip title={`The request to run this tool was ${state === "approved" ? "allowed" : "denied"}.`}>
+              <span
+                data-testid="conversation-approval-outcome"
+                css={{
+                  alignSelf: "center",
+                  flexShrink: 0,
+                  marginInlineEnd: PAD,
+                  padding: "1px 8px",
+                  borderRadius: 999,
+                  border: `1px solid ${state === "approved" ? theme.color.successBorder : theme.color.dangerBorder}`,
+                  background: state === "approved" ? theme.color.successBg : theme.color.dangerBg,
+                  color: state === "approved" ? theme.color.successText : theme.color.dangerText,
+                  fontSize: 12,
+                  fontWeight: 500,
+                  lineHeight: "18px",
+                  animation: animate ? `${settle} 160ms ease-out` : undefined,
+                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+                }}
+            >
+                {outcomeLabel(state, tool)}
+              </span>
+            </Tooltip>
+          </ConfigProvider>
         ) : hasChoices ? (
           <div css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
             <ApprovalButton
-                kind="allow"
-                isOn={state === "approved"}
-                isOff={state === "rejected"}
-                icon={<Check size={ICON} aria-hidden />}
-                disabled={controls?.isLocked}
-                onClick={() => controls?.decide(tool.id, true)}
-              >
-                {tool.urlElicitation ? "Done" : "Allow"}
-              </ApprovalButton>
+              kind="allow"
+              isOn={state === "approved"}
+              isOff={state === "rejected"}
+              icon={<Check size={ICON} aria-hidden />}
+              disabled={controls?.isLocked}
+              onClick={() => controls?.decide(tool.id, true)}
+            >
+              {tool.urlElicitation ? "Done" : "Allow"}
+            </ApprovalButton>
             <ApprovalButton
-                kind="deny"
-                isOn={state === "rejected"}
-                isOff={state === "approved"}
-                icon={<X size={ICON} aria-hidden />}
-                disabled={controls?.isLocked}
-                onClick={() => controls?.decide(tool.id, false)}
-              >
-                Deny
-              </ApprovalButton>
+              kind="deny"
+              isOn={state === "rejected"}
+              isOff={state === "approved"}
+              icon={<X size={ICON} aria-hidden />}
+              disabled={controls?.isLocked}
+              onClick={() => controls?.decide(tool.id, false)}
+            >
+              Deny
+            </ApprovalButton>
           </div>
         ) : null}
       </div>
@@ -358,11 +365,16 @@ function Row({
   );
 }
 
-function StatusIcon({ state }: { state: "pending" | "approved" | "rejected" }) {
+function outcomeLabel(state: "pending" | "approved" | "rejected", tool: HitlTool): string {
+  if (state === "pending") return "Needs approval";
+  if (state === "rejected") return "Denied";
+  return tool.urlElicitation ? "Done" : "Allowed";
+}
+
+function StatusIcon({ state, label }: { state: "pending" | "approved" | "rejected"; label: string }) {
   const theme = useTheme();
   // Centred on the 20px first line.
   const props = { size: ICON, "aria-hidden": true } as const;
-  const label = state === "approved" ? "Allowed" : state === "rejected" ? "Denied" : "Needs approval";
   const icon =
     state === "approved" ? <Check {...props} css={{ color: theme.color.successText }} />
     : state === "rejected" ? <Ban {...props} css={{ color: theme.color.dangerText }} />

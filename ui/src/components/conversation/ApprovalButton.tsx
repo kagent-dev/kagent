@@ -16,11 +16,11 @@ function looks(theme: Theme, mode: ThemeMode, kind: ApprovalButtonKind, isOn: bo
     return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
   }
   if (kind === "default") return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
-  // Not chosen: muted text, over 4.5:1, with no edge; the label identifies it.
-  if (isOff) return { bg: "transparent", press: c.rowPressBg, border: "transparent", color: c.textMuted };
-  // The status tag's border colour; the text label carries the contrast.
+  // Not chosen: a quiet solid edge and muted text, over 4.5:1.
+  if (isOff) return { bg: "transparent", press: c.rowPressBg, border: c.border, color: c.textMuted };
+  // The status tag's border colour, nudged toward its text for 3:1 on a row tile.
   const [tagBorder, tagText] = kind === "allow" ? [c.successBorder, c.successText] : [c.dangerBorder, c.dangerText];
-  const outline = tagBorder;
+  const outline = mix(tagBorder, tagText, 0.4);
   // Chosen: a muted solid fill with light ink, over 4.5:1; darkened on the light theme.
   if (isOn) {
     const fill = mode === "light" ? mix(tagBorder, "#000000", 0.25) : tagBorder;

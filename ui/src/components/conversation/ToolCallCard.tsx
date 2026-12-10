@@ -108,8 +108,9 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
           <ExpandAllButton
             testId="conversation-tool-group-expand-all"
             isAllOpen={isAllOpen}
+            // Collapse all closes the rows but leaves the group open.
             onClick={() => {
-              setOpen(!isAllOpen);
+              setOpen(true);
               setOpenRows(new Set(isAllOpen ? [] : withDetails));
             }}
             // Centred on the 36px line, past the 12px padding, chevron and gap.
@@ -315,15 +316,16 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
 function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?: boolean }) {
   const theme = useTheme();
   const props = { size: 14, "aria-hidden": true, css: { flexShrink: 0, color: iconColor(theme, status) } };
-  if (status === "running") return <LoaderCircle {...props} css={{ ...props.css, animation: `${spin} 1s linear infinite` }} />;
-  if (neutral) return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
-  const Icon = status === "failed" ? X : status === "not run" ? Ban : status === "no result" ? CircleDashed : Check;
+  if (neutral && status !== "running") return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
+  const spinner = status === "running" ? { animation: `${spin} 1s linear infinite` } : undefined;
+  if (neutral) return <LoaderCircle {...props} css={{ ...props.css, ...spinner }} />;
+  const Icon = status === "running" ? LoaderCircle : status === "failed" ? X : status === "not run" ? Ban : status === "no result" ? CircleDashed : Check;
   // The icon is the row's only status, so it names it on hover and to screen readers.
   return (
     <ConfigProvider theme={{ token: { motion: false } }}>
       <Tooltip title={STATUS_LABEL[status]}>
         <span role="img" aria-label={STATUS_LABEL[status]} data-testid="conversation-tool-status" css={{ display: "inline-flex" }}>
-          <Icon {...props} />
+          <Icon {...props} css={{ ...props.css, ...spinner }} />
         </span>
       </Tooltip>
     </ConfigProvider>
