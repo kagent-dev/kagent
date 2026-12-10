@@ -331,6 +331,15 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		} else {
 			outcome, runErr = continued.pending.Resume(runCtx, turn.InputResponse, sink)
 		}
+		if runErr == nil && outcome.Pending != nil && outcome.Failure == nil && !apia2a.HITLActive(ctx) {
+			if _, ok := outcome.Pending.Request().(*runtime.URLElicitationRequest); ok {
+				cleanupErr := outcome.Pending.Cancel(runCtx, sink)
+				outcome = runtime.Outcome{Failure: &runtime.Failure{Message: "The client does not support URL interactions."}}
+				if cleanupErr != nil {
+					runErr = &runtime.CancellationError{Err: cleanupErr}
+				}
+			}
+		}
 		var cancellationErr *runtime.CancellationError
 		if errors.As(runErr, &cancellationErr) {
 			active.cancelErr = cancellationErr
@@ -620,7 +629,10 @@ func pendingInputMessage(reqCtx *a2asrv.ExecutorContext, request runtime.InputRe
 		if request.ID == "" || request.URL == "" {
 			return nil, fmt.Errorf("runtime URL elicitation request is incomplete")
 		}
-		message := taskMessage(reqCtx, request.Message)
+		if err := apia2a.ValidateElicitationURL(request.URL); err != nil {
+			return nil, err
+		}
+		message := taskMessage(reqCtx, fmt.Sprintf("%s asks you to open a link to continue. %s", request.Server, request.URL))
 		if err := apia2a.AttachHITL(message, apia2a.URLElicitationRequest{
 			Type: apia2a.HITLTypeURLElicitationRequest, ID: request.ID, Server: request.Server,
 			Message: request.Message, URL: request.URL, ElicitationID: request.ElicitationID,
