@@ -26,7 +26,7 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 		return nil, egress.Access{}, NewValidationError("workspace.repositories supports at most one repository")
 	}
 	source := selected.Repositories[0]
-	config := &configv1.GitWorkspaceConfig{Url: source.URL, Ref: source.Ref, Authorization: source.CredentialRef != nil}
+	config := &configv1.GitWorkspaceConfig{Url: source.URL, Ref: source.Ref, Authorization: source.CredentialRef != nil, Depth: source.Depth}
 	if err := workspace.Validate(config); err != nil {
 		return nil, egress.Access{}, NewValidationError("invalid workspace: %v", err)
 	}

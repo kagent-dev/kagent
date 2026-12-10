@@ -38,4 +38,12 @@ type GitWorkspaceSource struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != '' && self.key != '' && (!has(self.optional) || !self.optional)",message="credentialRef requires a Secret name and key and cannot be optional"
 	// +optional
 	CredentialRef *corev1.SecretKeySelector `json:"credentialRef,omitempty"`
+	// Depth is the number of commits, ending at Ref, that preparation fetches.
+	// Omit it to fetch Ref alone. Raise it when the runtime needs history
+	// without network access to the repository, for example to diff a change
+	// against an ancestor such as its merge base. A depth beyond the
+	// repository's history fetches the whole history.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Depth int32 `json:"depth,omitempty"`
 }

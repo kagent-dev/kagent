@@ -2943,6 +2943,8 @@ type GitWorkspaceConfig struct {
 	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Ref           string                 `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
 	Authorization bool                   `protobuf:"varint,3,opt,name=authorization,proto3" json:"authorization,omitempty"`
+	// Number of commits to fetch, ending at ref. Zero fetches ref alone.
+	Depth         int32 `protobuf:"varint,4,opt,name=depth,proto3" json:"depth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2996,6 +2998,13 @@ func (x *GitWorkspaceConfig) GetAuthorization() bool {
 		return x.Authorization
 	}
 	return false
+}
+
+func (x *GitWorkspaceConfig) GetDepth() int32 {
+	if x != nil {
+		return x.Depth
+	}
+	return 0
 }
 
 var File_kagent_config_v1_adk_proto protoreflect.FileDescriptor
@@ -3336,11 +3345,12 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"runtime.telemetry.service_identity\x12bruntime telemetry resource_attributes must not override compiled service.name or service.namespace\x1ac!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)R\ttelemetry\x12I\n" +
 	"\rbuiltin_tools\x18\v \x01(\v2$.kagent.config.v1.BuiltinToolsConfigR\fbuiltinToolsB\a\n" +
 	"\x05_portB\x15\n" +
-	"\x13_max_content_length\"\x9f\x01\n" +
+	"\x13_max_content_length\"\xbe\x01\n" +
 	"\x12GitWorkspaceConfig\x12&\n" +
 	"\x03url\x18\x01 \x01(\tB\x14\xbaH\x11r\x0f\x10\x01\x18\x80\x10:\bhttps://R\x03url\x12;\n" +
 	"\x03ref\x18\x02 \x01(\tB)\xbaH&r$\x10\x01\x18\x80\x022\x1d^[A-Za-z0-9][A-Za-z0-9._/-]*$R\x03ref\x12$\n" +
-	"\rauthorization\x18\x03 \x01(\bR\rauthorizationBCZAgithub.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1b\x06proto3"
+	"\rauthorization\x18\x03 \x01(\bR\rauthorization\x12\x1d\n" +
+	"\x05depth\x18\x04 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x05depthBCZAgithub.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1b\x06proto3"
 
 var (
 	file_kagent_config_v1_adk_proto_rawDescOnce sync.Once

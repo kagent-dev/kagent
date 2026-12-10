@@ -457,4 +457,6 @@ message GitWorkspaceConfig {
     pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
   }];
   bool authorization = 3;
+  // Number of commits to fetch, ending at ref. Zero fetches ref alone.
+  int32 depth = 4 [(buf.validate.field).int32 = {gte: 0}];
 }

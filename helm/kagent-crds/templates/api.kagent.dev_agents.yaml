@@ -602,6 +602,16 @@ spec:
                               and cannot be optional
                             rule: has(self.name) && self.name != '' && self.key !=
                               '' && (!has(self.optional) || !self.optional)
+                        depth:
+                          description: |-
+                            Depth is the number of commits, ending at Ref, that preparation fetches.
+                            Omit it to fetch Ref alone. Raise it when the runtime needs history
+                            without network access to the repository, for example to diff a change
+                            against an ancestor such as its merge base. A depth beyond the
+                            repository's history fetches the whole history.
+                          format: int32
+                          minimum: 1
+                          type: integer
                         ref:
                           description: |-
                             Ref selects a full commit SHA (recommended), branch, or tag.

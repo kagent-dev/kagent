@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -227,6 +228,42 @@ func TestGitLogsBoundedSanitizedDiagnostics(t *testing.T) {
 	for _, forbidden := range []string{"gateway-secret", "header-secret", "password", "query-secret", "\x1b", "\x00", "\r"} {
 		require.NotContains(t, record.Stderr, forbidden)
 	}
+}
+
+func TestInitializeDepth(t *testing.T) {
+	fixture := repository(t, false, "sha1")
+	work := filepath.Join(fixture.root, "work")
+	commits := []string{fixture.commit}
+	for _, content := range []string{"second revision\n", "third revision\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(work, "README.md"), []byte(content), 0o644))
+		runGit(t, work, "commit", "-s", "-a", "-m", strings.TrimSpace(content))
+		commits = append(commits, runGit(t, work, "rev-parse", "HEAD"))
+	}
+	runGit(t, work, "push", filepath.Join(fixture.root, "repo.git"), "HEAD:main")
+	head := commits[2]
+	for _, test := range []struct {
+		name    string
+		depth   int32
+		history int
+	}{
+		{"unset fetches the commit alone", 0, 1},
+		{"one", 1, 1},
+		{"two reaches the parent", 2, 2},
+		{"beyond the history fetches all of it", 10, 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			require.NoError(t, Initialize(t.Context(), dataDir, &configv1.GitWorkspaceConfig{Url: fixture.config.Url, Ref: head, Depth: test.depth}))
+			checkout := Path(dataDir)
+			require.Equal(t, head, runGit(t, checkout, "rev-parse", "HEAD"))
+			require.Equal(t, strconv.Itoa(test.history), runGit(t, checkout, "rev-list", "--count", "HEAD"))
+			if test.history > 1 {
+				// The parent is present, so a diff against it needs no network access.
+				require.Equal(t, "README.md", runGit(t, checkout, "diff", "--name-only", commits[1], head))
+			}
+		})
+	}
+	require.Error(t, Validate(&configv1.GitWorkspaceConfig{Url: fixture.config.Url, Ref: head, Depth: -1}))
 }
 
 func TestMovingBranchIsResolvedOnlyDuringPreparation(t *testing.T) {
