@@ -199,7 +199,7 @@ func TestModelServiceCRUD(t *testing.T) {
 	}
 	if len(supportedModels.GetProviders()) != 11 ||
 		supportedModels.GetProviders()[0].GetProvider() != "OpenAI" ||
-		supportedModels.GetProviders()[0].GetModels()[0].GetName() != "gpt-5.6-terra" ||
+		supportedModels.GetProviders()[0].GetModels()[0].GetName() != "gpt-6.1-terra" ||
 		supportedModels.GetProviders()[3].GetProvider() != "Foundry" {
 		t.Fatalf("ListSupportedModels() = %+v", supportedModels.GetProviders())
 	}

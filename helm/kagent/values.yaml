@@ -748,7 +748,7 @@ providers:
   annotations: {}
   openAI:
     provider: OpenAI
-    model: "gpt-5-mini"
+    model: "gpt-6.1-terra"
     apiKeySecretRef: kagent-openai
     apiKeySecretKey: OPENAI_API_KEY
     # Provider options rendered into spec.openAI of the generated ModelConfig.
