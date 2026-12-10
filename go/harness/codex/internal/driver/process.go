@@ -16,7 +16,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
@@ -80,7 +79,26 @@ func (d *ProcessDriver) Validate(ctx context.Context) error {
 // Run initializes App Server, starts or resumes the Actor's native thread, and
 // emits the turn's ordered runtime events.
 func (d *ProcessDriver) Run(ctx context.Context, turn runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
-	return d.run(ctx, turn, nil, sink)
+	outcome, err := d.run(ctx, turn, nil, sink)
+	return d.resumeAutomaticCalls(ctx, outcome, err, sink)
+}
+
+func (d *ProcessDriver) resumeAutomaticCalls(ctx context.Context, outcome runtime.Outcome, err error, sink runtime.EventSink) (runtime.Outcome, error) {
+	for err == nil && outcome.Pending != nil {
+		pending, ok := outcome.Pending.(*deferredTurn)
+		if !ok || !pending.record.PolicyApproved {
+			break
+		}
+		id := pending.record.Approval.ID
+		outcome, err = pending.resume(ctx, &runtime.ApprovalDecision{ID: id, Approved: true}, sink)
+		if next, ok := outcome.Pending.(*deferredTurn); ok && next.record.Approval != nil && next.record.Approval.ID == id {
+			if cleanupErr := next.Cancel(ctx, sink); cleanupErr != nil {
+				return runtime.Outcome{}, &runtime.CancellationError{Err: cleanupErr}
+			}
+			return runtime.Outcome{Failure: &runtime.Failure{Message: "Unable to continue the MCP tool call."}}, nil
+		}
+	}
+	return outcome, err
 }
 
 type turnToolOutput struct {
@@ -327,11 +345,8 @@ func (d *ProcessDriver) handleServerRequest(client *rpcClient, translator *event
 			ToolName   string         `json:"tool_name"`
 			ToolParams map[string]any `json:"tool_params"`
 		} `json:"_meta"`
-		Message       string `json:"message"`
-		ServerName    string `json:"serverName"`
-		Mode          string `json:"mode"`
-		URL           string `json:"url"`
-		ElicitationID string `json:"elicitationId"`
+		Message    string `json:"message"`
+		ServerName string `json:"serverName"`
 	}
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return nil, false, fmt.Errorf("decode Codex MCP approval request: %w", err)
@@ -341,20 +356,14 @@ func (d *ProcessDriver) handleServerRequest(client *rpcClient, translator *event
 		return nil, false, fmt.Errorf("Codex MCP request does not match the active turn")
 	}
 	if params.Meta.Kind != "mcp_tool_call" {
-		// A URL elicitation parks the root call that asked for it. A form is
-		// declined: what the person typed into it would reach the model's context.
-		if _, called := translator.elicitedTool(params.ThreadID, params.ServerName); called && !child && params.Mode == "url" && a2a.ValidateElicitationURL(params.URL) == nil {
-			return &runtime.URLElicitationRequest{ID: uuid.NewString(), Server: params.ServerName, Message: params.Message, URL: params.URL, ElicitationID: params.ElicitationID}, true, nil
-		}
 		return nil, false, client.respond(message.ID, map[string]any{"action": "decline", "content": map[string]any{}})
-	}
-	if _, protected := d.config.ApprovalServers[params.ServerName]; !protected {
-		return nil, false, client.respond(message.ID, map[string]any{"action": "accept", "content": map[string]any{}})
 	}
 	if child {
-		// DATA continuation currently resumes only the root thread. Decline a
-		// child callback without releasing a protected call or failing its parent.
-		return nil, false, client.respond(message.ID, map[string]any{"action": "decline", "content": map[string]any{}})
+		action := "accept"
+		if _, protected := d.config.ApprovalServers[params.ServerName]; protected {
+			action = "decline"
+		}
+		return nil, false, client.respond(message.ID, map[string]any{"action": action, "content": map[string]any{}})
 	}
 	callID, name, err := translator.approvalTool(params.ThreadID, params.ServerName, params.Meta.ToolName, params.Meta.ToolParams)
 	if err != nil {

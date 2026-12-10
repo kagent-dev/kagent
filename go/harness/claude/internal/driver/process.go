@@ -42,7 +42,8 @@ type ProcessConfig struct {
 	MaxEventBytes          int
 	MaxStderrBytes         int
 	InterruptGrace         time.Duration
-	ApprovalBroker         *ApprovalBroker
+	ToolBroker             *ToolBroker
+	Tools                  ToolCaller
 	// AwaitTelemetry holds each prompt until Claude Code telemetry has
 	// initialized.
 	AwaitTelemetry bool
@@ -60,17 +61,19 @@ type parseItem struct {
 }
 
 type processSession struct {
-	command   *exec.Cmd
-	items     <-chan parseItem
-	stopEmit  chan struct{}
-	wait      <-chan error
-	stderr    *utils.BoundedBuffer
-	terminal  *runtime.Outcome
-	sessionID string
-	deferred  *DeferredTool
-	stopOnce  sync.Once
-	canceled  bool
-	seed      *DeferredTool
+	command            *exec.Cmd
+	items              <-chan parseItem
+	stopEmit           chan struct{}
+	wait               <-chan error
+	stderr             *utils.BoundedBuffer
+	terminal           *runtime.Outcome
+	sessionID          string
+	deferred           *DeferredTool
+	stopOnce           sync.Once
+	canceled           bool
+	seed               *DeferredTool
+	requiresSeedResult bool
+	seedResultSeen     bool
 }
 
 // processStartError proves that no native process ran for this attempt.
@@ -120,7 +123,7 @@ func (d *ProcessDriver) Args(turn runtime.Turn) []string {
 		// it on every resume, so an upgraded Session would keep its old instructions.
 		"--system-prompt-snapshot", "off",
 	}
-	if d.config.ApprovalBroker != nil {
+	if d.config.ToolBroker != nil {
 		args = append(args,
 			"--setting-sources", "",
 			"--add-dir", d.config.Workspace,
@@ -153,7 +156,8 @@ func (d *ProcessDriver) Args(turn runtime.Turn) []string {
 
 // Run supervises one Claude Code process and emits its ordered runtime events.
 func (d *ProcessDriver) Run(ctx context.Context, turn runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
-	return d.run(ctx, turn, sink, nil)
+	outcome, err := d.run(ctx, turn, sink, nil)
+	return d.resumeAutomaticCalls(ctx, outcome, err, sink)
 }
 
 func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime.EventSink, seed *DeferredTool) (outcome runtime.Outcome, returnErr error) {
@@ -206,8 +210,19 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
 	if err != nil {
 		logging.FromContext(ctx).WarnContext(ctx, "failed to read the Claude session usage, so this turn adds no tokens that only its totals show", "error", err)
 	}
-	if d.config.ApprovalBroker != nil {
-		d.config.ApprovalBroker.clearElicitation()
+	if d.config.ToolBroker != nil {
+		d.config.ToolBroker.beginProcess()
+	}
+	requiresSeedResult := false
+	if seed != nil && d.config.ToolBroker != nil {
+		broker := d.config.ToolBroker
+		broker.mu.Lock()
+		record, err := loadDeferred(broker.directory, d.config.MaxEventBytes)
+		broker.mu.Unlock()
+		if err != nil {
+			return runtime.Outcome{}, err
+		}
+		requiresSeedResult = record != nil && record.Result != nil && !record.Canceling
 	}
 	if err := cmd.Start(); err != nil {
 		return runtime.Outcome{}, fmt.Errorf("start Claude: %w", err)
@@ -242,6 +257,7 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
 	}()
 	session := &processSession{
 		command: cmd, items: items, stopEmit: stopEmit, wait: waitDone, stderr: stderr, seed: seed,
+		requiresSeedResult: requiresSeedResult,
 	}
 	go sendPrompt(ctx, stdin, message, gate, parseDone)
 	defer d.stopSession(session, sink)
@@ -249,17 +265,8 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
 	if err != nil {
 		return outcome, err
 	}
-	var elicitation *observedElicitation
-	if d.config.ApprovalBroker != nil {
-		elicitation = d.config.ApprovalBroker.takeElicitation(session.sessionID)
-	}
-	switch {
-	case session.deferred != nil && elicitation != nil:
-		return runtime.Outcome{}, fmt.Errorf("Claude deferred a tool while waiting for a URL elicitation")
-	case session.deferred != nil:
+	if session.deferred != nil {
 		return d.parkDeferred(turn, session.sessionID, session.deferred)
-	case elicitation != nil && outcome.Failure == nil && ctx.Err() == nil:
-		return d.parkElicitation(turn, session.sessionID, elicitation)
 	}
 	return outcome, nil
 }
@@ -379,6 +386,9 @@ func (d *ProcessDriver) consume(ctx context.Context, session *processSession, si
 			}
 			if item.event != nil {
 				if item.event.Kind == EventDeferred {
+					if session.requiresSeedResult && !session.seedResultSeen {
+						return runtime.Outcome{}, fmt.Errorf("Claude deferred another tool before consuming its saved result")
+					}
 					if session.terminal != nil || session.deferred != nil {
 						return runtime.Outcome{}, fmt.Errorf("duplicate Claude deferred result")
 					}
@@ -390,8 +400,11 @@ func (d *ProcessDriver) consume(ctx context.Context, session *processSession, si
 					session.terminal = &runtime.Outcome{}
 					continue
 				}
-				outcome, err := emitEvent(*item.event, sink, session.terminal != nil)
+				outcome, err := d.emitEvent(*item.event, sink, session.terminal != nil)
 				if err == nil {
+					if session.seed != nil && item.event.Kind == EventToolActivity && item.event.ToolPhase == "completed" && item.event.ToolID == session.seed.ID {
+						session.seedResultSeen = true
+					}
 					if item.event.Kind == EventSessionStarted {
 						if session.sessionID != "" && session.sessionID != item.event.SessionID {
 							return runtime.Outcome{}, fmt.Errorf("Claude changed session ID during an active process")
@@ -421,6 +434,9 @@ func (d *ProcessDriver) consume(ctx context.Context, session *processSession, si
 			if session.terminal == nil {
 				return runtime.Outcome{}, fmt.Errorf("claude process exited without a terminal result")
 			}
+			if session.requiresSeedResult && !session.seedResultSeen {
+				return runtime.Outcome{}, fmt.Errorf("Claude did not consume the saved MCP tool result")
+			}
 			if cleaning && (session.deferred != nil || session.terminal.Failure != nil) {
 				return runtime.Outcome{}, fmt.Errorf("Claude did not settle its canceled replay")
 			}
@@ -446,15 +462,15 @@ func (d *ProcessDriver) consume(ctx context.Context, session *processSession, si
 
 // Close releases the ephemeral permission and hook listener.
 func (d *ProcessDriver) Close() error {
-	if d.config.ApprovalBroker != nil {
-		return d.config.ApprovalBroker.Close()
+	if d.config.ToolBroker != nil {
+		return d.config.ToolBroker.Close()
 	}
 	return nil
 }
 
 // emitEvent translates a Claude event to a runtime event and emits it to the
 // provided event sink, which is then consumed by the shared A2A executor.
-func emitEvent(event Event, sink runtime.EventSink, terminal bool) (*runtime.Outcome, error) {
+func (d *ProcessDriver) emitEvent(event Event, sink runtime.EventSink, terminal bool) (*runtime.Outcome, error) {
 	if terminal {
 		return nil, fmt.Errorf("claude emitted %s after its terminal result", event.Kind)
 	}
@@ -468,6 +484,11 @@ func emitEvent(event Event, sink runtime.EventSink, terminal bool) (*runtime.Out
 		case "started":
 			call := runtime.ToolCall{ID: event.ToolID, Name: event.ToolName, Arguments: event.Metadata, ParentToolID: event.ParentToolID}
 			call.MCPServer, call.MCPTool = splitMCPName(event.ToolName)
+			if d.config.ToolBroker != nil {
+				if server, tool, err := d.config.ToolBroker.mcpTool(event.ToolName); err == nil {
+					call.MCPServer, call.MCPTool = server, tool
+				}
+			}
 			return nil, sink.ToolCall(call)
 		case "completed":
 			return nil, sink.ToolResult(runtime.ToolResult{

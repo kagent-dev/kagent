@@ -23,7 +23,7 @@ const (
 	Version = 5
 	// PinnedClaudeVersion is the Claude Code release the image installs. A bump
 	// must recheck the telemetry gate in the driver.
-	PinnedClaudeVersion                 = "2.1.285"
+	PinnedClaudeVersion                 = "2.1.341"
 	ClaudeConfigDirEnvName              = "CLAUDE_CONFIG_DIR"
 	AdditionalInstructionsEnvName       = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"
 	DisableUpdatesEnvName               = "DISABLE_UPDATES"
