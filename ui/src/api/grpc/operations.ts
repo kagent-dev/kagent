@@ -566,6 +566,7 @@ const INSTANCE_OPERATION_BY_ENUM: Record<
   [RuntimeOperation.RESUME]: "resume",
   [RuntimeOperation.DELETE]: "delete",
   [RuntimeOperation.REVERT]: "revert",
+  [RuntimeOperation.UPGRADE]: "upgrade",
 };
 
 /**

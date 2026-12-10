@@ -50,6 +50,11 @@ type Revision struct {
 	AgentUID  string
 	Namespace string
 
+	// HarnessType names the runtime that owns the Actor's durable state. It is
+	// not part of the revision's identity, which the image and configuration
+	// already determine.
+	HarnessType HarnessType
+
 	// Image and Environment describe the runtime container.
 	Image       string
 	Command     []string

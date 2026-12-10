@@ -36,7 +36,7 @@ test("live: schedule configuration persists through the browser and controller",
     await page.getByTestId("schedule-timeout").fill("90.001");
     await page.getByTestId("schedule-enabled").uncheck();
     await page.getByTestId("schedule-submit").click();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `Schedule: ${name}`, exact: true })).toBeVisible();
     detailURL = page.url();
     await page.reload();
     await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeEnabled();

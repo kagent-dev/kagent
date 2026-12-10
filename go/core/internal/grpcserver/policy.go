@@ -89,6 +89,7 @@ func DefaultMethodPolicies() MethodPolicies {
 	policies[apiv1.SessionService_SetSessionNameIfEmpty_FullMethodName] = auth.AccessUpdate
 	policies[apiv1.SessionService_SetSessionRecap_FullMethodName] = auth.AccessUpdate
 	policies[apiv1.SessionService_RevertSession_FullMethodName] = auth.AccessUpdate
+	policies[apiv1.SessionService_UpgradeSession_FullMethodName] = auth.AccessUpdate
 	policies[apiv1.SessionService_DeleteSession_FullMethodName] = auth.AccessDelete
 	policies[apiv1.SessionService_CreateSessionShare_FullMethodName] = auth.AccessCreate
 	policies[apiv1.SessionService_ListSessionShares_FullMethodName] = auth.AccessRead

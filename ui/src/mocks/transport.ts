@@ -81,6 +81,7 @@ import type {
   MessageShape,
 } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { parseSchedule } from "@/components/scheduled-runs/scheduleTiming";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { Transport, UnaryResponse } from "@connectrpc/connect";
 import { HarnessService } from "@/generated/kagent/api/v1/harnesses_pb";
@@ -171,13 +172,15 @@ import {
   renameCheckpoint,
   saveCheckpoint,
 } from "./state";
-import type { MockCheckpoint } from "./state";
+import type { MockCheckpoint, Seed } from "./state";
 import { mockForkTranscript, mockLatestTaskId } from "@/api/conversation/mockConversationClient";
 
 /** What a fake is told about the call it is answering. */
 interface MockCall {
   /** The scenario in force. `error` never reaches a fake; `empty` does. */
   readonly scenario: MockScenario;
+  /** Which fixtures the resource lists start from. */
+  readonly seed: Seed;
   /** The call's headers, after any request transform has run. */
   readonly headers: Record<string, string>;
   /** `Service/Method`, for messages that should say what failed. */
@@ -254,6 +257,20 @@ export const mockTransport: Transport = {
       );
     }
 
+    // `?fail=create:a,b` fails the creates of resources named a or b, for a run where only some fail.
+    const failedCreates = new URLSearchParams(window.location.search).get("fail")?.match(/^create:(.+)$/)?.[1].split(",");
+    if (failedCreates && /\/Create/.test(rpc) && failedCreates.includes((message as { ref?: { name?: string } }).ref?.name ?? "")) {
+      throw new ConnectError("The mock backend was asked to fail this create.", Code.Internal);
+    }
+
+    // `?fail=models` fails only the model list, for a page that reads it beside others.
+    if (
+      new URLSearchParams(window.location.search).get("fail") === "models" &&
+      rpc === rpcName(ModelService.method.listModelConfigs)
+    ) {
+      throw new ConnectError("The mock backend was asked to fail the model list.", Code.Internal);
+    }
+
     // Namespace discovery and models can be denied independently of the resource lists.
     if (scenario === "denied" && (
       rpc === rpcName(SystemService.method.listNamespaces) ||
@@ -261,8 +278,19 @@ export const mockTransport: Transport = {
     )) {
       throw new ConnectError("Not authorized", Code.PermissionDenied);
     }
+    // A read-only caller: every write is refused.
+    if (scenario === "denied" && /\/(Create|Update|Delete)/.test(rpc)) {
+      throw new ConnectError(`Not authorized to call ${rpc}`, Code.PermissionDenied);
+    }
 
-    const result = await fake(message as never, { scenario, headers, rpc });
+    // `fresh` is `empty` plus what the chart installs, so fakes see it as `empty` with a seed.
+    const seed: Seed = scenario === "fresh" ? "chart" : scenario === "empty" ? "none" : "all";
+    const result = await fake(message as never, {
+      scenario: scenario === "fresh" ? "empty" : scenario,
+      seed,
+      headers,
+      rpc,
+    });
     const output = create(method.output, result as MessageInitShape<O>);
 
     return {
@@ -419,15 +447,12 @@ const specOf = (resource: { value?: JsonObject } | undefined) =>
   ({} as ModelConfigSpec);
 
 on(ModelService.method.listModelConfigs, (_input, call) => ({
-  modelConfigs: call.scenario === "empty" ? [] : allModels().map(modelMessage),
+  modelConfigs: allModels(call.seed).map(modelMessage),
 }));
 
 on(ModelService.method.getModelConfig, (input, call) => {
   const wanted = refString(input.ref);
-  const found =
-    call.scenario === "empty"
-      ? undefined
-      : allModels().find((model) => model.ref === wanted);
+  const found = allModels(call.seed).find((model) => model.ref === wanted);
   if (!found) throw notFound(`model configuration ${wanted}`);
   return { modelConfig: modelMessage(found) };
 });
@@ -454,18 +479,16 @@ on(ModelService.method.deleteModelConfig, (input) => {
  * list. Every fixture provider is a stock one today; one marked `configured`
  * flows into the other RPC without this file changing.
  */
-on(ModelService.method.listSupportedModelProviders, (_input, call) => ({
-  providers:
-    call.scenario === "empty"
-      ? []
-      : mockProviders
-          .filter((provider) => provider.source !== "configured")
-          .map((provider) => ({
-            name: provider.name,
-            type: provider.type,
-            requiredParams: provider.requiredParams,
-            optionalParams: provider.optionalParams,
-          })),
+// Stock providers and their models ship with the controller, so even an empty install serves them.
+on(ModelService.method.listSupportedModelProviders, () => ({
+  providers: mockProviders
+    .filter((provider) => provider.source !== "configured")
+    .map((provider) => ({
+      name: provider.name,
+      type: provider.type,
+      requiredParams: provider.requiredParams,
+      optionalParams: provider.optionalParams,
+    })),
 }));
 
 on(ModelService.method.listConfiguredProviders, (_input, call) => ({
@@ -481,17 +504,14 @@ on(ModelService.method.listConfiguredProviders, (_input, call) => ({
           })),
 }));
 
-on(ModelService.method.listSupportedModels, (_input, call) => ({
-  providers:
-    call.scenario === "empty"
-      ? []
-      : Object.entries(mockProviderModels).map(([provider, models]) => ({
-          provider,
-          models: models.map((model) => ({
-            name: model.name,
-            functionCalling: model.function_calling,
-          })),
-        })),
+on(ModelService.method.listSupportedModels, () => ({
+  providers: Object.entries(mockProviderModels).map(([provider, models]) => ({
+    provider,
+    models: models.map((model) => ({
+      name: model.name,
+      functionCalling: model.function_calling,
+    })),
+  })),
 }));
 
 /**
@@ -512,9 +532,7 @@ on(ModelService.method.listProviderModels, (input) => ({
 
 on(ToolService.method.listToolServers, (_input, call) => ({
   toolServers:
-    call.scenario === "empty"
-      ? []
-      : allToolServers().map((server) => ({
+    allToolServers(call.seed).map((server) => ({
           ref: server.ref,
           groupKind: server.groupKind,
           discoveredTools: server.discoveredTools,
@@ -645,6 +663,7 @@ const PB_OPERATION_BY_NAME: Record<AgentInstanceOperation, RuntimeOperation> = {
   resume: RuntimeOperation.RESUME,
   delete: RuntimeOperation.DELETE,
   revert: RuntimeOperation.REVERT,
+  upgrade: RuntimeOperation.UPGRADE,
   unknown: RuntimeOperation.NONE,
 };
 
@@ -1046,10 +1065,9 @@ const instanceShareMessage = (share: AgentInstanceShare) => ({
 // ---------------------------------------------------------------------------
 
 on(HarnessService.method.listHarnesses, (input, call) => {
-  if (call.scenario === "empty") return { harnesses: [] };
   const scope = input.namespace.trim();
   return {
-    harnesses: allHarnesses()
+    harnesses: allHarnesses(call.seed)
       .filter((harness) => scope === "" || harness.namespace === scope)
       .map(harnessMessage),
   };
@@ -1063,8 +1081,8 @@ const agentTemplateMessage = (template: AgentTemplate) => ({
 });
 
 /** The template at this ref, or the controller's own `NotFound`. */
-function templateFor(namespace: string, name: string): AgentTemplate {
-  const found = allAgentTemplates().find(
+function templateFor(namespace: string, name: string, seed: Seed): AgentTemplate {
+  const found = allAgentTemplates(seed).find(
     (template) => template.namespace === namespace && template.name === name,
   );
   if (!found) {
@@ -1140,18 +1158,17 @@ function templateFromResource(
 }
 
 on(AgentTemplateService.method.listAgentTemplates, (input, call) => {
-  if (call.scenario === "empty") return { agentTemplates: [] };
   const scope = input.namespace.trim();
   return {
-    agentTemplates: allAgentTemplates()
+    agentTemplates: allAgentTemplates(call.seed)
       .filter((template) => scope === "" || template.namespace === scope)
       .map(agentTemplateMessage),
   };
 });
 
-on(AgentTemplateService.method.getAgentTemplate, (input) => ({
+on(AgentTemplateService.method.getAgentTemplate, (input, call) => ({
   agentTemplate: agentTemplateMessage(
-    templateFor(requireNamespace(input.ref?.namespace ?? ""), input.ref?.name ?? ""),
+    templateFor(requireNamespace(input.ref?.namespace ?? ""), input.ref?.name ?? "", call.seed),
   ),
 }));
 
@@ -1218,7 +1235,7 @@ on(HarnessService.method.createHarness, (input, call) => {
   if (call.scenario === "error") {
     throw new ConnectError("the mock backend was asked to fail", Code.Internal);
   }
-  if (allHarnesses().some((row) => row.namespace === namespace && row.name === name)) {
+  if (allHarnesses(call.seed).some((row) => row.namespace === namespace && row.name === name)) {
     throw new ConnectError(`Harness ${namespace}/${name} already exists`, Code.AlreadyExists);
   }
   const value = (input.resource?.value ?? {}) as JsonObject;
@@ -1284,6 +1301,9 @@ on(AgentTemplateService.method.createAgentTemplate, (input, call) => {
   if (call.scenario === "error") {
     throw new ConnectError("the mock backend was asked to fail", Code.Internal);
   }
+  if (allAgentTemplates(call.seed).some((row) => row.namespace === namespace && row.name === name)) {
+    throw new ConnectError(`AgentTemplate ${namespace}/${name} already exists`, Code.AlreadyExists);
+  }
   const value = (input.resource?.value ?? {}) as JsonObject;
   return {
     agentTemplate: agentTemplateMessage(
@@ -1297,7 +1317,7 @@ on(AgentTemplateService.method.updateAgentTemplate, (input, call) => {
   const name = input.ref?.name ?? "";
   // Reads first, so updating something that is not there fails the way it would on
   // a cluster rather than quietly creating it.
-  templateFor(namespace, name);
+  templateFor(namespace, name, call.seed);
   if (call.scenario === "error") {
     throw new ConnectError("the mock backend was asked to fail", Code.Internal);
   }
@@ -1309,10 +1329,10 @@ on(AgentTemplateService.method.updateAgentTemplate, (input, call) => {
   };
 });
 
-on(AgentTemplateService.method.deleteAgentTemplate, (input) => {
+on(AgentTemplateService.method.deleteAgentTemplate, (input, call) => {
   const namespace = requireNamespace(input.ref?.namespace ?? "");
   const name = input.ref?.name ?? "";
-  templateFor(namespace, name);
+  templateFor(namespace, name, call.seed);
   markDeleted(`${namespace}/${name}`);
   return {};
 });
@@ -1322,7 +1342,7 @@ on(AgentTemplateService.method.deleteAgentTemplate, (input) => {
 // ---------------------------------------------------------------------------
 
 on(SystemService.method.listNamespaces, (_input, call) => ({
-  namespaces: call.scenario === "empty" ? [] : mockNamespaces,
+  namespaces: call.seed === "all" ? mockNamespaces : call.seed === "chart" ? mockNamespaces.filter((row) => row.name === "kagent") : [],
 }));
 
 /** Kubernetes namespace scope for workers and pools. */
@@ -1438,11 +1458,12 @@ function substratePage<T>(rows: T[], pageSize: number, pageToken: string) {
 
 // Kubernetes only, like the controller, so it answers whatever ate-api is doing.
 on(SystemService.method.listWorkerPools, (input, call) => {
-  if (call.scenario === "empty") return { workerPools: [] };
+  // `fresh` keeps the pool the chart's harness needs; `empty` has none.
+  if (call.seed === "none") return { workerPools: [] };
   const inScope = substrateScope(input.namespace);
   return {
     workerPools: mockSubstrateInventory.workerPools
-      .filter((pool) => inScope(pool.namespace))
+      .filter((pool) => inScope(pool.namespace) && (call.seed === "all" || pool.name === "kagent-default"))
       .map(substrateWorkerPoolMessage),
   };
 });
@@ -1598,6 +1619,22 @@ function publishCallCounts(): void {
 // last thing in the file.
 publishCallCounts();
 
+/**
+ * The next occurrence, as the controller stamps it: none while paused. Only daily
+ * schedules in UTC are worked out here; any other schedule has no next run in mock mode.
+ */
+function mockNextExecution(config: ScheduledRun["config"]) {
+  if (!config || config.paused) return undefined;
+  const timing = parseSchedule(config.schedule);
+  if (timing.frequency !== "daily" || (config.timeZone || "UTC") !== "UTC") return undefined;
+  const [hour, minute] = timing.time.split(":").map(Number);
+  const now = new Date();
+  const next = new Date(now);
+  next.setUTCHours(hour, minute, 0, 0);
+  if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
+  return timestampFromDate(next);
+}
+
 // Scheduling fixtures do not run agents. Manual triggers remain pending.
 const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   id: `c686bd1d-9124-4e96-8df7-00000000000${n}`,
@@ -1607,6 +1644,7 @@ const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
   createdAt: stamp("2026-09-01T09:00:00Z"),
 }));
+for (const schedule of scheduledRuns) schedule.nextExecutionTime = mockNextExecution(schedule.config);
 /*
  * One already deleted, because a delete now leaves the detail page and a reload resets
  * these fixtures — so the state a held link lands on had no way to be read otherwise.
@@ -1658,7 +1696,7 @@ on(ScheduledRunService.method.createScheduledRun, (input) => {
   const schedule = create(ScheduledRunSchema, {
     id: randomId(), etag: randomId(), creator: MOCK_INSTANCE_CREATOR,
     agent: input.agent, config: input.config,
-    createdAt: timestampFromDate(new Date()),
+    createdAt: timestampFromDate(new Date()), nextExecutionTime: mockNextExecution(input.config),
   });
   scheduledRuns.unshift(schedule);
   scheduleRequests.set(input.requestId, schedule);
@@ -1669,6 +1707,7 @@ on(ScheduledRunService.method.updateScheduledRun, (input, call) => {
   if (schedule.deletedAt) throw new ConnectError("Schedule was deleted", Code.FailedPrecondition);
   if (schedule.etag !== input.etag) throw new ConnectError("Schedule changed. Reopen the editor and retry.", Code.Aborted);
   schedule.config = input.config;
+  schedule.nextExecutionTime = mockNextExecution(input.config);
   schedule.etag = randomId();
   return { scheduledRun: schedule };
 });
@@ -1697,14 +1736,14 @@ on(ScheduledRunService.method.listScheduledRunExecutions, (input, call) => {
 });
 
 const agentMessage = (agent: Agent) => ({ ref: { namespace: agent.namespace, name: agent.name }, resource: structured("Agent", agent.resource) });
-function agentFor(namespace: string, name: string): Agent {
-  const found = allAgents().find(agent => agent.namespace === namespace && agent.name === name);
+function agentFor(namespace: string, name: string, seed: Seed): Agent {
+  const found = allAgents(seed).find(agent => agent.namespace === namespace && agent.name === name);
   if (!found) throw notFound("Agent");
   return found;
 }
-on(AgentService.method.listAgents, (input, call) => ({ agents: call.scenario === "empty" ? [] : allAgents().filter(agent => !input.namespace || agent.namespace === input.namespace).map(agentMessage) }));
-on(AgentService.method.getAgent, input => ({ agent: agentMessage(agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "")) }));
-function writeAgent(ref: {namespace: string; name: string} | undefined, value: JsonObject | undefined, previous?: Agent): Agent {
+on(AgentService.method.listAgents, (input, call) => ({ agents: allAgents(call.seed).filter(agent => !input.namespace || agent.namespace === input.namespace).map(agentMessage) }));
+on(AgentService.method.getAgent, (input, call) => ({ agent: agentMessage(agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed)) }));
+function writeAgent(ref: {namespace: string; name: string} | undefined, value: JsonObject | undefined, seed: Seed, previous?: Agent): Agent {
   const namespace = requireNamespace(ref?.namespace ?? "");
   const name = requireOptionalName("agent", ref?.name);
   const resource = value as unknown as Agent["resource"];
@@ -1712,23 +1751,23 @@ function writeAgent(ref: {namespace: string; name: string} | undefined, value: J
   if (!name || !spec || !spec.template || Number(spec.template.inline !== undefined) + Number(spec.template.ref !== undefined) !== 1 || (spec.template.ref && !spec.template.ref.name) || !spec.harnessRef?.name) {
     throw new ConnectError("Choose exactly one inline or ref template source and a Harness reference", Code.InvalidArgument);
   }
-  const status = reconciledStatus(namespace, spec, previous);
+  const status = reconciledStatus(namespace, spec, seed, previous);
   return {ref: `${namespace}/${name}`, namespace, name, resource: {metadata: {...resource.metadata, namespace, name, generation: status?.observedGeneration}, spec, status}};
 }
 /**
  * What the controller reports once it has reconciled a written Agent (`controller/status.go`):
  * a missing ref fails ResolvedRefs and blocks later stages, and the last good revision survives.
  */
-function reconciledStatus(namespace: string, spec: Agent["resource"]["spec"], previous?: Agent): Agent["resource"]["status"] {
+function reconciledStatus(namespace: string, spec: Agent["resource"]["spec"], seed: Seed, previous?: Agent): Agent["resource"]["status"] {
   const generation = (previous?.resource.status?.observedGeneration ?? 0) + 1;
   const desiredRevision = `rev-${stableHash(JSON.stringify(spec))}`;
   const latest = previous?.resource.status?.latestSuccessfulRevision;
   const condition = (type: string, ok: boolean, reason: string, message: string) =>
     ({type, status: ok ? "True" : "False", reason, message});
   const accepted = condition("Accepted", true, "Accepted", "Agent explicitly selects its template and harness");
-  const missing = spec.template.ref && !allAgentTemplates().some(row => row.namespace === namespace && row.name === spec.template.ref?.name)
+  const missing = spec.template.ref && !allAgentTemplates(seed).some(row => row.namespace === namespace && row.name === spec.template.ref?.name)
     ? `AgentTemplate ${spec.template.ref.name} not found`
-    : !allHarnesses().some(row => row.namespace === namespace && row.name === spec.harnessRef.name)
+    : !allHarnesses(seed).some(row => row.namespace === namespace && row.name === spec.harnessRef.name)
       ? `Harness ${spec.harnessRef.name} not found` : undefined;
   if (missing) {
     return {observedGeneration: generation, desiredRevision, latestSuccessfulRevision: latest, conditions: [
@@ -1763,18 +1802,18 @@ function stableHash(text: string): string {
   for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return hash.toString(16).padStart(8, "0");
 }
-on(AgentService.method.createAgent, input => {
-  const agent = writeAgent(input.ref, input.resource?.value);
-  if (allAgents().some(row => row.ref === agent.ref)) throw new ConnectError("Agent already exists", Code.AlreadyExists);
+on(AgentService.method.createAgent, (input, call) => {
+  const agent = writeAgent(input.ref, input.resource?.value, call.seed);
+  if (allAgents(call.seed).some(row => row.ref === agent.ref)) throw new ConnectError("Agent already exists", Code.AlreadyExists);
   return {agent: agentMessage(saveAgent(agent))};
 });
-on(AgentService.method.updateAgent, input => {
-  const previous = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "");
-  const agent = writeAgent(input.ref, input.resource?.value, previous);
+on(AgentService.method.updateAgent, (input, call) => {
+  const previous = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed);
+  const agent = writeAgent(input.ref, input.resource?.value, call.seed, previous);
   return {agent: agentMessage(saveAgent(agent))};
 });
-on(AgentService.method.deleteAgent, input => {
-  const agent = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "");
+on(AgentService.method.deleteAgent, (input, call) => {
+  const agent = agentFor(input.ref?.namespace ?? "", input.ref?.name ?? "", call.seed);
   markDeleted(`Agent:${agent.ref}`);
   return {};
 });

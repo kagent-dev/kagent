@@ -26,6 +26,7 @@ const (
 	SessionService_SetSessionNameIfEmpty_FullMethodName = "/kagent.api.v1.SessionService/SetSessionNameIfEmpty"
 	SessionService_SetSessionRecap_FullMethodName       = "/kagent.api.v1.SessionService/SetSessionRecap"
 	SessionService_RevertSession_FullMethodName         = "/kagent.api.v1.SessionService/RevertSession"
+	SessionService_UpgradeSession_FullMethodName        = "/kagent.api.v1.SessionService/UpgradeSession"
 	SessionService_DeleteSession_FullMethodName         = "/kagent.api.v1.SessionService/DeleteSession"
 	SessionService_CreateSessionShare_FullMethodName    = "/kagent.api.v1.SessionService/CreateSessionShare"
 	SessionService_ListSessionShares_FullMethodName     = "/kagent.api.v1.SessionService/ListSessionShares"
@@ -53,6 +54,9 @@ type SessionServiceClient interface {
 	SetSessionRecap(ctx context.Context, in *SetSessionRecapRequest, opts ...grpc.CallOption) (*SetSessionRecapResponse, error)
 	// Restores a crashed runtime to its last snapshot without replaying its turn.
 	RevertSession(ctx context.Context, in *RevertSessionRequest, opts ...grpc.CallOption) (*RevertSessionResponse, error)
+	// Moves an idle Session to a newer revision of its Agent, keeping its
+	// conversation and workspace. Retry after a retryable error.
+	UpgradeSession(ctx context.Context, in *UpgradeSessionRequest, opts ...grpc.CallOption) (*UpgradeSessionResponse, error)
 	DeleteSession(ctx context.Context, in *DeleteSessionRequest, opts ...grpc.CallOption) (*DeleteSessionResponse, error)
 	CreateSessionShare(ctx context.Context, in *CreateSessionShareRequest, opts ...grpc.CallOption) (*CreateSessionShareResponse, error)
 	ListSessionShares(ctx context.Context, in *ListSessionSharesRequest, opts ...grpc.CallOption) (*ListSessionSharesResponse, error)
@@ -137,6 +141,16 @@ func (c *sessionServiceClient) RevertSession(ctx context.Context, in *RevertSess
 	return out, nil
 }
 
+func (c *sessionServiceClient) UpgradeSession(ctx context.Context, in *UpgradeSessionRequest, opts ...grpc.CallOption) (*UpgradeSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpgradeSessionResponse)
+	err := c.cc.Invoke(ctx, SessionService_UpgradeSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sessionServiceClient) DeleteSession(ctx context.Context, in *DeleteSessionRequest, opts ...grpc.CallOption) (*DeleteSessionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteSessionResponse)
@@ -198,6 +212,9 @@ type SessionServiceServer interface {
 	SetSessionRecap(context.Context, *SetSessionRecapRequest) (*SetSessionRecapResponse, error)
 	// Restores a crashed runtime to its last snapshot without replaying its turn.
 	RevertSession(context.Context, *RevertSessionRequest) (*RevertSessionResponse, error)
+	// Moves an idle Session to a newer revision of its Agent, keeping its
+	// conversation and workspace. Retry after a retryable error.
+	UpgradeSession(context.Context, *UpgradeSessionRequest) (*UpgradeSessionResponse, error)
 	DeleteSession(context.Context, *DeleteSessionRequest) (*DeleteSessionResponse, error)
 	CreateSessionShare(context.Context, *CreateSessionShareRequest) (*CreateSessionShareResponse, error)
 	ListSessionShares(context.Context, *ListSessionSharesRequest) (*ListSessionSharesResponse, error)
@@ -232,6 +249,9 @@ func (UnimplementedSessionServiceServer) SetSessionRecap(context.Context, *SetSe
 }
 func (UnimplementedSessionServiceServer) RevertSession(context.Context, *RevertSessionRequest) (*RevertSessionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevertSession not implemented")
+}
+func (UnimplementedSessionServiceServer) UpgradeSession(context.Context, *UpgradeSessionRequest) (*UpgradeSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpgradeSession not implemented")
 }
 func (UnimplementedSessionServiceServer) DeleteSession(context.Context, *DeleteSessionRequest) (*DeleteSessionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteSession not implemented")
@@ -392,6 +412,24 @@ func _SessionService_RevertSession_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SessionService_UpgradeSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpgradeSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).UpgradeSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_UpgradeSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).UpgradeSession(ctx, req.(*UpgradeSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SessionService_DeleteSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DeleteSessionRequest)
 	if err := dec(in); err != nil {
@@ -498,6 +536,10 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevertSession",
 			Handler:    _SessionService_RevertSession_Handler,
+		},
+		{
+			MethodName: "UpgradeSession",
+			Handler:    _SessionService_UpgradeSession_Handler,
 		},
 		{
 			MethodName: "DeleteSession",

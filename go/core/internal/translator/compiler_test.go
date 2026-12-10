@@ -337,6 +337,7 @@ func TestCompileAgentResolvesWorkerPoolSandboxClass(t *testing.T) {
 					require.Equal(t, tt.class, result.SandboxClass)
 					require.Equal(t, "selected", result.WorkerPoolName)
 					require.Equal(t, "test", result.Namespace)
+					require.Equal(t, harnessType, result.HarnessType)
 					digest, err := result.Digest()
 					if tt.class == "unsupported" {
 						require.EqualError(t, err, `unsupported sandbox class "unsupported"`)

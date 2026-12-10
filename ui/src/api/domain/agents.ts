@@ -70,6 +70,19 @@ export function agentRevisionState({ resource: { metadata, status } }: Agent): A
   return status?.desiredRevision || behind ? "preparing" : "notReported";
 }
 
+/** How long a new Agent may go unreported before polling stops; an unwatched controller never will. */
+const NOT_REPORTED_GRACE_MS = 2 * 60 * 1000;
+
+/** Whether the controller is still working toward a revision, so the status will change on its own. */
+export function isAgentSettling(agent: Agent): boolean {
+  const state = agentRevisionState(agent);
+  if (state === "notReported") {
+    const created = Date.parse(agent.resource.metadata.creationTimestamp ?? "");
+    return !Number.isNaN(created) && Date.now() - created < NOT_REPORTED_GRACE_MS;
+  }
+  return state === "preparing" || state === "updating";
+}
+
 /** A conversation starts from the last successful revision, even while a newer one is failing. */
 export function isAgentRunnable(agent: Agent): boolean {
   return Boolean(agent.resource.status?.latestSuccessfulRevision);

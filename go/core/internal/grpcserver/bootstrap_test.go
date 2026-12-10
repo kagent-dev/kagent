@@ -84,7 +84,13 @@ func TestBootstrapGeneratedClient(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	claims["aud"] = []string{substrate.RuntimeJWTAudience}
 	runtimeCtx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+issuer.Token(t, claims))
-	_, err = stub.GetBootstrapConfig(runtimeCtx, &runtimev1.BootstrapServiceGetBootstrapConfigRequest{})
+	// An upgraded Session fetches its new bundle with the runtime credential.
+	got, err = stub.GetBootstrapConfig(runtimeCtx, &runtimev1.BootstrapServiceGetBootstrapConfigRequest{})
+	require.NoError(t, err)
+	require.True(t, proto.Equal(bundle, got.GetBundle()))
+	claims["aud"] = []string{"kagent-agent-info"}
+	otherCtx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+issuer.Token(t, claims))
+	_, err = stub.GetBootstrapConfig(otherCtx, &runtimev1.BootstrapServiceGetBootstrapConfigRequest{})
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	// Bootstrap credentials must not gain authority on user or runtime APIs.
 	_, err = apiv1.NewSessionServiceClient(conn).GetSession(ctx, &apiv1.GetSessionRequest{SessionId: "00000000-0000-0000-0000-000000000001"})

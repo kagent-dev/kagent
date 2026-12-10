@@ -8,13 +8,16 @@ import { Link } from "react-router-dom";
 import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
-import { StatTile } from "@/components/dashboard/StatTile";
+import { DashboardCard, type DashboardCardStat } from "@/components/dashboard/DashboardCard";
 import { ToolsPerServerChart } from "@/components/dashboard/ToolsPerServerChart";
-import { ExtensionSlot } from "@/appExtensions";
+import { GettingStarted } from "@/components/dashboard/GettingStarted";
+import { applyNavOverrides, ExtensionSlot, useExtensionNavOverrides } from "@/appExtensions";
+import { coreNavItems } from "@/components/Structure/navItems";
 import { buildPath, paths } from "@/router/routes";
 import {
   agentRevisionState,
   useAgentInstances,
+  useAgentTemplatesAcrossNamespaces,
   useAgentsAcrossNamespaces,
   useMcpServers,
   useModels,
@@ -29,6 +32,8 @@ import {
 import { ConversationTitlePlaceholder } from "@/components/agent-instances/ConversationTitlePlaceholder";
 import { useConversationTitles } from "@/api/hooks/useConversationTitles";
 import { RefreshButton } from "@/components/table/RefreshButton";
+import { QuickstartButton } from "@/pages/agents/QuickstartEmptyState";
+import { Rocket } from "lucide-react";
 
 const { Text } = Typography;
 
@@ -65,10 +70,13 @@ export function DashboardPage() {
   const models = useModels();
   const servers = useMcpServers();
   const tools = useTools();
+  // Read only to tell an empty install apart; the page shows no template figure.
+  const templates = useAgentTemplatesAcrossNamespaces(namespaceDenied ? null : namespaceNames);
 
   const resources = [
     { label: "namespaces", resource: namespaces },
     { label: "agents", resource: definitions },
+    { label: "agent templates", resource: templates },
     { label: "conversations", resource: agents },
     { label: "model configurations", resource: models },
     { label: "MCP servers", resource: servers },
@@ -80,6 +88,17 @@ export function DashboardPage() {
   const denied = failedReads.filter(({ error }) => isPermissionDenied(error));
   const failures = failedReads.filter(({ error }) => !isPermissionDenied(error));
   const isRefreshing = resources.some((entry) => entry.resource.isValidating);
+
+  // Empty only when namespaces, agents and templates all answered in full with no agents
+  // and no templates. The other reads don't hold that decision up.
+  const deciders = [namespaces, definitions, templates];
+  const decided = deciders.every((resource) => resource.data !== undefined);
+  const anyFailed = deciders.some((resource) => resource.error);
+  const isEmptyInstall = !anyFailed && decided &&
+    definitions.data?.length === 0 && !templates.data?.length;
+  // Until that is known the widgets stay in their loading state, so neither zeros nor
+  // the getting-started view flash past.
+  const deciding = !anyFailed && !decided;
 
   async function refreshAll(): Promise<void> {
     await Promise.all(resources.map(async ({ resource }) => {
@@ -100,9 +119,35 @@ export function DashboardPage() {
   const readyAgents = agentList?.filter((agent) => agentRevisionState(agent) === "ready").length;
   const agentsHint = agentsError
     ? UNREADABLE
-    : readyAgents === undefined
+    : readyAgents === undefined || agentList?.length === 0
       ? undefined
       : `${readyAgents} ready`;
+  const toolCount = tools.error ? undefined : tools.data?.length;
+  // Counts on the sidebar's own entries, so a page an extension hides has no card here.
+  const navItems = applyNavOverrides(coreNavItems, useExtensionNavOverrides());
+  const summaryCards: { key: string; testId: string; stat: DashboardCardStat }[] = [
+    {
+      key: "agents",
+      testId: "stat-agents",
+      stat: { value: agentList?.length, isLoading: namespaces.isLoading || definitions.isLoading || deciding, hint: agentsHint },
+    },
+    {
+      key: "models",
+      testId: "stat-models",
+      stat: { value: models.error ? undefined : models.data?.length, isLoading: models.isLoading || deciding, hint: models.error ? UNREADABLE : undefined },
+    },
+    {
+      key: "mcpServers",
+      testId: "stat-mcp-servers",
+      stat: {
+        value: servers.error ? undefined : servers.data?.length,
+        isLoading: servers.isLoading || deciding,
+        hint: servers.error ? UNREADABLE : toolCount === undefined || servers.data?.length === 0 ? undefined : (
+          <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount} tools`} discovered</span>
+        ),
+      },
+    },
+  ];
   const recent = [...agentRows].sort(byNewest).slice(0, 5);
   /*
    * Titles for the unnamed ones among those five.
@@ -119,12 +164,17 @@ export function DashboardPage() {
     <PageFrame
       title="Dashboard"
       icon={LayoutDashboard}
-      description="Overview of agents, models, and recent activity."
       actions={
-        <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />
+        <Space size={8}>
+          {/* An empty install offers the Quickstart in the page body instead; the hidden button keeps the header from shifting. */}
+          <span css={{ visibility: deciding || isEmptyInstall ? "hidden" : undefined }}>
+            <QuickstartButton label="Quickstart" icon={<Rocket size={14} aria-hidden />} testId="dashboard-header-quickstart" from="Dashboard" />
+          </span>
+          <RefreshButton onRefresh={refreshAll} what="Dashboard" loading={isRefreshing} iconOnly />
+        </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+      <Space orientation="vertical" size={32} css={{ display: "flex" }}>
         {denied.length > 0 ? (
           <ReadError
             resource={listNames(denied.map((entry) => entry.label))}
@@ -145,109 +195,93 @@ export function DashboardPage() {
           />
         ) : null}
 
-        <div
-          data-testid="dashboard-summary-grid"
-          css={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-            gap: theme.space(4),
-          }}
-        >
-          {/* Ahead of the application's own figures, so a distribution can lead
-              with something of its own without displacing any of them. */}
-          <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
+        {isEmptyInstall ? (
+          <GettingStarted />
+        ) : (
+          <>
+            <div
+              data-testid="dashboard-summary-grid"
+              css={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                gap: theme.space(4),
+              }}
+            >
+              {/* Ahead of the application's own figures, so a distribution can lead
+                  with something of its own without displacing any of them. */}
+              <ExtensionSlot id="app_dashboard_dashboardOverview_summaryGrid_leadingCard" />
 
-          <StatTile
-            label="Agents"
-            testId="stat-agents"
-            value={agentList?.length}
-            isLoading={namespaces.isLoading || definitions.isLoading}
-            hint={agentsHint}
-          />
-          <StatTile
-            label="Model configurations"
-            testId="stat-models"
-            value={models.error ? undefined : models.data?.length}
-            isLoading={models.isLoading}
-            hint={models.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="MCP servers"
-            testId="stat-mcp-servers"
-            value={servers.error ? undefined : servers.data?.length}
-            isLoading={servers.isLoading}
-            hint={servers.error ? UNREADABLE : undefined}
-          />
-          <StatTile
-            label="Tools discovered"
-            testId="stat-tools"
-            value={tools.error ? undefined : tools.data?.length}
-            isLoading={tools.isLoading}
-            hint={tools.error ? UNREADABLE : undefined}
-          />
-        </div>
+              {summaryCards.map(({ key, testId, stat }) => {
+                const item = navItems.find((entry) => entry.key === key);
+                return item ? (
+                  <DashboardCard key={key} to={item.path} icon={item.icon} label={item.label} stat={stat} testId={testId} />
+                ) : null;
+              })}
+            </div>
 
-        <div
-          css={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
-            gap: theme.space(4),
-            alignItems: "start",
-          }}
-        >
-          <Card
-            title="Discovered tools per MCP server"
-            data-testid="dashboard-tools-card"
-          >
-            <ToolsPerServerChart
-              servers={servers.error ? [] : (servers.data ?? [])}
-              hasError={servers.error !== undefined}
-              isLoading={servers.isLoading}
-            />
-          </Card>
+            <div
+              css={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+                gap: theme.space(4),
+                alignItems: "start",
+              }}
+            >
+              <Card
+                title="Discovered tools per MCP server"
+                data-testid="dashboard-tools-card"
+              >
+                <ToolsPerServerChart
+                  servers={servers.error ? [] : (servers.data ?? [])}
+                  hasError={servers.error !== undefined}
+                  isLoading={servers.isLoading || deciding}
+                />
+              </Card>
 
-          <Card title="Recent agent conversations" data-testid="dashboard-recent-card">
-            <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
-              {agents.error ? (
-                <Text
-                  data-testid="recent-agents-unavailable"
-                  css={{ color: theme.color.textMuted }}
-                >
-                  Recent activity is unavailable while conversations cannot be read.
-                </Text>
-              ) : recent.length === 0 ? (
-                agents.isLoading ? null : (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    data-testid="recent-agents-empty"
-                    description="No conversations yet."
-                  />
-                )
-              ) : (
-                <>
-                  <ReadinessMeter ready={readyCount} total={agentRows.length} />
-                  <ul
-                    data-testid="recent-agents"
-                    css={{ listStyle: "none", margin: 0, padding: 0 }}
-                  >
-                    {recent.map((row) => (
-                      <RecentAgent
-                        key={row.id}
-                        row={row}
-                        autoTitle={derivedTitles[row.id]}
-                        isTitleLoading={isConversationTitlePending(
-                          row,
-                          derivedTitles[row.id],
-                          loadingTitles,
-                        )}
+              <Card title="Recent agent conversations" data-testid="dashboard-recent-card">
+                <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+                  {agents.error ? (
+                    <Text
+                      data-testid="recent-agents-unavailable"
+                      css={{ color: theme.color.textMuted }}
+                    >
+                      Recent activity is unavailable while conversations cannot be read.
+                    </Text>
+                  ) : recent.length === 0 ? (
+                    agents.isLoading || deciding ? null : (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        data-testid="recent-agents-empty"
+                        description="No conversations yet."
                       />
-                    ))}
-                  </ul>
-                </>
-              )}
-            </Space>
-          </Card>
-        </div>
+                    )
+                  ) : (
+                    <>
+                      <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                      <ul
+                        data-testid="recent-agents"
+                        css={{ listStyle: "none", margin: 0, padding: 0 }}
+                      >
+                        {recent.map((row) => (
+                          <RecentAgent
+                            key={row.id}
+                            row={row}
+                            autoTitle={derivedTitles[row.id]}
+                            isTitleLoading={isConversationTitlePending(
+                              row,
+                              derivedTitles[row.id],
+                              loadingTitles,
+                            )}
+                          />
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </Space>
+              </Card>
+            </div>
+          </>
+        )}
       </Space>
     </PageFrame>
   );

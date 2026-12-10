@@ -67,6 +67,14 @@ func (s *sessionServer) SetSessionRecap(ctx context.Context, request *apiv1.SetS
 	return &apiv1.SetSessionRecapResponse{Session: session}, nil
 }
 
+func (s *sessionServer) UpgradeSession(ctx context.Context, request *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error) {
+	session, err := s.service.Upgrade(ctx, request.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.UpgradeSessionResponse{Session: session}, nil
+}
+
 func (s *sessionServer) RevertSession(ctx context.Context, request *apiv1.RevertSessionRequest) (*apiv1.RevertSessionResponse, error) {
 	session, err := s.service.Revert(ctx, request.GetSessionId())
 	if err != nil {

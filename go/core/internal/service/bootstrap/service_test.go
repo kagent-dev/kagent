@@ -54,10 +54,8 @@ func TestBootstrapAuthorization(t *testing.T) {
 		want   serviceerrors.Code
 	}{
 		{name: "golden actor without Session"},
-		{name: "runtime audience", change: func(_ *fixture, c jwt.MapClaims) { c["aud"] = []string{substrate.RuntimeJWTAudience} }, want: serviceerrors.CodeUnauthenticated},
-		{name: "mixed runtime audience", change: func(_ *fixture, c jwt.MapClaims) {
-			c["aud"] = []string{contract.Audience, substrate.RuntimeJWTAudience}
-		}, want: serviceerrors.CodeUnauthenticated},
+		{name: "Given a Session actor's runtime credential, when bootstrap is requested, assert that its template bundle is returned", change: func(_ *fixture, c jwt.MapClaims) { c["aud"] = []string{substrate.RuntimeJWTAudience} }},
+		{name: "Given a credential for another service, when bootstrap is requested, assert that it is not authenticated", change: func(_ *fixture, c jwt.MapClaims) { c["aud"] = []string{"kagent-agent-info"} }, want: serviceerrors.CodeUnauthenticated},
 		{name: "replaced actor", change: func(f *fixture, _ jwt.MapClaims) { f.actor.Metadata.Uid = "replacement" }, want: serviceerrors.CodePermissionDenied},
 		{name: "another unpublished template", change: func(f *fixture, _ jwt.MapClaims) { f.actor.ActorTemplate.Name = "another" }, want: serviceerrors.CodeUnavailable},
 		{name: "unpublished template in another namespace", change: func(f *fixture, _ jwt.MapClaims) { f.actor.ActorTemplate.Atespace = "team-b" }, want: serviceerrors.CodeUnavailable},

@@ -48,6 +48,9 @@ spec:
 
               Workload fields that only some adapters support are enforced here, one rule
               per adapter constraint, each written as "if adapter, then workload constraint".
+
+              The adapter is immutable. Each adapter keeps a conversation in its own format,
+              so a Session written under one cannot continue under another.
             properties:
               byo:
                 description: BYOHarness selects an image that implements kagent's
@@ -298,6 +301,10 @@ spec:
             - substrate
             type: object
             x-kubernetes-validations:
+            - message: the harness type (kagent, codex, claude, or byo) is immutable
+              rule: has(self.kagent) == has(oldSelf.kagent) && has(self.codex) ==
+                has(oldSelf.codex) && has(self.claude) == has(oldSelf.claude) && has(self.byo)
+                == has(oldSelf.byo)
             - message: BYO harnesses must specify workload.image
               rule: '!has(self.byo) || (has(self.workload) && has(self.workload.image))'
             - message: BYO harnesses must specify workload.command

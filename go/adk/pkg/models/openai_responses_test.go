@@ -474,6 +474,23 @@ func TestResponsesUsageToGenai(t *testing.T) {
 			t.Errorf("ThoughtsTokenCount = %d, want 30", got.ThoughtsTokenCount)
 		}
 	})
+
+	t.Run("caps reasoning at output tokens", func(t *testing.T) {
+		got := responsesUsageToGenai(responses.ResponseUsage{
+			InputTokens:  100,
+			OutputTokens: 50,
+			TotalTokens:  150,
+			OutputTokensDetails: responses.ResponseUsageOutputTokensDetails{
+				ReasoningTokens: 300,
+			},
+		})
+		if got == nil {
+			t.Fatal("expected non-nil usage metadata")
+		}
+		if got.CandidatesTokenCount != 0 || got.ThoughtsTokenCount != 50 {
+			t.Errorf("CandidatesTokenCount = %d, ThoughtsTokenCount = %d, want 0 and 50", got.CandidatesTokenCount, got.ThoughtsTokenCount)
+		}
+	})
 }
 
 func TestGenaiContentsToResponsesInput_Links(t *testing.T) {

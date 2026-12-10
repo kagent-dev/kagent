@@ -170,6 +170,8 @@ export interface SendMessageInput {
    * is accepted would run a turn the reader stopped.
    */
   stopResending?: AbortSignal;
+  /** Follows this running task with `SubscribeToTask` instead of sending a message. */
+  attachTo?: string;
 }
 
 /**
@@ -198,6 +200,8 @@ export interface ConversationHistory {
    * through the HITL extension — see `hitl.ts` for why that is not always.
    */
   awaitingReply?: PendingRequest;
+  /** A task still submitted or working, so a page opened mid-reply can re-attach to it. */
+  runningTaskId?: string;
 }
 
 export interface ConversationClient {

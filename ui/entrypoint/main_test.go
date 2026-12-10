@@ -126,6 +126,42 @@ func TestBuiltinSkills(t *testing.T) {
 	}
 }
 
+func TestInstallSettings(t *testing.T) {
+	config, _ := render([]string{
+		"KAGENT_UI_INSTALL_NAMESPACE=agents",
+		"KAGENT_UI_TOOL_SERVER=my-rel-tool-server",
+		"KAGENT_UI_HARNESS_WORKER_POOL=gpu-pool",
+		"KAGENT_UI_HARNESS_SNAPSHOT_LOCATION=s3://team-bucket/snapshots/",
+		"KAGENT_UI_RELEASE_NAME=my-rel",
+		"KAGENT_UI_RELEASE_NAMESPACE=other-ns",
+		"KAGENT_UI_CHART_VERSION=1.2.3",
+	})
+	body := strings.TrimSuffix(strings.TrimPrefix(config, "window.environmentVariables = "), ";\n")
+	var got map[string]string
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("env-config.js is not a JSON object: %v\n%s", err, config)
+	}
+	want := map[string]string{
+		"INSTALL_NAMESPACE":         "agents",
+		"TOOL_SERVER":               "my-rel-tool-server",
+		"HARNESS_WORKER_POOL":       "gpu-pool",
+		"HARNESS_SNAPSHOT_LOCATION": "s3://team-bucket/snapshots/",
+		"RELEASE_NAME":              "my-rel",
+		"RELEASE_NAMESPACE":         "other-ns",
+		"CHART_VERSION":             "1.2.3",
+	}
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("%s = %q, want %q", key, got[key], value)
+		}
+	}
+
+	config, _ = render(nil)
+	if strings.Contains(config, "RELEASE_NAME") || strings.Contains(config, "CHART_VERSION") || strings.Contains(config, "HARNESS_WORKER_POOL") {
+		t.Errorf("env-config.js names install settings that were not set:\n%s", config)
+	}
+}
+
 func TestExtensionValues(t *testing.T) {
 	scenarios := []struct {
 		name    string

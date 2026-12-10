@@ -39,6 +39,12 @@ address staying on the form — and checks the required *marks* against that gat
 their submit in code, so the two are separate statements about the same field and
 only a test keeps them agreeing.
 
+## Live specs not run in CI
+
+`live/agent-lifecycle.spec.ts` and `live/agent-template-skills.spec.ts` stay local-only.
+They need an `assistant` AgentTemplate and Harness and a model that really replies,
+which the `ui-e2e` cluster does not have. The workflow names the three specs it runs.
+
 ## Not started by request
 
 App extension-point specs. The framework is still being edited and its
@@ -312,3 +318,7 @@ amendment to the convention rather than a reshuffle, and belongs in its own chan
 - **Stale save (`Aborted`).** The form shows a reload prompt when the server reports a stale `resourceVersion`. The mock refuses one, but the spec cannot write behind the form's back without a second page, which starts with fresh mock state.
 - **Server-side rejection text.** The mock applies the same rules as the form, so an `InvalidArgument` never reaches the form in mock mode. Covered against a cluster only.
 - **Actor JWT authoring.** Audiences and token lifetime are covered by unit tests, not by the spec.
+
+## Agent structure: gaps in `agents/agent-page.spec.ts`
+
+- **A sub-agent whose template cannot be read.** The fixtures have no dangling `templateRef`, so the inline warning is untested.

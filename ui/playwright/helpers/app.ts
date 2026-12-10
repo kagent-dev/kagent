@@ -60,7 +60,9 @@ export const agents = {
   k8s: { name: "k8s-agent-7f3a91c", template: "k8s-agent-7f3a91c", harness: "k8s-agent" },
   /** Two named Agents reuse one template with different Harnesses. */
   sharedOnK8s: { name: "shared-brain", template: "shared-brain", harness: "k8s-agent" },
-  sharedOnFastLane: { name: "shared-brain-fast", template: "shared-brain", harness: "fast-lane" },
+  /** Same template and Harness as `sharedOnK8s`, with a conversation of its own. */
+  sharedMirror: { name: "shared-brain-mirror", template: "shared-brain", harness: "k8s-agent" },
+  sharedOnFastLane: { name: "shared-brain-fast", template: "shared-brain-fast", harness: "fast-lane" },
   /** Defined, but with no successful revision — so no conversation can start. */
   preparing: { name: "support-triage-2b91d0e", template: "support-triage-2b91d0e", harness: "support-triage" },
   /** Ran once; its latest edit names a Harness image that cannot be pulled. */
@@ -111,7 +113,7 @@ export const agentDetail = (id: string) =>
  * `src/mocks/scenario.ts`), which is what makes the loading, empty and failure
  * paths drivable from a test without a second build or a stubbed module.
  */
-export type MockScenario = "ok" | "empty" | "error" | "slow" | "denied";
+export type MockScenario = "ok" | "empty" | "fresh" | "error" | "slow" | "denied";
 
 /**
  * Adds the scenario to a path.
