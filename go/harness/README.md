@@ -90,6 +90,12 @@ A2A HITL extension. In [MCP URL mode](https://modelcontextprotocol.io/specificat
 authorization. The MCP server must verify authorization when the call resumes.
 The harness does not implement an OAuth client, exchange credentials, or infer
 authorization from the A2A task state.
+The state names here are shorthand; the pinned A2A SDK serializes
+`TASK_STATE_AUTH_REQUIRED` and `TASK_STATE_INPUT_REQUIRED`.
+Clients must activate the HITL extension to receive a URL interaction. Other
+callers receive a failed task after local pending-input cleanup, without a model
+retry or URL in status text. Status text omits server-authored prose; the typed
+HITL payload retains it for clients that can render it safely.
 
 Native elicitation callbacks are interrupted or canceled before the task pauses;
 this is a session retry, not a suspended MCP request. A server must keep the URL
