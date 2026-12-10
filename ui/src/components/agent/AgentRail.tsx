@@ -202,7 +202,6 @@ export function AgentRail({
   const links = useExtensionAgentLinks();
   const url = {
     conversation: (ref: AgentInstanceRef) => links?.conversation?.(ref) ?? agentUrl.conversation(ref),
-    details: (ref: AgentInstanceRef) => links?.details?.(ref) ?? agentUrl.details(ref),
   };
 
   const conversations = instances;

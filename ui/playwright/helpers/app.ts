@@ -44,7 +44,7 @@ export const instances = {
   ready: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
   /** Idle and ready for its next turn. Unnamed, so it renders as untitled. */
   idle: "b28e4f13-5c66-4d90-8f2b-77a1e9c34d05",
-  /** Failed, with a reason the conversation's record page shows. */
+  /** Failed, with a reason the Conversation details dialog shows. */
   failed: "d4b02f87-3a55-4c18-9e6b-1f70c9a8e332",
   /** Somebody else's: listable under its agent, and not openable. */
   someoneElses: "8e5f2b09-6c14-4a7d-83b0-9d1c7e40f5a6",
@@ -98,7 +98,7 @@ export const SIBLING_OF_READY = instances.idle;
 export const agentConversation = (id: string) =>
   `/agents/${id}/conversation`;
 
-/** Where one agent's record lives. */
+/** The old page of one conversation's record, which redirects to its details dialog. */
 export const agentDetail = (id: string) =>
   `/agents/${id}`;
 

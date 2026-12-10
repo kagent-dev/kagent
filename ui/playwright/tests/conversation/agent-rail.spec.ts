@@ -2,7 +2,6 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import {
   agentConversation,
-  agentDetail,
   agentNewConversation,
   agentPage,
   agents,
@@ -60,7 +59,8 @@ async function chooseFromRowMenu(
 const AUTO_TITLED = "2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0";
 
 const AGENT_CONVERSATION = agentConversation(instances.ready);
-const AGENT_DETAILS = agentDetail(instances.ready);
+/** A surface with the rail and no conversation open. */
+const AGENT_PAGE = agentPage(agents.k8s);
 
 /**
  * The agent you are on stays out of its own switcher, wherever you opened it from.
@@ -208,7 +208,7 @@ test("conversation agent rail: the switcher shows a visible loading skeleton, no
 test("conversation agent rail: stays clear of the header when the page scrolls", async ({ page }) => {
   // A short viewport on a tall page, so there is something to scroll.
   await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(AGENT_DETAILS);
+  await page.goto(AGENT_PAGE);
   await expect(page.getByTestId("agent-rail-identity")).toBeVisible();
 
   await page.evaluate(() => window.scrollTo(0, 900));
@@ -245,7 +245,7 @@ test("conversation agent rail: the conversation list scrolls without taking the 
   page,
 }) => {
   await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(AGENT_DETAILS);
+  await page.goto(AGENT_PAGE);
   await expect(page.getByTestId("rail-conversations-list")).toBeVisible();
 
   const shape = await page.evaluate(() => {
@@ -294,7 +294,7 @@ test("conversation agent rail: it can be got out of the way, and stays that way"
   await test.step("2. the preference is the reader's, not the page's", async () => {
     // Collapsing on one conversation and finding it back on the next is what makes
     // people stop using the control, so it is remembered rather than reset per page.
-    await page.goto(AGENT_DETAILS);
+    await page.goto(AGENT_PAGE);
     await expect(page.getByTestId("agent-rail-expand")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("agent-rail")).toBeHidden();
   });
@@ -638,15 +638,15 @@ test("conversation agent rail: the newest conversation is at the top", async ({ 
 test("conversation agent rail: only the page you are on is marked as current", async ({ page }) => {
   /*
    * A conversation row used to be lit by id alone, so it claimed to be the current
-   * page on every surface that mounts the rail for an instance — the agent's own
-   * details page included, which is a different page from the conversation the row links to.
+   * page on every surface that mounts the rail — the agent's own page included, which
+   * is a different page from the conversation the row links to.
    * Two rows then carried `aria-current="page"` at once, which is both wrong on its
    * face and wrong for a screen reader.
    *
-   * Asserted from the details page rather than the conversation, because the conversation is the one
+   * Asserted from the agent page rather than the conversation, because the conversation is the one
    * place the old behaviour happened to be right.
    */
-  await page.goto(AGENT_DETAILS);
+  await page.goto(AGENT_PAGE);
 
   const rail = page.getByTestId("rail-conversations");
   await expect(rail).toBeVisible({ timeout: 30_000 });
@@ -662,7 +662,8 @@ test("conversation agent rail: only the page you are on is marked as current", a
   await test.step("2. exactly one entry in the rail claims to be current", async () => {
     // The count is the assertion. Any single row being right is not enough when the
     // defect was two of them being right at the same time.
-    await expect(page.locator('[data-testid="rail-conversations-nav"] [aria-current="page"]')).toHaveCount(0);
+    // Agent Details is the page you are on, so it is the one.
+    await expect(page.locator('[data-testid="rail-conversations-nav"] [aria-current="page"]')).toHaveCount(1);
     await expect(page.locator('[data-testid="rail-conversations"] [aria-current="page"]')).toHaveCount(0);
   });
 

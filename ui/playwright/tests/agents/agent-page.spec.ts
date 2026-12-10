@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import {
+  agentDetail,
   agentNewConversation,
   agentPage,
   agents,
@@ -335,8 +336,8 @@ test("agents: somebody else's conversation is listed, and plainly cannot be open
   await test.step("6. and opening one directly says so in the same terms", async () => {
     // The claim above is only worth making if it is what the backend actually does.
     // This is the same conversation, addressed directly.
-    await loadPage(page, `/agents/${instances.someoneElses}`, { scenario: "ok" });
-    const missing = page.getByTestId("instance-not-found");
+    await loadPage(page, agentDetail(instances.someoneElses), { scenario: "ok" });
+    const missing = page.getByTestId("conversation-details-modal").getByTestId("instance-not-found");
     await expect(missing).toBeVisible();
     await expect(missing).toContainText("not found");
   });

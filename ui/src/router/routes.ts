@@ -39,7 +39,7 @@ export const paths = {
    * UUID, and the router is given this one first.
    */
   agentsUnmapped: "/agents/unmapped",
-  /** One conversation's record, addressed by UUID. */
+  /** Redirects to the conversation with its details dialog open; it was a page of the record. */
   agentDetail: "/agents/:id",
   /*
    * The conversation with one agent.
@@ -137,6 +137,21 @@ export const harnessesTab = `${paths.agents}?tab=harnesses`;
 
 /** The egress tab of the policies page. */
 export const egressPoliciesTab = `${paths.policies}?tab=egress`;
+
+/**
+ * On a conversation, opens its Conversation details dialog.
+ *
+ * In the address rather than in component or history state, so a reload, Back, a
+ * back link and the old `/agents/:id` redirect all agree with what is on screen.
+ */
+export const CONVERSATION_DETAILS_PARAM = "details";
+
+/** A conversation's address with its details dialog open, keeping any other query. */
+export function conversationDetailsTo(pathname: string, search = "") {
+  const params = new URLSearchParams(search);
+  params.set(CONVERSATION_DETAILS_PARAM, "");
+  return { pathname, search: `?${params}` };
+}
 
 /** The query parameter naming an MCP server's kind on its details page. */
 export const MCP_SERVER_KIND_PARAM = "kind";

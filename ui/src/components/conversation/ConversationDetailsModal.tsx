@@ -1,10 +1,20 @@
 import { useState } from "react";
-import { Alert, Descriptions, Modal, Skeleton } from "antd";
+import { Alert, Button, Descriptions, Modal, Skeleton, Space, Typography } from "antd";
+import type { DescriptionsProps } from "antd";
 import { useTheme } from "@emotion/react";
+import { useLocation } from "react-router-dom";
 import { instanceFields } from "@/components/agent-instances/instanceFields";
+import { OperationTag, StateTag, ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
+import { stateAppearance } from "@/components/agent-instances/instanceLabels";
 import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
-import { agentPageUrl } from "@/components/agent/agentUrl";
-import { bareName, type AgentInstance, type ApiError } from "@/api";
+import { agentPageUrl, agentUrl } from "@/components/agent/agentUrl";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
+import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError } from "@/api";
+import { backLinkState } from "@/router/backLink";
+import { buildPath, conversationDetailsTo, paths } from "@/router/routes";
+
+const { Paragraph, Text } = Typography;
 
 /**
  * One conversation's record, over the conversation.
@@ -16,9 +26,14 @@ import { bareName, type AgentInstance, type ApiError } from "@/api";
  * copy into a CLI, the revision it runs, when it was last touched — and reference that
  * costs a navigation is reference nobody consults.
  *
- * The fields are the ones the details page renders, from the same function. Two copies
- * of a record drift, and the one nobody opens is the one that stops showing a field the
- * controller started sending.
+ * It is the only place the record is shown: the `/agents/:id` page it replaced now
+ * redirects to the conversation with this open, so there is one copy to keep in step.
+ *
+ * ## The failure gets a banner, not a row
+ *
+ * `Failure` is set only when the controller could not do what it intended, and it is
+ * the reason someone opened this. Putting it in the field list alongside the A2A
+ * authority would bury the one thing that is wrong among nine things that are fine.
  */
 export function ConversationDetailsModal({
   instance,
@@ -29,28 +44,123 @@ export function ConversationDetailsModal({
   /** The title derived from its first message, as the rail shows it. */
   autoTitle?: string;
   /**
-   * The record, and whatever went wrong reading it.
+   * The record, whatever went wrong reading it, and a way to read it again.
    *
-   * Not the whole `ApiResource`, which is what this took and more than it reads: a
-   * caller holding the row already — the rail lists them — would otherwise have to
-   * fake a resource around it, or read the same record a second time to open a modal
-   * over it. An `ApiResource` still satisfies this.
+   * Not the whole `ApiResource`, which is more than this reads: a caller holding the
+   * row already — the rail lists them — would otherwise have to fake a resource around
+   * it. An `ApiResource` still satisfies this; without `refresh` an error offers no retry.
    */
-  instance: { data?: AgentInstance; error?: ApiError };
+  instance: { data?: AgentInstance; error?: ApiError; refresh?: () => Promise<void> };
   open: boolean;
   onClose: () => void;
 }) {
   const theme = useTheme();
   const data = instance.data;
   const [isRenaming, setRenaming] = useState(false);
+  /*
+   * Back from a linked resource returns to this record, open — on the conversation it
+   * belongs to, wherever the dialog was opened from. The current query is kept so a
+   * mock scenario survives the round trip.
+   */
+  const back = backLinkState(
+    conversationDetailsTo(agentUrl.conversation({ id: data?.id }), useLocation().search),
+    "Conversation details",
+  );
 
-  const agentHref = data?.agent
-    ? agentPageUrl({
-      namespace: data.agent.split("/")[0],
+  const agentNamespace = data?.agent?.split("/")[0];
+  const agentName = data?.agent ? bareName(data.agent) : undefined;
+  const agentHref = agentPageUrl({ namespace: agentNamespace, name: agentName });
+  // Read only while open: the conversation page keeps this mounted closed.
+  const agent = useAgent(open ? agentNamespace : undefined, open ? agentName : undefined);
+  const agentSpec = agent.data?.resource.spec;
+  const egressRefs = agentSpec?.egressPolicyRefs ?? [];
 
-        name: bareName(data.agent),
-      })
-    : undefined;
+  /*
+   * What the Agent contributes, after the Agent row.
+   *
+   * Template and harness only once the Agent has been read; egress whenever the record
+   * names an Agent, because "none" and "could not read" are both answers worth showing.
+   */
+  const agentRows: DescriptionsProps["items"] = [
+    ...(agentSpec && agentNamespace
+      ? [
+          {
+            key: "template",
+            label: "Agent template",
+            span: 2,
+            children: agentSpec.template.ref ? (
+              <ResourceLink
+                mono
+                to={buildPath(paths.agentTemplateDetail, { namespace: agentNamespace, name: agentSpec.template.ref.name })}
+                state={back}
+                data-testid="instance-template-link"
+              >
+                {agentSpec.template.ref.name}
+              </ResourceLink>
+            ) : (
+              <Text>Inline</Text>
+            ),
+          },
+          {
+            key: "harness",
+            label: "Harness",
+            span: 2,
+            children: (
+              <ResourceLink
+                mono
+                to={buildPath(paths.harness, { namespace: agentNamespace, name: agentSpec.harnessRef.name })}
+                state={back}
+                data-testid="instance-harness-link"
+              >
+                {agentSpec.harnessRef.name}
+              </ResourceLink>
+            ),
+          },
+        ]
+      : []),
+    ...(agentNamespace
+      ? [
+          {
+            key: "egressPolicies",
+            label: egressCopy.agent.detailsLabel,
+            span: 2,
+            children: agent.error ? (
+              <ValueOrNotReported value={undefined} />
+            ) : !agent.data ? (
+              <Text css={{ color: theme.color.textMuted }}>…</Text>
+            ) : egressRefs.length === 0 ? (
+              <Text css={{ color: theme.color.textMuted }}>{egressCopy.agent.none}</Text>
+            ) : (
+              <Space size={[12, 4]} wrap data-testid="instance-egress-policies">
+                {egressRefs.map((ref) =>
+                  // Only an EgressPolicy has a page here; another kind is named, not linked.
+                  isEgressPolicyRef(ref) ? (
+                    <ResourceLink
+                      key={ref.name}
+                      mono
+                      to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace, name: ref.name })}
+                      state={back}
+                    >
+                      {ref.name}
+                    </ResourceLink>
+                  ) : (
+                    <Text key={ref.name} css={{ fontFamily: theme.font.mono }}>
+                      {ref.kind}/{ref.name}
+                    </Text>
+                  ),
+                )}
+              </Space>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  const fields = (data
+    ? instanceFields(data, theme, agentHref, () => setRenaming(true), autoTitle)
+    : undefined) ?? [];
+  const agentIndex = fields.findIndex((field) => field.key === "agent");
+  fields.splice(agentIndex + 1, 0, ...agentRows);
 
   return (
     <Modal
@@ -61,39 +171,103 @@ export function ConversationDetailsModal({
       title="Conversation details"
       data-testid="conversation-details-modal"
     >
-      {instance.error ? (
+      {instance.error && isNotFound(instance.error) ? (
+        // Not retried: the controller said this instance does not exist — or is not
+        // ours, which the API reports in the same words.
         <Alert
-          type="error"
+          type="warning"
           showIcon
-          data-testid="conversation-details-error"
-          title="Could not read this conversation"
-          description={instance.error.message}
+          data-testid="instance-not-found"
+          title="This conversation cannot be opened"
+          description={`It was not found. It may have been deleted — or started by somebody else, which the controller reports in exactly the same words: an instance is read as its creator, so somebody else's answers "not found" rather than "not yours".`}
         />
-      ) : !data ? (
-        <Skeleton active paragraph={{ rows: 6 }} />
+      ) : !data && !instance.error ? (
+        <Skeleton active paragraph={{ rows: 6 }} data-testid="instance-loading" />
       ) : (
-        <>
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+          {/* Above the record rather than instead of it: a failed re-read leaves the
+              last good copy in hand, and that is still worth reading. */}
+          {instance.error ? (
+            <Alert
+              type="error"
+              showIcon
+              data-testid="conversation-details-error"
+              title="Could not read this conversation"
+              description={instance.error.message}
+              action={
+                instance.refresh ? (
+                  <Button size="small" onClick={() => void instance.refresh?.()}>
+                    Try again
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
 
-        <Descriptions
-          bordered
-          size="small"
-          column={2}
-          items={instanceFields(data, theme, agentHref, () => setRenaming(true), autoTitle)}
-          data-testid="conversation-details-fields"
-        />
+          {data ? (
+            <>
+              <Space orientation="vertical" size={4} data-testid="instance-status">
+                <Space size={12} wrap>
+                  <StateTag state={data.state} testId="instance-state" />
+                  <OperationTag operation={data.operation} testId="instance-operation" />
+                </Space>
+                <Paragraph css={{ margin: 0, color: theme.color.textMuted }} data-testid="instance-state-meaning">
+                  {stateAppearance(data.state).meaning}
+                </Paragraph>
+              </Space>
 
-        {/*
-          A dialog over a modal, which is worth a word because it is usually a smell.
-          The alternative was editing the name in place in this table, and that means a
-          second copy of the field's validation and of the write behind it — and this
-          record exists in the first place because two copies of it drifted. antd stacks
-          these correctly and returns focus here on close, and what the reader gets is
-          the same box the table and the rail open.
-        */}
-        {isRenaming ? (
-          <RenameConversationDialog instance={data} onClose={() => setRenaming(false)} />
-        ) : null}
-        </>
+              {data.failure ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={
+                    data.failure.reason
+                      ? `The controller reported a failure: ${data.failure.reason}`
+                      : "The controller reported a failure"
+                  }
+                  /*
+                   * A `Failure` can arrive with both halves empty — proto3 cannot tell an
+                   * unset string from an empty one. Saying so is better than an alert with
+                   * nothing in it, which reads as a rendering bug.
+                   */
+                  description={
+                    data.failure.message ??
+                    "The record carries a failure with no reason or message in it. That is the whole of what the controller stored."
+                  }
+                  data-testid="instance-failure"
+                />
+              ) : null}
+
+              <Descriptions
+                bordered
+                size="small"
+                column={2}
+                items={fields}
+                data-testid="conversation-details-fields"
+              />
+
+              <Paragraph
+                css={{ margin: 0, color: theme.color.textMuted, fontSize: 12 }}
+                data-testid="instance-template-note"
+              >
+                The agent is the template and the harness together, and it is what this
+                conversation was cut from. Editing the template changes every agent made from
+                it, not only this one — which is why the link goes to the template rather than
+                pretending it belongs to this conversation.
+              </Paragraph>
+
+              {/*
+                A dialog over a modal, which is worth a word because it is usually a smell.
+                The alternative was editing the name in place in this table, and that means a
+                second copy of the field's validation and of the write behind it. antd stacks
+                these correctly and returns focus here on close.
+              */}
+              {isRenaming ? (
+                <RenameConversationDialog instance={data} onClose={() => setRenaming(false)} />
+              ) : null}
+            </>
+          ) : null}
+        </Space>
       )}
     </Modal>
   );

@@ -18,9 +18,8 @@ function fill(template: string, ref: Partial<AgentInstanceRef>): string {
   return template.replace(":id", encodeURIComponent(ref.id));
 }
 
-/** A conversation's two surfaces. It has no spec to edit; its Agent does, at `paths.agentEdit`. */
+/** A conversation's surface; its record is a dialog there. Its Agent's spec is at `paths.agentEdit`. */
 export const agentUrl = {
-  details: (ref: Partial<AgentInstanceRef>) => fill(paths.agentDetail, ref),
   conversation: (ref: Partial<AgentInstanceRef>) => fill(paths.agentConversation, ref),
 };
 
