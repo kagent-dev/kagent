@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Descriptions, Modal, Skeleton, Space, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import { useTheme } from "@emotion/react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { instanceFields } from "@/components/agent-instances/instanceFields";
 import { OperationTag, StateTag, ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
 import { stateAppearance } from "@/components/agent-instances/instanceLabels";
@@ -11,7 +11,7 @@ import { agentPageUrl, agentUrl, useConversationUrl } from "@/components/agent/a
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError, type EgressPolicyRef } from "@/api";
-import { backLinkState } from "@/router/backLink";
+import { backLinkState, type BackLinkState } from "@/router/backLink";
 import { buildPath, conversationDetailsTo, paths, STICKY_QUERY_PARAMS } from "@/router/routes";
 
 const { Paragraph, Text } = Typography;
@@ -54,6 +54,7 @@ export function ConversationDetailsModal({
   autoTitle,
   open,
   onClose,
+  back: backOverride,
 }: {
   /** The title derived from its first message, as the rail shows it. */
   autoTitle?: string;
@@ -67,6 +68,12 @@ export function ConversationDetailsModal({
   instance: { data?: AgentInstance; error?: ApiError; refresh?: () => Promise<void> };
   open: boolean;
   onClose: () => void;
+  /**
+   * Where Back from a linked template, harness or egress policy returns. Defaults to this
+   * conversation with the dialog open, which only a page that opens the dialog from
+   * `?details` can honour; any other caller passes its own.
+   */
+  back?: BackLinkState;
 }) {
   const theme = useTheme();
   const data = instance.data;
@@ -79,10 +86,13 @@ export function ConversationDetailsModal({
    */
   const served = useConversationUrl()({ id: data?.id });
   const own = agentUrl.conversation({ id: data?.id });
-  const back = backLinkState(
-    conversationDetailsTo(own, useLocation().search, { served, keep: STICKY_QUERY_PARAMS }),
-    served === own ? "Conversation details" : "Conversation",
-  );
+  const { search } = useLocation();
+  const back =
+    backOverride ??
+    backLinkState(
+      conversationDetailsTo(own, search, { served, keep: STICKY_QUERY_PARAMS }),
+      served === own ? "Conversation details" : "Conversation",
+    );
 
   const agentNamespace = data?.agent?.split("/")[0];
   const agentName = data?.agent ? bareName(data.agent) : undefined;
@@ -101,9 +111,11 @@ export function ConversationDetailsModal({
   /*
    * What the Agent contributes, after the Agent row.
    *
-   * Template and harness only once the Agent has been read; egress whenever the record
+   * Template and harness hold a muted "…" while the Agent is read, so the rows below do
+   * not jump, and are left out if it cannot be read; egress shows whenever the record
    * names an Agent, because "none" and "could not read" are both answers worth showing.
    */
+  const pending = <Text css={{ color: theme.color.textMuted }}>…</Text>;
   const agentRows: DescriptionsProps["items"] = [
     ...(agentSpec && agentNamespace
       ? [
@@ -140,7 +152,12 @@ export function ConversationDetailsModal({
             ),
           },
         ]
-      : []),
+      : agentNamespace && !agent.error
+        ? [
+            { key: "template", label: "Agent template", span: 2, children: pending },
+            { key: "harness", label: "Harness", span: 2, children: pending },
+          ]
+        : []),
     ...(agentNamespace
       ? [
           {
@@ -150,7 +167,7 @@ export function ConversationDetailsModal({
             children: agent.error ? (
               <ValueOrNotReported value={undefined} />
             ) : !agent.data ? (
-              <Text css={{ color: theme.color.textMuted }}>…</Text>
+              pending
             ) : egressRefs.length === 0 ? (
               <Text css={{ color: theme.color.textMuted }}>{egressCopy.agent.none}</Text>
             ) : (
@@ -203,7 +220,12 @@ export function ConversationDetailsModal({
           showIcon
           data-testid="instance-not-found"
           title="This conversation cannot be opened"
-          description={`It was not found. It may have been deleted — or started by somebody else, which the controller reports in exactly the same words: an instance is read as its creator, so somebody else's answers "not found" rather than "not yours".`}
+          description="It may have been deleted, or started by someone else."
+          action={
+            <Link to={paths.agents}>
+              <Button size="small">All agents</Button>
+            </Link>
+          }
         />
       ) : !data && !instance.error ? (
         <Skeleton active paragraph={{ rows: 6 }} data-testid="instance-loading" />
@@ -269,16 +291,6 @@ export function ConversationDetailsModal({
                 items={fields}
                 data-testid="conversation-details-fields"
               />
-
-              <Paragraph
-                css={{ margin: 0, color: theme.color.textMuted, fontSize: 12 }}
-                data-testid="instance-template-note"
-              >
-                The agent is the template and the harness together, and it is what this
-                conversation was cut from. Editing the template changes every agent made from
-                it, not only this one — which is why the link goes to the template rather than
-                pretending it belongs to this conversation.
-              </Paragraph>
 
               {/*
                 A dialog over a modal, which is worth a word because it is usually a smell.

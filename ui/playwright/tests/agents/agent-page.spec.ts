@@ -339,7 +339,7 @@ test("agents: somebody else's conversation is listed, and plainly cannot be open
     await loadPage(page, agentDetail(instances.someoneElses), { scenario: "ok" });
     const missing = page.getByTestId("conversation-details-modal").getByTestId("instance-not-found");
     await expect(missing).toBeVisible();
-    await expect(missing).toContainText("not found");
+    await expect(missing).toContainText("started by someone else");
   });
 });
 

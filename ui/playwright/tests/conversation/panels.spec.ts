@@ -68,7 +68,6 @@ test("conversation: the record says what state it is in, what went wrong, and wh
   await test.step("3. the template and harness it was cut from, as links", async () => {
     await expect(modal.getByTestId("instance-template-link")).toBeVisible();
     await expect(modal.getByTestId("instance-harness-link")).toBeVisible();
-    await expect(modal.getByTestId("instance-template-note")).toBeVisible();
   });
 
   await test.step("4. the way back from a linked resource reopens the record", async () => {

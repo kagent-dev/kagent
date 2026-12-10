@@ -59,13 +59,14 @@ function Landed() {
 function renderModal(
   instance: { data?: AgentInstance; error?: ApiError; refresh?: () => Promise<void> },
   at = "/",
+  back?: { from: string; fromLabel: string },
 ) {
   return render(
     <ThemeProvider theme={themeFor("light")}>
       <MemoryRouter initialEntries={[at]}>
         <Routes>
           <Route path="/harnesses/:namespace/:name" element={<Landed />} />
-          <Route path="*" element={<ConversationDetailsModal instance={instance} open onClose={() => {}} />} />
+          <Route path="*" element={<ConversationDetailsModal instance={instance} open onClose={() => {}} back={back} />} />
         </Routes>
       </MemoryRouter>
     </ThemeProvider>,
@@ -159,6 +160,44 @@ describe("ConversationDetailsModal", () => {
     // Assert that the dialog says which, rather than loading forever
     expect(screen.getByTestId(shows)).toBeInTheDocument();
     expect(screen.queryByTestId(hides)).not.toBeInTheDocument();
+  });
+
+  it("holds the Template and Harness rows with … while the Agent is read", () => {
+    // Given an Agent still being read
+    useAgent.mockReturnValue(resource<Agent>(undefined));
+
+    // When its details are opened
+    renderModal({ data: INSTANCE });
+
+    // Assert that both rows are already there, so nothing below them moves when it arrives
+    expect(screen.getByText("Agent template").closest("tr")).toHaveTextContent("…");
+    expect(screen.getByText("Harness").closest("tr")).toHaveTextContent("…");
+  });
+
+  it("offers All agents when the conversation cannot be opened", () => {
+    // Given a conversation the controller does not find
+    useAgent.mockReturnValue(resource<Agent>(undefined));
+
+    // When its details are opened
+    renderModal({ error: new ApiError("missing", { kind: "http", url: "x", status: 404 }) });
+
+    // Assert that there is somewhere to go other than Escape
+    expect(screen.getByRole("link", { name: "All agents" })).toHaveAttribute("href", "/agents");
+  });
+
+  it("hands a linked resource the caller's way back, when it gives one", async () => {
+    // Given a dialog whose caller cannot reopen it from the address
+    useAgent.mockReturnValue(resource(agentWith()));
+    renderModal({ data: INSTANCE }, "/", { from: "/agents/kagent/k8s", fromLabel: "Back" });
+
+    // When the harness link is followed
+    await userEvent.click(screen.getByTestId("instance-harness-link"));
+
+    // Assert that Back returns to the caller rather than to a closed dialog
+    expect(JSON.parse(screen.getByTestId("landed").textContent ?? "{}")).toEqual({
+      path: "/harnesses/kagent/default",
+      from: "/agents/kagent/k8s",
+    });
   });
 
   it("keys references by kind as well as name, so two that share a name both show", () => {

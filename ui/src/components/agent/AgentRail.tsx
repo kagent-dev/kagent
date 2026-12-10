@@ -66,6 +66,7 @@ import {
   type RailItem,
 } from "./railItems";
 import { agentPageUrl, openConversationDetailsTo, useConversationUrl, type AgentInstanceRef } from "./agentUrl";
+import { backLinkState } from "@/router/backLink";
 import { AgentSwitcher } from "./AgentSwitcher";
 import {
   checkboxStyles,
@@ -1739,6 +1740,7 @@ function ConversationEntry({
           autoTitle={autoTitle}
           open
           onClose={() => setShowingDetails(false)}
+          back={backLinkState(location, "Back")}
         />
       ) : null}
       {isSharing ? (
