@@ -66,6 +66,7 @@ import {
   type RailItem,
 } from "./railItems";
 import { agentPageUrl, agentUrl, type AgentInstanceRef } from "./agentUrl";
+import { conversationDetailsTo } from "@/router/routes";
 import { AgentSwitcher } from "./AgentSwitcher";
 import {
   checkboxStyles,
@@ -1248,10 +1249,10 @@ export function AgentRail({
                  * Lit only where the reader actually is, not wherever the id appears.
                  *
                  * This was `candidate.id === ref.id`, which is true on every surface
-                 * that mounts the rail for an instance -- the agent's own details page
-                 * included. So a conversation row was highlighted as the page you were
-                 * on while you were on a different page from the one it links to, and
-                 * two entries in the rail could look current at once.
+                 * that mounts the rail for an instance, not only the conversation the
+                 * row links to. So a row could be highlighted as the page you were on
+                 * while you were somewhere else, and two entries in the rail could look
+                 * current at once.
                  *
                  * Compared against the row's own href, which is how the entries above
                  * decide the same thing. The reads that follow keep matching on the id
@@ -1436,6 +1437,20 @@ function ConversationEntry({
   const [forceDelete, setForceDelete] = useState(false);
   const [isRenaming, setRenaming] = useState(false);
   const [isShowingDetails, setShowingDetails] = useState(false);
+  /*
+   * For the conversation already open on its own page, the page's dialog, through the
+   * address — so a reload or Back keeps it as the gutter button does. Any other row has
+   * no page behind it here, so it opens its own.
+   */
+  const navigate = useNavigate();
+  const location = useLocation();
+  const showDetails = () => {
+    if (isActive && href === agentUrl.conversation({ id: instance.id })) {
+      navigate(conversationDetailsTo(href, location.search), { replace: true });
+    } else {
+      setShowingDetails(true);
+    }
+  };
   const [isSharing, setSharing] = useState(false);
   const [isMenuOpen, setMenuOpen] = useState(false);
 
@@ -1629,7 +1644,7 @@ function ConversationEntry({
               key: "details",
               icon: <FileText size={13} />,
               label: "Conversation details",
-              onClick: () => setShowingDetails(true),
+              onClick: showDetails,
             },
             /*
              * Whatever an installed extension adds to a row, between the application's own

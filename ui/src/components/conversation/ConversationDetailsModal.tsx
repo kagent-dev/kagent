@@ -8,13 +8,25 @@ import { OperationTag, StateTag, ValueOrNotReported } from "@/components/agent-i
 import { stateAppearance } from "@/components/agent-instances/instanceLabels";
 import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
 import { agentPageUrl, agentUrl } from "@/components/agent/agentUrl";
+import { useExtensionAgentLinks } from "@/appExtensions/hooks";
+import { MOCK_SCENARIO_PARAM } from "@/mocks/scenario";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
-import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError } from "@/api";
+import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError, type EgressPolicyRef } from "@/api";
 import { backLinkState } from "@/router/backLink";
 import { buildPath, conversationDetailsTo, paths } from "@/router/routes";
 
 const { Paragraph, Text } = Typography;
+
+/** Unique per reference: two kinds may share a name. */
+function egressRefKey(ref: EgressPolicyRef): string {
+  return `${ref.group ?? ""}/${ref.kind ?? ""}/${ref.name}`;
+}
+
+/** A reference this app has no page for, named in full: its group when it has no kind. */
+function egressRefLabel(ref: EgressPolicyRef): string {
+  return `${ref.kind ?? ref.group ?? ""}/${ref.name}`;
+}
 
 /**
  * One conversation's record, over the conversation.
@@ -59,19 +71,25 @@ export function ConversationDetailsModal({
   const [isRenaming, setRenaming] = useState(false);
   /*
    * Back from a linked resource returns to this record, open — on the conversation it
-   * belongs to, wherever the dialog was opened from. The current query is kept so a
-   * mock scenario survives the round trip.
+   * belongs to, at the address a distribution serves it from. Only the mock scenario is
+   * carried over: the rest of the current query belongs to whichever page opened this.
    */
+  const links = useExtensionAgentLinks();
+  const conversationPath = data
+    ? (links?.conversation?.({ id: data.id }) ?? agentUrl.conversation({ id: data.id }))
+    : agentUrl.conversation({});
+  const scenario = new URLSearchParams(useLocation().search).get(MOCK_SCENARIO_PARAM);
   const back = backLinkState(
-    conversationDetailsTo(agentUrl.conversation({ id: data?.id }), useLocation().search),
+    conversationDetailsTo(conversationPath, scenario ? `?${MOCK_SCENARIO_PARAM}=${scenario}` : ""),
     "Conversation details",
   );
 
   const agentNamespace = data?.agent?.split("/")[0];
   const agentName = data?.agent ? bareName(data.agent) : undefined;
   const agentHref = agentPageUrl({ namespace: agentNamespace, name: agentName });
-  // Read only while open: the conversation page keeps this mounted closed.
-  const agent = useAgent(open ? agentNamespace : undefined, open ? agentName : undefined);
+  // Read whenever there is a record, not only while open: a key that went null on close
+  // emptied these rows mid-fade. The context panel reads the same key, so it costs nothing.
+  const agent = useAgent(agentNamespace, agentName);
   const agentSpec = agent.data?.resource.spec;
   const egressRefs = agentSpec?.egressPolicyRefs ?? [];
 
@@ -136,7 +154,7 @@ export function ConversationDetailsModal({
                   // Only an EgressPolicy has a page here; another kind is named, not linked.
                   isEgressPolicyRef(ref) ? (
                     <ResourceLink
-                      key={ref.name}
+                      key={egressRefKey(ref)}
                       mono
                       to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace, name: ref.name })}
                       state={back}
@@ -144,8 +162,8 @@ export function ConversationDetailsModal({
                       {ref.name}
                     </ResourceLink>
                   ) : (
-                    <Text key={ref.name} css={{ fontFamily: theme.font.mono }}>
-                      {ref.kind}/{ref.name}
+                    <Text key={egressRefKey(ref)} css={{ fontFamily: theme.font.mono }}>
+                      {egressRefLabel(ref)}
                     </Text>
                   ),
                 )}

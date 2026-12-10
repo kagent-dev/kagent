@@ -1,13 +1,22 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "@emotion/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentInstance, ApiResource } from "@/api";
 import { ApiError } from "@/api/ApiError";
 import { themeFor } from "@/theme/theme";
 import { ConversationDetailsModal } from "./ConversationDetailsModal";
 
-const { useAgent } = vi.hoisted(() => ({ useAgent: vi.fn() }));
+const { useAgent, useExtensionAgentLinks } = vi.hoisted(() => ({
+  useAgent: vi.fn(),
+  useExtensionAgentLinks: vi.fn(() => ({})),
+}));
+
+vi.mock("@/appExtensions/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/appExtensions/hooks")>()),
+  useExtensionAgentLinks,
+}));
 
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
@@ -25,14 +34,14 @@ const INSTANCE: AgentInstance = {
   updatedAt: "",
 };
 
-function agentWith(egressPolicyRefs?: { name: string; group?: string; kind?: string }[]): Agent {
+function agentWith(egressPolicyRefs?: { name: string; group?: string; kind?: string }[], template = "k8s"): Agent {
   return {
     ref: "kagent/k8s",
     namespace: "kagent",
     name: "k8s",
     resource: {
       metadata: { name: "k8s" },
-      spec: { template: { ref: { name: "k8s" } }, harnessRef: { name: "default" }, egressPolicyRefs },
+      spec: { template: { ref: { name: template } }, harnessRef: { name: "default" }, egressPolicyRefs },
     },
   } as Agent;
 }
@@ -41,17 +50,29 @@ function resource<T>(data: T | undefined, error?: ApiError): ApiResource<T> {
   return { data, error, isLoading: false, isValidating: false, isEmpty: false, refresh: async () => {} };
 }
 
-function renderModal(instance: { data?: AgentInstance; error?: ApiError }) {
+/** Shows where a followed link landed and the way back it was handed. */
+function Landed() {
+  const location = useLocation();
+  return <output data-testid="landed">{JSON.stringify({ path: location.pathname, from: (location.state as { from?: string } | null)?.from })}</output>;
+}
+
+function renderModal(instance: { data?: AgentInstance; error?: ApiError }, at = "/") {
   return render(
     <ThemeProvider theme={themeFor("light")}>
-      <MemoryRouter>
-        <ConversationDetailsModal instance={instance} open onClose={() => {}} />
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/harnesses/:namespace/:name" element={<Landed />} />
+          <Route path="*" element={<ConversationDetailsModal instance={instance} open onClose={() => {}} />} />
+        </Routes>
       </MemoryRouter>
     </ThemeProvider>,
   );
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  useExtensionAgentLinks.mockReturnValue({});
+});
 
 describe("ConversationDetailsModal", () => {
   it("says a failure with neither a reason nor a message is empty, rather than rendering a blank alert", () => {
@@ -70,6 +91,7 @@ describe("ConversationDetailsModal", () => {
   it.each([
     { name: "lists the agent's egress policies", agent: resource(agentWith([{ name: "web" }])), shows: "web" },
     { name: "names a reference of another kind without linking it", agent: resource(agentWith([{ name: "edge", group: "example.com", kind: "Gateway" }])), shows: "Gateway/edge" },
+    { name: "names a reference with a group and no kind by its group", agent: resource(agentWith([{ name: "edge", group: "example.com" }])), shows: "example.com/edge" },
     { name: "says None when the agent has none", agent: resource(agentWith([])), shows: "None" },
     { name: "says Not reported when the agent cannot be read", agent: resource<Agent>(undefined, new ApiError("boom", { kind: "http", url: "x", status: 500 })), shows: "Not reported" },
   ])("$name", ({ agent, shows }) => {
@@ -94,5 +116,50 @@ describe("ConversationDetailsModal", () => {
     // Assert that the error sits above the fields rather than replacing them
     expect(screen.getByTestId("conversation-details-error")).toHaveTextContent("unavailable");
     expect(screen.getByTestId("conversation-details-fields")).toHaveTextContent(INSTANCE.id);
+  });
+
+  it("keys references by kind as well as name, so two that share a name both show", () => {
+    // Given an agent with an EgressPolicy and a Gateway both named web
+    useAgent.mockReturnValue(resource(agentWith([{ name: "web" }, { name: "web", group: "example.com", kind: "Gateway" }])));
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // When its details are opened
+    renderModal({ data: INSTANCE });
+
+    // Assert that both render and React saw no duplicate key
+    const row = screen.getByText("Egress policies").closest("tr");
+    expect(row).toHaveTextContent("web");
+    expect(row).toHaveTextContent("Gateway/web");
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    warn.mockRestore();
+  });
+
+  it.each([
+    {
+      name: "returns to the app's conversation, keeping only the mock scenario",
+      links: {},
+      at: "/agents/kagent/k8s?tab=conversations&mock=ok",
+      from: `/agents/${INSTANCE.id}/conversation?mock=ok&details=`,
+    },
+    {
+      name: "returns to the conversation where a distribution serves it",
+      links: { conversation: (ref: { id: string }) => `/product/chat/${ref.id}` },
+      at: "/",
+      from: `/product/chat/${INSTANCE.id}?details=`,
+    },
+  ])("the way back from a linked resource $name", async ({ links, at, from }) => {
+    // Given the dialog open where a reader opened it
+    useAgent.mockReturnValue(resource(agentWith()));
+    useExtensionAgentLinks.mockReturnValue(links);
+    renderModal({ data: INSTANCE }, at);
+
+    // When the harness link is followed
+    await userEvent.click(screen.getByTestId("instance-harness-link"));
+
+    // Assert that the harness page is handed a way back to this record, open
+    expect(JSON.parse(screen.getByTestId("landed").textContent ?? "{}")).toEqual({
+      path: "/harnesses/kagent/default",
+      from,
+    });
   });
 });

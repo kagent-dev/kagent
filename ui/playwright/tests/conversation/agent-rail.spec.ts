@@ -205,10 +205,17 @@ test("conversation agent rail: the switcher shows a visible loading skeleton, no
  * that was itself half-hidden. Asserted as geometry rather than as a screenshot,
  * because the failure is an overlap of two rectangles and that is what to measure.
  */
-test("conversation agent rail: stays clear of the header when the page scrolls", async ({ page }) => {
+/** Both surfaces that mount the rail: with no conversation open, and with one. */
+const RAIL_SURFACES = [
+  ["the agent page", AGENT_PAGE],
+  ["a conversation", AGENT_CONVERSATION],
+] as const;
+
+for (const [where, url] of RAIL_SURFACES) {
+test(`conversation agent rail: stays clear of the header when the page scrolls, on ${where}`, async ({ page }) => {
   // A short viewport on a tall page, so there is something to scroll.
   await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(AGENT_PAGE);
+  await page.goto(url);
   await expect(page.getByTestId("agent-rail-identity")).toBeVisible();
 
   await page.evaluate(() => window.scrollTo(0, 900));
@@ -229,6 +236,7 @@ test("conversation agent rail: stays clear of the header when the page scrolls",
   expect(edges.cardTop).toBeGreaterThanOrEqual(edges.headerBottom);
   expect(edges.switcherTop).toBeGreaterThanOrEqual(edges.headerBottom);
 });
+}
 
 /**
  * The conversations are the only part of the rail that scrolls.
@@ -241,11 +249,12 @@ test("conversation agent rail: stays clear of the header when the page scrolls",
  * is the rail being bounded with its overflow hidden while the list owns an `auto`
  * one, and that holds at any length.
  */
-test("conversation agent rail: the conversation list scrolls without taking the rest with it", async ({
+for (const [where, url] of RAIL_SURFACES) {
+test(`conversation agent rail: the conversation list scrolls without taking the rest with it, on ${where}`, async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(AGENT_PAGE);
+  await page.goto(url);
   await expect(page.getByTestId("rail-conversations-list")).toBeVisible();
 
   const shape = await page.evaluate(() => {
@@ -275,6 +284,7 @@ test("conversation agent rail: the conversation list scrolls without taking the 
   expect(shape.searchIsInsideList).toBe(false);
   expect(shape.searchBottom).toBeLessThanOrEqual(shape.listTop);
 });
+}
 
 test("conversation agent rail: it can be got out of the way, and stays that way", async ({ page }) => {
   await page.goto(AGENT_CONVERSATION);
@@ -853,4 +863,21 @@ test("conversation agent rail: a failed read says so, and is not an empty list",
       page.getByTestId(`rail-conversation-${instances.ready}`),
     ).toBeVisible();
   });
+});
+
+/**
+ * The open conversation's own row offers Conversation details as well as the gutter does,
+ * and it is the same dialog: opened through the address, so a reload keeps it.
+ */
+test("conversation agent rail: the open conversation's details from its row survive a reload", async ({ page }) => {
+  await page.goto(AGENT_CONVERSATION);
+  const menu = page.locator(`[data-testid="rail-conversation-menu-${instances.ready}"]`);
+  await expect(menu).toBeVisible({ timeout: 30_000 });
+
+  const fields = page.getByTestId("conversation-details-fields");
+  await chooseFromRowMenu(page, menu, "Conversation details", fields);
+  await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation\\?details=$`));
+
+  await page.reload();
+  await expect(fields).toBeVisible({ timeout: 30_000 });
 });

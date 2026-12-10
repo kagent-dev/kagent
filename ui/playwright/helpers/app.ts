@@ -98,7 +98,11 @@ export const SIBLING_OF_READY = instances.idle;
 export const agentConversation = (id: string) =>
   `/agents/${id}/conversation`;
 
-/** The old page of one conversation's record, which redirects to its details dialog. */
+/**
+ * The old page of one conversation's record, which redirects to its details dialog.
+ *
+ * TODO(remove-legacy): remove with `ConversationDetailsRedirect`; removable in release v1.2.x.
+ */
 export const agentDetail = (id: string) =>
   `/agents/${id}`;
 
