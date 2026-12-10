@@ -102,11 +102,12 @@ sequenceDiagram
 An MCP server can ask the person to open a URL during a tool call, such as a
 sign-in link. App Server relays it as an `mcpServer/elicitation/request` of
 mode `url`. The driver parks it like an approval: it interrupts the turn,
-saves the elicitation with the call that asked for it, and returns
-`input-required` with a `url_elicitation_request`. After `accept` the harness
-calls the saved tool again; after `decline` or `cancel` the tool output tells
-the model the person declined. Either result resumes the thread through
-`turn/start.toolOutput`. The URL goes to the person, never to the model.
+saves the elicitation with the call that asked for it, and returns a pending
+handle. The shared executor publishes `auth-required` with a
+`url_elicitation_request`. After `accept` the harness calls the saved tool
+again; after `decline` or `cancel` the tool output tells the model the person
+declined. Either result resumes the thread through `turn/start.toolOutput`.
+The URL goes to the person, never to the model.
 
 The harness runs the saved call itself after `accept`, and after the approval of
 a protected tool. If the server asks for a URL elicitation then, instead of

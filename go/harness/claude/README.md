@@ -91,8 +91,8 @@ its host; a compiler-owned `Elicitation` hook answers instead. For a URL
 request the hook answers `cancel` and the broker keeps the request, and the
 `PreToolUse` and `PostToolUse` hooks stop the turn before another tool runs. The
 model can still reply to the canceled call's result. Once Claude exits, the
-driver saves the request and returns `input-required` with a
-`url_elicitation_request`.
+driver saves the request and returns a pending handle. The shared executor
+publishes `auth-required` with a `url_elicitation_request`.
 
 The person's answer resumes the session with `--resume <session-id>` and a
 prompt: after `accept` it asks the model to retry the call, after `decline` or
