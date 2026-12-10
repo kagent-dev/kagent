@@ -816,7 +816,7 @@ func TestExecutorRecoversTaskOwnershipAfterConstruction(t *testing.T) {
 	require.Equal(t, a2atype.TaskID("task-1"), reservedTaskID(t, executor))
 	_, errs := collect(executor.Execute(t.Context(), requestContext("unrelated-task", "hello")))
 	require.NotEmpty(t, errs)
-	status, err := inputRequiredMessage(requestContext("task-1", "write"), request)
+	status, err := pendingInputMessage(requestContext("task-1", "write"), request)
 	require.NoError(t, err)
 	message := a2atype.NewMessage(a2atype.MessageRoleUser)
 	require.NoError(t, apia2a.AttachHITL(message, apia2a.ToolApprovalResponse{Type: apia2a.HITLTypeToolApprovalResponse, Approvals: []apia2a.ToolApproval{{ID: request.ID, Approved: true}}}))

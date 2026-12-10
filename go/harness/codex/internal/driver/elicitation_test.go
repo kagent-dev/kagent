@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
@@ -91,9 +91,9 @@ func TestURLElicitationParksTheCallAndResumesWithTheAnswer(t *testing.T) {
 		executes bool
 		output   string
 	}{
-		apia2a.URLElicitationAccept:  {executes: true, output: "kd-1"},
-		apia2a.URLElicitationDecline: {output: `The person declined the interaction that the MCP server \\\"tickets\\\" asked for at a URL`},
-		apia2a.URLElicitationCancel:  {output: `The person canceled the interaction that the MCP server \\\"tickets\\\" asked for at a URL`},
+		a2a.URLElicitationAccept:  {executes: true, output: "kd-1"},
+		a2a.URLElicitationDecline: {output: `The person declined the interaction that the MCP server \\\"tickets\\\" asked for at a URL`},
+		a2a.URLElicitationCancel:  {output: `The person canceled the interaction that the MCP server \\\"tickets\\\" asked for at a URL`},
 	} {
 		t.Run(action, func(t *testing.T) {
 			directory := t.TempDir()
@@ -205,12 +205,12 @@ func TestURLElicitationReparksWhileTheServerStillAsks(t *testing.T) {
 	r := waitingElicitation()
 	fresh := "https://tickets.example.com/signin?state=fresh"
 	d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), MaxFrameBytes: 4096, Tools: fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
-		return nil, &toolNotExecutedError{err: errors.New("MCP server tickets asked for input"), elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in again", URL: fresh, ElicitationID: "e2"}}
+		return nil, &toolInputRequiredError{elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in again", URL: fresh, ElicitationID: "e2"}}
 	}}})
 	require.NoError(t, d.savePending(&r))
 	_, _, pending, err := d.RestorePending()
 	require.NoError(t, err)
-	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.Elicitation.ID, Action: apia2a.URLElicitationAccept}, &recordingSink{})
+	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.Elicitation.ID, Action: a2a.URLElicitationAccept}, &recordingSink{})
 	require.NoError(t, err)
 	require.NotNil(t, outcome.Pending)
 	request, ok := outcome.Pending.Request().(*runtime.URLElicitationRequest)
@@ -232,7 +232,7 @@ func TestURLElicitationReparksTheSameRequestWithoutANewOne(t *testing.T) {
 	require.NoError(t, d.savePending(&r))
 	_, _, pending, err := d.RestorePending()
 	require.NoError(t, err)
-	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.Elicitation.ID, Action: apia2a.URLElicitationAccept}, &recordingSink{})
+	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.Elicitation.ID, Action: a2a.URLElicitationAccept}, &recordingSink{})
 	require.NoError(t, err)
 	require.NotNil(t, outcome.Pending)
 	require.Equal(t, pending.Request(), outcome.Pending.Request())
@@ -252,7 +252,7 @@ func TestApprovedCallWaitsOnTheServersURLElicitation(t *testing.T) {
 		require.Equal(t, "write", tool)
 		calls = append(calls, args)
 		if !signedIn {
-			return nil, &toolNotExecutedError{err: errors.New("MCP server protected asked for input"), elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in to protected", URL: signInURL, ElicitationID: "e1"}}
+			return nil, &toolInputRequiredError{elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in to protected", URL: signInURL, ElicitationID: "e1"}}
 		}
 		return nil, &toolNotExecutedError{err: errors.New("stop before the native turn")}
 	}}})
@@ -274,7 +274,7 @@ func TestApprovedCallWaitsOnTheServersURLElicitation(t *testing.T) {
 	signedIn = true
 	_, _, restored, err := d.RestorePending()
 	require.NoError(t, err)
-	outcome, err = restored.Resume(t.Context(), &runtime.URLElicitationResponse{ID: request.ID, Action: apia2a.URLElicitationAccept}, &recordingSink{})
+	outcome, err = restored.Resume(t.Context(), &runtime.URLElicitationResponse{ID: request.ID, Action: a2a.URLElicitationAccept}, &recordingSink{})
 	require.NoError(t, err)
 	require.Equal(t, request, outcome.Pending.Request())
 	require.Equal(t, []map[string]any{approval.Approval.Args, approval.Approval.Args}, calls)
@@ -282,7 +282,7 @@ func TestApprovedCallWaitsOnTheServersURLElicitation(t *testing.T) {
 
 func TestURLElicitationRejectsAnotherAnswer(t *testing.T) {
 	for name, response := range map[string]runtime.InputResponse{
-		"other request": &runtime.URLElicitationResponse{ID: "other", Action: apia2a.URLElicitationAccept},
+		"other request": &runtime.URLElicitationResponse{ID: "other", Action: a2a.URLElicitationAccept},
 		"bad action":    &runtime.URLElicitationResponse{ID: "elicitation-1", Action: "maybe"},
 		"approval":      &runtime.ApprovalDecision{ID: "elicitation-1", Approved: true},
 	} {
@@ -301,8 +301,8 @@ func TestURLElicitationRejectsAnotherAnswer(t *testing.T) {
 }
 
 func TestPendingElicitationRecordRejectsInvalidState(t *testing.T) {
-	accept := &runtime.URLElicitationResponse{ID: "elicitation-1", Action: apia2a.URLElicitationAccept}
-	decline := &runtime.URLElicitationResponse{ID: "elicitation-1", Action: apia2a.URLElicitationDecline}
+	accept := &runtime.URLElicitationResponse{ID: "elicitation-1", Action: a2a.URLElicitationAccept}
+	decline := &runtime.URLElicitationResponse{ID: "elicitation-1", Action: a2a.URLElicitationDecline}
 	for name, change := range map[string]func(*pendingRecord){
 		"also an approval":       func(r *pendingRecord) { r.Approval = waitingRecord().Approval },
 		"no call":                func(r *pendingRecord) { r.CallID = "" },
@@ -316,7 +316,7 @@ func TestPendingElicitationRecordRejectsInvalidState(t *testing.T) {
 			r.Phase, r.Decision = phaseResult, &runtime.ApprovalDecision{ID: "elicitation-1", Approved: true}
 		},
 		"answer for another ID": func(r *pendingRecord) {
-			r.Phase, r.Action, r.Result = phaseResult, &runtime.URLElicitationResponse{ID: "other", Action: apia2a.URLElicitationDecline}, &mcp.CallToolResult{}
+			r.Phase, r.Action, r.Result = phaseResult, &runtime.URLElicitationResponse{ID: "other", Action: a2a.URLElicitationDecline}, &mcp.CallToolResult{}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -331,7 +331,7 @@ func TestPendingElicitationRecordRejectsInvalidState(t *testing.T) {
 	require.NoError(t, r.validate())
 }
 
-func TestDeferredMCPTreatsAnotherElicitationAsNotExecuted(t *testing.T) {
+func TestDeferredMCPReportsInputRequired(t *testing.T) {
 	signIn := &mcp.ElicitParams{Mode: "url", Message: "Sign in", URL: signInURL, ElicitationID: "e1"}
 	remote := &mcp.ElicitParams{Mode: "url", Message: "Sign in", URL: "http://tickets.example.com/signin"}
 	form := &mcp.ElicitParams{Mode: "form", Message: "Project?", RequestedSchema: map[string]any{"type": "object"}}
@@ -364,15 +364,17 @@ func TestDeferredMCPTreatsAnotherElicitationAsNotExecuted(t *testing.T) {
 			endpoint := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 			t.Cleanup(endpoint.Close)
 			caller := NewMCPCaller(map[string]config.MCPServer{"tickets": {URL: endpoint.URL}}, nil)
-			_, err := caller.Call(t.Context(), "tickets", "list", map[string]any{})
+			_, err := caller.Call(t.Context(), "tickets", &mcp.CallToolParams{Name: "list", Arguments: map[string]any{}})
+			require.Error(t, err)
 			var notExecuted *toolNotExecutedError
-			require.ErrorAs(t, err, &notExecuted)
+			require.NotErrorAs(t, err, &notExecuted)
 			require.Equal(t, int32(1), calls.Load())
 			if test.url {
-				require.NotNil(t, notExecuted.elicitation)
-				require.Equal(t, signInURL, notExecuted.elicitation.URL)
+				var inputRequired *toolInputRequiredError
+				require.ErrorAs(t, err, &inputRequired)
+				require.Equal(t, signInURL, inputRequired.elicitation.URL)
 			} else {
-				require.Nil(t, notExecuted.elicitation)
+				require.ErrorContains(t, err, "unsupported input")
 			}
 		})
 	}
