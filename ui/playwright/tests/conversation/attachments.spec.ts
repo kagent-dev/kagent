@@ -141,9 +141,9 @@ test("conversation: a harness that cannot read files keeps attach disabled and s
   await loadPage(page, agentNewConversation(agents.sharedOnFastLane));
   await expect(page.getByTestId("conversation-composer")).toHaveAttribute("data-can-attach", "false");
   const attach = page.getByRole("button", { name: "Attach files" });
-  await expect(attach).toHaveAttribute("aria-disabled", "true");
+  await expect(attach).toBeDisabled();
   await attach.hover();
-  await expect(page.getByRole("tooltip")).toHaveText("This agent can't take files");
+  await expect(page.getByRole("tooltip")).toHaveText("This agent runs on Codex, which only takes text.");
 
   // Still claimed, so the browser does not open the file, but nothing is staged.
   await drag(page, "dragenter", ["a.txt"]);

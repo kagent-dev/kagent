@@ -42,7 +42,7 @@ const conversation = {
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
   useConversation: () => conversation,
-  useAgentTakesFiles: () => true,
+  useAgentRuntime: () => "kagent",
 }));
 
 const ID = "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44";

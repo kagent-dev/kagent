@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
-import { Button, ConfigProvider, Input, Space, Tooltip } from "antd";
+import { Button, Input, Space, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
 import { ListPlus, Mic, Paperclip, Save, Send, Square } from "lucide-react";
@@ -32,6 +32,14 @@ const NARROW_WIDTH = 448;
 // Fits "Send" and "Queue" with their icons.
 const SEND_SLOT_WIDTH = 96;
 const NO_HISTORY: readonly string[] = [];
+
+const RUNTIME_NAME: Record<string, string> = { codex: "Codex", claude: "Claude", byo: "a custom image" };
+
+/** Why Attach is off for a harness that takes no files. */
+function noFilesReason(runtime: string | null | undefined): string {
+  const name = runtime ? RUNTIME_NAME[runtime] : undefined;
+  return name ? `This agent runs on ${name}, which only takes text.` : "This agent only takes text.";
+}
 
 /** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -77,6 +85,7 @@ export function ConversationComposer({
   variant = "docked",
   autoFocus = false,
   canAttach,
+  runtime,
   loading = false,
   keepDraftOnSend = false,
   enqueue,
@@ -129,6 +138,8 @@ export function ConversationComposer({
   autoFocus?: boolean;
   /** Whether the harness takes files; undefined while unknown. Only kagent does. */
   canAttach?: boolean;
+  /** The harness runtime, so a disabled Attach can say why. */
+  runtime?: string | null;
   /** The agent is still loading: every button shows disabled in its final place, Attach included. */
   loading?: boolean;
   /** Leave the text in the box after Send, for a page that navigates away once sent. */
@@ -293,7 +304,7 @@ export function ConversationComposer({
     await send(text, sendFiles);
   }
 
-  // Always in its place; a harness that takes no files keeps it disabled and says why.
+  // Always in its place; a harness that takes no files disables it, and the tooltip says why.
   const noFiles = canAttach === false;
   const attach = (
     <>
@@ -311,31 +322,16 @@ export function ConversationComposer({
           event.target.value = "";
         }}
       />
-      {/* No click ripple on a button that shows as disabled. */}
-      <ConfigProvider wave={{ disabled: noFiles }}>
-        <Tooltip title={noFiles ? "This agent can't take files" : "Attach files"}>
-          <Button
-            data-testid="conversation-attach"
-            aria-label="Attach files"
-            aria-disabled={noFiles || undefined}
-            icon={<Paperclip size={14} />}
-            disabled={disabled || loading}
-            onClick={() => {
-              if (!noFiles) pickerRef.current?.click();
-            }}
-            css={{
-              "&:disabled": { opacity: 1 },
-              // Tripled to outrank antd's own hover and active rules.
-              "&&&[aria-disabled='true'], &&&[aria-disabled='true']:not(:disabled):hover, &&&[aria-disabled='true']:not(:disabled):active": {
-                color: theme.color.textMuted,
-                background: "transparent",
-                borderColor: theme.color.border,
-                cursor: "not-allowed",
-              },
-            }}
-          />
-        </Tooltip>
-      </ConfigProvider>
+      <Tooltip title={noFiles ? noFilesReason(runtime) : "Attach files"}>
+        <Button
+          data-testid="conversation-attach"
+          aria-label="Attach files"
+          icon={<Paperclip size={14} />}
+          disabled={disabled || loading || noFiles}
+          onClick={() => pickerRef.current?.click()}
+          css={{ "&:disabled": { opacity: 1 } }}
+        />
+      </Tooltip>
     </>
   );
 

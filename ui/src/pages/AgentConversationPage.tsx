@@ -26,7 +26,7 @@ import {
   bareName,
   canForkFrom,
   useAgentInstance,
-  useAgentTakesFiles,
+  useAgentRuntime,
   useSiblingConversations,
   useConversation,
 } from "@/api";
@@ -157,7 +157,8 @@ export function AgentConversationPage() {
   // Already in the list when arriving from a new conversation, so the agent panel stays up while this loads.
   const listedAgent = instances.data?.find((row) => row.id === id)?.agent;
   const agent = instance.data?.agent;
-  const canAttach = useAgentTakesFiles(agent);
+  const runtime = useAgentRuntime(agent);
+  const canAttach = runtime === undefined ? undefined : runtime === "kagent";
   const contextId = instance.data?.contextId;
   const conversationRef = useMemo(
     () => (id && agent ? { id, agent, contextId } : undefined),
@@ -930,6 +931,7 @@ export function AgentConversationPage() {
               onRestoreQueuedMessages={restoreQueuedMessages}
               history={sentMessages}
               canAttach={canAttach}
+              runtime={runtime}
               loading={canAttach === undefined && !instance.error}
               key={id}
               onCheckpoint={checkpointConversation}

@@ -14,7 +14,7 @@ import {
 import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
-import { apiClient, useAgentTakesFiles, useOwnAgentConversations } from "@/api";
+import { apiClient, useAgentRuntime, useOwnAgentConversations } from "@/api";
 import { randomId } from "@/api/randomId";
 import { handOffFirstMessage } from "@/api/conversation/attachments";
 
@@ -53,7 +53,8 @@ export function AgentNewConversationPage() {
   const { namespace, name } = useParams();
 
   const conversations = useOwnAgentConversations(namespace, name);
-  const canAttach = useAgentTakesFiles(namespace && name && `${namespace}/${name}`);
+  const runtime = useAgentRuntime(namespace && name && `${namespace}/${name}`);
+  const canAttach = runtime === undefined ? undefined : runtime === "kagent";
   const rows = useMemo(() => conversations.data ?? [], [conversations.data]);
 
   const [isCreating, setCreating] = useState(false);
@@ -214,6 +215,7 @@ export function AgentNewConversationPage() {
               send={startWith}
               variant="inviting"
               canAttach={canAttach}
+              runtime={runtime}
               loading={canAttach === undefined && Boolean(namespace && name)}
               // Disabled while creating, with the text left in place until the conversation page takes it.
               disabled={!namespace || !name || isCreating}
