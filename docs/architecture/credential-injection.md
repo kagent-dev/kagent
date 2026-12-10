@@ -116,11 +116,65 @@ built-in EgressPolicy compiler and may change anything it produced. Kagent then
 validates the result, and every target must have a header. New create and resume
 operations compile the policy before they are issued, so a failure stops them
 before any lifecycle mutation. If a later compile or this validation fails, the
-actor gets no egress until a retry succeeds. Kagent never names a credential provider.
+actor gets no egress until a retry succeeds. Kagent's own compiler names only the
+`k8s.io` provider and the [external providers](#external-credential-providers)
+an EgressPolicy selects.
 
 This covers Go ADK MCP servers and models, OpenAI, Azure and Foundry memory
 embeddings, and Python OpenAI and Anthropic models. Python MCP, Claude and
 Codex still do not support passthrough.
+
+## External credential providers
+
+An EgressPolicy destination, or the Git repository of an Agent or SandboxTemplate
+[workspace](workspace-sources.md#credentials-and-runtime-support), can take its
+credential from a provider other than the built-in Kubernetes Secret provider:
+
+```yaml
+rules:
+- header: Authorization
+  prefix: "token "
+  credentialProvider:
+    name: github-app.example.com
+    path: my-org/token
+```
+
+Kagent compiles this to `ate-secret://<name>/<resource namespace>/<path>` and
+persists only that URI. The administrator registers the provider with the
+Substrate egress gateway, in the Substrate release values (under `substrate:`
+for an embedded chart):
+
+```yaml
+atenetEgress:
+  extraCredentialProviders:
+    - name: github-app.example.com
+      address: github-app-provider.credentials.svc.cluster.local:8443
+      cacheTtl: 60s
+```
+
+Registering a provider is what makes it available: kagent validates the shape
+of the name and path but keeps no list of providers, so every namespace can
+name a registered one. `k8s.io`, `kagent.dev`, and names under `kagent.dev`
+are reserved.
+
+### Provider contract
+
+The gateway calls the provider's `FetchSecret(uri, actor_spiffe_id)` RPC for each
+credential and injects the value it returns. `uri` is the compiled
+`ate-secret://<name>/<namespace>/<path>` and `actor_spiffe_id` is the identity
+of the Actor making the request.
+
+**The provider must authorize by `actor_spiffe_id`.** The identity comes from
+the gateway and the workload cannot forge it. The namespace segment of the URI
+is always the namespace of the resource naming the provider, and a team cannot write one
+that produces another namespace, so a provider can use it as a second check
+that the request belongs to the tenant the Actor runs for. It is not a
+substitute for the identity check: the URI says which credential is wanted, not
+who is asking. A provider that returns a credential for any caller that knows
+its URI is not safe to share between namespaces.
+
+The gateway caches a returned value for the provider's `cacheTtl`, so a
+credential revoked at the provider can stay in use for that long.
 
 ## Actor JWT authentication
 

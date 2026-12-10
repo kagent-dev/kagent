@@ -170,6 +170,11 @@ function RuleEditor({
             { value: "none", label: egressCopy.auth.none },
             { value: "secret", label: egressCopy.auth.secret, disabled: wildcard && rule.auth !== "secret" },
             { value: "actorJwt", label: egressCopy.auth.actorJwt, disabled: wildcard && rule.auth !== "actorJwt" },
+            {
+              value: "credentialProvider",
+              label: egressCopy.auth.credentialProvider,
+              disabled: wildcard && rule.auth !== "credentialProvider",
+            },
           ]}
         />
         {error("auth") ? (
@@ -251,6 +256,45 @@ function RuleEditor({
                   disabled={disabled}
                   status={error("secretKey") ? "error" : undefined}
                   onChange={(event) => update({ secretKey: event.target.value })}
+                />
+              </FormField>
+            </>
+          ) : rule.auth === "credentialProvider" ? (
+            <>
+              <FormField
+                htmlFor={fieldId("provider-name")}
+                label={egressCopy.form.providerName}
+                required
+                {...field("providerName")}
+                help={egressCopy.form.providerNameHelp}
+              >
+                <Input
+                  id={fieldId("provider-name")}
+                  data-testid={testId("provider-name")}
+                  value={rule.providerName}
+                  placeholder="vault.example.com"
+                  disabled={disabled}
+                  status={error("providerName") ? "error" : undefined}
+                  onChange={(event) => update({ providerName: event.target.value })}
+                  css={mono}
+                />
+              </FormField>
+              <FormField
+                htmlFor={fieldId("provider-path")}
+                label={egressCopy.form.providerPath}
+                required
+                {...field("providerPath")}
+                help={egressCopy.form.providerPathHelp}
+              >
+                <Input
+                  id={fieldId("provider-path")}
+                  data-testid={testId("provider-path")}
+                  value={rule.providerPath}
+                  placeholder="my-org/token"
+                  disabled={disabled}
+                  status={error("providerPath") ? "error" : undefined}
+                  onChange={(event) => update({ providerPath: event.target.value })}
+                  css={mono}
                 />
               </FormField>
             </>

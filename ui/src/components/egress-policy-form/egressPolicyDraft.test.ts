@@ -37,6 +37,7 @@ const policy: EgressPolicy = {
           ],
         },
         { origin: "https://*.example.org" },
+        { origin: "https://git.example.com", rules: [{ header: "Authorization", prefix: "token ", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } }] },
       ],
     },
   },
@@ -90,6 +91,29 @@ describe("egress policy draft", () => {
     expect(draft.destinations[0].rules.map((entry) => entry.auth)).toEqual(["secret"]);
     expect(resourceFromDraft(draft, legacy.resource).spec.destinations).toEqual([
       { origin: "https://api.github.com", rules: [{ header: "Authorization", secretKeyRef: { name: "gh", key: "token" } }] },
+    ]);
+  });
+
+  it("keeps a credential provider set through the deprecated authentication", () => {
+    const authentication = { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } };
+    const legacy: EgressPolicy = {
+      ...policy,
+      resource: { ...policy.resource, spec: { destinations: [{ origin: "https://git.example.com", authentication }] } },
+    };
+    const draft = draftFromPolicy(legacy);
+    expect(draft.destinations[0].rules.map((entry) => entry.auth)).toEqual(["credentialProvider"]);
+    expect(resourceFromDraft(draft, legacy.resource).spec.destinations).toEqual([{ origin: "https://git.example.com", rules: [authentication] }]);
+  });
+
+  it("files credential provider problems under the rule's own fields", () => {
+    const draft = emptyPolicyDraft("kagent");
+    const bad = rule({ auth: "credentialProvider", header: "Authorization", providerName: "k8s.io", providerPath: "../other" });
+    const row = destination("https://git.example.com", bad);
+    draft.name = "new";
+    draft.destinations = [row];
+    expect(draftFieldIssues(draft).map((issue) => issue.field)).toEqual([
+      ruleFieldKey(row.id, bad.id, "providerName"),
+      ruleFieldKey(row.id, bad.id, "providerPath"),
     ]);
   });
 

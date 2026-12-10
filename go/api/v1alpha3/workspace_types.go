@@ -19,6 +19,7 @@ type WorkspaceSpec struct {
 
 // GitWorkspaceSource prepares one repository. New instances reuse the prepared
 // commit; resumes and forks preserve their saved files without fetching again.
+// +kubebuilder:validation:AtMostOneOf=credentialRef;credentialProvider
 type GitWorkspaceSource struct {
 	// URL is an HTTPS repository URL without embedded credentials or a query.
 	// +kubebuilder:validation:Pattern=`^https://[^[:space:]@?#]+$`
@@ -38,4 +39,9 @@ type GitWorkspaceSource struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != '' && self.key != '' && (!has(self.optional) || !self.optional)",message="credentialRef requires a Secret name and key and cannot be optional"
 	// +optional
 	CredentialRef *corev1.SecretKeySelector `json:"credentialRef,omitempty"`
+	// CredentialProvider selects a credential of an external credential provider
+	// that returns the complete Git HTTPS Authorization value. The provider
+	// must be registered with the egress gateway. Only golden preparation receives this grant.
+	// +optional
+	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
 }

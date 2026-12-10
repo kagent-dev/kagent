@@ -48,7 +48,7 @@ type EgressDestination struct {
 }
 
 // EgressAuthentication replaces a request header with a prefix and credential.
-// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt
+// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt;credentialProvider
 type EgressAuthentication struct {
 	// Header is the request header carrying the credential, for example
 	// Authorization or X-API-Key.
@@ -71,6 +71,33 @@ type EgressAuthentication struct {
 	// ActorJWT authenticates as the executing Actor. The gateway mints and injects the token.
 	// +optional
 	ActorJWT *ActorJWT `json:"actorJwt,omitempty"`
+	// CredentialProvider selects a credential served by an external credential
+	// provider registered with the egress gateway. Kagent does not check that the
+	// provider or the credential exists.
+	// +optional
+	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
+}
+
+// EgressCredentialProvider names one credential of an external credential provider.
+// The gateway asks the provider for <name>/<resource namespace>/<path>, where the
+// namespace is that of the resource naming the provider, and
+// passes the executing Actor's identity, which the provider must authorize.
+type EgressCredentialProvider struct {
+	// Name is the provider's name as registered with the egress gateway, a
+	// lowercase DNS name. k8s.io and kagent.dev names are reserved.
+	// +required
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'k8s.io' && self != 'kagent.dev' && !self.endsWith('.kagent.dev')",message="this credential provider name is reserved"
+	Name string `json:"name"`
+	// Path identifies the credential within the provider, as one or more
+	// segments separated by "/". The provider defines its meaning. The
+	// namespace of the resource naming the provider always precedes it and
+	// cannot be overridden.
+	// +required
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`
+	Path string `json:"path"`
 }
 
 // +genclient

@@ -1,4 +1,5 @@
 import {
+  credentialSource,
   destinationProblems,
   destinationRules,
   originProblems,
@@ -15,7 +16,7 @@ import { DEFAULT_NAMESPACE, isValidResourceName } from "@/components/common/reso
 import type { FieldIssue } from "@/components/form/useSubmitValidation";
 import { egressCopy } from "./egressPolicyCopy";
 
-export type AuthChoice = "none" | "secret" | "actorJwt";
+export type AuthChoice = "none" | "secret" | "actorJwt" | "credentialProvider";
 
 /** One rule as the form edits it: every field a string, the credential as a choice. */
 export interface RuleDraft {
@@ -27,6 +28,8 @@ export interface RuleDraft {
   secretKey: string;
   audiences: string[];
   expirationSeconds: string;
+  providerName: string;
+  providerPath: string;
 }
 
 /** One destination as the form edits it. It always has at least one rule card; a card left on "none" sets nothing. */
@@ -55,6 +58,8 @@ export function emptyRule(): RuleDraft {
     secretKey: "",
     audiences: [],
     expirationSeconds: "",
+    providerName: "",
+    providerPath: "",
   };
 }
 
@@ -69,13 +74,15 @@ export function emptyPolicyDraft(namespace = DEFAULT_NAMESPACE): EgressPolicyDra
 function ruleDraft(rule: EgressAuthentication): RuleDraft {
   return {
     ...emptyRule(),
-    auth: rule.secretKeyRef ? "secret" : rule.actorJwt ? "actorJwt" : "none",
+    auth: credentialSource(rule) ?? "none",
     header: rule.header,
     prefix: rule.prefix ?? "",
     secretName: rule.secretKeyRef?.name ?? "",
     secretKey: rule.secretKeyRef?.key ?? "",
     audiences: rule.actorJwt?.audiences ?? [],
     expirationSeconds: rule.actorJwt?.expirationSeconds?.toString() ?? "",
+    providerName: rule.credentialProvider?.name ?? "",
+    providerPath: rule.credentialProvider?.path ?? "",
   };
 }
 
@@ -103,12 +110,14 @@ export function ruleFromDraft(rule: RuleDraft): EgressAuthentication {
     ...(rule.prefix ? { prefix: rule.prefix } : {}),
     ...(rule.auth === "secret"
       ? { secretKeyRef: { name: rule.secretName.trim(), key: rule.secretKey.trim() } }
-      : {
-          actorJwt: {
-            audiences: rule.audiences.map((entry) => entry.trim()),
-            ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
-          },
-        }),
+      : rule.auth === "credentialProvider"
+        ? { credentialProvider: { name: rule.providerName.trim(), path: rule.providerPath.trim() } }
+        : {
+            actorJwt: {
+              audiences: rule.audiences.map((entry) => entry.trim()),
+              ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
+            },
+          }),
   };
 }
 
@@ -186,7 +195,7 @@ export function draftIssues(draft: EgressPolicyDraft): DraftIssues {
 /** A destination's own fields: its origin, and its rules as a list. */
 export type DestinationField = "origin" | "rules";
 /** The fields of one rule card. */
-export type RuleField = "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime";
+export type RuleField = "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime" | "providerName" | "providerPath";
 
 /** The key a destination field's issue is filed under. */
 export const destinationFieldKey = (rowId: number, field: DestinationField) => `destination-${rowId}-${field}`;
@@ -196,6 +205,8 @@ export const ruleFieldKey = (rowId: number, ruleId: number, field: RuleField) =>
 /** Which field of a rule card a problem message belongs to. */
 function fieldOfRuleProblem(problem: string): RuleField {
   if (/Actor JWT/.test(problem)) return "auth";
+  if (/provider name/.test(problem)) return "providerName";
+  if (/provider path/.test(problem)) return "providerPath";
   if (/header/i.test(problem)) return "header";
   if (/prefix/.test(problem)) return "prefix";
   if (/audience/i.test(problem)) return "audiences";

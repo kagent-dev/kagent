@@ -133,6 +133,16 @@ export function EgressPolicyDetailsPage() {
             </Space>
           );
         }
+        if (rule?.credentialProvider) {
+          return (
+            <Space size={4} wrap>
+              <Tag>{egressCopy.auth.credentialProvider}</Tag>
+              <Text css={mono}>
+                {rule.credentialProvider.name}/{rule.credentialProvider.path}
+              </Text>
+            </Space>
+          );
+        }
         return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noRules}</Text>;
       },
     },

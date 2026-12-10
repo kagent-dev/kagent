@@ -88,6 +88,36 @@ spec:
                           required:
                           - audiences
                           type: object
+                        credentialProvider:
+                          description: |-
+                            CredentialProvider selects a credential served by an external credential
+                            provider registered with the egress gateway. Kagent does not check that the
+                            provider or the credential exists.
+                          properties:
+                            name:
+                              description: |-
+                                Name is the provider's name as registered with the egress gateway, a
+                                lowercase DNS name. k8s.io and kagent.dev names are reserved.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: this credential provider name is reserved
+                                rule: self != 'k8s.io' && self != 'kagent.dev' &&
+                                  !self.endsWith('.kagent.dev')
+                            path:
+                              description: |-
+                                Path identifies the credential within the provider, as one or more
+                                segments separated by "/". The provider defines its meaning. The
+                                namespace of the resource naming the provider always precedes it and
+                                cannot be overridden.
+                              maxLength: 512
+                              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
+                              type: string
+                          required:
+                          - name
+                          - path
+                          type: object
                         header:
                           description: |-
                             Header is the request header carrying the credential, for example
@@ -143,9 +173,9 @@ spec:
                       - header
                       type: object
                       x-kubernetes-validations:
-                      - message: exactly one of the fields in [secretKeyRef actorJwt]
-                          must be set
-                        rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)
+                      - message: exactly one of the fields in [secretKeyRef actorJwt
+                          credentialProvider] must be set
+                        rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)+(has(self.credentialProvider)?1:0)
                           == 1
                     origin:
                       description: |-
@@ -192,6 +222,36 @@ spec:
                                 type: integer
                             required:
                             - audiences
+                            type: object
+                          credentialProvider:
+                            description: |-
+                              CredentialProvider selects a credential served by an external credential
+                              provider registered with the egress gateway. Kagent does not check that the
+                              provider or the credential exists.
+                            properties:
+                              name:
+                                description: |-
+                                  Name is the provider's name as registered with the egress gateway, a
+                                  lowercase DNS name. k8s.io and kagent.dev names are reserved.
+                                maxLength: 253
+                                pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                                type: string
+                                x-kubernetes-validations:
+                                - message: this credential provider name is reserved
+                                  rule: self != 'k8s.io' && self != 'kagent.dev' &&
+                                    !self.endsWith('.kagent.dev')
+                              path:
+                                description: |-
+                                  Path identifies the credential within the provider, as one or more
+                                  segments separated by "/". The provider defines its meaning. The
+                                  namespace of the resource naming the provider always precedes it and
+                                  cannot be overridden.
+                                maxLength: 512
+                                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
+                                type: string
+                            required:
+                            - name
+                            - path
                             type: object
                           header:
                             description: |-
@@ -248,9 +308,9 @@ spec:
                         - header
                         type: object
                         x-kubernetes-validations:
-                        - message: exactly one of the fields in [secretKeyRef actorJwt]
-                            must be set
-                          rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)
+                        - message: exactly one of the fields in [secretKeyRef actorJwt
+                            credentialProvider] must be set
+                          rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)+(has(self.credentialProvider)?1:0)
                             == 1
                       maxItems: 16
                       minItems: 1

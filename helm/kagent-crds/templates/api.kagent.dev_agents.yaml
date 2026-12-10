@@ -582,6 +582,36 @@ spec:
                         GitWorkspaceSource prepares one repository. New instances reuse the prepared
                         commit; resumes and forks preserve their saved files without fetching again.
                       properties:
+                        credentialProvider:
+                          description: |-
+                            CredentialProvider selects a credential of an external credential provider
+                            that returns the complete Git HTTPS Authorization value. The provider
+                            must be registered with the egress gateway. Only golden preparation receives this grant.
+                          properties:
+                            name:
+                              description: |-
+                                Name is the provider's name as registered with the egress gateway, a
+                                lowercase DNS name. k8s.io and kagent.dev names are reserved.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: this credential provider name is reserved
+                                rule: self != 'k8s.io' && self != 'kagent.dev' &&
+                                  !self.endsWith('.kagent.dev')
+                            path:
+                              description: |-
+                                Path identifies the credential within the provider, as one or more
+                                segments separated by "/". The provider defines its meaning. The
+                                namespace of the resource naming the provider always precedes it and
+                                cannot be overridden.
+                              maxLength: 512
+                              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
+                              type: string
+                          required:
+                          - name
+                          - path
+                          type: object
                         credentialRef:
                           description: |-
                             CredentialRef selects a same-namespace Secret key containing the complete
@@ -632,6 +662,11 @@ spec:
                       - ref
                       - url
                       type: object
+                      x-kubernetes-validations:
+                      - message: at most one of the fields in [credentialRef credentialProvider]
+                          may be set
+                        rule: (has(self.credentialRef)?1:0)+(has(self.credentialProvider)?1:0)
+                          <= 1
                     maxItems: 1
                     type: array
                     x-kubernetes-list-type: atomic
