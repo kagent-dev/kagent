@@ -156,13 +156,6 @@ config:
   # global.imageRegistry rewrites both packaged defaults and overrides set here.
   harnessImages: {}
   kubernetes: {}
-  # External credential providers an EgressPolicy may name in
-  # authentication.credentialProvider, for the whole install. Each must also be
-  # registered with the Substrate egress gateway (atenetEgress.extraCredentialProviders).
-  # Empty refuses every credentialProvider. k8s.io and kagent.dev names are reserved.
-  # egress:
-  #   credentialProviders:
-  #     - github-app.example.com
   server:
     auth:
       mode: insecure

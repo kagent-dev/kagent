@@ -156,26 +156,23 @@ policy above in `team-a` yields
 header to `prefix + value`, where the value is what the provider returns.
 `secretKeyRef`, `actorJwt`, and `credentialProvider` are mutually exclusive.
 
-Two rules keep one provider safe to share between teams:
+The administrator registers providers with the Substrate egress gateway. Kagent
+keeps no list of its own: any namespace can name a registered provider, and
+naming one the gateway does not know fails the request at the gateway. Two
+rules keep one provider safe to share between teams:
 
-- **The administrator chooses the providers.** A policy may only name a provider
-  listed in the controller configuration, `config.egress.credentialProviders` in
-  the kagent chart. The list is empty by default, which refuses every
-  `credentialProvider`. `k8s.io`, `kagent.dev`, and names under `kagent.dev` are
-  reserved and can be neither listed nor named. The list applies to the whole
-  install, not per namespace.
+- **Built-in providers cannot be named.** `k8s.io`, `kagent.dev`, and names
+  under `kagent.dev` are reserved, so a policy cannot reach the Kubernetes
+  Secret or caller token providers through this field.
 - **The namespace cannot be chosen.** The first path segment is always the
   namespace of the EgressPolicy. `path` is one or more segments of letters,
   digits, `.`, `_`, and `-`, each starting with a letter or digit, separated by
   `/`. Empty, `.`, `..`, and percent-encoded segments are refused, so a policy
   cannot produce a URI for another namespace.
 
-A policy that breaks either rule is refused: the API server rejects reserved
-names and malformed paths at admission, and a provider outside the
-administrator's list sets `EgressPoliciesApplied` to False with reason
-`InvalidEgressPolicy` on each Agent and SandboxTemplate that selects the policy.
-Kagent does not check that the credential exists; a provider failure fails the
-request at the gateway.
+The API server rejects a policy that breaks either rule at admission. Kagent
+does not check that the provider is registered or that the credential exists;
+either failure fails the request at the gateway.
 
 See [credential injection](credential-injection.md#external-credential-providers)
 for the provider contract and how to register one.

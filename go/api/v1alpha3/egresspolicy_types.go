@@ -62,8 +62,8 @@ type EgressAuthentication struct {
 	// +optional
 	ActorJWT *ActorJWT `json:"actorJwt,omitempty"`
 	// CredentialProvider selects a credential served by an external credential
-	// provider registered with the egress gateway. The administrator allows
-	// provider names in the controller configuration.
+	// provider registered with the egress gateway. Kagent does not check that the
+	// provider or the credential exists.
 	// +optional
 	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
 }

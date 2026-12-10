@@ -113,7 +113,7 @@ export const egressCopy = {
     secretNameRequired: "Enter the Secret name.",
     secretKeyRequired: "Enter the key in the Secret.",
     providerName: "Provider name",
-    providerNameHelp: "A provider your administrator allows, like vault.example.com.",
+    providerNameHelp: "A provider registered with the egress gateway, like vault.example.com.",
     providerPath: "Path",
     providerPathHelp: "The credential to fetch. The provider sees the policy's namespace before it.",
     audiences: "Audiences",

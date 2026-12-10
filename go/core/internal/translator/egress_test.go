@@ -2,7 +2,6 @@ package translator_test
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -275,46 +274,41 @@ func providerEgressPolicy(namespace, provider, path string) *v1alpha3.EgressPoli
 	}}
 }
 
-func compileProviderPolicy(t *testing.T, policy *v1alpha3.EgressPolicy, allowed ...string) translator.EgressGrantResolution {
+func compileProviderPolicy(t *testing.T, policy *v1alpha3.EgressPolicy) translator.EgressGrantResolution {
 	t.Helper()
-	collections := mockCollections(t, policy)
-	collections.EgressCredentialProviders = allowed
-	return translator.CompileEgressPolicies(krt.TestingDummyContext{}, collections, policy.Namespace, []corev1.LocalObjectReference{{Name: policy.Name}})
+	return translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy), policy.Namespace, []corev1.LocalObjectReference{{Name: policy.Name}})
 }
 
 func TestEgressPolicyCredentialProvider(t *testing.T) {
-	const allowed = "github-app.example.com"
+	const provider = "github-app.example.com"
 
-	t.Run("Given an allowed provider, when a policy selects it, assert that the credential URI names the provider, the policy namespace and the path", func(t *testing.T) {
-		resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", allowed, "my-org/token"), allowed)
+	t.Run("Given a policy in team-a, when it names a provider, assert that the credential URI names the provider, the policy namespace and the path", func(t *testing.T) {
+		resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", provider, "my-org/token"))
 		require.Empty(t, resolution.Issues)
 		require.Equal(t, []egress.Credential{{Origin: "https://api.github.com:443", Header: "authorization", Prefix: "token ", URI: "ate-secret://github-app.example.com/team-a/my-org/token"}}, resolution.Access.Credentials)
 	})
 
-	t.Run("Given an allowed provider, when a policy in another namespace selects the same path, assert that its URI carries its own namespace", func(t *testing.T) {
-		resolution := compileProviderPolicy(t, providerEgressPolicy("team-b", allowed, "my-org/token"), allowed)
+	t.Run("Given a policy in team-b, when it names the same provider and path, assert that its URI carries its own namespace", func(t *testing.T) {
+		resolution := compileProviderPolicy(t, providerEgressPolicy("team-b", provider, "my-org/token"))
 		require.Empty(t, resolution.Issues)
 		require.Equal(t, "ate-secret://github-app.example.com/team-b/my-org/token", resolution.Access.Credentials[0].URI)
 	})
 
 	for _, scenario := range []struct {
 		name, provider, path, message string
-		allowed                       []string
 	}{
-		{"a provider outside the administrator's list", "vault.example.com", "token", "not allowed by the administrator", []string{allowed}},
-		{"a provider while the administrator's list is empty", allowed, "token", "not allowed by the administrator", nil},
-		{"the reserved Kubernetes Secret provider", "k8s.io", "default/other/auth/token", "reserved", []string{"k8s.io"}},
-		{"a reserved kagent provider", "caller-token.kagent.dev", "token", "reserved", []string{"caller-token.kagent.dev"}},
-		{"a path that climbs to another namespace", allowed, "../team-b/token", "path", []string{allowed}},
-		{"a path with an empty segment", allowed, "my-org//token", "path", []string{allowed}},
-		{"a path with a leading slash", allowed, "/team-b/token", "path", []string{allowed}},
-		{"a percent-encoded path", allowed, "..%2Fteam-b/token", "path", []string{allowed}},
-		{"a path with a query", allowed, "token?namespace=team-b", "path", []string{allowed}},
-		{"an empty path", allowed, "", "path", []string{allowed}},
-		{"a provider name with a path", allowed + "/team-b", "token", "DNS name", []string{allowed + "/team-b"}},
+		{"the reserved Kubernetes Secret provider", "k8s.io", "default/other/auth/token", "reserved"},
+		{"a reserved kagent provider", "caller-token.kagent.dev", "token", "reserved"},
+		{"a path that climbs to another namespace", provider, "../team-b/token", "path"},
+		{"a path with an empty segment", provider, "my-org//token", "path"},
+		{"a path with a leading slash", provider, "/team-b/token", "path"},
+		{"a percent-encoded path", provider, "..%2Fteam-b/token", "path"},
+		{"a path with a query", provider, "token?namespace=team-b", "path"},
+		{"an empty path", provider, "", "path"},
+		{"a provider name with a path", provider + "/team-b", "token", "DNS name"},
 	} {
-		t.Run("Given an allowed provider, when a policy selects "+strings.ReplaceAll(scenario.name, "/", " "), func(t *testing.T) {
-			resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", scenario.provider, scenario.path), scenario.allowed...)
+		t.Run("Given a policy in team-a, when it names "+scenario.name+", assert that the policy grants nothing", func(t *testing.T) {
+			resolution := compileProviderPolicy(t, providerEgressPolicy("team-a", scenario.provider, scenario.path))
 			require.Empty(t, resolution.Access.Destinations)
 			require.Empty(t, resolution.Access.Credentials)
 			require.Len(t, resolution.Issues, 1)
@@ -324,10 +318,10 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 		})
 	}
 
-	t.Run("Given an allowed provider, when a policy sets a provider and a Secret on one destination, assert that the policy grants nothing", func(t *testing.T) {
-		policy := providerEgressPolicy("team-a", allowed, "token")
+	t.Run("Given a policy in team-a, when it sets a provider and a Secret on one destination, assert that the policy grants nothing", func(t *testing.T) {
+		policy := providerEgressPolicy("team-a", provider, "token")
 		policy.Spec.Destinations[0].Authentication.SecretKeyRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
-		resolution := compileProviderPolicy(t, policy, allowed)
+		resolution := compileProviderPolicy(t, policy)
 		require.Empty(t, resolution.Access.Credentials)
 		require.Len(t, resolution.Issues, 1)
 		require.Contains(t, resolution.Issues[0].Message, "exactly one")

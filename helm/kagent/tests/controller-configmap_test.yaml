@@ -41,16 +41,6 @@ tests:
           path: data["controller.yaml"]
           pattern: 'gatewayUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:8083'
 
-  - it: passes the allowed egress credential providers to the controller
-    template: controller-configmap.yaml
-    set:
-      config.egress.credentialProviders:
-        - github-app.example.com
-    asserts:
-      - matchRegex:
-          path: data["controller.yaml"]
-          pattern: 'egress:\n\s+credentialProviders:\n\s+- github-app.example.com'
-
   - it: supports a custom Kubernetes DNS domain
     template: controller-configmap.yaml
     set:

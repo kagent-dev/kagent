@@ -140,30 +140,21 @@ authentication:
 ```
 
 Kagent compiles this to `ate-secret://<name>/<resource namespace>/<path>` and
-persists only that URI. Setting it up takes two steps, both by the administrator:
+persists only that URI. The administrator registers the provider with the
+Substrate egress gateway, in the Substrate release values (under `substrate:`
+for an embedded chart):
 
-1. Register the provider with the Substrate egress gateway, in the Substrate
-   release values (under `substrate:` for an embedded chart):
+```yaml
+atenetEgress:
+  extraCredentialProviders:
+    - name: github-app.example.com
+      address: github-app-provider.credentials.svc.cluster.local:8443
+      cacheTtl: 60s
+```
 
-   ```yaml
-   atenetEgress:
-     extraCredentialProviders:
-       - name: github-app.example.com
-         address: github-app-provider.credentials.svc.cluster.local:8443
-         cacheTtl: 60s
-   ```
-
-2. Allow resources to name it, in the kagent chart values:
-
-   ```yaml
-   config:
-     egress:
-       credentialProviders:
-         - github-app.example.com
-   ```
-
-A provider registered with the gateway but missing from the kagent list cannot
-be named by any policy. `k8s.io`, `kagent.dev`, and names under `kagent.dev`
+Registering a provider is what makes it available: kagent validates the shape
+of the name and path but keeps no list of providers, so every namespace can
+name a registered one. `k8s.io`, `kagent.dev`, and names under `kagent.dev`
 are reserved.
 
 ### Provider contract

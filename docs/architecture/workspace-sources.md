@@ -124,7 +124,7 @@ workspace:
 
 It follows the rules of an
 [EgressPolicy credential provider](egress-policies.md#use-an-external-credential-provider):
-the administrator must list the provider in `config.egress.credentialProviders`,
+the provider must be registered with the egress gateway,
 reserved names are refused, and the credential is always requested under the
 namespace of the Agent or SandboxTemplate. There is no prefix: like the Secret,
 the provider must return the complete Authorization header value. The provider

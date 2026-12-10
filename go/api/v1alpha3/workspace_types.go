@@ -40,8 +40,8 @@ type GitWorkspaceSource struct {
 	// +optional
 	CredentialRef *corev1.SecretKeySelector `json:"credentialRef,omitempty"`
 	// CredentialProvider selects a credential of an external credential provider
-	// that returns the complete Git HTTPS Authorization value. The administrator
-	// must allow the provider. Only golden preparation receives this grant.
+	// that returns the complete Git HTTPS Authorization value. The provider
+	// must be registered with the egress gateway. Only golden preparation receives this grant.
 	// +optional
 	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
 }
