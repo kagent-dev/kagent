@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
-import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleDashed, RotateCcw, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
 import type { HitlTool, ToolApprovalDecision } from "@/api";
 import { visuallyHidden } from "@/theme/visuallyHidden";
@@ -17,6 +17,8 @@ export type ApprovalControls = {
   /** Chooses one row's outcome; rows show Allow and Deny when there are several. */
   decide: (toolId: string, approved: boolean) => void;
   isLocked: boolean;
+  /** Clears every row's choice and reason. */
+  reset: () => void;
   rowExtra?: (tool: HitlTool) => ReactNode;
   reasonField: (tool: HitlTool) => ReactNode;
   secondary: ReactNode;
@@ -146,13 +148,12 @@ export function ToolApprovalCard({
         <span css={{ marginInlineStart: "auto" }} />
         {/* Marks every row; Submit still sends, so a denial can carry a reason. */}
         {controls && rows.length > 1 ? (
-          <div css={{ display: "flex", gap: theme.space(1), marginBlock: -4 }}>
+          <div css={{ display: "flex", flexShrink: 0, marginBlock: -4 }}>
             {([true, false] as const).map((approved) => (
               <ApprovalButton
                 key={String(approved)}
-                kind={approved ? "allow" : "deny"}
+                kind="quiet"
                 data-testid={approved ? "conversation-approval-allow-all" : "conversation-approval-deny-all"}
-                isOn={rows.every((row) => row.decision?.approved === approved)}
                 icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
                 disabled={controls.isLocked}
                 onClick={() => rows.forEach((row) => controls.decide(row.tool.id, approved))}
@@ -160,6 +161,15 @@ export function ToolApprovalCard({
                 {approved ? "Allow all" : "Deny all"}
               </ApprovalButton>
             ))}
+            <ApprovalButton
+              kind="quiet"
+              data-testid="conversation-approval-reset"
+              icon={<RotateCcw size={ICON} aria-hidden />}
+              disabled={controls.isLocked || rows.every((row) => row.decision === undefined)}
+              onClick={controls.reset}
+            >
+              Reset
+            </ApprovalButton>
           </div>
         ) : null}
         {withArgs.length > 1 ? (

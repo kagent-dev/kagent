@@ -181,7 +181,7 @@ function ToolRow({
 }) {
   const theme = useTheme();
   const reason = approval?.decision.rejectionReason;
-  const note = reason ? `Reason: ${reason}` : tool.note;
+  const note = reason ? `“${reason}”` : tool.note;
   const tile = useNestedTile();
   const hasExtras = Boolean(note) || tool.images.length > 0;
   return (
@@ -189,6 +189,13 @@ function ToolRow({
       data-testid="conversation-tool-call"
       data-tool-name={tool.name}
       data-status={tool.status}
+      onClick={
+        nested && hasDetails(tool)
+          ? (event) => {
+              if (!(event.target as Element).closest("button, [data-row-details]")) onToggle();
+            }
+          : undefined
+      }
       css={{
         display: "grid",
         minWidth: 0,
@@ -197,8 +204,14 @@ function ToolRow({
         ...(nested
           ? {
               ...tile.rest,
-              "&:has(> button[aria-expanded]:hover)": { background: tile.hoverBg },
-              "&:has(> button[aria-expanded]:active)": { background: tile.pressBg },
+              // The whole tile opens the row, except its open details; the line's button stays the keyboard target.
+              ...(hasDetails(tool)
+                ? {
+                    cursor: "pointer",
+                    "&:hover:not(:has([data-row-details]:hover))": { background: tile.hoverBg },
+                    "&:active:not(:has([data-row-details]:active))": { background: tile.pressBg },
+                  }
+                : null),
             }
           : null),
       }}
@@ -244,7 +257,7 @@ function ToolRow({
       ) : null}
       <Collapse open={isOpen} lazy>
         {/* The row's own bottom padding, when nothing below the details already gives it. */}
-        <div css={{ padding: `${theme.space(2)} 12px ${hasExtras ? 0 : theme.space(3)} ${INDENT}px`, minWidth: 0 }}>
+        <div data-row-details css={{ padding: `${theme.space(2)} 12px ${hasExtras ? 0 : theme.space(3)} ${INDENT}px`, minWidth: 0, cursor: "auto" }}>
           <Panel>
             {tool.args !== undefined ? <Payload label="Arguments" testId="conversation-tool-args" body={tool.args} /> : null}
             {tool.result !== undefined ? <Payload label="Result" testId="conversation-tool-result" body={tool.result} /> : null}
@@ -312,7 +325,8 @@ function ToggleLine({
     fontFamily: "inherit",
     textAlign: "start",
   } as const;
-  const end = aside ? <span css={{ marginInlineStart: "auto", whiteSpace: "nowrap" }}>{aside}</span> : null;
+  // Flex, not inline: an inline box adds descender space under a tall aside.
+  const end = aside ? <span css={{ display: "flex", marginInlineStart: "auto", whiteSpace: "nowrap" }}>{aside}</span> : null;
   if (!onToggle)
     return (
       <div css={line}>

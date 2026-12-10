@@ -270,6 +270,10 @@ export function AskUserPrompt({
         controls={{
           decide: setToolDecision,
           isLocked,
+          reset: () => {
+            setToolDecisions(new Map());
+            setRejectionReasons(new Map());
+          },
           rowExtra: (tool) =>
             tool.urlElicitation ? (
               <div css={{ display: "grid", gap: theme.space(1), padding: APPROVAL_NESTED_PADDING, fontSize: 13 }}>

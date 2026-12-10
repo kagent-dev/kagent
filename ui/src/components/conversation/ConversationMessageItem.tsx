@@ -31,6 +31,7 @@ export function ConversationMessageItem({
   message,
   conversationId,
   isCheckpointed = false,
+  isContinuation = false,
   onManagePush,
   toolPairing,
   approvals,
@@ -40,6 +41,8 @@ export function ConversationMessageItem({
   conversationId?: string;
   /** Whether this message is above the nearest saved boundary, for the browser suite. */
   isCheckpointed?: boolean;
+  /** Continues the message above from the same sender and turn, so it has no label of its own. */
+  isContinuation?: boolean;
   /** Opens the callback settings for this message's task. */
   onManagePush?: () => void;
   /** Tool calls paired with their results across the whole task. */
@@ -83,10 +86,11 @@ export function ConversationMessageItem({
         gridTemplateColumns: "minmax(0, 1fr)",
       }}
     >
-      <div css={messageHeaderCss(theme)}>
-        <Text css={{ color: "inherit", fontSize: "inherit" }}>
-          {isUser ? "You" : "Agent"}
-        </Text>
+      {/* A continuation keeps the header for extension actions; with none, it takes no space. */}
+      <div css={[messageHeaderCss(theme), { "&:empty": { display: "none" } }]}>
+        {isContinuation ? null : (
+          <Text css={{ color: "inherit", fontSize: "inherit" }}>{isUser ? "You" : "Agent"}</Text>
+        )}
         {/* TODO: show the message's sent time here once the backend sends one per message (#3746; UI work in 432c174). */}
         {onManagePush ? (
           <Tooltip title="Task notifications">

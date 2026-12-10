@@ -166,7 +166,7 @@ export function ConversationTranscript({
     () => (pending?.kind === "tool_approval" ? new Set(pending.tools.map((tool) => tool.callId ?? tool.id)) : undefined),
     [pending],
   );
-  const { groups, toolPairing, approvals } = useMemo(() => {
+  const { groups, toolPairing, approvals, labelledBy } = useMemo(() => {
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
     const merged = mergeToolMessages(withoutCalls(messages, awaitingCalls), byMessage);
     // Pairs only the tool parts the core draws; an extension draws the rest itself.
@@ -179,7 +179,14 @@ export function ConversationTranscript({
         message.parts.length === 0 ||
         !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
     );
-    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing, approvals: folded.approvals };
+    // A message from the same sender in the same turn continues the one above, under its label.
+    const labelledBy = new Map<string, string>();
+    drawn.forEach((message, i) => {
+      const prev = drawn[i - 1];
+      const continues = prev && prev.role === message.role && message.taskId && prev.taskId === message.taskId;
+      labelledBy.set(message.id, continues ? labelledBy.get(prev.id)! : message.id);
+    });
+    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing, approvals: folded.approvals, labelledBy };
   }, [messages, checkpointByMessage, isLive, partRenderers, awaitingCalls]);
   // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
@@ -317,7 +324,11 @@ export function ConversationTranscript({
     let reveal: ResizeObserver | undefined;
     let revealTimer: number | undefined;
     const expand = (event: MouseEvent) => {
-      const toggle = (event.target as Element).closest("button[aria-expanded='false'], button[aria-label='Expand all']");
+      const target = event.target as Element;
+      // A click anywhere on a closed tool row's tile opens it too.
+      const toggle =
+        target.closest("button[aria-expanded='false'], button[aria-label='Expand all']") ??
+        target.closest("[data-testid='conversation-tool-call']")?.querySelector(":scope > button[aria-expanded='false']");
       const item = toggle?.closest(EXPANDABLE_ITEM);
       if (!item) return;
       const wasAtBottom = atBottom();
@@ -534,16 +545,20 @@ export function ConversationTranscript({
           // TODO: add day separators here once the backend sends a sent time per message (#3746; UI work in 432c174).
           const drawn: ReactNode[] = group.messages.map((message) => {
             const taskId = message.taskId;
+            const lastInTask = taskId ? lastMessageByTask.get(taskId) : undefined;
+            const isLabelled = labelledBy.get(message.id) === message.id;
             return (
               <ConversationMessageItem
                 key={message.id}
                 message={message}
                 conversationId={conversationId}
                 isCheckpointed={Boolean(group.checkpointId)}
+                isContinuation={!isLabelled}
                 toolPairing={toolPairing}
                 approvals={approvals}
+                // On the label of the turn's last run of messages.
                 onManagePush={
-                  taskId && lastMessageByTask.get(taskId) === message.id && onManageTaskPush
+                  taskId && isLabelled && lastInTask && labelledBy.get(lastInTask) === message.id && onManageTaskPush
                     ? () => onManageTaskPush(taskId)
                     : undefined
                 }

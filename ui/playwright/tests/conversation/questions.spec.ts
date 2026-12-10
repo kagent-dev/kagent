@@ -201,7 +201,7 @@ test("conversation: a tool approval is decided and its outcomes land on the tool
   // The calls' own tool group shows each decision; no separate record card.
   const group = page.getByTestId("conversation-tool-group").last();
   await expect(group.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
-  await expect(group.getByTestId("conversation-tool-error")).toHaveText("Reason: Cart must stay up");
+  await expect(group.getByTestId("conversation-tool-error")).toHaveText("“Cart must stay up”");
   await expect(page.getByTestId("conversation-tool-approval-record")).toHaveCount(0);
   await expect(page.getByTestId("conversation-message").last()).toContainText("Noted: 1 of 2 tools approved", {
     timeout: 20_000,

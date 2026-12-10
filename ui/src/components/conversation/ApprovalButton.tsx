@@ -4,7 +4,7 @@ import { halfway, type ThemeMode } from "@/theme/theme";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { mix } from "./markdownPalette";
 
-export type ApprovalButtonKind = "primary" | "neutral" | "danger" | "default" | "allow" | "deny";
+export type ApprovalButtonKind = "primary" | "neutral" | "quiet" | "danger" | "default" | "allow" | "deny";
 
 // region Styles
 
@@ -15,6 +15,8 @@ function looks(theme: Theme, mode: ThemeMode, kind: ApprovalButtonKind, isOn: bo
   if (kind === "danger") {
     return { bg: c.dangerBg, press: `color-mix(in srgb, ${c.dangerBorder} 25%, ${c.dangerBg})`, border: c.dangerBorder, color: c.dangerText };
   }
+  // A shortcut, not a choice: no edge until hovered.
+  if (kind === "quiet") return { bg: "transparent", press: c.rowPressBg, border: "transparent", color: c.textMuted };
   // A solid secondary action beside a primary one.
   if (kind === "neutral") return { bg: c.border, press: c.borderStrong, border: c.borderStrong, color: c.text };
   if (kind === "default") return { bg: "transparent", press: c.rowPressBg, border: c.borderStrong, color: c.text };
