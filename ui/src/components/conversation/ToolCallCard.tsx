@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
+import { ConfigProvider, Tooltip } from "antd";
 import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
 import type { ConversationDataPart } from "@/api";
 import { useThemeMode } from "@/theme/useThemeMode";
@@ -112,7 +113,7 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
               setOpenRows(new Set(isAllOpen ? [] : withDetails));
             }}
             // Centred on the 36px line, past the 12px padding, chevron and gap.
-            css={{ position: "absolute", top: 6, insetInlineEnd: 38 }}
+            css={{ position: "absolute", top: 4, insetInlineEnd: 38 }}
           />
         </div>
       ) : null}
@@ -167,11 +168,6 @@ function ToolRow({
         onToggle={hasDetails(tool) ? onToggle : undefined}
         label={isOpen ? "Hide details" : "Show details"}
         nested={nested}
-        aside={
-          <span css={{ color: tool.status === "failed" ? theme.color.dangerText : theme.color.textMuted, fontSize: 12 }}>
-            {tool.status}
-          </span>
-        }
       >
         <StatusIcon status={tool.status} />
         <span css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}>
@@ -308,15 +304,30 @@ function ToggleLine({
 
 const spin = keyframes({ from: { transform: "rotate(0deg)" }, to: { transform: "rotate(360deg)" } });
 
+const STATUS_LABEL: Record<ToolStatus, string> = {
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  "not run": "Not run",
+  "no result": "No result",
+};
+
 function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?: boolean }) {
   const theme = useTheme();
   const props = { size: 14, "aria-hidden": true, css: { flexShrink: 0, color: iconColor(theme, status) } };
   if (status === "running") return <LoaderCircle {...props} css={{ ...props.css, animation: `${spin} 1s linear infinite` }} />;
   if (neutral) return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
-  if (status === "failed") return <X {...props} />;
-  if (status === "not run") return <Ban {...props} />;
-  if (status === "no result") return <CircleDashed {...props} />;
-  return <Check {...props} />;
+  const Icon = status === "failed" ? X : status === "not run" ? Ban : status === "no result" ? CircleDashed : Check;
+  // The icon is the row's only status, so it names it on hover and to screen readers.
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Tooltip title={STATUS_LABEL[status]}>
+        <span role="img" aria-label={STATUS_LABEL[status]} data-testid="conversation-tool-status" css={{ display: "inline-flex" }}>
+          <Icon {...props} />
+        </span>
+      </Tooltip>
+    </ConfigProvider>
+  );
 }
 
 function iconColor(theme: Theme, status: ToolStatus): string {

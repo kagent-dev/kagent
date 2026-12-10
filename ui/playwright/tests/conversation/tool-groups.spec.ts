@@ -6,7 +6,10 @@ const WITH_TOOL_GROUP = agentConversation("2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0"
 
 test("conversation: a tool group opens and closes without waiting on its animation", async ({ page }) => {
   await page.goto(WITH_TOOL_GROUP);
-  const group = page.getByTestId("conversation-tool-group");
+  // The first group has one failed tool; it stays shown while collapsed, and its icon names the status.
+  const mixed = page.getByTestId("conversation-tool-group").first();
+  await expect(mixed.getByRole("img", { name: "Failed" })).toBeVisible();
+  const group = page.getByTestId("conversation-tool-group").last();
   const toggle = group.getByTestId("conversation-tool-group-toggle");
   const rows = group.getByTestId("conversation-tool-toggle");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -37,6 +40,14 @@ test("conversation: a tool group opens and closes without waiting on its animati
 
   await test.step("3. Collapse all, clicked on its first frame, closes them all", async () => {
     const button = group.getByRole("button", { name: "Collapse all" });
+    // Opening scrolls the group's top into view; click once it has settled.
+    let last = NaN;
+    await expect.poll(async () => {
+      const y = (await button.boundingBox())!.y;
+      const still = y === last;
+      last = y;
+      return still;
+    }).toBe(true);
     const box = (await button.boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -45,21 +56,16 @@ test("conversation: a tool group opens and closes without waiting on its animati
   });
 });
 
-test("conversation: a decided approval explains its locked choices", async ({ page }) => {
+test("conversation: a decided approval shows each outcome in place of its choices", async ({ page }) => {
   await page.goto(WITH_TOOL_GROUP);
   const record = page.getByTestId("conversation-tool-approval-record");
-  const allow = record.getByRole("button", { name: "Allow" }).first();
-  await expect(allow).toHaveAttribute("aria-disabled", "true");
+  await expect(record.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
+  await expect(record.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+  await expect(record.getByRole("img", { name: "Allowed" })).toBeVisible();
+  await expect(record.getByRole("img", { name: "Denied" })).toBeVisible();
 
   await record.getByRole("button", { name: "Expand all" }).click();
   await expect(record.getByTestId("conversation-approval-args")).toHaveCount(2);
   for (const args of await record.getByTestId("conversation-approval-args").all()) await expect(args).toBeVisible();
-
-  // The tooltip on focus is the button's description, read once.
-  await allow.focus();
-  await expect(page.getByRole("tooltip")).toHaveText("You already decided this. It can't be changed.");
-  await expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed.");
-  // Not actionable: the record keeps its outcome.
-  await allow.click({ force: true });
-  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You approved 1 and rejected 1");
+  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You allowed 1 and denied 1");
 });

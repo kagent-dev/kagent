@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useTheme } from "@emotion/react";
+import { ConfigProvider, Tooltip } from "antd";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 
 const DURATION = "50ms";
 
@@ -31,7 +33,7 @@ export function Collapse({ open, lazy = false, children }: { open: boolean; lazy
   );
 }
 
-/** "Expand all" or "Collapse all", at a fixed width so the label swap moves nothing. */
+/** An icon button for Expand all or Collapse all; the tooltip and label name it. */
 export function ExpandAllButton({
   isAllOpen,
   onClick,
@@ -44,34 +46,43 @@ export function ExpandAllButton({
   className?: string;
 }) {
   const theme = useTheme();
+  const label = isAllOpen ? "Collapse all" : "Expand all";
+  const Icon = isAllOpen ? ChevronsDownUp : ChevronsUpDown;
   return (
-    <button
-      type="button"
-      data-testid={testId}
-      onClick={onClick}
-      className={className}
-      css={{
-        width: EXPAND_ALL_WIDTH,
-        height: 24,
-        padding: 0,
-        border: "none",
-        borderRadius: theme.radius.sm,
-        background: "transparent",
-        color: theme.color.textMuted,
-        font: "inherit",
-        fontSize: 12,
-        lineHeight: "20px",
-        whiteSpace: "nowrap",
-        cursor: "pointer",
-        transition: "none",
-        "&:hover": { background: theme.color.rowHoverBg, color: theme.color.text },
-        "&:active": { background: theme.color.rowPressBg, color: theme.color.text },
-        "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
-      }}
-    >
-      {isAllOpen ? "Collapse all" : "Expand all"}
-    </button>
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Tooltip title={label}>
+        <button
+          type="button"
+          data-testid={testId}
+          aria-label={label}
+          onClick={onClick}
+          className={className}
+          css={{
+            position: "relative",
+            display: "inline-grid",
+            placeItems: "center",
+            flexShrink: 0,
+            width: EXPAND_ALL_WIDTH,
+            height: EXPAND_ALL_WIDTH,
+            padding: 0,
+            border: "none",
+            borderRadius: theme.radius.sm,
+            background: "transparent",
+            color: theme.color.textMuted,
+            cursor: "pointer",
+            transition: "none",
+            // A bigger hit area than the visible button.
+            "&::before": { content: '""', position: "absolute", inset: -4 },
+            "&:hover": { background: theme.color.rowHoverBg, color: theme.color.text },
+            "&:active": { background: theme.color.rowPressBg, color: theme.color.text },
+            "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: 1 },
+          }}
+        >
+          <Icon size={16} aria-hidden />
+        </button>
+      </Tooltip>
+    </ConfigProvider>
   );
 }
 
-export const EXPAND_ALL_WIDTH = 84;
+export const EXPAND_ALL_WIDTH = 28;

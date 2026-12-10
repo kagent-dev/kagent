@@ -201,7 +201,7 @@ test("conversation: a tool approval is decided and becomes its record in place",
 
   await prompt.getByTestId("conversation-approval-submit").click();
   const record = page.getByTestId("conversation-tool-approval-record").last();
-  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You approved 1 and rejected 1");
+  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You allowed 1 and denied 1");
   await expect(record.getByTestId("conversation-approval-reason")).toHaveText("Cart must stay up");
   // Same rows in the same place: only the controls swapped for the outcome.
   const after = await record

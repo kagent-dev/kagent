@@ -43,7 +43,7 @@ describe("ToolCallCard", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("not run")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Not run" })).toBeTruthy();
     expect(screen.getByText("Permission was denied, so this tool was not run.")).toBeTruthy();
     expect(screen.queryByText("failed")).toBeNull();
     expect(screen.queryByText(/call is rejected/)).toBeNull();

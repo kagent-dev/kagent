@@ -49,6 +49,15 @@ const PHASE_LABEL: Partial<Record<ConversationTurnPhase, string>> = {
   canceled: "Cancelled",
 };
 
+// What an expand toggle opens, innermost first: a tool row, an approval row, then their cards.
+const EXPANDABLE_ITEM = [
+  "[data-testid='conversation-tool-call']",
+  "[data-testid='conversation-approval-row']",
+  "[data-testid='conversation-tool-group']",
+  "[data-testid='conversation-tool-approval-record']",
+].join(", ");
+const REVEAL_GAP = 12;
+
 /**
  * The conversation itself: history, the turn in flight, and whatever went wrong.
  *
@@ -280,7 +289,29 @@ export function ConversationTranscript({
     // The content, not only the box: the box's own size rarely changes, and it is the
     // conversation inside it that grows.
     if (box.firstElementChild) resize.observe(box.firstElementChild);
+    // Opening an item stops following the foot and scrolls only as far as keeps its top in view.
+    let reveal: ResizeObserver | undefined;
+    const expand = (event: MouseEvent) => {
+      const toggle = (event.target as Element).closest("button[aria-expanded='false'], button[aria-label='Expand all']");
+      const item = toggle?.closest(EXPANDABLE_ITEM);
+      if (!item) return;
+      pinnedRef.current = false;
+      returningRef.current = false;
+      reveal?.disconnect();
+      const fit = () => {
+        const view = box.getBoundingClientRect();
+        const rect = item.getBoundingClientRect();
+        const by = Math.min(rect.bottom - view.bottom + REVEAL_GAP, rect.top - view.top - REVEAL_GAP);
+        if (by > 0) box.scrollTop += by;
+      };
+      reveal = new ResizeObserver(fit);
+      reveal.observe(item);
+      window.setTimeout(() => reveal?.disconnect(), 400);
+    };
+    box.addEventListener("click", expand, true);
     return () => {
+      box.removeEventListener("click", expand, true);
+      reveal?.disconnect();
       box.removeEventListener("scroll", measure);
       box.removeEventListener("wheel", release);
       box.removeEventListener("touchstart", release);

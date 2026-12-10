@@ -1,5 +1,5 @@
 import { ThemeProvider } from "@emotion/react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { themeFor } from "@/theme/theme";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -23,14 +23,14 @@ describe("ToolApprovalRecord", () => {
     expect(screen.getByText("The agent asked to run a tool")).toBeTruthy();
     expect(screen.getByText("delete_pod")).toBeTruthy();
     expect(screen.getByTestId("conversation-approval-row")).toHaveAttribute("data-decision", "approved");
-    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You approved it");
+    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You allowed it");
     // Arguments stay behind the row's toggle until opened.
     expect(screen.queryByText(/"name": "old"/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /show arguments/i }));
     expect(screen.getByTestId("conversation-approval-args")).toHaveTextContent('"name": "old"');
   });
 
-  it("locks each decided choice with a description, and opens every row's arguments with Expand all", async () => {
+  it("shows each outcome in place of Allow and Deny, and opens every row's arguments with Expand all", () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>
         <ToolApprovalRecord
@@ -51,12 +51,8 @@ describe("ToolApprovalRecord", () => {
       </ThemeProvider>,
     );
 
-    const allow = screen.getAllByRole("button", { name: "Allow" })[0]!;
-    expect(allow).toHaveAttribute("aria-disabled", "true");
-    // The tooltip, shown on focus, is the button's only description.
-    fireEvent.focus(allow);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("You already decided this. It can't be changed.");
-    await waitFor(() => expect(allow).toHaveAccessibleDescription("You already decided this. It can't be changed."));
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    expect(screen.getAllByTestId("conversation-approval-outcome").map((tag) => tag.textContent)).toEqual(["Allowed", "Denied"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
     expect(screen.getAllByRole("button", { name: /hide arguments/i })).toHaveLength(2);
@@ -85,7 +81,7 @@ describe("ToolApprovalRecord", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You rejected it");
+    expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You denied it");
     expect(screen.getByTestId("conversation-approval-reason")).toHaveTextContent("Production is still serving traffic");
   });
 });

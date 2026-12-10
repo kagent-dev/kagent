@@ -714,6 +714,30 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
       "Two services rolled at 23:40; both reached ready. Nothing rolled back.",
       "seed-task-2",
     ),
+    // One turn with a done, a failed and an unanswered tool, so every row state shows in one group.
+    message("seed-4-user", "user", "Check the checkout pods, logs and metrics", "seed-task-4"),
+    {
+      id: "seed-4-calls",
+      role: "agent",
+      taskId: "seed-task-4",
+      createdAt: new Date().toISOString(),
+      parts: [
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4a", name: "k8s_get_pods", args: { namespace: "shop" } } },
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4b", name: "k8s_get_logs", args: { namespace: "shop", pod: "checkout-7d9f" } } },
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4c", name: "prometheus_query", args: { query: "rate(http_requests_total{app=\"checkout\"}[5m])" } } },
+      ],
+    },
+    dataMessage("seed-4-result-a", "seed-task-4", "tool_result", {
+      id: "call-seed-4a",
+      name: "k8s_get_pods",
+      response: { output: "NAME            READY   STATUS             RESTARTS\ncheckout-7d9f   0/1     CrashLoopBackOff   12" },
+    }),
+    dataMessage("seed-4-result-b", "seed-task-4", "tool_result", {
+      id: "call-seed-4b",
+      name: "k8s_get_logs",
+      response: { isError: true, output: "pods \"checkout-7d9f\" is forbidden: cannot get logs in namespace \"shop\"" },
+    }),
+    message("seed-4-reply", "agent", "Checkout is crashlooping. I could not read its logs, and the metrics query never answered.", "seed-task-4"),
     // An approval splits a call from its result, and a rejected call never gets one.
     message("seed-3-user", "user", "Restart the checkout pods and scale the cart down to zero", "seed-task-3"),
     {

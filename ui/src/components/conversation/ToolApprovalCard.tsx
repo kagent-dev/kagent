@@ -1,5 +1,5 @@
-import { useState, type ReactElement, type ReactNode } from "react";
-import { useTheme, type Theme } from "@emotion/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { keyframes, useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
 import type { HitlTool, ToolApprovalDecision } from "@/api";
@@ -48,7 +48,10 @@ const reasonBoxCss = (theme: Theme) =>
 // Shared by the prompt and its record, so open arguments stay open when one replaces the other.
 const openArgs = new Set<string>();
 
-const LOCKED_NOTE = "You already decided this. It can't be changed.";
+// Tools shown as a prompt on this page; their record animates its outcome in once.
+const prompted = new Set<string>();
+
+const settle = keyframes({ from: { opacity: 0, transform: "scale(0.9)" }, to: { opacity: 1, transform: "none" } });
 
 const hasArgs = (tool: HitlTool) => Object.keys(tool.args ?? {}).length > 0;
 
@@ -61,8 +64,8 @@ function titleOf(count: number, askedBy: string | undefined, isDecided: boolean)
 function summaryOf(rows: ApprovalRow[]): string {
   const approved = rows.filter((row) => row.decision?.approved).length;
   const rejected = rows.length - approved;
-  if (approved > 0 && rejected > 0) return `You approved ${approved} and rejected ${rejected}`;
-  const verb = approved > 0 ? "approved" : "rejected";
+  if (approved > 0 && rejected > 0) return `You allowed ${approved} and denied ${rejected}`;
+  const verb = approved > 0 ? "allowed" : "denied";
   if (rows.length === 1) return `You ${verb} it`;
   return rows.length === 2 ? `You ${verb} both` : `You ${verb} all ${rows.length}`;
 }
@@ -145,7 +148,7 @@ export function ToolApprovalCard({
             testId="conversation-approval-expand-all"
             isAllOpen={isAllOpen}
             onClick={() => setArgsOpen(withArgs, !isAllOpen)}
-            css={{ marginInlineStart: "auto", fontWeight: 400 }}
+            css={{ marginInlineStart: "auto", marginBlock: -4 }}
           />
         ) : null}
       </div>
@@ -159,7 +162,6 @@ export function ToolApprovalCard({
             hasChoices={rows.length > 1}
             isOpen={openIds.has(row.tool.id)}
             onToggle={() => setArgsOpen([row.tool.id], !openIds.has(row.tool.id))}
-            isLocked={isDecided}
           />
         ))}
       </div>
@@ -200,33 +202,22 @@ function Row({
   hasChoices,
   isOpen,
   onToggle,
-  isLocked,
 }: {
   row: ApprovalRow;
   controls?: ApprovalControls;
   hasChoices: boolean;
   isOpen: boolean;
   onToggle: () => void;
-  /** Set on the record: Allow and Deny are locked, and the tooltip (which sets aria-describedby on focus) says why. */
-  isLocked?: boolean;
 }) {
   const theme = useTheme();
   const tile = useNestedTile();
   const { tool, decision } = row;
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
-  const choice = (button: ReactElement) =>
-    isLocked ? (
-      // Motion off: tooltips appear without an open animation.
-      <ConfigProvider theme={{ token: { motion: false } }}>
-        <Tooltip title={LOCKED_NOTE} trigger={["hover", "focus"]}>
-          {button}
-        </Tooltip>
-      </ConfigProvider>
-    ) : (
-      button
-    );
-  const lock = isLocked ? { "aria-disabled": true } : { disabled: controls?.isLocked };
-
+  const [animate] = useState(() => !controls && prompted.has(tool.id));
+  useEffect(() => {
+    if (controls) prompted.add(tool.id);
+    else prompted.delete(tool.id);
+  }, [controls, tool.id]);
   const line = (
     <>
       <StatusIcon state={state} />
@@ -235,17 +226,6 @@ function Row({
         css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}
       >
         {tool.name || "Tool"}
-      </span>
-      {/* Allow and Deny say the status themselves where they show. */}
-      <span
-        css={{
-          marginInlineStart: "auto",
-          color: state === "rejected" ? theme.color.dangerText : state === "approved" ? theme.color.successText : theme.color.textMuted,
-          fontSize: 12,
-          whiteSpace: "nowrap",
-        }}
-      >
-        {hasChoices ? null : state === "pending" ? "needs approval" : state}
       </span>
     </>
   );
@@ -308,32 +288,49 @@ function Row({
             <span css={{ width: ICON, flexShrink: 0 }} />
           </div>
         )}
-        {hasChoices ? (
+        {!controls && state !== "pending" ? (
+          <span
+            data-testid="conversation-approval-outcome"
+            css={{
+              alignSelf: "center",
+              flexShrink: 0,
+              marginInlineEnd: PAD,
+              padding: "1px 8px",
+              borderRadius: 999,
+              border: `1px solid ${state === "approved" ? theme.color.successBorder : theme.color.dangerBorder}`,
+              background: state === "approved" ? theme.color.successBg : theme.color.dangerBg,
+              color: state === "approved" ? theme.color.successText : theme.color.dangerText,
+              fontSize: 12,
+              fontWeight: 500,
+              lineHeight: "18px",
+              animation: animate ? `${settle} 160ms ease-out` : undefined,
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+            }}
+          >
+            {state === "approved" ? (tool.urlElicitation ? "Done" : "Allowed") : "Denied"}
+          </span>
+        ) : hasChoices ? (
           <div css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
-            {choice(
-              <ApprovalButton
+            <ApprovalButton
                 kind="allow"
                 isOn={state === "approved"}
                 isOff={state === "rejected"}
                 icon={<Check size={ICON} aria-hidden />}
-                {...lock}
+                disabled={controls?.isLocked}
                 onClick={() => controls?.decide(tool.id, true)}
               >
                 {tool.urlElicitation ? "Done" : "Allow"}
-              </ApprovalButton>,
-            )}
-            {choice(
-              <ApprovalButton
+              </ApprovalButton>
+            <ApprovalButton
                 kind="deny"
                 isOn={state === "rejected"}
                 isOff={state === "approved"}
                 icon={<X size={ICON} aria-hidden />}
-                {...lock}
+                disabled={controls?.isLocked}
                 onClick={() => controls?.decide(tool.id, false)}
               >
                 Deny
-              </ApprovalButton>,
-            )}
+              </ApprovalButton>
           </div>
         ) : null}
       </div>
@@ -365,10 +362,21 @@ function StatusIcon({ state }: { state: "pending" | "approved" | "rejected" }) {
   const theme = useTheme();
   // Centred on the 20px first line.
   const props = { size: ICON, "aria-hidden": true } as const;
-  const at = { flexShrink: 0, marginTop: 3 };
-  if (state === "approved") return <Check {...props} css={{ ...at, color: theme.color.successText }} />;
-  if (state === "rejected") return <Ban {...props} css={{ ...at, color: theme.color.dangerText }} />;
-  return <CircleDashed {...props} css={{ ...at, color: theme.color.textMuted }} />;
+  const label = state === "approved" ? "Allowed" : state === "rejected" ? "Denied" : "Needs approval";
+  const icon =
+    state === "approved" ? <Check {...props} css={{ color: theme.color.successText }} />
+    : state === "rejected" ? <Ban {...props} css={{ color: theme.color.dangerText }} />
+    : <CircleDashed {...props} css={{ color: theme.color.textMuted }} />;
+  // The icon is the row's only status, so it names it on hover and to screen readers.
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Tooltip title={label}>
+        <span role="img" aria-label={label} data-testid="conversation-approval-status" css={{ display: "inline-flex", flexShrink: 0, marginTop: 3 }}>
+          {icon}
+        </span>
+      </Tooltip>
+    </ConfigProvider>
+  );
 }
 
 /** The per-row padding for content under a tool's name, for callers adding their own lines. */
