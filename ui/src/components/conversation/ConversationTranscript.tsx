@@ -720,7 +720,11 @@ export function ConversationTranscript({
               data-testid="conversation-scroll-bottom"
               aria-label="Scroll to bottom"
               icon={<ChevronDown size={15} />}
-              onClick={scrollToLatest}
+              onClick={() => {
+                scrollToLatest();
+                // At the bottom, the next thing to do is reply.
+                document.querySelector<HTMLElement>("[data-testid='conversation-input']")?.focus({ preventScroll: true });
+              }}
               css={{
                 transform: "translateY(-100%)",
                 boxShadow: `0 6px 18px -6px ${theme.color.bg}`,

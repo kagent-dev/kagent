@@ -336,7 +336,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
     await expect(button).toBeVisible({ timeout: 10_000 });
   });
 
-  await test.step("3. and it takes them there", async () => {
+  await test.step("3. and it takes them there, ready to reply", async () => {
     await button.click();
     /*
      * The button going is the assertion, not a scroll offset.
@@ -347,6 +347,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
      * transcript that re-reads itself on a timer changes height under the assertion.
      */
     await expect(button).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByTestId("conversation-input")).toBeFocused();
   });
 
   await test.step("4. and a transcript still growing does not take it away", async () => {

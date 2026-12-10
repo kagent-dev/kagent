@@ -309,6 +309,8 @@ function Row({
       data-decision={state}
       css={{ display: "grid", minWidth: 0 }}
     >
+      {/* The tile and its open details share one frame; the details sit a step down. */}
+      <div css={{ display: "grid", minWidth: 0, borderRadius: theme.radius.sm, boxShadow: `inset 0 0 0 1px ${theme.color.border}`, background: tile.detailsBg }}>
       {/* The tile of a nested tool row; it lights up when its toggle is hovered or pressed. */}
       <div
         css={{
@@ -316,6 +318,7 @@ function Row({
           gap: theme.space(2),
           minWidth: 0,
           ...tile.rest,
+          ...(isOpen ? { borderEndStartRadius: 0, borderEndEndRadius: 0 } : null),
           "&:has(> button[aria-expanded]:hover)": { background: tile.hoverBg },
           "&:has(> button[aria-expanded]:active)": { background: tile.pressBg },
         }}
@@ -387,11 +390,12 @@ function Row({
         ) : null}
       </div>
       <Collapse open={isOpen} lazy>
-        <div css={{ display: "grid", gap: theme.space(2), padding: `${discovered ? 11 : 6}px ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
+        <div css={{ display: "grid", gap: theme.space(2), padding: `${discovered ? 9 : 6}px ${PAD}px ${theme.space(3)} ${NAME_INDENT}px`, minWidth: 0 }}>
           {discovered ? <ToolInfo tool={discovered} /> : null}
           {hasArgs(tool) ? <Payload label="Arguments" testId="conversation-approval-args" body={stableJson(tool.args)} /> : null}
         </div>
       </Collapse>
+      </div>
       {controls?.rowExtra ? controls.rowExtra(tool) : null}
       {controls ? (
         // Slides open rather than popping in under the row.

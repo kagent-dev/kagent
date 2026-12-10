@@ -206,7 +206,7 @@ function ToolRow({
       css={{
         display: "grid",
         minWidth: 0,
-        paddingBottom: hasExtras ? theme.space(3) : 0,
+        paddingBottom: (hasExtras && !nested) || tool.images.length > 0 ? theme.space(3) : 0,
         // A nested row is one tile holding its line, note and details; the line's hover lights it all.
         ...(nested
           ? {
@@ -247,6 +247,7 @@ function ToolRow({
         <div css={{ color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5, paddingInline: `${INDENT}px 12px` }}>Denied reason</div>
       ) : null}
       {note ? (
+        <div css={nested ? { paddingBottom: theme.space(3) } : undefined}>
         <div
           data-testid="conversation-tool-error"
           css={{
@@ -264,10 +265,30 @@ function ToolRow({
         >
           {note}
         </div>
+        </div>
       ) : null}
       <Collapse open={isOpen} lazy>
         {/* The row's own bottom padding, when nothing below the details already gives it. */}
-        <div data-row-details css={{ padding: `${theme.space(2)} 12px ${hasExtras ? 0 : theme.space(3)} ${INDENT}px`, minWidth: 0, cursor: "auto" }}>
+        <div
+          data-row-details
+          css={{
+            // Less 1px in a tile, for the margin that keeps its border showing.
+            padding: `${theme.space(2)} ${nested ? 11 : 12}px ${hasExtras && !nested ? 0 : theme.space(3)} ${nested ? INDENT - 1 : INDENT}px`,
+            minWidth: 0,
+            cursor: "auto",
+            // In a tile, the details sit a step down under a divider, so the clickable head reads apart.
+            ...(nested
+              ? {
+                  marginInline: 1,
+                  marginBottom: tool.images.length > 0 ? 0 : 1,
+                  background: tile.detailsBg,
+                  borderTop: `1px solid ${theme.color.border}`,
+                  borderEndStartRadius: tool.images.length > 0 ? 0 : theme.radius.sm - 1,
+                  borderEndEndRadius: tool.images.length > 0 ? 0 : theme.radius.sm - 1,
+                }
+              : null),
+          }}
+        >
           {discovered ? (
             <div css={{ marginBottom: theme.space(2) }}>
               <ToolInfo tool={discovered} />

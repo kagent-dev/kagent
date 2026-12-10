@@ -128,6 +128,8 @@ export function useNestedTile() {
       rest: { borderRadius: theme.radius.sm, background: palette.codeBg, boxShadow: `inset 0 0 0 1px ${theme.color.border}` },
       hoverBg: palette.codeHoverBg,
       pressBg: palette.codePressBg,
+      // A step down from the tile, for its open details, so the clickable head stands out.
+      detailsBg: mix(palette.codeBg, theme.color.bgElevated, 0.6),
     };
   }, [theme, mode]);
 }
