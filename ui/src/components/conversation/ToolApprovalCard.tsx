@@ -28,7 +28,8 @@ export type ApprovalControls = {
 /** Every icon sits PAD from its edge and PAD from its text; nested lines start under the name. */
 const PAD = 12;
 const ICON = 14;
-const NAME_INDENT = PAD + ICON + PAD;
+// Padding, chevron, icon and their gaps: where the tool name starts.
+const NAME_INDENT = PAD + ICON + 6 + ICON + PAD;
 
 const reasonBoxCss = (theme: Theme) =>
   ({
@@ -255,7 +256,7 @@ function Row({
     lineHeight: "20px",
     textAlign: "start",
   } as const;
-  const chevronCss = { flexShrink: 0, marginTop: 3, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined };
+  const chevronCss = { flexShrink: 0, marginTop: 3, marginInlineEnd: -6, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined };
 
   return (
     <div
@@ -287,14 +288,14 @@ function Row({
               "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
             }}
           >
+            <ChevronRight size={ICON} aria-hidden css={chevronCss} />
             {line}
             <span css={visuallyHidden}>{isOpen ? "Hide arguments" : "Show arguments"}</span>
-            <ChevronRight size={ICON} aria-hidden css={chevronCss} />
           </button>
         ) : (
           <div css={lineCss}>
+            <span css={{ width: ICON, flexShrink: 0, marginInlineEnd: -6 }} />
             {line}
-            <span css={{ width: ICON, flexShrink: 0 }} />
           </div>
         )}
         {!controls && state !== "pending" ? (
@@ -328,7 +329,7 @@ function Row({
         ) : null}
       </div>
       <Collapse open={isOpen} lazy>
-        <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
+        <div css={{ padding: `6px ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
           <Payload label="Arguments" testId="conversation-approval-args" body={stableJson(tool.args)} />
         </div>
       </Collapse>

@@ -313,13 +313,14 @@ export function ConversationTranscript({
     // The content, not only the box: the box's own size rarely changes, and it is the
     // conversation inside it that grows.
     if (box.firstElementChild) resize.observe(box.firstElementChild);
-    // Opening an item stops following the foot and scrolls only as far as keeps its top in view.
+    // Opening an item stops following the foot. It scrolls to show the item, or to the foot when the reader was there, but never past the item's top.
     let reveal: ResizeObserver | undefined;
     let revealTimer: number | undefined;
     const expand = (event: MouseEvent) => {
       const toggle = (event.target as Element).closest("button[aria-expanded='false'], button[aria-label='Expand all']");
       const item = toggle?.closest(EXPANDABLE_ITEM);
       if (!item) return;
+      const wasAtBottom = atBottom();
       pinnedRef.current = false;
       returningRef.current = false;
       reveal?.disconnect();
@@ -329,7 +330,8 @@ export function ConversationTranscript({
         const rect = item.getBoundingClientRect();
         // The queue floats over the foot, so the visible bottom sits above it.
         const bottom = view.bottom - footInsetRef.current;
-        const by = Math.min(rect.bottom - bottom + REVEAL_GAP, rect.top - view.top - REVEAL_GAP);
+        const toShow = wasAtBottom ? box.scrollHeight - box.clientHeight - box.scrollTop : rect.bottom - bottom + REVEAL_GAP;
+        const by = Math.min(toShow, rect.top - view.top - REVEAL_GAP);
         if (by > 0) box.scrollTop += by;
       };
       const observer = new ResizeObserver(fit);

@@ -29,8 +29,8 @@ type ToolSummary = {
 
 // region Styles
 
-/** Row padding, icon and an equal gap after it, so nested lines start under the tool name. */
-const INDENT = 38;
+/** Row padding, chevron, icon and their gaps, so nested lines start under the tool name. */
+const INDENT = 58;
 
 // region Component
 
@@ -117,7 +117,7 @@ export function ToolCallGroup({
             isOpen={isOpen}
             onToggle={() => setOpen(!isOpen)}
             label={isOpen ? "Hide tools" : "Show tools"}
-            aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH + 9 }} />}
+            aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH - 6 }} />}
           >
             <StatusIcon status={isRunning ? "running" : failed > 0 ? "failed" : tools.every((tool) => tool.status === "done") ? "done" : "no result"} neutral />
             <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
@@ -131,13 +131,8 @@ export function ToolCallGroup({
               setOpen(true);
               setOpenRows(new Set(isAllOpen ? [] : withDetails));
             }}
-            // Centred on the 36px line, past the 12px padding, chevron, gap and divider.
-            css={{ position: "absolute", top: 4, insetInlineEnd: 46 }}
-          />
-          {/* Sets Expand all apart from the chevron, which opens only the group. */}
-          <span
-            aria-hidden
-            css={{ position: "absolute", top: 10, insetInlineEnd: 37, width: 1, height: 16, background: theme.color.borderStrong }}
+            // Centred on the 36px line, its icon at the line's 12px end padding.
+            css={{ position: "absolute", top: 4, insetInlineEnd: 6 }}
           />
         </div>
       ) : null}
@@ -277,7 +272,7 @@ function ToggleLine({
   label: string;
   /** A row inside a group: a raised tile on the card, the code surface's colour under a subtle ring. */
   nested?: boolean;
-  /** Right-aligned, before the chevron. */
+  /** Right-aligned at the end of the line. */
   aside?: ReactNode;
   children: ReactNode;
 }) {
@@ -306,9 +301,10 @@ function ToggleLine({
   if (!onToggle)
     return (
       <div css={line}>
+        {/* Holds the chevron's place, so names line up with rows that open. */}
+        <span css={{ width: 14, flexShrink: 0, marginInlineEnd: -6 }} />
         {children}
         {end}
-        <span css={{ width: 14, flexShrink: 0 }} />
       </div>
     );
   return (
@@ -326,14 +322,15 @@ function ToggleLine({
         "&:focus-visible": { outline: `2px solid ${theme.color.borderHover}`, outlineOffset: -2 },
       }}
     >
-      {children}
-      {end ?? <span css={{ marginInlineStart: "auto" }} />}
-      <span css={visuallyHidden}>{label}</span>
+      {/* First, like a tree view; closer to the icon than the icon is to the name. */}
       <ChevronRight
         size={14}
         aria-hidden
-        css={{ flexShrink: 0, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined }}
+        css={{ flexShrink: 0, marginInlineEnd: -6, color: theme.color.textMuted, transform: isOpen ? "rotate(90deg)" : undefined }}
       />
+      {children}
+      {end}
+      <span css={visuallyHidden}>{label}</span>
     </button>
   );
 }
