@@ -317,6 +317,7 @@ function Row({
                   fontSize: 12,
                   fontWeight: 500,
                   lineHeight: "18px",
+                  userSelect: "none",
                 }}
             >
                 {outcomeLabel(state, tool)}
@@ -379,8 +380,9 @@ function outcomeLabel(state: "pending" | "approved" | "rejected", tool: HitlTool
 }
 
 function outcomeNote(state: "approved" | "rejected", tool: HitlTool): string {
-  if (state === "approved" && tool.urlElicitation) return "The requested step was completed.";
-  return `The request to run this tool was ${state === "approved" ? "allowed" : "denied"}.`;
+  // Decisions don't record who made them, so this can't name the person.
+  if (state === "approved" && tool.urlElicitation) return "A user completed the requested step.";
+  return `A user ${state === "approved" ? "allowed" : "denied"} the request to run this tool.`;
 }
 
 function StatusIcon({ state, label }: { state: "pending" | "approved" | "rejected"; label: string }) {
