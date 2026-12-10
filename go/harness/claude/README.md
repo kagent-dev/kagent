@@ -96,8 +96,8 @@ publishes `auth-required` with a `url_elicitation_request`.
 
 The person's answer resumes the session with `--resume <session-id>` and a
 prompt: after `accept` it asks the model to retry the call, after `decline` or
-`cancel` it says the call cannot complete. The URL goes to the person, never to
-the model. A form elicitation is declined: what the person typed into it would
+`cancel` it says the call cannot complete. The harness's resume prompt omits
+the URL. A form elicitation is declined: what the person typed into it would
 reach the model's context.
 
 ## Key limitations
@@ -117,6 +117,14 @@ reach the model's context.
   the time the task waits for the person, so after `accept` the retry depends on
   the model following the resume prompt. An elicitation raised by a local
   subagent's call parks the root session.
+- **Canceling the MCP request can invalidate its URL.** The
+  [Elicitation hook](https://code.claude.com/docs/en/hooks#elicitation-output)
+  supports `accept`, `decline` and `cancel`, without a durable defer action.
+  This adapter sends `cancel`, so it works only with servers that keep the URL
+  usable after cancellation and allow a fresh call after completion. The
+  hook does not expose MCP `requestState` or input request IDs. Transparent
+  continuation requires native support for retaining that exchange, or an
+  MCP client boundary that owns its requests and durable state.
 - **A parked URL elicitation does not survive a downgrade.** An older harness
   rejects the pending record, so a task waiting on one fails after a rollback.
 

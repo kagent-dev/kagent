@@ -24,8 +24,9 @@ type fakeToolCaller struct {
 	call func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error)
 }
 
-func (f fakeToolCaller) Call(ctx context.Context, server, tool string, args map[string]any) (*mcp.CallToolResult, error) {
-	return f.call(ctx, server, tool, args)
+func (f fakeToolCaller) Call(ctx context.Context, server string, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	arguments, _ := params.Arguments.(map[string]any)
+	return f.call(ctx, server, params.Name, arguments)
 }
 
 func waitingRecord() pendingRecord {
@@ -180,7 +181,7 @@ func TestDeferredMCPUsesCurrentCredentialsAndAllowedTools(t *testing.T) {
 	servers := map[string]config.MCPServer{"protected": {URL: endpoint.URL, RequireApproval: true, EnabledTools: []string{"write"}, Headers: map[string]string{"Authorization": "${TOOL_TOKEN}"}}}
 	caller := NewMCPCaller(servers, []string{"TOOL_TOKEN=restored-secret"})
 	for _, tool := range []string{"not-allowed", "write"} {
-		result, err := caller.Call(t.Context(), "protected", tool, map[string]any{})
+		result, err := caller.Call(t.Context(), "protected", &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
 		if tool == "not-allowed" {
 			if err == nil || calls.Load() != 0 {
 				t.Fatalf("unconfigured tool executed: %v calls=%d", err, calls.Load())
@@ -190,11 +191,11 @@ func TestDeferredMCPUsesCurrentCredentialsAndAllowedTools(t *testing.T) {
 		}
 	}
 	missing := NewMCPCaller(servers, nil)
-	if _, err := missing.Call(t.Context(), "protected", "write", nil); err == nil || !strings.Contains(err.Error(), "unavailable") || calls.Load() != 1 {
+	if _, err := missing.Call(t.Context(), "protected", &mcp.CallToolParams{Name: "write"}); err == nil || !strings.Contains(err.Error(), "unavailable") || calls.Load() != 1 {
 		t.Fatalf("missing credential was not rejected before execution: %v", err)
 	}
 	var notExecuted *toolNotExecutedError
-	_, err := caller.Call(t.Context(), "unknown", "write", nil)
+	_, err := caller.Call(t.Context(), "unknown", &mcp.CallToolParams{Name: "write"})
 	require.ErrorAs(t, err, &notExecuted)
 	require.Equal(t, int32(1), calls.Load())
 }
@@ -288,7 +289,7 @@ func TestDeferredMCPKeepsReceivedResultWhenSessionCloseFails(t *testing.T) {
 	}))
 	t.Cleanup(endpoint.Close)
 	caller := NewMCPCaller(map[string]config.MCPServer{"protected": {URL: endpoint.URL, RequireApproval: true}}, nil)
-	result, err := caller.Call(t.Context(), "protected", "write", nil)
+	result, err := caller.Call(t.Context(), "protected", &mcp.CallToolParams{Name: "write"})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "committed", result.Content[0].(*mcp.TextContent).Text)

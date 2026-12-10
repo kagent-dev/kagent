@@ -378,7 +378,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		}
 
 		if outcome.Pending != nil {
-			message, err := inputRequiredMessage(reqCtx, outcome.Pending.Request())
+			message, err := pendingInputMessage(reqCtx, outcome.Pending.Request())
 			if err != nil {
 				if err := outcome.Pending.Cancel(context.Background(), sink); err != nil {
 					a2alog.Error(ctx, "failed to cancel the runtime turn", err)
@@ -580,7 +580,7 @@ func taskMessage(reqCtx *a2asrv.ExecutorContext, text string) *a2atype.Message {
 	return message
 }
 
-func inputRequiredMessage(reqCtx *a2asrv.ExecutorContext, request runtime.InputRequest) (*a2atype.Message, error) {
+func pendingInputMessage(reqCtx *a2asrv.ExecutorContext, request runtime.InputRequest) (*a2atype.Message, error) {
 	switch request := request.(type) {
 	case *runtime.ApprovalRequest:
 		if request.ID == "" || request.CallID == "" || request.Name == "" {

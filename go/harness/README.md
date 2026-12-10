@@ -84,7 +84,19 @@ exits before the pause, and its continuation survives suspension. Approvals and
 user questions use `input-required`. The client answers with a
 `url_elicitation_response` whose `action` is `accept` once the person completed
 the interaction at the URL, or `decline` or `cancel`. Opening the URL alone does
-not complete the interaction. The URL goes to the person, never to the model.
+not complete the interaction. This completion confirmation belongs to kagent's
+A2A HITL extension. In [MCP URL mode](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests),
+`accept` means consent to open the URL; it does not prove completion or grant
+authorization. The MCP server must verify authorization when the call resumes.
+The harness does not implement an OAuth client, exchange credentials, or infer
+authorization from the A2A task state.
+
+Native elicitation callbacks are interrupted or canceled before the task pauses;
+this is a session retry, not a suspended MCP request. A server must keep the URL
+usable after that cancellation and support a fresh tool call. Neither native
+callback exposes MCP `requestState` and input request IDs to the harness. MCP URL
+input continuation is supported only for calls made by the Codex harness itself.
+Automatic `notifications/elicitation/complete` handling is not implemented.
 
 The executor also serializes access to the Actor's one native conversation. Its
 state is either active, parked on a `PendingTurn`, canceling that handle, or

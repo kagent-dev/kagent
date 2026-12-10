@@ -51,9 +51,9 @@ type AskUserResponse struct {
 
 func (*AskUserResponse) isInputResponse() {}
 
-// URLElicitationResponse answers a URLElicitationRequest with an MCP
-// elicitation action: accept once the person completed the interaction at the
-// URL, decline or cancel otherwise.
+// URLElicitationResponse uses the project's A2A HITL completion contract:
+// accept confirms the person finished at the URL; decline and cancel refuse it.
+// MCP URL-mode accept only consents to opening the URL.
 type URLElicitationResponse struct {
 	ID     string
 	Action string
@@ -202,8 +202,7 @@ type AskUserRequest struct {
 func (*AskUserRequest) isInputRequest() {}
 
 // URLElicitationRequest relays an MCP server's URL mode elicitation, such as a
-// sign-in link, while retaining the native turn. The URL goes to the person,
-// never to the model.
+// sign-in link, while retaining the session continuation for a later retry.
 type URLElicitationRequest struct {
 	ID            string
 	Server        string

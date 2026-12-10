@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
@@ -32,7 +32,7 @@ const (
 	phaseAbandoned  pendingPhase = "abandoned"
 )
 
-// pendingRecord contains no credentials or process identities. A call whose
+// pendingRecord is private durable state. A call whose
 // outcome is uncertain is never automatically re-executed after a restart.
 type pendingRecord struct {
 	Version   int                       `json:"version"`
@@ -50,10 +50,11 @@ type pendingRecord struct {
 	Result    *mcp.CallToolResult       `json:"result,omitempty"`
 	// Elicitation parks the call that asked for it, with CallID and Arguments,
 	// so that Action accept retries exactly that call.
-	Elicitation *runtime.URLElicitationRequest  `json:"elicitation,omitempty"`
-	CallID      string                          `json:"call_id,omitempty"`
-	Arguments   map[string]any                  `json:"arguments,omitempty"`
-	Action      *runtime.URLElicitationResponse `json:"action,omitempty"`
+	Elicitation       *runtime.URLElicitationRequest  `json:"elicitation,omitempty"`
+	CallID            string                          `json:"call_id,omitempty"`
+	Arguments         map[string]any                  `json:"arguments,omitempty"`
+	Action            *runtime.URLElicitationResponse `json:"action,omitempty"`
+	InputContinuation *inputRequiredContinuation      `json:"input_continuation,omitempty"`
 }
 
 func (r *pendingRecord) request() runtime.InputRequest {
@@ -77,7 +78,7 @@ func (r *pendingRecord) call() (id, name string, arguments map[string]any) {
 
 // executes reports whether the saved response runs the call.
 func (r *pendingRecord) executes() bool {
-	return r.Decision != nil && r.Decision.Approved || r.Action != nil && r.Action.Action == apia2a.URLElicitationAccept
+	return r.Decision != nil && r.Decision.Approved || r.Action != nil && r.Action.Action == a2a.URLElicitationAccept
 }
 
 func (r *pendingRecord) validate() error {
@@ -90,13 +91,35 @@ func (r *pendingRecord) validate() error {
 	if r.Version != 1 || r.TaskID == "" || r.ContextID == "" || r.ThreadID == "" || requests != 1 {
 		return fmt.Errorf("invalid Codex pending continuation identity")
 	}
+	if r.InputContinuation != nil {
+		if r.Elicitation == nil {
+			return fmt.Errorf("MCP input continuation requires a URL elicitation")
+		}
+		accepted := 0
+		for _, response := range r.InputContinuation.InputResponses {
+			elicitation, ok := response.(*mcp.ElicitResult)
+			if !ok || elicitation == nil || elicitation.Content != nil {
+				return fmt.Errorf("invalid MCP elicitation input response")
+			}
+			switch elicitation.Action {
+			case a2a.URLElicitationAccept:
+				accepted++
+			case a2a.URLElicitationDecline:
+			default:
+				return fmt.Errorf("invalid MCP elicitation input response action")
+			}
+		}
+		if accepted != 1 {
+			return fmt.Errorf("MCP input continuation must answer one URL elicitation")
+		}
+	}
 	switch {
 	case r.Approval != nil:
 		if r.Approval.ID == "" || r.Approval.CallID == "" || r.Server == "" || r.Tool == "" || r.Approval.Name != r.Server+"."+r.Tool || r.Answer != nil || r.Action != nil || r.CallID != "" || r.Arguments != nil {
 			return fmt.Errorf("invalid Codex pending approval")
 		}
 	case r.Elicitation != nil:
-		if r.Elicitation.ID == "" || apia2a.ValidateElicitationURL(r.Elicitation.URL) != nil || r.Elicitation.Server != r.Server || r.CallID == "" || r.Server == "" || r.Tool == "" || r.Decision != nil || r.Answer != nil {
+		if r.Elicitation.ID == "" || a2a.ValidateElicitationURL(r.Elicitation.URL) != nil || r.Elicitation.Server != r.Server || r.CallID == "" || r.Server == "" || r.Tool == "" || r.Decision != nil || r.Answer != nil {
 			return fmt.Errorf("invalid Codex pending URL elicitation")
 		}
 	case r.Question.ID == "" || len(r.Question.Questions) == 0 || r.Server != "" || r.Tool != "" || r.Decision != nil || r.Action != nil || r.CallID != "" || r.Arguments != nil:
@@ -400,11 +423,12 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 		}
 		if r.executes() {
 			if err := p.execute(ctx, r, sink); err != nil {
+				var inputRequired *toolInputRequiredError
+				if errors.As(err, &inputRequired) {
+					return p.reparkElicitation(ctx, r, inputRequired)
+				}
 				var notExecuted *toolNotExecutedError
 				if errors.As(err, &notExecuted) {
-					if notExecuted.elicitation != nil {
-						return p.reparkElicitation(ctx, r, notExecuted.elicitation, err)
-					}
 					return p.repark(ctx, r, phaseWaiting, err)
 				}
 				return runtime.Outcome{}, fmt.Errorf("execute deferred Codex tool (outcome may be uncertain): %w", err)
@@ -451,7 +475,7 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 		return p.repark(ctx, r, phaseResult, err)
 	}
 	if err != nil || outcome.Pending != nil {
-		return outcome, err // Another input request has already replaced the record.
+		return outcome, err
 	}
 	r.Phase = phaseComplete
 	if err := p.driver.savePending(r); err != nil {
@@ -460,8 +484,7 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 	return outcome, nil
 }
 
-// execute runs the saved MCP call once the person allowed it. Its error is a
-// *toolNotExecutedError when no tools/call request was sent.
+// execute runs the saved MCP call once the person allowed it.
 func (p *deferredTurn) execute(ctx context.Context, r *pendingRecord, sink runtime.EventSink) error {
 	if p.driver.config.Tools == nil {
 		return &toolNotExecutedError{err: fmt.Errorf("Codex has no configured tool execution boundary")}
@@ -476,7 +499,12 @@ func (p *deferredTurn) execute(ctx context.Context, r *pendingRecord, sink runti
 		telemetry.ToolExecutionStarted(runtime.ToolCall{ID: callID, Name: name, Arguments: arguments, MCPServer: r.Server, MCPTool: r.Tool})
 	}
 	var err error
-	r.Result, err = p.driver.config.Tools.Call(ctx, r.Server, r.Tool, arguments)
+	params := &mcp.CallToolParams{Name: r.Tool, Arguments: arguments}
+	if r.InputContinuation != nil {
+		params.RequestState = r.InputContinuation.RequestState
+		params.InputResponses = r.InputContinuation.InputResponses
+	}
+	r.Result, err = p.driver.config.Tools.Call(ctx, r.Server, params)
 	if observed {
 		status := runtime.ToolRan
 		var notExecuted *toolNotExecutedError
@@ -492,9 +520,9 @@ func (p *deferredTurn) execute(ctx context.Context, r *pendingRecord, sink runti
 // not complete a URL elicitation, or empty after accept.
 func declinedElicitation(server, action string) string {
 	switch action {
-	case apia2a.URLElicitationDecline:
+	case a2a.URLElicitationDecline:
 		return fmt.Sprintf("The person declined the interaction that the MCP server %q asked for at a URL, so the tool call could not complete.", server)
-	case apia2a.URLElicitationCancel:
+	case a2a.URLElicitationCancel:
 		return fmt.Sprintf("The person canceled the interaction that the MCP server %q asked for at a URL, so the tool call could not complete.", server)
 	default:
 		return ""
@@ -518,16 +546,16 @@ func (p *deferredTurn) repark(ctx context.Context, r *pendingRecord, phase pendi
 	return runtime.Outcome{Pending: &deferredTurn{driver: p.driver, record: *r}}, nil
 }
 
-// reparkElicitation parks the same call on the URL elicitation the server
-// sent instead of running it, so the person gets the server's current link. A
-// granted approval stays granted: accept runs the call without asking again.
-func (p *deferredTurn) reparkElicitation(ctx context.Context, r *pendingRecord, elicitation *mcp.ElicitParams, cause error) (runtime.Outcome, error) {
+// reparkElicitation retains the server's continuation for the same approved call.
+func (p *deferredTurn) reparkElicitation(ctx context.Context, r *pendingRecord, inputRequired *toolInputRequiredError) (runtime.Outcome, error) {
+	elicitation := inputRequired.elicitation
 	callID, _, arguments := r.call()
 	*r = pendingRecord{Version: r.Version, TaskID: r.TaskID, ContextID: r.ContextID, Origin: r.Origin, ThreadID: r.ThreadID, Phase: phaseWaiting,
 		Server: r.Server, Tool: r.Tool, CallID: callID, Arguments: arguments,
-		Elicitation: &runtime.URLElicitationRequest{ID: uuid.NewString(), Server: r.Server, Message: elicitation.Message, URL: elicitation.URL, ElicitationID: elicitation.ElicitationID}}
+		Elicitation:       &runtime.URLElicitationRequest{ID: uuid.NewString(), Server: r.Server, Message: elicitation.Message, URL: elicitation.URL, ElicitationID: elicitation.ElicitationID},
+		InputContinuation: inputRequired.continuation}
 	if err := p.driver.savePending(r); err != nil {
-		return runtime.Outcome{}, errors.Join(cause, err)
+		return runtime.Outcome{}, errors.Join(inputRequired, err)
 	}
 	logging.FromContext(ctx).InfoContext(ctx, "codex call waits on the MCP server's URL elicitation", "server", r.Server, "tool", r.Tool)
 	return runtime.Outcome{Pending: &deferredTurn{driver: p.driver, record: *r}}, nil
@@ -593,7 +621,7 @@ func validateInputResponse(request runtime.InputRequest, response runtime.InputR
 			return fmt.Errorf("URL elicitation response ID %q does not match pending ID %q", action.ID, request.ID)
 		}
 		switch action.Action {
-		case apia2a.URLElicitationAccept, apia2a.URLElicitationDecline, apia2a.URLElicitationCancel:
+		case a2a.URLElicitationAccept, a2a.URLElicitationDecline, a2a.URLElicitationCancel:
 		default:
 			return fmt.Errorf("URL elicitation action %q is not accept, decline or cancel", action.Action)
 		}

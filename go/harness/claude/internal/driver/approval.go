@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
@@ -361,12 +361,12 @@ const waitingForURLElicitation = "Waiting for the person to answer an MCP server
 // context.
 func (b *ApprovalBroker) handleElicitation(w http.ResponseWriter, r *http.Request) {
 	var output elicitationHookOutput
-	output.Specific.Event, output.Specific.Action = "Elicitation", apia2a.URLElicitationDecline
+	output.Specific.Event, output.Specific.Action = "Elicitation", a2a.URLElicitationDecline
 	input, err := decodeElicitationHook(r)
 	if err != nil {
 		logging.FromContext(r.Context()).ErrorContext(r.Context(), "failed to decode claude elicitation hook", "error", err)
-	} else if input.Mode == "url" && input.SessionID != "" && input.Server != "" && apia2a.ValidateElicitationURL(input.URL) == nil {
-		output.Specific.Action = apia2a.URLElicitationCancel
+	} else if input.Mode == "url" && input.SessionID != "" && input.Server != "" && a2a.ValidateElicitationURL(input.URL) == nil {
+		output.Specific.Action = a2a.URLElicitationCancel
 		b.mu.Lock()
 		if b.elicitation == nil {
 			b.elicitation = &observedElicitation{SessionID: input.SessionID, Server: input.Server, Message: input.Message, URL: input.URL, ElicitationID: input.ElicitationID}

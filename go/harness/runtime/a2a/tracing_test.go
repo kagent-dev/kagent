@@ -1493,7 +1493,7 @@ func (p *tracedPendingTurn) TraceOrigin() runtime.TraceOrigin { return p.origin 
 func TestRestoredLegacyPendingHasNoOriginLink(t *testing.T) {
 	recorder := newTraceRecorder(t)
 	request := requestContext("task-legacy-trace", "write")
-	message, err := inputRequiredMessage(request, &runtime.ApprovalRequest{ID: "1", CallID: "call-1", Name: "tools.write"})
+	message, err := pendingInputMessage(request, &runtime.ApprovalRequest{ID: "1", CallID: "call-1", Name: "tools.write"})
 	if err != nil {
 		t.Fatal(err)
 	}

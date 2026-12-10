@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
@@ -29,13 +29,13 @@ type observedElicitation struct {
 // a prompt rather than replaying the call.
 func (r *deferredRecord) validateElicitation() error {
 	e := r.Elicitation
-	if e.ID != r.RequestID || e.Server == "" || apia2a.ValidateElicitationURL(e.URL) != nil ||
+	if e.ID != r.RequestID || e.Server == "" || a2a.ValidateElicitationURL(e.URL) != nil ||
 		r.Tool.ID != "" || r.Tool.Name != "" || r.Tool.Input != nil || r.Decision != nil || r.Answer != nil || r.Canceling {
 		return fmt.Errorf("invalid Claude URL elicitation")
 	}
 	if r.Action != nil {
 		switch r.Action.Action {
-		case apia2a.URLElicitationAccept, apia2a.URLElicitationDecline, apia2a.URLElicitationCancel:
+		case a2a.URLElicitationAccept, a2a.URLElicitationDecline, a2a.URLElicitationCancel:
 		default:
 			return fmt.Errorf("invalid Claude URL elicitation action %q", r.Action.Action)
 		}
@@ -63,9 +63,9 @@ func (r *deferredRecord) validateElicitation() error {
 func (r *deferredRecord) elicitationPrompt() string {
 	server := r.Elicitation.Server
 	switch r.Action.Action {
-	case apia2a.URLElicitationAccept:
+	case a2a.URLElicitationAccept:
 		return fmt.Sprintf("The person completed the interaction that the MCP server %q asked for at a URL. Retry the tool call that needed it.", server)
-	case apia2a.URLElicitationCancel:
+	case a2a.URLElicitationCancel:
 		return fmt.Sprintf("The person canceled the interaction that the MCP server %q asked for at a URL, so the tool call that needed it cannot complete. Do not retry it.", server)
 	default:
 		return fmt.Sprintf("The person declined the interaction that the MCP server %q asked for at a URL, so the tool call that needed it cannot complete. Do not retry it.", server)
@@ -162,7 +162,7 @@ func (p *elicitationTurn) Resume(ctx context.Context, response runtime.InputResp
 		return runtime.Outcome{}, context.Canceled
 	}
 	if err != nil || outcome.Pending != nil {
-		return outcome, err // Another input request has already replaced the record.
+		return outcome, err
 	}
 	if err := p.transition(phaseComplete, answer, phaseResuming); err != nil {
 		return runtime.Outcome{}, err

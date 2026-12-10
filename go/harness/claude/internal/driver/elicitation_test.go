@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
 
@@ -81,15 +81,15 @@ func TestElicitationHookKeepsOnlyURLRequests(t *testing.T) {
 		action   string
 		observed bool
 	}{
-		"url":           {change: func(*elicitationHookInput) {}, action: apia2a.URLElicitationCancel, observed: true},
-		"form":          {change: func(i *elicitationHookInput) { i.Mode, i.URL = "form", "" }, action: apia2a.URLElicitationDecline},
-		"script URL":    {change: func(i *elicitationHookInput) { i.URL = "javascript:alert(1)" }, action: apia2a.URLElicitationDecline},
-		"relative URL":  {change: func(i *elicitationHookInput) { i.URL = "/signin" }, action: apia2a.URLElicitationDecline},
-		"no server":     {change: func(i *elicitationHookInput) { i.Server = "" }, action: apia2a.URLElicitationDecline},
-		"no session":    {change: func(i *elicitationHookInput) { i.SessionID = "" }, action: apia2a.URLElicitationDecline},
-		"other event":   {change: func(i *elicitationHookInput) { i.Event = "ElicitationResult" }, action: apia2a.URLElicitationDecline},
-		"loopback http": {change: func(i *elicitationHookInput) { i.URL = "http://localhost:8080/signin" }, action: apia2a.URLElicitationCancel, observed: true},
-		"remote http":   {change: func(i *elicitationHookInput) { i.URL = "http://tickets.example.com/signin" }, action: apia2a.URLElicitationDecline},
+		"url":           {change: func(*elicitationHookInput) {}, action: a2a.URLElicitationCancel, observed: true},
+		"form":          {change: func(i *elicitationHookInput) { i.Mode, i.URL = "form", "" }, action: a2a.URLElicitationDecline},
+		"script URL":    {change: func(i *elicitationHookInput) { i.URL = "javascript:alert(1)" }, action: a2a.URLElicitationDecline},
+		"relative URL":  {change: func(i *elicitationHookInput) { i.URL = "/signin" }, action: a2a.URLElicitationDecline},
+		"no server":     {change: func(i *elicitationHookInput) { i.Server = "" }, action: a2a.URLElicitationDecline},
+		"no session":    {change: func(i *elicitationHookInput) { i.SessionID = "" }, action: a2a.URLElicitationDecline},
+		"other event":   {change: func(i *elicitationHookInput) { i.Event = "ElicitationResult" }, action: a2a.URLElicitationDecline},
+		"loopback http": {change: func(i *elicitationHookInput) { i.URL = "http://localhost:8080/signin" }, action: a2a.URLElicitationCancel, observed: true},
+		"remote http":   {change: func(i *elicitationHookInput) { i.URL = "http://tickets.example.com/signin" }, action: a2a.URLElicitationDecline},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTestBroker(t)
@@ -109,10 +109,10 @@ func TestElicitationHookKeepsOnlyURLRequests(t *testing.T) {
 func TestElicitationHookKeepsTheFirstURLRequest(t *testing.T) {
 	b := newTestBroker(t)
 	first := urlElicitationHook()
-	require.Equal(t, apia2a.URLElicitationCancel, postElicitation(t, b, first))
+	require.Equal(t, a2a.URLElicitationCancel, postElicitation(t, b, first))
 	second := first
 	second.Server, second.URL = "docs", "https://docs.example.com/signin"
-	require.Equal(t, apia2a.URLElicitationCancel, postElicitation(t, b, second))
+	require.Equal(t, a2a.URLElicitationCancel, postElicitation(t, b, second))
 	observed := b.takeElicitation(elicitationSession)
 	require.NotNil(t, observed)
 	require.Equal(t, first.URL, observed.URL)
@@ -121,7 +121,7 @@ func TestElicitationHookKeepsTheFirstURLRequest(t *testing.T) {
 
 func TestElicitationStopsTheTurn(t *testing.T) {
 	b := newTestBroker(t)
-	require.Equal(t, apia2a.URLElicitationCancel, postElicitation(t, b, urlElicitationHook()))
+	require.Equal(t, a2a.URLElicitationCancel, postElicitation(t, b, urlElicitationHook()))
 	for _, tool := range []string{"Bash", "mcp__protected__write"} {
 		output := postHook(t, b, hookInput{SessionID: elicitationSession, Event: "PreToolUse", ToolID: "call-" + tool, ToolName: tool, Input: map[string]any{}})
 		require.Equal(t, "deny", output.Specific.Decision, tool)
@@ -165,7 +165,7 @@ func TestURLElicitationParksOnceTheProcessEnds(t *testing.T) {
 		done <- result{outcome, err}
 	}()
 	require.Eventually(t, func() bool { _, err := os.Stat(ready); return err == nil }, 10*time.Second, 10*time.Millisecond)
-	require.Equal(t, apia2a.URLElicitationCancel, postElicitation(t, b, urlElicitationHook()))
+	require.Equal(t, a2a.URLElicitationCancel, postElicitation(t, b, urlElicitationHook()))
 	require.NoError(t, os.WriteFile(proceed, nil, 0o600))
 	ran := <-done
 	require.NoError(t, ran.err)
@@ -189,9 +189,9 @@ func TestURLElicitationParksOnceTheProcessEnds(t *testing.T) {
 
 func TestURLElicitationResumesWithThePersonsAnswer(t *testing.T) {
 	for action, want := range map[string]string{
-		apia2a.URLElicitationAccept:  "The person completed the interaction that the MCP server \\\"tickets\\\" asked for at a URL. Retry the tool call that needed it.",
-		apia2a.URLElicitationDecline: "The person declined the interaction that the MCP server \\\"tickets\\\" asked for at a URL",
-		apia2a.URLElicitationCancel:  "The person canceled the interaction that the MCP server \\\"tickets\\\" asked for at a URL",
+		a2a.URLElicitationAccept:  "The person completed the interaction that the MCP server \\\"tickets\\\" asked for at a URL. Retry the tool call that needed it.",
+		a2a.URLElicitationDecline: "The person declined the interaction that the MCP server \\\"tickets\\\" asked for at a URL",
+		a2a.URLElicitationCancel:  "The person canceled the interaction that the MCP server \\\"tickets\\\" asked for at a URL",
 	} {
 		t.Run(action, func(t *testing.T) {
 			b := newTestBroker(t)
@@ -228,7 +228,7 @@ func TestURLElicitationResumesWithThePersonsAnswer(t *testing.T) {
 
 func TestURLElicitationResumeRejectsAnotherAnswer(t *testing.T) {
 	for name, response := range map[string]runtime.InputResponse{
-		"other request": &runtime.URLElicitationResponse{ID: "other", Action: apia2a.URLElicitationAccept},
+		"other request": &runtime.URLElicitationResponse{ID: "other", Action: a2a.URLElicitationAccept},
 		"bad action":    &runtime.URLElicitationResponse{ID: "request", Action: "maybe"},
 		"approval":      &runtime.ApprovalDecision{ID: "request", Approved: true},
 	} {
@@ -255,7 +255,7 @@ func TestURLElicitationLaunchFailureKeepsItWaiting(t *testing.T) {
 	d := NewProcessDriver(ProcessConfig{Executable: filepath.Join(t.TempDir(), "missing-claude"), Workspace: t.TempDir(), ApprovalBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
 	_, _, pending, err := d.RestorePending()
 	require.NoError(t, err)
-	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.RequestID, Action: apia2a.URLElicitationAccept}, &recordingSink{})
+	outcome, err := pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.RequestID, Action: a2a.URLElicitationAccept}, &recordingSink{})
 	require.NoError(t, err)
 	require.Equal(t, pending, outcome.Pending)
 	saved, err := loadDeferred(b.directory, 1<<20)
@@ -271,7 +271,7 @@ func TestURLElicitationFailedResumeAbandonsSession(t *testing.T) {
 	d := NewProcessDriver(ProcessConfig{Executable: executable, Workspace: directory, ApprovalBroker: b, MaxEventBytes: 1 << 20, MaxStderrBytes: 1024, InterruptGrace: time.Second})
 	_, _, pending, err := d.RestorePending()
 	require.NoError(t, err)
-	_, err = pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.RequestID, Action: apia2a.URLElicitationAccept}, &recordingSink{})
+	_, err = pending.Resume(t.Context(), &runtime.URLElicitationResponse{ID: r.RequestID, Action: a2a.URLElicitationAccept}, &recordingSink{})
 	require.ErrorIs(t, err, runtime.ErrSessionAbandoned)
 	_, _, restored, err := NewProcessDriver(d.config).RestorePending()
 	require.ErrorIs(t, err, runtime.ErrSessionAbandoned)
@@ -318,7 +318,7 @@ func TestRestorePendingWithURLElicitation(t *testing.T) {
 			r := testElicitationRecord()
 			r.Phase = test.phase
 			if test.phase == phaseResuming || test.phase == phaseComplete {
-				r.Action = &runtime.URLElicitationResponse{ID: r.RequestID, Action: apia2a.URLElicitationAccept}
+				r.Action = &runtime.URLElicitationResponse{ID: r.RequestID, Action: a2a.URLElicitationAccept}
 			}
 			require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
 			_, _, pending, err := NewProcessDriver(ProcessConfig{ApprovalBroker: b, MaxEventBytes: 1 << 20}).RestorePending()
@@ -332,7 +332,7 @@ func TestRestorePendingWithURLElicitation(t *testing.T) {
 func TestResumingElicitationDefersAProtectedRetry(t *testing.T) {
 	b := newTestBroker(t)
 	r := testElicitationRecord()
-	r.Phase, r.Action = phaseResuming, &runtime.URLElicitationResponse{ID: r.RequestID, Action: apia2a.URLElicitationAccept}
+	r.Phase, r.Action = phaseResuming, &runtime.URLElicitationResponse{ID: r.RequestID, Action: a2a.URLElicitationAccept}
 	require.NoError(t, saveDeferred(b.directory, 1<<20, &r))
 	output := postHook(t, b, hookInput{SessionID: elicitationSession, Event: "PreToolUse", ToolID: "call-2", ToolName: "mcp__protected__write", Input: map[string]any{}})
 	require.Equal(t, "defer", output.Specific.Decision)
@@ -341,7 +341,7 @@ func TestResumingElicitationDefersAProtectedRetry(t *testing.T) {
 
 func TestElicitationRecordRejectsInvalidState(t *testing.T) {
 	accept := func(id string) *runtime.URLElicitationResponse {
-		return &runtime.URLElicitationResponse{ID: id, Action: apia2a.URLElicitationAccept}
+		return &runtime.URLElicitationResponse{ID: id, Action: a2a.URLElicitationAccept}
 	}
 	for name, change := range map[string]func(*deferredRecord){
 		"version":             func(r *deferredRecord) { r.Version = 2 },
@@ -372,7 +372,7 @@ func TestElicitationRecordRejectsInvalidState(t *testing.T) {
 
 func TestDeferredToolRejectsAnElicitationAction(t *testing.T) {
 	r := testRecord()
-	r.Action = &runtime.URLElicitationResponse{ID: r.RequestID, Action: apia2a.URLElicitationAccept}
+	r.Action = &runtime.URLElicitationResponse{ID: r.RequestID, Action: a2a.URLElicitationAccept}
 	require.Error(t, r.validate())
 }
 

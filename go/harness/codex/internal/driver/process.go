@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
-	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
@@ -343,7 +343,7 @@ func (d *ProcessDriver) handleServerRequest(client *rpcClient, translator *event
 	if params.Meta.Kind != "mcp_tool_call" {
 		// A URL elicitation parks the root call that asked for it. A form is
 		// declined: what the person typed into it would reach the model's context.
-		if _, called := translator.elicitedTool(params.ThreadID, params.ServerName); called && !child && params.Mode == "url" && apia2a.ValidateElicitationURL(params.URL) == nil {
+		if _, called := translator.elicitedTool(params.ThreadID, params.ServerName); called && !child && params.Mode == "url" && a2a.ValidateElicitationURL(params.URL) == nil {
 			return &runtime.URLElicitationRequest{ID: uuid.NewString(), Server: params.ServerName, Message: params.Message, URL: params.URL, ElicitationID: params.ElicitationID}, true, nil
 		}
 		return nil, false, client.respond(message.ID, map[string]any{"action": "decline", "content": map[string]any{}})
