@@ -604,7 +604,7 @@ func TestExecutePublishesAndConsumesAskUser(t *testing.T) {
 	}
 }
 
-func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
+func TestExecuteParksURLElicitationAsInputRequired(t *testing.T) {
 	for _, action := range []string{apia2a.URLElicitationAccept, apia2a.URLElicitationDecline, apia2a.URLElicitationCancel} {
 		t.Run(action, func(t *testing.T) {
 			recorder := newTraceRecorder(t)
@@ -630,11 +630,11 @@ func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
 				t.Fatalf("first execution events/errors = %#v/%v", events, errs)
 			}
 			update, ok := events[1].(*a2atype.TaskStatusUpdateEvent)
-			if !ok || update.Status.State != a2atype.TaskStateAuthRequired {
-				t.Fatalf("auth-required event = %#v", events[1])
+			if !ok || update.Status.State != a2atype.TaskStateInputRequired {
+				t.Fatalf("input-required event = %#v", events[1])
 			}
 			span := recorder.spans(t, 1)[0]
-			require.Equal(t, string(a2atype.TaskStateAuthRequired), stringAttribute(t, span, tracing.AttributeTaskState))
+			require.Equal(t, string(a2atype.TaskStateInputRequired), stringAttribute(t, span, tracing.AttributeTaskState))
 			require.Equal(t, tracing.OutputMessages("", tracing.FinishReasonToolCall), stringAttribute(t, span, tracing.AttributeOutputMessages))
 			request, err := apia2a.ParseURLElicitationRequest(update.Status.Message)
 			if err != nil || request == nil || request.Server != "github" || request.URL != "https://gateway.example/oauth/proxy/start?s=1" || request.ElicitationID != "e1" {
@@ -670,7 +670,7 @@ func TestExecuteParksURLElicitationAsAuthRequired(t *testing.T) {
 	}
 }
 
-func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
+func TestURLElicitationEndsTheStreamedTurn(t *testing.T) {
 	responses := make(chan runtime.InputResponse, 1)
 	executor, err := New(fakeRunner{run: func(_ context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
 		return runtime.Outcome{Pending: &fakePendingTurn{
@@ -706,14 +706,14 @@ func TestASignInPauseEndsTheStreamedTurn(t *testing.T) {
 	require.NoError(t, ctx.Err(), "the stream ended only at the deadline")
 	update, ok := last.(*a2atype.TaskStatusUpdateEvent)
 	require.True(t, ok, "last event = %#v", last)
-	require.Equal(t, a2atype.TaskStateAuthRequired, update.Status.State)
+	require.Equal(t, a2atype.TaskStateInputRequired, update.Status.State)
 	request, err := apia2a.ParseURLElicitationRequest(update.Status.Message)
 	require.NoError(t, err)
 	require.NotNil(t, request)
 	require.Equal(t, "sign-in-1", request.ID)
 	stored, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: update.TaskID})
 	require.NoError(t, err)
-	require.Equal(t, a2atype.TaskStateAuthRequired, stored.Status.State)
+	require.Equal(t, a2atype.TaskStateInputRequired, stored.Status.State)
 	answer := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("I've finished"))
 	answer.TaskID, answer.ContextID = update.TaskID, update.ContextID
 	require.NoError(t, apia2a.AttachHITL(answer, apia2a.URLElicitationResponse{

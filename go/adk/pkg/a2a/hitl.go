@@ -616,7 +616,7 @@ func urlElicitationText(request *apia2a.URLElicitationRequest, activated bool) s
 
 // urlElicitationStatusMessage is the public message of a pause on an MCP
 // server's URL elicitation: a url_elicitation_request, which the executor
-// carries by auth-required. The URL goes to the person and never reaches the
+// carries by input-required. The URL goes to the person and never reaches the
 // model.
 func urlElicitationStatusMessage(message *a2atype.Message, request *apia2a.URLElicitationRequest, activated bool) *a2atype.Message {
 	public := a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart(urlElicitationText(request, activated)))
