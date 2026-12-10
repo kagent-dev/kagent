@@ -50,7 +50,7 @@ metrics, and ignores `TRACEPARENT`. The driver therefore adds a loopback
 Prometheus metrics reader and sends the prompt once `claude_code.session.count`
 appears there, which Claude Code increments only after its providers are
 registered. That ordering is a Claude Code implementation detail, verified on
-2.1.260, 2.1.282 and 2.1.285.
+2.1.341. The pinned CLI is also exercised against local protocol fixtures.
 
 The wait is bounded at 10 seconds, so a stalled settings fetch delays a turn by
 at most that much. The driver then sends the prompt and records a
@@ -65,7 +65,7 @@ The gate delays new stdin prompts only. Deferred replay starts automatically on
 
 ## Human-in-the-loop approval flow
 
-Claude runs in print mode with compiler-owned `PreToolUse` hooks. Protected MCP
+Claude runs in print mode with compiler-owned `PreToolUse` hooks. Configured MCP
 calls and `AskUserQuestion` return `permissionDecision: "defer"` before execution.
 Claude exits with the pending call preserved in its transcript. The driver saves
 A2A task ownership and the pending input, then returns `input-required` after
@@ -73,8 +73,11 @@ reaping the process.
 
 After DATA restore, the shared executor recovers ownership and the harness starts
 `claude -p --resume <session-id>` without adding a new user prompt. The hook reads
-the saved approval or answer. Explicit ask rules also consult the private MCP
-permission host; it returns only that matching saved decision. Ask-user answers
+the saved approval or answer. The harness executes each allowed MCP operation
+and saves its result. A compiler-owned `tool.run` mod supplies that result to
+the original native `tool_use_id`, without executing the native MCP call.
+Calls without `requireApproval` pass this boundary automatically. Explicit ask
+rules consult the private MCP permission host as a fallback. Ask-user answers
 are supplied through `updatedInput`.
 
 Cancellation resolves the native deferred call with a stop decision before
@@ -85,20 +88,27 @@ describes the transcript-based continuation.
 
 ### MCP URL elicitation
 
-An MCP server can ask the person to open a URL during a tool call, such as a
-sign-in link. Claude's input is closed after the prompt, so Claude cannot ask
-its host; a compiler-owned `Elicitation` hook answers instead. For a URL
-request the hook answers `cancel` and the broker keeps the request, and the
-`PreToolUse` and `PostToolUse` hooks stop the turn before another tool runs. The
-model can still reply to the canceled call's result. Once Claude exits, the
-driver saves the request and returns a pending handle. The shared executor
-publishes `auth-required` with a `url_elicitation_request`.
+The harness-owned MCP client advertises URL elicitation without form support.
+An MCP `input_required` result saves the tool, arguments, `requestState` and
+correlated `inputResponses` in private durable storage. The executor publishes
+`input-required` with the kagent HITL extension's `url_elicitation_request`.
+After `accept`, the client retries that operation with its server continuation.
+After `decline` or `cancel`, no retry runs. The saved result resumes the original
+native call without a new prompt. Native `Elicitation` callbacks are declined
+because they do not expose the continuation needed for durable resumption.
 
-The person's answer resumes the session with `--resume <session-id>` and a
-prompt: after `accept` it asks the model to retry the call, after `decline` or
-`cancel` it says the call cannot complete. The harness's resume prompt omits
-the URL. A form elicitation is declined: what the person typed into it would
-reach the model's context.
+URL elicitation can request authorization, payment or another external
+interaction. Acceptance records the person's response; the MCP server verifies
+completion. This mechanism does not implement OAuth authorization to the MCP
+server. MCP credentials use the configured gateway injection boundary.
+
+The private result endpoint requires the exact session, tool ID, name and
+arguments. A module-ready acknowledgement is required before execution and
+result release. Repeated reads return the same saved result. Text and structured
+content are preserved, images use the model API's image representation, and
+audio or binary resources become private files. Runtime events retain the full
+MCP result. The native mechanism is documented in
+[Claude Mods events](https://code.claude.com/docs/en/plugins/mods/events).
 
 ## Key limitations
 
@@ -109,22 +119,16 @@ reach the model's context.
   restored. Parenting within an execution segment is retained.
   Deferred span duration includes replay startup and is not exact tool-only time.
 
-- **Parallel approvals are not supported.** Protected calls that Claude cannot
+- **Parallel deferred calls are not supported.** Calls that Claude cannot
   defer in a parallel batch are denied through the permission fallback. A
   remaining single call can still be deferred and approved.
 
-- **The model retries a call after a URL elicitation.** The call has ended by
-  the time the task waits for the person, so after `accept` the retry depends on
-  the model following the resume prompt. An elicitation raised by a local
-  subagent's call parks the root session.
-- **Canceling the MCP request can invalidate its URL.** The
-  [Elicitation hook](https://code.claude.com/docs/en/hooks#elicitation-output)
-  supports `accept`, `decline` and `cancel`, without a durable defer action.
-  This adapter sends `cancel`, so it works only with servers that keep the URL
-  usable after cancellation and allow a fresh call after completion. The
-  hook does not expose MCP `requestState` or input request IDs. Transparent
-  continuation requires native support for retaining that exchange, or an
-  MCP client boundary that owns its requests and durable state.
+- **Each MCP call crosses a process boundary.** Preserving a durable native
+  call requires a defer and prompt-free resume, including calls whose approval
+  policy is automatic. A restored call can require another defer to verify
+  that the private result module loaded in the new harness.
+- **Only root-session MCP calls can be durably relayed.** Local subagents must
+  return work that needs external input to the root agent.
 - **A parked URL elicitation does not survive a downgrade.** An older harness
   rejects the pending record, so a task waiting on one fails after a rollback.
 

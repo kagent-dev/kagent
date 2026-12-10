@@ -16,6 +16,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
 
@@ -54,10 +55,10 @@ func TestMCPInputContinuationSurvivesSuspension(t *testing.T) {
 		t.Cleanup(endpoint.Close)
 		directory := t.TempDir()
 		executable, capture := filepath.Join(directory, "codex"), filepath.Join(directory, "requests")
-		writeElicitingAppServer(t, executable, "", "")
+		writeInputAppServer(t, executable, "", "")
 		processConfig := ProcessConfig{Executable: executable, Workspace: directory, PendingDir: directory,
 			Environment: []string{"CAPTURE=" + capture}, MaxFrameBytes: 16384, MaxStderrBytes: 4096, InterruptGrace: time.Second,
-			Tools: NewMCPCaller(map[string]config.MCPServer{"protected": {URL: endpoint.URL}}, nil)}
+			Tools: newTestMCPCaller(map[string]config.MCPServer{"protected": {URL: endpoint.URL}}, nil)}
 		driver := NewProcessDriver(processConfig)
 		record := waitingRecord()
 		require.NoError(t, driver.savePending(&record))
@@ -104,7 +105,7 @@ func TestMCPInputContinuationSurvivesSuspension(t *testing.T) {
 }
 
 func TestPendingRecordRejectsInvalidMCPInputContinuation(t *testing.T) {
-	for name, continuation := range map[string]*inputRequiredContinuation{
+	for name, continuation := range map[string]*mcpclient.Continuation{
 		"no response":            {},
 		"no accepted URL":        {InputResponses: mcp.InputResponseMap{"url": &mcp.ElicitResult{Action: "decline"}}},
 		"multiple accepted URLs": {InputResponses: mcp.InputResponseMap{"": &mcp.ElicitResult{Action: "accept"}, "second": &mcp.ElicitResult{Action: "accept"}}},

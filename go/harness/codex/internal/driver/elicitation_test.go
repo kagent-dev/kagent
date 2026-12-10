@@ -18,10 +18,45 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 )
 
 const signInURL = "https://tickets.example.com/signin?state=secret"
+
+func TestAutomaticMCPCallsDoNotRequestHumanApproval(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "successful call", true: "server unavailable before dispatch"}[unavailable], func(t *testing.T) {
+			directory := t.TempDir()
+			executable := filepath.Join(directory, "codex")
+			exitCapture := filepath.Join(directory, "exit")
+			writeDeferredAppServer(t, executable, false)
+			calls := 0
+			driver := NewProcessDriver(ProcessConfig{Executable: executable, Workspace: directory, PendingDir: directory, Environment: []string{"CAPTURE=" + filepath.Join(directory, "requests"), "EXIT_CAPTURE=" + exitCapture}, MaxFrameBytes: 8192, MaxStderrBytes: 4096, InterruptGrace: time.Second, Tools: fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
+				calls++
+				ended, err := os.ReadFile(exitCapture)
+				require.NoError(t, err)
+				require.Equal(t, "graceful", string(ended))
+				if unavailable {
+					return nil, &mcpclient.NotExecutedError{Err: errors.New("unavailable")}
+				}
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "executed"}}}, nil
+			}}})
+			outcome, err := driver.Run(t.Context(), runtime.Turn{TaskID: "task", ContextID: "context", Prompt: "write"}, &recordingSink{})
+			require.NoError(t, err)
+			require.Nil(t, outcome.Pending)
+			require.Equal(t, 1, calls)
+			if unavailable {
+				require.NotNil(t, outcome.Failure)
+			} else {
+				require.Nil(t, outcome.Failure)
+			}
+			_, _, pending, err := driver.RestorePending()
+			require.NoError(t, err)
+			require.Nil(t, pending)
+		})
+	}
+}
 
 func waitingElicitation() pendingRecord {
 	return pendingRecord{Version: 1, TaskID: "task-1", ContextID: "context-1", ThreadID: "thread-1", Phase: phaseWaiting,
@@ -29,10 +64,9 @@ func waitingElicitation() pendingRecord {
 		Elicitation: &runtime.URLElicitationRequest{ID: "elicitation-1", Server: "tickets", Message: "Sign in to tickets", URL: signInURL, ElicitationID: "e1"}}
 }
 
-// writeElicitingAppServer starts the call that asks for a sign-in, sends the
-// given elicitation and checkpoints on interrupt. A turn carrying a tool output
-// completes.
-func writeElicitingAppServer(t *testing.T, executable, items, elicitation string) {
+// writeInputAppServer emits native input and checkpoints on interrupt.
+// A turn carrying a tool output completes.
+func writeInputAppServer(t *testing.T, executable, items, serverRequest string) {
 	t.Helper()
 	script := `#!/bin/sh
 read initialize
@@ -49,7 +83,7 @@ case "$turn" in
     printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}' ;;
   *)
 ` + items + `
-    printf '%s\n' '` + elicitation + `'
+    printf '%s\n' '` + serverRequest + `'
     read -r reply
     printf '%s\n' "$reply" >> "$CAPTURE"
     case "$reply" in
@@ -98,7 +132,7 @@ func TestURLElicitationParksTheCallAndResumesWithTheAnswer(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			directory := t.TempDir()
 			executable, capture, exitCapture := filepath.Join(directory, "codex"), filepath.Join(directory, "requests"), filepath.Join(directory, "exit")
-			writeElicitingAppServer(t, executable, ticketsCall, urlElicitationFrame("thread-1", "url", signInURL))
+			writeInputAppServer(t, executable, ticketsCall, `{"id":7,"method":"mcpServer/elicitation/request","params":{"threadId":"thread-1","turnId":"turn-1","serverName":"tickets","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"list","tool_params":{"project":"kd"}}}}`)
 			var calls []string
 			cfg := ProcessConfig{Executable: executable, Workspace: directory, Model: "model", Provider: "provider", PendingDir: directory,
 				Environment: append(os.Environ(), "CAPTURE="+capture, "EXIT_CAPTURE="+exitCapture), MaxFrameBytes: 4096, MaxStderrBytes: 4096,
@@ -106,6 +140,9 @@ func TestURLElicitationParksTheCallAndResumesWithTheAnswer(t *testing.T) {
 					raw, err := json.Marshal(args)
 					require.NoError(t, err)
 					calls = append(calls, server+"."+tool+" "+string(raw))
+					if len(calls) == 1 {
+						return nil, &mcpclient.InputRequiredError{Elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in to tickets", URL: signInURL, ElicitationID: "e1"}}
+					}
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "kd-1"}}}, nil
 				}}}
 			driver := NewProcessDriver(cfg)
@@ -134,9 +171,9 @@ func TestURLElicitationParksTheCallAndResumesWithTheAnswer(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, outcome.Pending)
 			if test.executes {
-				require.Equal(t, []string{`tickets.list {"project":"kd"}`}, calls)
+				require.Equal(t, []string{`tickets.list {"project":"kd"}`, `tickets.list {"project":"kd"}`}, calls)
 			} else {
-				require.Empty(t, calls)
+				require.Equal(t, []string{`tickets.list {"project":"kd"}`}, calls)
 			}
 			require.Len(t, sink.results, 1)
 			require.Equal(t, "call-1", sink.results[0].ID)
@@ -163,17 +200,18 @@ func TestURLElicitationIsDeclinedWhenItCannotPark(t *testing.T) {
 	for name, test := range map[string]struct {
 		items, frame string
 	}{
-		"form":            {items: ticketsCall, frame: urlElicitationFrame("thread-1", "form", "")},
-		"script URL":      {items: ticketsCall, frame: urlElicitationFrame("thread-1", "url", "javascript:alert(1)")},
-		"remote http URL": {items: ticketsCall, frame: urlElicitationFrame("thread-1", "url", "http://tickets.example.com/signin")},
-		"no active call":  {items: "", frame: urlElicitationFrame("thread-1", "url", signInURL)},
-		"two calls":       {items: ticketsCall + "\n" + secondCall, frame: urlElicitationFrame("thread-1", "url", signInURL)},
-		"child thread":    {items: childSpawn, frame: urlElicitationFrame("child-1", "url", signInURL)},
+		"native URL callback": {items: ticketsCall, frame: urlElicitationFrame("thread-1", "url", signInURL)},
+		"form":                {items: ticketsCall, frame: urlElicitationFrame("thread-1", "form", "")},
+		"script URL":          {items: ticketsCall, frame: urlElicitationFrame("thread-1", "url", "javascript:alert(1)")},
+		"remote http URL":     {items: ticketsCall, frame: urlElicitationFrame("thread-1", "url", "http://tickets.example.com/signin")},
+		"no active call":      {items: "", frame: urlElicitationFrame("thread-1", "url", signInURL)},
+		"two calls":           {items: ticketsCall + "\n" + secondCall, frame: urlElicitationFrame("thread-1", "url", signInURL)},
+		"child thread":        {items: childSpawn, frame: urlElicitationFrame("child-1", "url", signInURL)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			directory := t.TempDir()
 			executable, capture := filepath.Join(directory, "codex"), filepath.Join(directory, "requests")
-			writeElicitingAppServer(t, executable, test.items, test.frame)
+			writeInputAppServer(t, executable, test.items, test.frame)
 			d := NewProcessDriver(ProcessConfig{Executable: executable, Workspace: directory, PendingDir: directory,
 				Environment: append(os.Environ(), "CAPTURE="+capture), MaxFrameBytes: 4096, MaxStderrBytes: 1024, InterruptGrace: time.Second,
 				Tools: fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
@@ -205,7 +243,7 @@ func TestURLElicitationReparksWhileTheServerStillAsks(t *testing.T) {
 	r := waitingElicitation()
 	fresh := "https://tickets.example.com/signin?state=fresh"
 	d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), MaxFrameBytes: 4096, Tools: fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
-		return nil, &toolInputRequiredError{elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in again", URL: fresh, ElicitationID: "e2"}}
+		return nil, &mcpclient.InputRequiredError{Elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in again", URL: fresh, ElicitationID: "e2"}}
 	}}})
 	require.NoError(t, d.savePending(&r))
 	_, _, pending, err := d.RestorePending()
@@ -227,7 +265,7 @@ func TestURLElicitationReparksWhileTheServerStillAsks(t *testing.T) {
 func TestURLElicitationReparksTheSameRequestWithoutANewOne(t *testing.T) {
 	r := waitingElicitation()
 	d := NewProcessDriver(ProcessConfig{PendingDir: t.TempDir(), MaxFrameBytes: 4096, Tools: fakeToolCaller{call: func(context.Context, string, string, map[string]any) (*mcp.CallToolResult, error) {
-		return nil, &toolNotExecutedError{err: errors.New("deferred MCP header environment is unavailable")}
+		return nil, &mcpclient.NotExecutedError{Err: errors.New("deferred MCP header environment is unavailable")}
 	}}})
 	require.NoError(t, d.savePending(&r))
 	_, _, pending, err := d.RestorePending()
@@ -252,9 +290,9 @@ func TestApprovedCallWaitsOnTheServersURLElicitation(t *testing.T) {
 		require.Equal(t, "write", tool)
 		calls = append(calls, args)
 		if !signedIn {
-			return nil, &toolInputRequiredError{elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in to protected", URL: signInURL, ElicitationID: "e1"}}
+			return nil, &mcpclient.InputRequiredError{Elicitation: &mcp.ElicitParams{Mode: "url", Message: "Sign in to protected", URL: signInURL, ElicitationID: "e1"}}
 		}
-		return nil, &toolNotExecutedError{err: errors.New("stop before the native turn")}
+		return nil, &mcpclient.NotExecutedError{Err: errors.New("stop before the native turn")}
 	}}})
 	require.NoError(t, d.savePending(&approval))
 	_, _, pending, err := d.RestorePending()
@@ -363,16 +401,16 @@ func TestDeferredMCPReportsInputRequired(t *testing.T) {
 			})
 			endpoint := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 			t.Cleanup(endpoint.Close)
-			caller := NewMCPCaller(map[string]config.MCPServer{"tickets": {URL: endpoint.URL}}, nil)
+			caller := newTestMCPCaller(map[string]config.MCPServer{"tickets": {URL: endpoint.URL}}, nil)
 			_, err := caller.Call(t.Context(), "tickets", &mcp.CallToolParams{Name: "list", Arguments: map[string]any{}})
 			require.Error(t, err)
-			var notExecuted *toolNotExecutedError
+			var notExecuted *mcpclient.NotExecutedError
 			require.NotErrorAs(t, err, &notExecuted)
 			require.Equal(t, int32(1), calls.Load())
 			if test.url {
-				var inputRequired *toolInputRequiredError
+				var inputRequired *mcpclient.InputRequiredError
 				require.ErrorAs(t, err, &inputRequired)
-				require.Equal(t, signInURL, inputRequired.elicitation.URL)
+				require.Equal(t, signInURL, inputRequired.Elicitation.URL)
 			} else {
 				require.ErrorContains(t, err, "unsupported input")
 			}

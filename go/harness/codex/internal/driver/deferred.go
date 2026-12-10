@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
@@ -35,26 +36,27 @@ const (
 // pendingRecord is private durable state. A call whose
 // outcome is uncertain is never automatically re-executed after a restart.
 type pendingRecord struct {
-	Version   int                       `json:"version"`
-	TaskID    string                    `json:"task_id"`
-	ContextID string                    `json:"context_id"`
-	Origin    runtime.TraceOrigin       `json:"origin,omitzero"`
-	ThreadID  string                    `json:"thread_id"`
-	Phase     pendingPhase              `json:"phase"`
-	Server    string                    `json:"server,omitempty"`
-	Tool      string                    `json:"tool,omitempty"`
-	Approval  *runtime.ApprovalRequest  `json:"approval,omitempty"`
-	Question  *runtime.AskUserRequest   `json:"question,omitempty"`
-	Decision  *runtime.ApprovalDecision `json:"decision,omitempty"`
-	Answer    *runtime.AskUserResponse  `json:"answer,omitempty"`
-	Result    *mcp.CallToolResult       `json:"result,omitempty"`
+	Version        int                       `json:"version"`
+	TaskID         string                    `json:"task_id"`
+	ContextID      string                    `json:"context_id"`
+	Origin         runtime.TraceOrigin       `json:"origin,omitzero"`
+	ThreadID       string                    `json:"thread_id"`
+	Phase          pendingPhase              `json:"phase"`
+	Server         string                    `json:"server,omitempty"`
+	Tool           string                    `json:"tool,omitempty"`
+	Approval       *runtime.ApprovalRequest  `json:"approval,omitempty"`
+	PolicyApproved bool                      `json:"policy_approved,omitempty"`
+	Question       *runtime.AskUserRequest   `json:"question,omitempty"`
+	Decision       *runtime.ApprovalDecision `json:"decision,omitempty"`
+	Answer         *runtime.AskUserResponse  `json:"answer,omitempty"`
+	Result         *mcp.CallToolResult       `json:"result,omitempty"`
 	// Elicitation parks the call that asked for it, with CallID and Arguments,
 	// so that Action accept retries exactly that call.
 	Elicitation       *runtime.URLElicitationRequest  `json:"elicitation,omitempty"`
 	CallID            string                          `json:"call_id,omitempty"`
 	Arguments         map[string]any                  `json:"arguments,omitempty"`
 	Action            *runtime.URLElicitationResponse `json:"action,omitempty"`
-	InputContinuation *inputRequiredContinuation      `json:"input_continuation,omitempty"`
+	InputContinuation *mcpclient.Continuation         `json:"input_continuation,omitempty"`
 }
 
 func (r *pendingRecord) request() runtime.InputRequest {
@@ -95,22 +97,8 @@ func (r *pendingRecord) validate() error {
 		if r.Elicitation == nil {
 			return fmt.Errorf("MCP input continuation requires a URL elicitation")
 		}
-		accepted := 0
-		for _, response := range r.InputContinuation.InputResponses {
-			elicitation, ok := response.(*mcp.ElicitResult)
-			if !ok || elicitation == nil || elicitation.Content != nil {
-				return fmt.Errorf("invalid MCP elicitation input response")
-			}
-			switch elicitation.Action {
-			case a2a.URLElicitationAccept:
-				accepted++
-			case a2a.URLElicitationDecline:
-			default:
-				return fmt.Errorf("invalid MCP elicitation input response action")
-			}
-		}
-		if accepted != 1 {
-			return fmt.Errorf("MCP input continuation must answer one URL elicitation")
+		if err := r.InputContinuation.Validate(); err != nil {
+			return err
 		}
 	}
 	switch {
@@ -124,6 +112,9 @@ func (r *pendingRecord) validate() error {
 		}
 	case r.Question.ID == "" || len(r.Question.Questions) == 0 || r.Server != "" || r.Tool != "" || r.Decision != nil || r.Action != nil || r.CallID != "" || r.Arguments != nil:
 		return fmt.Errorf("invalid Codex pending question")
+	}
+	if r.PolicyApproved && r.Approval == nil {
+		return fmt.Errorf("policy-approved continuation requires a native tool approval")
 	}
 	responded := r.Decision != nil || r.Answer != nil || r.Action != nil
 	switch r.Phase {
@@ -251,18 +242,11 @@ func (d *ProcessDriver) deferInput(ctx context.Context, session *processSession,
 			return runtime.Outcome{}, fmt.Errorf("Codex approval has no configured tool execution boundary")
 		}
 		r.Approval, r.Server, r.Tool = request, tool.server, tool.tool
+		_, requiresApproval := d.config.ApprovalServers[tool.server]
+		r.PolicyApproved = !requiresApproval
 		callID = request.CallID
 	case *runtime.AskUserRequest:
 		r.Question = request
-	case *runtime.URLElicitationRequest:
-		id, ok := session.translator.elicitedTool(session.translator.threadID, request.Server)
-		tool := session.translator.tools[id]
-		arguments, isMap := tool.arguments.(map[string]any)
-		if !ok || tool.tool == "" || tool.arguments != nil && !isMap || d.config.Tools == nil {
-			return runtime.Outcome{}, fmt.Errorf("Codex URL elicitation has no configured tool execution boundary")
-		}
-		r.Elicitation, r.Server, r.Tool, r.CallID, r.Arguments = request, tool.server, tool.tool, id, arguments
-		callID = id
 	default:
 		return runtime.Outcome{}, fmt.Errorf("unsupported durable Codex input %T", request)
 	}
@@ -357,7 +341,12 @@ func (p *deferredTurn) current() (*pendingRecord, error) {
 	return r, nil
 }
 
-func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (outcome runtime.Outcome, returnErr error) {
+func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (runtime.Outcome, error) {
+	outcome, err := p.resume(ctx, response, sink)
+	return p.driver.resumeAutomaticCalls(ctx, outcome, err, sink)
+}
+
+func (p *deferredTurn) resume(ctx context.Context, response runtime.InputResponse, sink runtime.EventSink) (outcome runtime.Outcome, returnErr error) {
 	defer func() {
 		if ctx.Err() == nil {
 			return
@@ -423,11 +412,11 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 		}
 		if r.executes() {
 			if err := p.execute(ctx, r, sink); err != nil {
-				var inputRequired *toolInputRequiredError
+				var inputRequired *mcpclient.InputRequiredError
 				if errors.As(err, &inputRequired) {
 					return p.reparkElicitation(ctx, r, inputRequired)
 				}
-				var notExecuted *toolNotExecutedError
+				var notExecuted *mcpclient.NotExecutedError
 				if errors.As(err, &notExecuted) {
 					return p.repark(ctx, r, phaseWaiting, err)
 				}
@@ -487,7 +476,7 @@ func (p *deferredTurn) Resume(ctx context.Context, response runtime.InputRespons
 // execute runs the saved MCP call once the person allowed it.
 func (p *deferredTurn) execute(ctx context.Context, r *pendingRecord, sink runtime.EventSink) error {
 	if p.driver.config.Tools == nil {
-		return &toolNotExecutedError{err: fmt.Errorf("Codex has no configured tool execution boundary")}
+		return &mcpclient.NotExecutedError{Err: fmt.Errorf("Codex has no configured tool execution boundary")}
 	}
 	r.Phase = phaseExecuting
 	if err := p.driver.savePending(r); err != nil {
@@ -507,7 +496,7 @@ func (p *deferredTurn) execute(ctx context.Context, r *pendingRecord, sink runti
 	r.Result, err = p.driver.config.Tools.Call(ctx, r.Server, params)
 	if observed {
 		status := runtime.ToolRan
-		var notExecuted *toolNotExecutedError
+		var notExecuted *mcpclient.NotExecutedError
 		if errors.As(err, &notExecuted) {
 			status = runtime.ToolDeclined
 		}
@@ -547,13 +536,13 @@ func (p *deferredTurn) repark(ctx context.Context, r *pendingRecord, phase pendi
 }
 
 // reparkElicitation retains the server's continuation for the same approved call.
-func (p *deferredTurn) reparkElicitation(ctx context.Context, r *pendingRecord, inputRequired *toolInputRequiredError) (runtime.Outcome, error) {
-	elicitation := inputRequired.elicitation
+func (p *deferredTurn) reparkElicitation(ctx context.Context, r *pendingRecord, inputRequired *mcpclient.InputRequiredError) (runtime.Outcome, error) {
+	elicitation := inputRequired.Elicitation
 	callID, _, arguments := r.call()
 	*r = pendingRecord{Version: r.Version, TaskID: r.TaskID, ContextID: r.ContextID, Origin: r.Origin, ThreadID: r.ThreadID, Phase: phaseWaiting,
 		Server: r.Server, Tool: r.Tool, CallID: callID, Arguments: arguments,
 		Elicitation:       &runtime.URLElicitationRequest{ID: uuid.NewString(), Server: r.Server, Message: elicitation.Message, URL: elicitation.URL, ElicitationID: elicitation.ElicitationID},
-		InputContinuation: inputRequired.continuation}
+		InputContinuation: inputRequired.Continuation}
 	if err := p.driver.savePending(r); err != nil {
 		return runtime.Outcome{}, errors.Join(inputRequired, err)
 	}
