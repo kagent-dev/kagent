@@ -323,7 +323,8 @@ export function ConversationComposer({
           }}
           css={{
             "&:disabled": { opacity: 1 },
-            "&[aria-disabled='true'], &[aria-disabled='true']:hover, &[aria-disabled='true']:active": {
+            // Tripled to outrank antd's own hover and active rules.
+            "&&&[aria-disabled='true'], &&&[aria-disabled='true']:not(:disabled):hover, &&&[aria-disabled='true']:not(:disabled):active": {
               color: theme.color.textMuted,
               background: "transparent",
               borderColor: theme.color.border,

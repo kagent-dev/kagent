@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { keyframes, useTheme, type Theme } from "@emotion/react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
 import type { HitlTool, ToolApprovalDecision } from "@/api";
@@ -51,8 +51,6 @@ const openArgs = new Set<string>();
 // When each tool's prompt closed; a record that replaces it soon after animates its outcome in.
 const promptClosedAt = new Map<string, number>();
 const REPLACED_WITHIN_MS = 1000;
-
-const settle = keyframes({ from: { opacity: 0, transform: "scale(0.9)" }, to: { opacity: 1, transform: "none" } });
 
 const hasArgs = (tool: HitlTool) => Object.keys(tool.args ?? {}).length > 0;
 
@@ -214,13 +212,21 @@ function Row({
   const tile = useNestedTile();
   const { tool, decision } = row;
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
-  const [animate] = useState(() => !controls && Date.now() - (promptClosedAt.get(tool.id) ?? -Infinity) < REPLACED_WITHIN_MS);
-  useEffect(() => {
-    if (!controls) return;
-    return () => {
-      promptClosedAt.set(tool.id, Date.now());
-    };
-  }, [controls, tool.id]);
+  // Layout effects: the prompt's unmount cleanup runs before the record's mount effect reads it.
+  const tagRef = useRef<HTMLSpanElement>(null);
+  const hasControls = Boolean(controls);
+  useLayoutEffect(() => {
+    if (hasControls) {
+      return () => {
+        promptClosedAt.set(tool.id, Date.now());
+      };
+    }
+    const replaced = Date.now() - (promptClosedAt.get(tool.id) ?? -Infinity) < REPLACED_WITHIN_MS;
+    promptClosedAt.delete(tool.id);
+    if (replaced && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      tagRef.current?.animate?.([{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
+    }
+  }, [hasControls, tool.id]);
   const line = (
     <>
       <StatusIcon state={state} label={outcomeLabel(state, tool)} />
@@ -293,8 +299,9 @@ function Row({
         )}
         {!controls && state !== "pending" ? (
           <ConfigProvider theme={{ token: { motion: false } }}>
-            <Tooltip title={`The request to run this tool was ${state === "approved" ? "allowed" : "denied"}.`}>
+            <Tooltip title={outcomeNote(state, tool)}>
               <span
+                ref={tagRef}
                 data-testid="conversation-approval-outcome"
                 css={{
                   alignSelf: "center",
@@ -308,8 +315,6 @@ function Row({
                   fontSize: 12,
                   fontWeight: 500,
                   lineHeight: "18px",
-                  animation: animate ? `${settle} 160ms ease-out` : undefined,
-                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
                 }}
             >
                 {outcomeLabel(state, tool)}
@@ -369,6 +374,11 @@ function outcomeLabel(state: "pending" | "approved" | "rejected", tool: HitlTool
   if (state === "pending") return "Needs approval";
   if (state === "rejected") return "Denied";
   return tool.urlElicitation ? "Done" : "Allowed";
+}
+
+function outcomeNote(state: "approved" | "rejected", tool: HitlTool): string {
+  if (state === "approved" && tool.urlElicitation) return "The requested step was completed.";
+  return `The request to run this tool was ${state === "approved" ? "allowed" : "denied"}.`;
 }
 
 function StatusIcon({ state, label }: { state: "pending" | "approved" | "rejected"; label: string }) {
