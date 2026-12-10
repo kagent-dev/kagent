@@ -350,6 +350,36 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 			endInvocation()
 			return
 		}
+		if continued != nil && errors.Is(runErr, runtime.ErrInvalidInputResponse) {
+			message, err := inputRequiredMessage(reqCtx, continued.pending.Request())
+			if err != nil {
+				if cancelErr := continued.pending.Cancel(context.Background(), sink); cancelErr != nil {
+					a2alog.Error(ctx, "failed to cancel the runtime turn", cancelErr)
+				}
+				if finish() {
+					return
+				}
+				fail("invalid_input_request", err)
+				return
+			}
+			// Keep the same HITL request on the parked task and carry the refusal
+			// reason so the caller knows why the response was rejected.
+			reason := safeInvalidInputReason(runErr)
+			if len(message.Parts) > 0 && message.Parts[0].Text() != "" {
+				message.Parts = []*a2atype.Part{a2atype.NewTextPart(reason + "\n" + message.Parts[0].Text())}
+			} else {
+				message.Parts = []*a2atype.Part{a2atype.NewTextPart(reason)}
+			}
+			if !park(continued.pending) {
+				yieldCancellation(ctx, reqCtx, active.cancelErr, yield)
+				return
+			}
+			result = tracing.Result{TaskState: string(a2atype.TaskStateInputRequired), Error: "invalid_input_response"}
+			endInvocation()
+			apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())
+			yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateInputRequired, message), nil)
+			return
+		}
 		if runErr != nil {
 			a2alog.Error(ctx, "Harness runtime execution failed", runErr)
 			if finish() {
@@ -883,6 +913,14 @@ func requiresInput(state a2atype.TaskState) bool {
 func safeFailure(message string) string {
 	if message == "" || len(message) > 512 {
 		return "Harness runtime execution failed"
+	}
+	return message
+}
+
+func safeInvalidInputReason(err error) string {
+	message := err.Error()
+	if message == "" || len(message) > 512 {
+		return runtime.ErrInvalidInputResponse.Error()
 	}
 	return message
 }
