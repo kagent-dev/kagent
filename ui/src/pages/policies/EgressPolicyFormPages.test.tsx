@@ -246,6 +246,8 @@ describe("egress policy rules", () => {
     secretRule(0, "Authorization", "first");
     fireEvent.click(screen.getByTestId("egress-destination-0-rules-add"));
     secretRule(1, "authorization", "second");
+    // Leaving the field shows its message at once; while typing it waits for a pause.
+    fireEvent.blur(screen.getByTestId("egress-destination-0-rule-1-header"));
     expect(screen.getByText("Another rule already sets the authorization header.")).toBeInTheDocument();
     expect(screen.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
   });

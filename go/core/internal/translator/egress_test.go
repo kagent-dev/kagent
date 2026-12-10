@@ -39,7 +39,7 @@ func TestEgressPolicyCredentialPrefixes(t *testing.T) {
 			policy, secret := egressPolicy()
 			auth := policy.Spec.Destinations[0].Authentication
 			auth.Header, auth.Prefix = tc.header, tc.prefix
-			resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []corev1.LocalObjectReference{{Name: policy.Name}})
+			resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
 			require.Empty(t, resolution.Issues)
 			access := resolution.Access
 			wantHeader := "authorization"
@@ -54,7 +54,7 @@ func TestEgressPolicyCredentialPrefixes(t *testing.T) {
 func TestEgressPolicyHTTPCredentials(t *testing.T) {
 	policy, secret := egressPolicy()
 	policy.Spec.Destinations[0].Origin = "http://tickets.example.com:8080"
-	resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []corev1.LocalObjectReference{{Name: policy.Name}})
+	resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
 	require.Empty(t, resolution.Issues)
 	access := resolution.Access
 	require.Equal(t, []string{"http://tickets.example.com:8080"}, access.Destinations)
@@ -71,7 +71,7 @@ func TestEgressPolicyMultipleCredentials(t *testing.T) {
 			bearer,
 			{Header: "X-API-Key", SecretKeyRef: bearer.SecretKeyRef},
 		}
-		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []corev1.LocalObjectReference{{Name: policy.Name}})
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
 		require.Empty(t, resolution.Issues)
 		require.Equal(t, []string{"https://tickets.example.com:443"}, resolution.Access.Destinations)
 		require.Equal(t, []egress.Credential{
@@ -110,7 +110,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 			}
 			template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "helper"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "help"}}
 			agent := inlineAgent(harness, template)
-			agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+			agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 			compile := func() *translator.CompileResult {
 				result, err := compiler(t, model, harness, policy, secret).CompileAgent(t.Context(), agent)
 				require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 			unreferenced, err := compile().Digest()
 			require.NoError(t, err)
 			require.Equal(t, original, unreferenced)
-			agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+			agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 			require.NotContains(t, result.EgressDestinations, "https://registry.npmjs.org:443", "previous revision remains pinned")
 			// Conflicting and missing policies are independent of runtime compilation.
 			policy.Spec.Destinations[0].Origin = "https://api.openai.com"
@@ -159,7 +159,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 			require.NoError(t, err)
 			withConflict, err := compile().Digest()
 			require.NoError(t, err)
-			agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "missing"}}
+			agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "missing"}}
 			missing, err := compile().Digest()
 			require.NoError(t, err)
 			require.Equal(t, withConflict, missing)
@@ -180,7 +180,7 @@ func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			policy, secret := egressPolicy()
 			objects := []any{policy, secret}
-			refs := []corev1.LocalObjectReference{{Name: policy.Name}}
+			refs := []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 			switch name {
 			case "missing policy":
 				objects = []any{secret}
@@ -227,7 +227,7 @@ func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
 					secret.Data["other"] = []byte("different")
 				}
 				objects = append(objects, other)
-				refs = append(refs, corev1.LocalObjectReference{Name: other.Name})
+				refs = append(refs, v1alpha3.EgressPolicyReference{Name: other.Name})
 			}
 			resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, objects...), "test", refs)
 			if name == "conflicting auth" || name == "conflicting prefix" {
@@ -250,7 +250,7 @@ func TestEgressPoliciesMergeCredentialsAndOrigins(t *testing.T) {
 		Origin: "https://tickets.example.com:8443", Authentication: &v1alpha3.EgressAuthentication{Header: "X-API-Key", SecretKeyRef: policy.Spec.Destinations[0].Authentication.SecretKeyRef},
 	})
 	collections := mockCollections(t, policy, other, secret)
-	refs := []corev1.LocalObjectReference{{Name: policy.Name}, {Name: other.Name}}
+	refs := []v1alpha3.EgressPolicyReference{{Name: policy.Name}, {Name: other.Name}}
 	resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, collections, "test", refs)
 	require.Empty(t, resolution.Issues)
 	access, err := egress.CanonicalAccess(resolution.Access.Destinations, resolution.Access.Credentials, nil)
@@ -269,7 +269,7 @@ func TestEgressPoliciesMergeCredentialsAndOrigins(t *testing.T) {
 func TestEgressPoliciesResolveIndependently(t *testing.T) {
 	policy, secret := egressPolicy()
 	resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test",
-		[]corev1.LocalObjectReference{{Name: "z-missing"}, {Name: policy.Name}, {Name: "a-missing"}})
+		[]v1alpha3.EgressPolicyReference{{Name: "z-missing"}, {Name: policy.Name}, {Name: "a-missing"}})
 	require.Equal(t, []string{"https://tickets.example.com:443"}, resolution.Access.Destinations)
 	require.Len(t, resolution.Access.Credentials, 1)
 	require.Len(t, resolution.Issues, 2)
@@ -282,12 +282,12 @@ func TestInvalidEgressReferencesRevokeAll(t *testing.T) {
 	for _, name := range []string{"too many", "invalid name"} {
 		t.Run(name, func(t *testing.T) {
 			policy, secret := egressPolicy()
-			refs := []corev1.LocalObjectReference{{Name: policy.Name}}
+			refs := []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 			if name == "invalid name" {
-				refs = append(refs, corev1.LocalObjectReference{Name: "Invalid!"})
+				refs = append(refs, v1alpha3.EgressPolicyReference{Name: "Invalid!"})
 			} else {
 				for range 16 {
-					refs = append(refs, corev1.LocalObjectReference{Name: policy.Name})
+					refs = append(refs, v1alpha3.EgressPolicyReference{Name: policy.Name})
 				}
 			}
 			resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", refs)
@@ -299,4 +299,40 @@ func TestInvalidEgressReferencesRevokeAll(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEgressPolicyReferenceKinds(t *testing.T) {
+	t.Run("Given an EgressPolicy, when a reference names its group and kind, assert that its grant applies", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		refs := []v1alpha3.EgressPolicyReference{{Group: new("api.kagent.dev"), Kind: new("EgressPolicy"), Name: policy.Name}}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", refs)
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []string{"https://tickets.example.com:443"}, resolution.Access.Destinations)
+	})
+	t.Run("Given an EgressPolicy with the same name, when a reference names another kind, assert that it reports InvalidKind and grants nothing", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		refs := []v1alpha3.EgressPolicyReference{{Group: new("example.com"), Kind: new("Grant"), Name: policy.Name}}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", refs)
+		require.Empty(t, resolution.Access.Destinations)
+		require.Empty(t, resolution.Access.Credentials)
+		require.Len(t, resolution.Issues, 1)
+		issue := resolution.Issues[0]
+		require.Equal(t, "test/tickets", issue.Policy)
+		require.Equal(t, v1alpha3.EgressPoliciesReasonInvalidKind, issue.Reason)
+		require.NotContains(t, issue.Message, issue.Policy, "the condition already prefixes the key")
+	})
+	t.Run("Given an EgressPolicy, when the list also names another kind, assert that the policy applies and only the other reference reports InvalidKind", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		refs := []v1alpha3.EgressPolicyReference{{Group: new("example.com"), Kind: new("Grant"), Name: "search"}, {Name: policy.Name}}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", refs)
+		require.Equal(t, []string{"https://tickets.example.com:443"}, resolution.Access.Destinations)
+		require.Len(t, resolution.Access.Credentials, 1)
+		require.Len(t, resolution.Issues, 1)
+		require.Equal(t, "test/search", resolution.Issues[0].Policy)
+		require.Equal(t, v1alpha3.EgressPoliciesReasonInvalidKind, resolution.Issues[0].Reason)
+	})
+	t.Run("Given no EgressPolicy, when a reference names it, assert that NotFound names the EgressPolicy resource", func(t *testing.T) {
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t), "test", []v1alpha3.EgressPolicyReference{{Name: "tickets"}})
+		require.Equal(t, []translator.EgressGrantIssue{{Policy: "test/tickets", Reason: v1alpha3.EgressPoliciesReasonNotFound, Message: `egresspolicies.api.kagent.dev "tickets" not found`}}, resolution.Issues)
+	})
 }

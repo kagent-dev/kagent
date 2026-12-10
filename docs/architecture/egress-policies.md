@@ -5,6 +5,12 @@ sandbox. An Agent selects policies through `spec.egressPolicyRefs`; a
 SandboxTemplate selects them through the same field. References resolve in the
 workload's namespace. Policies are managed through the Kubernetes API.
 
+A reference may also set `kind`, and `group` with it. Omitted values select an
+EgressPolicy; any other kind grants nothing and reports reason `InvalidKind`.
+Names are unique within the list, whatever their kind. Before you roll back to
+v1.0.x, remove references to other kinds: that controller selects the
+EgressPolicy with the same name.
+
 AgentTemplate owns reusable behavior, and Harness owns how it runs. Neither
 selects egress policies. This lets two Agents reuse a template while granting
 different access for their tasks. A shared child template contributes its
@@ -165,6 +171,7 @@ condition:
 | True | `Applied` | All requested grants are admitted. |
 | False | `EgressPolicyNotFound` | A referenced policy is missing or deleting. |
 | False | `InvalidEgressPolicy` | A policy, Secret reference, or reference list is invalid. |
+| False | `InvalidKind` | A reference names a kind other than EgressPolicy. |
 | False | `EgressGrantConflict` | New grants are held; still-requested, compatible previous grants remain. |
 
 Messages identify affected policies and conflicts. A conflict takes precedence

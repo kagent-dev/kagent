@@ -4,7 +4,6 @@
 package v1alpha3
 
 import (
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -46,12 +45,12 @@ type SandboxTemplateSpec struct {
 
 	// EgressPolicyRefs grants additional access in this template's namespace.
 	// Changes update the access of existing sandboxes without restarting them.
+	// Names are unique across kinds.
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:XValidation:rule="self.all(ref, has(ref.name) && ref.name != '')",message="egressPolicyRefs requires non-empty names"
 	// +listType=map
 	// +listMapKey=name
-	EgressPolicyRefs []corev1.LocalObjectReference `json:"egressPolicyRefs,omitempty"`
+	EgressPolicyRefs []EgressPolicyReference `json:"egressPolicyRefs,omitempty"`
 }
 
 // SandboxTemplateConditionEgressPoliciesApplied reports grant admission independently of Ready.
@@ -64,8 +63,8 @@ type SandboxTemplateStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Conditions report runtime readiness and independent egress grant admission.
 	// EgressPoliciesApplied is False for EgressPolicyNotFound, InvalidEgressPolicy,
-	// or EgressGrantConflict; Applied means all grants are admitted. Grant issues
-	// do not affect Ready.
+	// InvalidKind, or EgressGrantConflict; Applied means all grants are admitted.
+	// Grant issues do not affect Ready.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

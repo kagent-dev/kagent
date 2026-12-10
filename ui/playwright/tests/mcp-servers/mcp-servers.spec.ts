@@ -225,10 +225,11 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await input.fill("events");
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page).toHaveURL(/[?&]tab=referenced-by(&|$)/);
-    const referencedBy = page.getByTestId("mcp-server-users");
+    // Other templates reference this server too; these checks follow the one template's row.
+    const k8sAgentRow = page.getByTestId("mcp-server-users")
+      .getByRole("row")
+      .filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    // Scoped to one agent: other templates also bind this server.
-    const k8sAgentRow = referencedBy.getByRole("row").filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
     const k8sAgentTools = k8sAgentRow.getByTestId("mcp-server-user-tool");
     await expect(k8sAgentTools).toHaveText([/^k8s_get_events/]);
     // Tools sit under the server they come from, and this server's group says so.

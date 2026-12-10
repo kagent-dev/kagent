@@ -14,3 +14,6 @@ lint:
 breaking:
   use:
     - FILE
+  # Vendored from Substrate; its compatibility is Substrate's to manage.
+  ignore:
+    - api/ateapi/v1/ateapi.proto

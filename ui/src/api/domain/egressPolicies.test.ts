@@ -182,6 +182,12 @@ describe("policyUsers", () => {
     ]);
   });
 
+  it("ignores a reference to another kind with the policy's name", () => {
+    const owner = agent("kagent", "custom", []);
+    owner.resource.spec.egressPolicyRefs = [{ group: "example.com", kind: "Grant", name: "github" }];
+    expect(policyUsers({ namespace: "kagent", name: "github" }, [owner], [])).toEqual([]);
+  });
+
   it("reports a missing condition as not reported rather than applied", () => {
     expect(appliedState(undefined, github)).toEqual({ applied: "notReported" });
     expect(appliedState([{ type: "Ready", status: "True" }], github)).toEqual({ applied: "notReported" });

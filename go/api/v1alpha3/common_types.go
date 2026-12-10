@@ -113,6 +113,33 @@ func (r MCPServerReference) Target(owner string) (schema.GroupKind, types.Namesp
 	return r.GroupKind(), types.NamespacedName{Namespace: cmp.Or(r.Namespace, owner), Name: r.Name}
 }
 
+// EgressPolicyReference identifies an egress policy in the owner's namespace.
+// +kubebuilder:validation:XValidation:rule="!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'EgressPolicy')",message="a group other than api.kagent.dev requires its own kind"
+type EgressPolicyReference struct {
+	// Group is the referenced API group. It defaults to api.kagent.dev.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +optional
+	Group *string `json:"group,omitempty"`
+	// Kind is the referenced kind. It defaults to EgressPolicy.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$`
+	// +optional
+	Kind *string `json:"kind,omitempty"`
+	// Name is the referenced policy's name.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +required
+	Name string `json:"name"`
+}
+
+// GroupKind returns the referenced kind, defaulting to EgressPolicy.
+func (r EgressPolicyReference) GroupKind() schema.GroupKind {
+	return referenceGroupKind(r.Group, r.Kind, EgressPolicyGroupKind)
+}
+
 // referenceGroupKind fills an omitted group or kind from the field's default.
 func referenceGroupKind(group, kind *string, defaultKind schema.GroupKind) schema.GroupKind {
 	return schema.GroupKind{Group: ptr.Deref(group, defaultKind.Group), Kind: ptr.Deref(kind, defaultKind.Kind)}
