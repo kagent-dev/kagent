@@ -11,12 +11,14 @@ import { CodeFrame } from "./CodeFrame";
 import { CODE_METRICS } from "./codeMetrics";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
-import { pairToolParts, type ToolPairing, type ToolUse } from "./toolRuns";
+import { pairToolParts, type ToolApproval, type ToolApprovals, type ToolPairing, type ToolUse } from "./toolRuns";
+import { ApprovalOutcomeTag } from "./ToolApprovalCard";
 
 type ToolStatus = "running" | "done" | "failed" | "not run" | "no result";
 
 type ToolSummary = {
   name: string;
+  callId?: string;
   status: ToolStatus;
   args?: string;
   result?: string;
@@ -50,7 +52,15 @@ export function DataPartCard({ part }: { part: ConversationDataPart }) {
  * Back-to-back tool parts as one line per tool, or "Used N tools" for several.
  * `pairing` comes from the whole task; without it the parts are paired among themselves.
  */
-export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[]; pairing?: ToolPairing }) {
+export function ToolCallGroup({
+  parts,
+  pairing,
+  approvals,
+}: {
+  parts: ConversationDataPart[];
+  pairing?: ToolPairing;
+  approvals?: ToolApprovals;
+}) {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
   // Indexes of the rows whose details are open; rows are keyed by index too.
@@ -66,8 +76,10 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
   const isGroup = tools.length > 1;
   const failed = tools.filter((tool) => tool.status === "failed").length;
   const isRunning = tools.some((tool) => tool.status === "running");
-  // Failed and image rows stay visible while the group is collapsed.
-  const isShown = (tool: ToolSummary) => isOpen || tool.status === "failed" || tool.images.length > 0;
+  const approvalOf = (tool: ToolSummary) => (tool.callId ? approvals?.get(tool.callId) : undefined);
+  // Failed, decided and image rows stay visible while the group is collapsed.
+  const isShown = (tool: ToolSummary) =>
+    isOpen || tool.status === "failed" || tool.images.length > 0 || Boolean(approvalOf(tool));
   const withDetails = tools.flatMap((tool, index) => (hasDetails(tool) ? [index] : []));
   const isAllOpen = isOpen && withDetails.every((index) => openRows.has(index));
   const toggleRow = (index: number) =>
@@ -77,7 +89,13 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
       return next;
     });
   const row = (tool: ToolSummary, index: number) => (
-    <ToolRow tool={tool} nested={isGroup} isOpen={openRows.has(index)} onToggle={() => toggleRow(index)} />
+    <ToolRow
+      tool={tool}
+      approval={approvalOf(tool)}
+      nested={isGroup}
+      isOpen={openRows.has(index)}
+      onToggle={() => toggleRow(index)}
+    />
   );
   return (
     <div
@@ -101,7 +119,7 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
             label={isOpen ? "Hide tools" : "Show tools"}
             aside={<span css={{ display: "inline-block", width: EXPAND_ALL_WIDTH + 9 }} />}
           >
-            <StatusIcon status={isRunning ? "running" : "done"} neutral />
+            <StatusIcon status={isRunning ? "running" : failed > 0 ? "failed" : tools.every((tool) => tool.status === "done") ? "done" : "no result"} neutral />
             <span css={{ color: theme.color.text }}>{`${isRunning ? "Using" : "Used"} ${tools.length} tools`}</span>
             {failed > 0 ? <span css={{ color: theme.color.dangerText }}>{`${failed} failed`}</span> : null}
           </ToggleLine>
@@ -150,17 +168,21 @@ export function ToolCallGroup({ parts, pairing }: { parts: ConversationDataPart[
 
 function ToolRow({
   tool,
+  approval,
   nested,
   isOpen,
   onToggle,
 }: {
   tool: ToolSummary;
+  approval?: ToolApproval;
   nested: boolean;
   isOpen: boolean;
   onToggle: () => void;
 }) {
   const theme = useTheme();
-  const hasExtras = Boolean(tool.note) || tool.images.length > 0;
+  const reason = approval?.decision.rejectionReason;
+  const note = reason ? `Reason: ${reason}` : tool.note;
+  const hasExtras = Boolean(note) || tool.images.length > 0;
   return (
     <div
       data-testid="conversation-tool-call"
@@ -174,13 +196,21 @@ function ToolRow({
         onToggle={hasDetails(tool) ? onToggle : undefined}
         label={isOpen ? "Hide details" : "Show details"}
         nested={nested}
+        aside={
+          approval ? (
+            // Inside the 36px line, so the row keeps its height.
+            <span css={{ display: "inline-flex", marginBlock: -4 }}>
+              <ApprovalOutcomeTag tool={approval.tool} approved={approval.decision.approved} />
+            </span>
+          ) : undefined
+        }
       >
         <StatusIcon status={tool.status} />
         <span css={{ color: theme.color.text, fontFamily: theme.font.mono, fontSize: 12, overflowWrap: "anywhere" }}>
           {tool.name}
         </span>
       </ToggleLine>
-      {tool.note ? (
+      {note ? (
         <div
           data-testid="conversation-tool-error"
           css={{
@@ -197,7 +227,7 @@ function ToolRow({
             overflowWrap: "anywhere",
           }}
         >
-          {tool.note}
+          {note}
         </div>
       ) : null}
       <Collapse open={isOpen} lazy>
@@ -321,7 +351,7 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
 function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?: boolean }) {
   const theme = useTheme();
   const props = { size: 14, "aria-hidden": true, css: { flexShrink: 0, color: iconColor(theme, status) } };
-  if (neutral && status !== "running") return <Wrench {...props} css={{ ...props.css, color: theme.color.textMuted }} />;
+  if (neutral && status !== "running") return <Wrench {...props} />;
   const spinner = status === "running" ? { animation: `${spin} 1s linear infinite` } : undefined;
   if (neutral) return <LoaderCircle {...props} css={{ ...props.css, ...spinner }} />;
   const Icon = status === "running" ? LoaderCircle : status === "failed" ? X : status === "not run" ? Ban : status === "no result" ? CircleDashed : Check;
@@ -340,7 +370,9 @@ function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?:
 function iconColor(theme: Theme, status: ToolStatus): string {
   if (status === "failed") return theme.color.dangerText;
   if (status === "done") return theme.color.successText;
-  return theme.color.textMuted;
+  if (status === "not run") return theme.color.dangerText;
+  if (status === "running") return theme.color.primaryText;
+  return theme.color.warningText;
 }
 
 /** One or more payload sections, stacked with a gap. */
@@ -407,6 +439,7 @@ type ResultSummary = Omit<ToolSummary, "name" | "args">;
 /** Reduces a call and its answer to what the line and its details show. */
 function summarize({ call, result, missing }: ToolUse): ToolSummary {
   const name = [call?.data.name, result?.data.name].find((value) => typeof value === "string") ?? "tool";
+  const callId = [call?.data.id, result?.data.id].find((value) => typeof value === "string");
   let args: string | undefined;
   if (call) {
     args = argsCache.get(call) ?? stableJson(call.data.args ?? {});
@@ -414,11 +447,11 @@ function summarize({ call, result, missing }: ToolUse): ToolSummary {
   }
   if (!result) {
     const status = missing ?? "running";
-    return { name, status, args, note: status === "not run" ? NOT_RUN_NOTE : undefined, images: [] };
+    return { name, callId, status, args, note: status === "not run" ? NOT_RUN_NOTE : undefined, images: [] };
   }
   let summary = resultCache.get(result);
   if (!summary) resultCache.set(result, (summary = summarizeResult(result)));
-  return { name, args, ...summary };
+  return { name, callId, args, ...summary };
 }
 
 function summarizeResult(result: ConversationDataPart): ResultSummary {

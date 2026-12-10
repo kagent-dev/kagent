@@ -6,7 +6,7 @@ import { ExtensionSlot, useExtensionConversationPartRenderers } from "@/appExten
 import type { ConversationPartRendererProps, ExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
 import { DataPartCard, ToolCallCard, ToolCallGroup } from "./ToolCallCard";
-import { isToolPart, type ToolPairing } from "./toolRuns";
+import { isToolPart, type ToolApprovals, type ToolPairing } from "./toolRuns";
 import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
@@ -33,6 +33,7 @@ export function ConversationMessageItem({
   isCheckpointed = false,
   onManagePush,
   toolPairing,
+  approvals,
 }: {
   message: ConversationMessage;
   /** The conversation this message belongs to, for the per-message extension point. */
@@ -43,6 +44,7 @@ export function ConversationMessageItem({
   onManagePush?: () => void;
   /** Tool calls paired with their results across the whole task. */
   toolPairing?: ToolPairing;
+  approvals?: ToolApprovals;
 }) {
   const theme = useTheme();
   const isUser = message.role === "user";
@@ -130,7 +132,7 @@ export function ConversationMessageItem({
           // Empty text is a reply still streaming in, so nothing renders it yet.
           if (part.kind === "text" && !part.text) return null;
           const key = part.kind === "data" ? part.dataKind : part.kind;
-          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} pairing={toolPairing} />;
+          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} pairing={toolPairing} approvals={approvals} />;
           if (isCoreToolPart(part)) return null;
           // The key picks a renderer typed for this part; TS cannot correlate the two.
           const Renderer = (partRenderers[key] ?? CORE_PART_RENDERERS[key]) as ComponentType<

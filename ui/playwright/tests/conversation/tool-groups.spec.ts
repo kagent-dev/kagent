@@ -58,18 +58,15 @@ test("conversation: a tool group opens and closes without waiting on its animati
 
 test("conversation: a decided approval shows each outcome in place of its choices", async ({ page }) => {
   await page.goto(WITH_TOOL_GROUP);
-  const record = page.getByTestId("conversation-tool-approval-record");
-  await expect(record.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
-  await record.getByTestId("conversation-approval-outcome").first().hover();
+  // The outcomes sit on the calls' own tool group, shown while it is collapsed.
+  const group = page.getByTestId("conversation-tool-group").filter({ has: page.getByTestId("conversation-approval-outcome") });
+  await expect(group.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
+  await expect(page.getByTestId("conversation-tool-approval-record")).toHaveCount(0);
+  await group.getByTestId("conversation-approval-outcome").first().hover();
   await expect(page.getByRole("tooltip")).toHaveText("A user allowed the request to run this tool.");
   await page.mouse.move(0, 0);
   await expect(page.getByRole("tooltip")).toBeHidden();
-  await expect(record.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
-  await expect(record.getByRole("img", { name: "Allowed" })).toBeVisible();
-  await expect(record.getByRole("img", { name: "Denied" })).toBeVisible();
 
-  await record.getByRole("button", { name: "Expand all" }).click();
-  await expect(record.getByTestId("conversation-approval-args")).toHaveCount(2);
-  for (const args of await record.getByTestId("conversation-approval-args").all()) await expect(args).toBeVisible();
-  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You allowed 1 and denied 1");
+  await group.getByRole("button", { name: "Expand all" }).click();
+  for (const args of await group.getByTestId("conversation-tool-args").all()) await expect(args).toBeVisible();
 });

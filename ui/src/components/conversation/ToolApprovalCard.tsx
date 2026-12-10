@@ -95,7 +95,7 @@ export function ToolApprovalCard({
       ? theme.color.successText
       : approved === 0
         ? theme.color.dangerText
-        : theme.color.textMuted;
+        : theme.color.warningText;
   const [openIds, setOpenIds] = useState(() => new Set(rows.map((row) => row.tool.id).filter((id) => openArgs.has(id))));
   const withArgs = rows.filter((row) => hasArgs(row.tool)).map((row) => row.tool.id);
   const isAllOpen = withArgs.every((id) => openIds.has(id));
@@ -214,29 +214,18 @@ function Row({
   const tile = useNestedTile();
   const { tool, decision } = row;
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
-  // Layout effects: the prompt's unmount cleanup runs before the record's mount effect reads it.
-  const tagRef = useRef<HTMLSpanElement>(null);
+  // Layout effect: the prompt's unmount cleanup runs before the outcome tag's mount effect reads it.
   const choicesRef = useRef<HTMLDivElement>(null);
   const hasControls = Boolean(controls);
   useLayoutEffect(() => {
-    if (hasControls) {
-      const choices = choicesRef.current;
-      return () => {
-        const now = Date.now();
-        for (const [id, closed] of promptClosed) if (now - closed.at >= REPLACED_WITHIN_MS) promptClosed.delete(id);
-        const chosen = choices?.querySelector("[aria-pressed='true']");
-        promptClosed.set(tool.id, { at: now, right: chosen?.getBoundingClientRect().right });
-      };
-    }
-    const closed = promptClosed.get(tool.id);
-    promptClosed.delete(tool.id);
-    const tag = tagRef.current;
-    if (!tag || !closed || Date.now() - closed.at >= REPLACED_WITHIN_MS) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // From the chosen button's spot; a single tool had no buttons, so it fades in.
-    const dx = closed.right === undefined ? 0 : closed.right - tag.getBoundingClientRect().right;
-    const from = closed.right === undefined ? { opacity: 0 } : { transform: `translateX(${dx}px)` };
-    tag.animate?.([from, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+    if (!hasControls) return;
+    const choices = choicesRef.current;
+    return () => {
+      const now = Date.now();
+      for (const [id, closed] of promptClosed) if (now - closed.at >= REPLACED_WITHIN_MS) promptClosed.delete(id);
+      const chosen = choices?.querySelector("[aria-pressed='true']");
+      promptClosed.set(tool.id, { at: now, right: chosen?.getBoundingClientRect().right });
+    };
   }, [hasControls, tool.id]);
   const line = (
     <>
@@ -311,18 +300,7 @@ function Row({
         {!controls && state !== "pending" ? (
           // In the same slot as the buttons, so it lands where the chosen one was.
           <div css={{ display: "flex", alignSelf: "center", marginInlineEnd: theme.space(2), flexShrink: 0 }}>
-            <ConfigProvider theme={{ token: { motion: false } }}>
-              <Tooltip title={outcomeNote(state, tool)} placement="left">
-                <ApprovalOutcome
-                  ref={tagRef}
-                  data-testid="conversation-approval-outcome"
-                  kind={state === "approved" ? "allow" : "deny"}
-                  icon={state === "approved" ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
-                >
-                  {outcomeLabel(state, tool)}
-                </ApprovalOutcome>
-              </Tooltip>
-            </ConfigProvider>
+            <ApprovalOutcomeTag tool={tool} approved={state === "approved"} />
           </div>
         ) : hasChoices ? (
           <div ref={choicesRef} css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(2), flexShrink: 0 }}>
@@ -373,6 +351,37 @@ function Row({
   );
 }
 
+/** A decided tool's Allowed or Denied tag; it slides in from the chosen button when it replaces a prompt. */
+export function ApprovalOutcomeTag({ tool, approved }: { tool: HitlTool; approved: boolean }) {
+  const tagRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const closed = promptClosed.get(tool.id);
+    promptClosed.delete(tool.id);
+    const tag = tagRef.current;
+    if (!tag || !closed || Date.now() - closed.at >= REPLACED_WITHIN_MS) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // From the chosen button's spot; a single tool had no buttons, so it fades in.
+    const dx = closed.right === undefined ? 0 : closed.right - tag.getBoundingClientRect().right;
+    const from = closed.right === undefined ? { opacity: 0 } : { transform: `translateX(${dx}px)` };
+    tag.animate?.([from, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+  }, [tool.id]);
+  const state = approved ? "approved" : "rejected";
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Tooltip title={outcomeNote(state, tool)} placement="left">
+        <ApprovalOutcome
+          ref={tagRef}
+          data-testid="conversation-approval-outcome"
+          kind={approved ? "allow" : "deny"}
+          icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
+        >
+          {outcomeLabel(state, tool)}
+        </ApprovalOutcome>
+      </Tooltip>
+    </ConfigProvider>
+  );
+}
+
 function outcomeLabel(state: "pending" | "approved" | "rejected", tool: HitlTool): string {
   if (state === "pending") return "Needs approval";
   if (state === "rejected") return "Denied";
@@ -392,7 +401,7 @@ function StatusIcon({ state, label }: { state: "pending" | "approved" | "rejecte
   const icon =
     state === "approved" ? <Check {...props} css={{ color: theme.color.successText }} />
     : state === "rejected" ? <Ban {...props} css={{ color: theme.color.dangerText }} />
-    : <CircleDashed {...props} css={{ color: theme.color.textMuted }} />;
+    : <CircleDashed {...props} css={{ color: theme.color.warningText }} />;
   // The icon is the row's only status, so it names it on hover and to screen readers.
   return (
     <ConfigProvider theme={{ token: { motion: false } }}>

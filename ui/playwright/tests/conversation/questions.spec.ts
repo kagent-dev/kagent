@@ -185,7 +185,7 @@ test("conversation: a question is asked, answered, given up, and answered with t
   });
 });
 
-test("conversation: a tool approval is decided and becomes its record in place", async ({ page }) => {
+test("conversation: a tool approval is decided and its outcomes land on the tool calls", async ({ page }) => {
   await page.goto(`${AGENT_CONVERSATION}?conversation=approves`);
   await page.getByTestId("conversation-input").fill("Restart checkout and scale the cart to zero");
   await page.getByTestId("conversation-send").click();
@@ -196,18 +196,13 @@ test("conversation: a tool approval is decided and becomes its record in place",
   await prompt.getByRole("button", { name: "Allow" }).first().click();
   await prompt.getByRole("button", { name: "Deny" }).nth(1).click();
   await prompt.getByTestId(/conversation-approval-reason-/).fill("Cart must stay up");
-  const rows = prompt.getByTestId("conversation-approval-row");
-  const before = await rows.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
 
   await prompt.getByTestId("conversation-approval-submit").click();
-  const record = page.getByTestId("conversation-tool-approval-record").last();
-  await expect(record.getByTestId("conversation-approval-summary")).toHaveText("You allowed 1 and denied 1");
-  await expect(record.getByTestId("conversation-approval-reason")).toHaveText("Cart must stay up");
-  // Same rows in the same place: only the controls swapped for the outcome.
-  const after = await record
-    .getByTestId("conversation-approval-row")
-    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
-  expect(after).toEqual(before);
+  // The calls' own tool group shows each decision; no separate record card.
+  const group = page.getByTestId("conversation-tool-group").last();
+  await expect(group.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
+  await expect(group.getByTestId("conversation-tool-error")).toHaveText("Reason: Cart must stay up");
+  await expect(page.getByTestId("conversation-tool-approval-record")).toHaveCount(0);
   await expect(page.getByTestId("conversation-message").last()).toContainText("Noted: 1 of 2 tools approved", {
     timeout: 20_000,
   });

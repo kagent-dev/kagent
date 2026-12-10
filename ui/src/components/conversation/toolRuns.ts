@@ -1,4 +1,4 @@
-import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
+import type { ConversationDataPart, ConversationMessage, ConversationPart, HitlTool, ToolApprovalDecision } from "@/api";
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(["tool_call", "tool_result", "tool_not_run"]);
 
@@ -116,4 +116,36 @@ export function pairTaskTools(
     for (const [part, use] of pairToolParts(parts, isLive && task === key, draws)) pairing.set(part, use);
   }
   return pairing;
+}
+
+export type ToolApproval = { tool: HitlTool; decision: ToolApprovalDecision };
+/** Each approved or denied tool call's decision, keyed by call id, so its tool row can show it. */
+export type ToolApprovals = ReadonlyMap<string, ToolApproval>;
+
+/**
+ * Moves approval records onto the tool calls they decided. A record whose calls all show
+ * in a tool group is dropped; one with a call drawn nowhere stays as its own card.
+ */
+export function foldApprovals(messages: ConversationMessage[]): { messages: ConversationMessage[]; approvals: ToolApprovals } {
+  const drawnCalls = new Set<string>();
+  for (const message of messages)
+    for (const part of message.parts) if (part.kind === "data" && part.dataKind === "tool_call") drawnCalls.add(String(part.data.id));
+  const approvals = new Map<string, ToolApproval>();
+  const folded = messages.flatMap((message) => {
+    const parts = message.parts.filter((part) => {
+      if (part.kind !== "tool_approval") return true;
+      const { tools, decisions } = part.approval;
+      const byId = new Map(tools.map((tool) => [tool.id, tool]));
+      const calls = decisions.map((decision) => {
+        const tool = byId.get(decision.id);
+        return { tool, decision, callId: tool?.callId ?? decision.id };
+      });
+      if (!calls.every(({ tool, callId }) => tool && drawnCalls.has(callId))) return true;
+      for (const { tool, decision, callId } of calls) approvals.set(callId, { tool: tool!, decision });
+      return false;
+    });
+    if (parts.length === message.parts.length) return [message];
+    return parts.length ? [{ ...message, parts }] : [];
+  });
+  return { messages: folded, approvals };
 }

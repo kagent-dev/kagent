@@ -9,7 +9,7 @@ import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
-import { isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
+import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
 import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
 import { usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
@@ -166,18 +166,20 @@ export function ConversationTranscript({
     () => (pending?.kind === "tool_approval" ? new Set(pending.tools.map((tool) => tool.callId ?? tool.id)) : undefined),
     [pending],
   );
-  const { groups, toolPairing } = useMemo(() => {
+  const { groups, toolPairing, approvals } = useMemo(() => {
     const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
-    const merged = withoutCalls(mergeToolMessages(messages, byMessage), awaitingCalls);
+    const merged = mergeToolMessages(withoutCalls(messages, awaitingCalls), byMessage);
     // Pairs only the tool parts the core draws; an extension draws the rest itself.
     const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
+    // After pairing, which reads the records to mark denied calls as not run.
+    const folded = foldApprovals(merged);
     // A message holding only results already drawn under their calls has nothing left to show.
-    const drawn = merged.filter(
+    const drawn = folded.messages.filter(
       (message) =>
         message.parts.length === 0 ||
         !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
     );
-    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing };
+    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing, approvals: folded.approvals };
   }, [messages, checkpointByMessage, isLive, partRenderers, awaitingCalls]);
   // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
@@ -537,6 +539,7 @@ export function ConversationTranscript({
                 conversationId={conversationId}
                 isCheckpointed={Boolean(group.checkpointId)}
                 toolPairing={toolPairing}
+                approvals={approvals}
                 onManagePush={
                   taskId && lastMessageByTask.get(taskId) === message.id && onManageTaskPush
                     ? () => onManageTaskPush(taskId)
