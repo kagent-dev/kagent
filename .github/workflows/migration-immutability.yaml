@@ -39,6 +39,15 @@ jobs:
 
           echo "OK: no existing migration files were modified."
 
+      - name: Test the release-branch backport check
+        run: bash scripts/check-migration-backports_test.sh
+
+      - name: Fail if a release branch gains an unapproved migration
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/check-migration-backports.sh
+
       - name: Reject non-transactional migrations
         run: |
           SPLIT=$(find go/core/pkg/migrations -type f \

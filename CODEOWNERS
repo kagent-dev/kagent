@@ -7,3 +7,5 @@ helm/   @kagent-dev/maintainers @kagent-dev/developers
 go/adk/ @kagent-dev/maintainers @supreme-gg-gg @dimetron
 go/core/ @kagent-dev/maintainers @kagent-dev/developers
 go/api/ @kagent-dev/maintainers @kagent-dev/developers
+# Approves each migration backport to a release/ branch.
+/.github/migration-backports @kagent-dev/db-maintainers
