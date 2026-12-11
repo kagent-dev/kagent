@@ -94,7 +94,7 @@ func TestEgressPolicyActorJWTInjection(t *testing.T) {
 	kube := interactionKubeClient(t)
 	recorder := startModelRecorder(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "received") }), nil)
 	origin := reachableServerURL(t, recorder.URL, "")
-	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-jwt-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Authentication: &v1alpha3.EgressAuthentication{
+	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-jwt-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Authentication: &v1alpha3.EgressRule{
 		Header: "X-Actor", Prefix: new("Bearer "), ActorJWT: &v1alpha3.ActorJWT{Audiences: []string{"egress-e2e"}, ExpirationSeconds: new(int64(600))},
 	}}}}}
 	require.NoError(t, kube.Create(f.ctx, policy))

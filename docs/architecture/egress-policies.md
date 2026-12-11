@@ -86,12 +86,14 @@ access. A standalone sandbox with no references has no allowed egress.
 
 ## Call an API with a credential
 
-Policies authenticate requests using a header, an optional prefix, and a
-credential source: a Secret in the same namespace, an
+Each destination can list `rules`. A rule names a header, an optional prefix,
+and a credential source: a Secret in the same namespace, an
 [Actor JWT](credential-injection.md#actor-jwt-authentication), or an
-[external credential provider](#use-an-external-credential-provider). Authentication requires an exact HTTP(S) origin. HTTP
-supports in-cluster services whose transport is secured by a service mesh; the gateway injects the
-credential without exposing it to the guest:
+[external credential provider](#use-an-external-credential-provider). A rule
+applies to every request to the destination's origin. Rules require an exact
+HTTP(S) origin. HTTP supports in-cluster services whose transport is secured by
+a service mesh; the gateway injects the credential without exposing it to the
+guest:
 
 ```yaml
 apiVersion: api.kagent.dev/v1alpha3
@@ -119,6 +121,27 @@ spec:
 The gateway sets the header value to `prefix + secretValue`. Prefixes are literal:
 include the trailing space in `"Bearer "`. Omitting the prefix or setting it to
 an empty string uses the Secret value directly, as with an API-key header.
+
+A destination can list up to 16 rules, one per header, when an API needs more
+than one credential on every request. Header names must be unique, ignoring case:
+
+```yaml
+    - origin: https://tickets.example.com
+      rules:
+      - header: Authorization
+        prefix: "Bearer "
+        secretKeyRef:
+          name: ticket-auth
+          key: token
+      - header: X-Tenant-Key
+        secretKeyRef:
+          name: ticket-auth
+          key: tenant-key
+```
+
+The single-rule `authentication` field is deprecated. It is still accepted, but
+a destination cannot set both `authentication` and `rules`. To migrate, move the
+`authentication` object into a one-item `rules` list.
 
 Create these Secrets separately. Policy resolution validates that each Secret and key
 exists, but persists only the reference. Substrate's credential provider fetches

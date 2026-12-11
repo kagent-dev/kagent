@@ -53,9 +53,9 @@ spec:
                   properties:
                     authentication:
                       description: |-
-                        Authentication replaces a placeholder header at the gateway. Requests
-                        must send the header; its credential value is never supplied to the runtime.
-                        Deprecated; use Rules. Mutually exclusive with Rules.
+                        Authentication is a single rule.
+
+                        Deprecated: use Rules. Authentication is mutually exclusive with Rules.
                       properties:
                         actorJwt:
                           description: ActorJWT authenticates as the executing Actor.
@@ -186,11 +186,14 @@ spec:
                       type: string
                     rules:
                       description: |-
-                        Rules replace placeholder headers at the gateway, one
-                        credential per header. Header names must be unique, ignoring case.
+                        Rules inject credentials at the gateway. Each rule applies to every
+                        request to the origin and replaces one placeholder header that the request
+                        must send; credential values are never supplied to the runtime. Header
+                        names must be unique, ignoring case.
                       items:
-                        description: EgressAuthentication replaces a request header
-                          with a prefix and credential.
+                        description: |-
+                          EgressRule replaces one request header with a prefix and credential on every
+                          request to the destination's origin.
                         properties:
                           actorJwt:
                             description: ActorJWT authenticates as the executing Actor.
@@ -317,17 +320,16 @@ spec:
                       type: array
                       x-kubernetes-list-type: atomic
                       x-kubernetes-validations:
-                      - message: authentication headers must be unique (case-insensitive)
+                      - message: rule headers must be unique (case-insensitive)
                         rule: self.all(a, self.exists_one(b, b.header.lowerAscii()
                           == a.header.lowerAscii()))
                   required:
                   - origin
                   type: object
                   x-kubernetes-validations:
-                  - message: authentication requires an exact HTTP(S) origin
+                  - message: rules require an exact HTTP(S) origin
                     rule: (!has(self.authentication) && !has(self.rules)) || !self.origin.contains('*')
-                  - message: authentication and rules are mutually exclusive in an
-                      egresspolicy destination
+                  - message: set rules or the deprecated authentication, not both
                     rule: '!(has(self.authentication) && has(self.rules))'
                 maxItems: 64
                 minItems: 1

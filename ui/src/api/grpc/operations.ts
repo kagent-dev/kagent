@@ -108,7 +108,7 @@ import type {
   AgentInstanceState,
 } from "../domain/agentInstances";
 import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
-import type { EgressAuthentication, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
 import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 import type {
   ApiOperations,
@@ -1215,7 +1215,7 @@ const agentBuildingBlocks: Pick<
 /** Go marshals nil slices as null, so lists are normalised here once. */
 function toEgressPolicy(policy: PbEgressPolicy, rpcName: string): EgressPolicy {
   const resource = unwrap<EgressPolicyResource>(policy.resource, rpcName, `egress policy ${policy.ref?.name ?? ""}`);
-  const withAudiences = (rule: EgressAuthentication): EgressAuthentication =>
+  const withAudiences = (rule: EgressRule): EgressRule =>
     rule.actorJwt ? { ...rule, actorJwt: { ...rule.actorJwt, audiences: list(rule.actorJwt.audiences ?? undefined) } } : rule;
   const destinations = list(resource.spec?.destinations ?? undefined).map(({ authentication, rules, ...destination }) => ({
     ...destination,

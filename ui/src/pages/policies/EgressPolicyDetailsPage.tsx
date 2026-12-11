@@ -23,7 +23,7 @@ import {
   useSandboxTemplates,
   type EgressAppliedState,
   destinationRules,
-  type EgressAuthentication,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicyUser,
 } from "@/api";
@@ -37,7 +37,7 @@ const { Text } = Typography;
 interface RuleRow {
   key: string;
   origin: string;
-  rule?: EgressAuthentication;
+  rule?: EgressRule;
   /** Rows the origin cell covers: the rule count on a destination's first row, 0 on the others. */
   span: number;
 }

@@ -108,33 +108,36 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 			return egress.Access{}, err
 		}
 		destinations = append(destinations, origin.String())
-		auths := destinationAuthenticationSlice(destination.Authentication, destination.Rules)
-		if len(auths) == 0 { // Neither authentication nor rules specified for this destination
+		rules, err := destinationRules(destination)
+		if err != nil {
+			return egress.Access{}, err
+		}
+		if len(rules) == 0 {
 			continue
 		}
 		if strings.Contains(origin.Host, "*") {
-			return egress.Access{}, NewValidationError("authentication requires an exact HTTP(S) origin")
+			return egress.Access{}, NewValidationError("rules require an exact HTTP(S) origin")
 		}
-		for _, auth := range auths {
+		for _, rule := range rules {
 			sources := 0
-			for _, set := range []bool{auth.SecretKeyRef != nil, auth.ActorJWT != nil, auth.CredentialProvider != nil} {
+			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil} {
 				if set {
 					sources++
 				}
 			}
 			if sources != 1 {
-				return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef, actorJwt or credentialProvider")
+				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt or credentialProvider")
 			}
-			binding := egress.Credential{Origin: origin.String(), Header: auth.Header}
-			if auth.Prefix != nil {
-				binding.Prefix = *auth.Prefix
+			binding := egress.Credential{Origin: origin.String(), Header: rule.Header}
+			if rule.Prefix != nil {
+				binding.Prefix = *rule.Prefix
 			}
-			if auth.ActorJWT != nil {
-				binding.ActorJWT = actorJWTSource(auth.ActorJWT)
+			if rule.ActorJWT != nil {
+				binding.ActorJWT = actorJWTSource(rule.ActorJWT)
 				credentials = append(credentials, binding)
 				continue
 			}
-			if provider := auth.CredentialProvider; provider != nil {
+			if provider := rule.CredentialProvider; provider != nil {
 				uri, err := egress.ProviderCredentialURI(provider.Name, namespace, provider.Path)
 				if err != nil {
 					return egress.Access{}, NewValidationError("%s", err.Error())
@@ -143,7 +146,7 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 				credentials = append(credentials, binding)
 				continue
 			}
-			secret := auth.SecretKeyRef
+			secret := rule.SecretKeyRef
 			if secret.Name == "" || secret.Key == "" || (secret.Optional != nil && *secret.Optional) {
 				return egress.Access{}, NewValidationError("requires a non-optional Secret name and key")
 			}
@@ -164,12 +167,16 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 	return egress.CanonicalAccess(destinations, credentials, nil)
 }
 
-func destinationAuthenticationSlice(authone *v1alpha3.EgressAuthentication, authmulti []v1alpha3.EgressAuthentication) []v1alpha3.EgressAuthentication {
-	if len(authmulti) > 0 {
-		return authmulti
+// destinationRules returns a destination's rules, reading the deprecated
+// single rule when Rules is unset. Setting both fails closed.
+func destinationRules(destination v1alpha3.EgressDestination) ([]v1alpha3.EgressRule, error) {
+	single := destination.Authentication //nolint:staticcheck // SA1019: compatibility read of the deprecated field
+	switch {
+	case single != nil && len(destination.Rules) > 0:
+		return nil, NewValidationError("set rules or the deprecated authentication, not both")
+	case single != nil:
+		return []v1alpha3.EgressRule{*single}, nil
+	default:
+		return destination.Rules, nil
 	}
-	if authone != nil {
-		return []v1alpha3.EgressAuthentication{*authone}
-	}
-	return nil
 }

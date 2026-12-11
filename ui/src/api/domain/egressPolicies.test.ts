@@ -8,13 +8,13 @@ import {
   destinationRules,
   policyUsers,
   specProblems,
-  type EgressAuthentication,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicy,
 } from "./egressPolicies";
 
 const secret = { name: "auth", key: "token" };
-const bearer: EgressAuthentication = { header: "Authorization", prefix: "Bearer ", secretKeyRef: secret };
+const bearer: EgressRule = { header: "Authorization", prefix: "Bearer ", secretKeyRef: secret };
 
 // The same cases as `go/api/v1alpha3/egresspolicy_cel_test.go`, so the form and the CRD agree.
 describe("destinationProblems", () => {
@@ -90,7 +90,7 @@ describe("destinationProblems", () => {
 
 // The rules cases from `TestEgressPolicyCEL` in `go/api/v1alpha3/egresspolicy_cel_test.go`.
 describe("destinationProblems with rules", () => {
-  const apiKey: EgressAuthentication = { header: "X-API-Key", secretKeyRef: secret };
+  const apiKey: EgressRule = { header: "X-API-Key", secretKeyRef: secret };
   const origin = "https://api.example.com";
   const tooMany = Array.from({ length: 17 }, (_, n) => ({ header: `X-Key-${n}`, secretKeyRef: secret }));
 

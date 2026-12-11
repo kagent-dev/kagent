@@ -26,7 +26,7 @@ func TestEgressPolicyCredentialDelivery(t *testing.T) {
 	t.Parallel()
 	testEgressCredentialDelivery(t, func(origin string, ref *corev1.SecretKeySelector) []v1alpha3.EgressPolicySpec {
 		var specs []v1alpha3.EgressPolicySpec
-		for _, authentication := range []*v1alpha3.EgressAuthentication{
+		for _, authentication := range []*v1alpha3.EgressRule{
 			{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: ref},
 			{Header: "X-API-Key", SecretKeyRef: ref},
 		} {
@@ -41,7 +41,7 @@ func TestEgressPolicyCredentialDelivery(t *testing.T) {
 func TestEgressPolicyMultiHeaderCredentialDelivery(t *testing.T) {
 	t.Parallel()
 	testEgressCredentialDelivery(t, func(origin string, ref *corev1.SecretKeySelector) []v1alpha3.EgressPolicySpec {
-		return []v1alpha3.EgressPolicySpec{{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Rules: []v1alpha3.EgressAuthentication{
+		return []v1alpha3.EgressPolicySpec{{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Rules: []v1alpha3.EgressRule{
 			{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: ref},
 			{Header: "X-API-Key", SecretKeyRef: ref},
 		}}}}}
@@ -130,7 +130,7 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "provider-", Namespace: namespace},
 			Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{
 				Origin: "https://api.example.com",
-				Authentication: &v1alpha3.EgressAuthentication{
+				Authentication: &v1alpha3.EgressRule{
 					Header:             "Authorization",
 					CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: provider, Path: path},
 				},

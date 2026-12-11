@@ -16,11 +16,11 @@ import (
 
 func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace string) {
 	secret := corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
-	bearer := &EgressAuthentication{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &secret}
-	apiKey := EgressAuthentication{Header: "X-API-Key", SecretKeyRef: &secret}
-	tooMany := make([]EgressAuthentication, 17)
+	bearer := &EgressRule{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &secret}
+	apiKey := EgressRule{Header: "X-API-Key", SecretKeyRef: &secret}
+	tooMany := make([]EgressRule, 17)
 	for i := range tooMany {
-		tooMany[i] = EgressAuthentication{Header: fmt.Sprintf("X-Key-%d", i), SecretKeyRef: &secret}
+		tooMany[i] = EgressRule{Header: fmt.Sprintf("X-Key-%d", i), SecretKeyRef: &secret}
 	}
 	for i, tc := range []struct {
 		name        string
@@ -31,35 +31,35 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 		{"HTTP", EgressDestination{Origin: "http://registry.example.com:8080"}, false},
 		{"wildcard", EgressDestination{Origin: "https://*.example.com"}, false},
 		{"bearer", EgressDestination{Origin: "https://api.example.com:8443", Authentication: bearer}, false},
-		{"API key", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "X-API-Key", SecretKeyRef: &secret}}, false},
-		{"empty prefix", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "X-API-Key", Prefix: new(""), SecretKeyRef: &secret}}, false},
-		{"custom prefix", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", Prefix: new("Token "), SecretKeyRef: &secret}}, false},
+		{"API key", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "X-API-Key", SecretKeyRef: &secret}}, false},
+		{"empty prefix", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "X-API-Key", Prefix: new(""), SecretKeyRef: &secret}}, false},
+		{"custom prefix", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", Prefix: new("Token "), SecretKeyRef: &secret}}, false},
 		{"HTTP auth", EgressDestination{Origin: "http://api.example.com", Authentication: bearer}, false},
 		{"HTTP wildcard auth", EgressDestination{Origin: "http://*.example.com", Authentication: bearer}, true},
 		{"wildcard auth", EgressDestination{Origin: "https://*.example.com", Authentication: bearer}, true},
-		{"empty auth", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{}}, true},
-		{"missing header", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{SecretKeyRef: &secret}}, true},
-		{"credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", Prefix: new("token "), CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}}}, false},
-		{"credential provider and Secret", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", SecretKeyRef: &secret, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
-		{"credential provider and Actor JWT", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", ActorJWT: &ActorJWT{Audiences: []string{"service"}}, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
-		{"Kubernetes credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "k8s.io", Path: "default/other/auth/token"}}}, true},
-		{"kagent credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "caller-token.kagent.dev", Path: "token"}}}, true},
-		{"credential provider with a port", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com:443", Path: "token"}}}, true},
-		{"credential provider without a path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com"}}}, true},
-		{"credential provider parent path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "../other/token"}}}, true},
-		{"credential provider absolute path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "/other/token"}}}, true},
-		{"wildcard credential provider", EgressDestination{Origin: "https://*.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "token"}}}, true},
-		{"multiple headers", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{*bearer, apiKey}}, false},
-		{"single-entry list", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{apiKey}}, false},
-		{"duplicate header ignoring case", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{*bearer, {Header: "authorization", SecretKeyRef: &secret}}}, true},
-		{"wildcard rules", EgressDestination{Origin: "https://*.example.com", Rules: []EgressAuthentication{apiKey}}, true},
-		{"both auth fields", EgressDestination{Origin: "https://api.example.com", Authentication: bearer, Rules: []EgressAuthentication{apiKey}}, true},
+		{"empty auth", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{}}, true},
+		{"missing header", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{SecretKeyRef: &secret}}, true},
+		{"credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", Prefix: new("token "), CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}}}, false},
+		{"credential provider and Secret", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", SecretKeyRef: &secret, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
+		{"credential provider and Actor JWT", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", ActorJWT: &ActorJWT{Audiences: []string{"service"}}, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
+		{"Kubernetes credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "k8s.io", Path: "default/other/auth/token"}}}, true},
+		{"kagent credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "caller-token.kagent.dev", Path: "token"}}}, true},
+		{"credential provider with a port", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com:443", Path: "token"}}}, true},
+		{"credential provider without a path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com"}}}, true},
+		{"credential provider parent path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "../other/token"}}}, true},
+		{"credential provider absolute path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "/other/token"}}}, true},
+		{"wildcard credential provider", EgressDestination{Origin: "https://*.example.com", Authentication: &EgressRule{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "token"}}}, true},
+		{"multiple headers", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{*bearer, apiKey}}, false},
+		{"single-entry list", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{apiKey}}, false},
+		{"duplicate header ignoring case", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{*bearer, {Header: "authorization", SecretKeyRef: &secret}}}, true},
+		{"wildcard rules", EgressDestination{Origin: "https://*.example.com", Rules: []EgressRule{apiKey}}, true},
+		{"both auth fields", EgressDestination{Origin: "https://api.example.com", Authentication: bearer, Rules: []EgressRule{apiKey}}, true},
 		{"too many rules", EgressDestination{Origin: "https://api.example.com", Rules: tooMany}, true},
-		{"protected header in list", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{apiKey, {Header: "Host", SecretKeyRef: &secret}}}, true},
-		{"two credentials in one entry", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{{Header: "X-API-Key", SecretKeyRef: &secret, ActorJWT: &ActorJWT{Audiences: []string{"service"}}}}}, true},
-		{"credential provider in rules", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{apiKey, {Header: "Authorization", Prefix: new("token "), CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}}}}, false},
-		{"credential provider and Secret in one rule", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{{Header: "Authorization", SecretKeyRef: &secret, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}}, true},
-		{"reserved credential provider in rules", EgressDestination{Origin: "https://api.example.com", Rules: []EgressAuthentication{{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "k8s.io", Path: "default/other/auth/token"}}}}, true},
+		{"protected header in list", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{apiKey, {Header: "Host", SecretKeyRef: &secret}}}, true},
+		{"two credentials in one entry", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{{Header: "X-API-Key", SecretKeyRef: &secret, ActorJWT: &ActorJWT{Audiences: []string{"service"}}}}}, true},
+		{"credential provider in rules", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{apiKey, {Header: "Authorization", Prefix: new("token "), CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}}}}, false},
+		{"credential provider and Secret in one rule", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{{Header: "Authorization", SecretKeyRef: &secret, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}}, true},
+		{"reserved credential provider in rules", EgressDestination{Origin: "https://api.example.com", Rules: []EgressRule{{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "k8s.io", Path: "default/other/auth/token"}}}}, true},
 		{"path", EgressDestination{Origin: "https://api.example.com/v1"}, true},
 		{"userinfo", EgressDestination{Origin: "https://user@api.example.com"}, true},
 		{"query", EgressDestination{Origin: "https://api.example.com?"}, true},
@@ -84,15 +84,15 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 		})
 	}
 	for i, header := range []string{"Host", "cOnNeCtIoN", "Content-Length", "Transfer-Encoding", "Cookie", "Proxy-Authorization", "X-Key\r\nInjected"} {
-		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-header-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: header, SecretKeyRef: &secret}}}}}
+		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-header-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressRule{Header: header, SecretKeyRef: &secret}}}}}
 		require.Error(t, cl.Create(t.Context(), policy), header)
 	}
 	for i, prefix := range []string{"Bearer\r", "Bearer\n", "\x00", "\x08", "\x0b", "\x1f", "\x7f", strings.Repeat("x", 257)} {
-		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-prefix-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", Prefix: new(prefix), SecretKeyRef: &secret}}}}}
+		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-prefix-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", Prefix: new(prefix), SecretKeyRef: &secret}}}}}
 		require.Error(t, cl.Create(t.Context(), policy), "prefix %q", prefix)
 	}
 	for i, ref := range []corev1.SecretKeySelector{{Key: "token"}, {LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}}, {LocalObjectReference: secret.LocalObjectReference, Key: "token", Optional: new(true)}} {
-		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-secret-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", SecretKeyRef: &ref}}}}}
+		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: fmt.Sprintf("bad-secret-%d", i)}, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", SecretKeyRef: &ref}}}}}
 		require.Error(t, cl.Create(t.Context(), policy))
 	}
 	t.Run("Given an EgressPolicy, when a destination sends an empty rules list, assert that the API server rejects it", func(t *testing.T) {

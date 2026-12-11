@@ -10,7 +10,7 @@ export interface EgressCredentialProvider {
 }
 
 /** Exactly one of `secretKeyRef`, `actorJwt` or `credentialProvider`. */
-export interface EgressAuthentication {
+export interface EgressRule {
   header: string;
   prefix?: string;
   secretKeyRef?: SecretKeySelector;
@@ -21,9 +21,9 @@ export interface EgressAuthentication {
 export interface EgressDestination {
   origin: string;
   /** Deprecated in favour of `rules`; mutually exclusive with it. Read, never written. */
-  authentication?: EgressAuthentication;
+  authentication?: EgressRule;
   /** One credential per header, headers unique ignoring case. */
-  rules?: EgressAuthentication[];
+  rules?: EgressRule[];
 }
 
 export interface EgressPolicySpec {
@@ -100,7 +100,7 @@ export const RESERVED_AUDIENCE = "kagent-runtime";
 export const isWildcardOrigin = (origin: string) => origin.includes("*");
 
 /** The credentials a destination sets: its rules, or the deprecated single authentication. */
-export function destinationRules(destination: EgressDestination): EgressAuthentication[] {
+export function destinationRules(destination: EgressDestination): EgressRule[] {
   return destination.rules ?? (destination.authentication ? [destination.authentication] : []);
 }
 
@@ -136,7 +136,7 @@ export function ruleListProblems(destination: EgressDestination): string[] {
 }
 
 /** Why the rule at `index` would be rejected, including a header an earlier rule already sets. */
-export function ruleProblemsAt(rules: readonly EgressAuthentication[], index: number): string[] {
+export function ruleProblemsAt(rules: readonly EgressRule[], index: number): string[] {
   const problems = ruleProblems(rules[index]);
   const header = rules[index].header.toLowerCase();
   if (header && rules.slice(0, index).some((rule) => rule.header.toLowerCase() === header)) {
@@ -146,7 +146,7 @@ export function ruleProblemsAt(rules: readonly EgressAuthentication[], index: nu
 }
 
 /** Why one rule would be rejected on its own. */
-export function ruleProblems(rule: EgressAuthentication): string[] {
+export function ruleProblems(rule: EgressRule): string[] {
   const problems: string[] = [];
   const { header, prefix, secretKeyRef, actorJwt, credentialProvider } = rule;
   if (!header) problems.push("Enter a header name.");
@@ -224,7 +224,7 @@ export function specProblems(spec: EgressPolicySpec): string[] {
 
 export type CredentialSource = "secret" | "actorJwt" | "credentialProvider";
 
-export function credentialSource(rule: EgressAuthentication): CredentialSource | undefined {
+export function credentialSource(rule: EgressRule): CredentialSource | undefined {
   if (rule.secretKeyRef) return "secret";
   if (rule.actorJwt) return "actorJwt";
   if (rule.credentialProvider) return "credentialProvider";

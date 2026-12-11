@@ -6,7 +6,7 @@ import {
   ruleListProblems,
   ruleProblemsAt,
   specProblems,
-  type EgressAuthentication,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicy,
   type EgressPolicyResource,
@@ -71,7 +71,7 @@ export function emptyPolicyDraft(namespace = DEFAULT_NAMESPACE): EgressPolicyDra
   return { name: "", namespace, destinations: [emptyDestination()] };
 }
 
-function ruleDraft(rule: EgressAuthentication): RuleDraft {
+function ruleDraft(rule: EgressRule): RuleDraft {
   return {
     ...emptyRule(),
     auth: credentialSource(rule) ?? "none",
@@ -102,7 +102,7 @@ export function draftFromPolicy(policy: EgressPolicy): EgressPolicyDraft {
 export const credentialRules = (row: DestinationDraft) => row.rules.filter((rule) => rule.auth !== "none");
 
 /** The CRD rule a credential card stands for. Headers and names are trimmed. */
-export function ruleFromDraft(rule: RuleDraft): EgressAuthentication {
+export function ruleFromDraft(rule: RuleDraft): EgressRule {
   const seconds = rule.expirationSeconds.trim();
   return {
     header: rule.header.trim(),
