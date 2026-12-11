@@ -17,6 +17,7 @@ import (
 )
 
 func TestHarnessResources(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	t.Run("Given an Agent ready on a Harness with a CPU limit, when the Harness drops the limit, assert that the Agent becomes ready on a new revision", func(t *testing.T) {
 		kube := interactionKubeClient(t)
