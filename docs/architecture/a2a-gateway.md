@@ -164,8 +164,11 @@ cancellation, continuation, disconnects, and slow subscribers.
 
 ## Reconnect and client behavior
 
-The core MCP `list_agents` tool returns authorized `{namespace, name}` references
-that can be passed directly to `invoke_agent`. It accepts optional `namespace`,
+The core MCP `list_agents` tool returns authorized `{namespace, name, description}`
+references that can be passed directly to `invoke_agent`, which ignores
+`description`. The description is the one of the Agent's inline template, or of the
+AgentTemplate it references when the caller can list that namespace's templates;
+otherwise it is omitted. It accepts optional `namespace`,
 `page_size` (0 for all, or 1–100), and `page_token` arguments. Authorization scope
 filtering precedes pagination, using the same Agent service and cursors as gRPC.
 Both text and structured results include `agents` and `next_page_token` when

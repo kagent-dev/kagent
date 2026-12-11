@@ -52,7 +52,7 @@ func TestSandboxProcessExitCode(t *testing.T) {
 
 func TestSandboxToolsRegisteredAndValidateBeforeDispatch(t *testing.T) {
 	// A service without dependencies proves invalid input never reaches I/O.
-	handler, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: &fakeGateway{}}, Sandboxes: &sandbox.Service{}})
+	handler, err := New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: &fakeGateway{}}, Sandboxes: &sandbox.Service{}})
 	require.NoError(t, err)
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -194,7 +194,7 @@ func TestSandboxTemplateToolFiltersAuthorizedTemplates(t *testing.T) {
 			).Build()
 			authorizer := &collectionListAuthorizer{scope: test.scope, scopeErr: test.scopeErr}
 			templates := kubecrud.NewService(kube, authorizer, &v1alpha3.SandboxTemplate{}, &v1alpha3.SandboxTemplateList{}, v1alpha3.SandboxTemplateKind)
-			handler, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: &fakeGateway{}}, SandboxTemplates: templates})
+			handler, err := New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: &fakeGateway{}}, SandboxTemplates: templates})
 			require.NoError(t, err)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				handler.ServeHTTP(w, r.WithContext(auth.AuthSessionTo(r.Context(), testSession{})))

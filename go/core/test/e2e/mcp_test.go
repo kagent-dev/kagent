@@ -112,6 +112,8 @@ func TestMCPAgentInvocation(t *testing.T) {
 		}
 		require.NotNil(t, agent, "created Agent must be discoverable before its first Session")
 		require.Equal(t, "kagent", agent["namespace"])
+		// The referenced template's description; invoke_agent below receives the entry with it.
+		require.Equal(t, "Agent interaction E2E fixture", agent["description"])
 		for _, test := range []struct {
 			name  string
 			tasks bool
