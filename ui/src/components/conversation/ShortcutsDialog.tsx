@@ -72,9 +72,15 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
     onClose();
   }
 
+  // Closed from outside (a route change), it drops what it was doing.
+  if (!open && (listening || notice)) {
+    setListening(undefined);
+    setNotice(undefined);
+  }
+
   // While listening, the next key or combo anywhere is the new binding; Escape or a click outside the row cancels.
   useEffect(() => {
-    if (!listening) return;
+    if (!open || !listening) return;
     const cancel = () => {
       setListening(undefined);
       setNotice(undefined);
@@ -100,7 +106,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [listening, bindings]);
+  }, [open, listening, bindings]);
 
   function act(id: ShortcutId, binding: Binding | null | undefined, text: string) {
     setListening(undefined);
