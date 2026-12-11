@@ -412,9 +412,20 @@ function Row({
       {controls ? (
         // Slides open rather than popping in under the row.
         <Collapse open={state === "rejected"} lazy>
-          <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
+          {/* A label wraps the field, so a click on it focuses the input; it lines up with the first line. */}
+          <label
+            css={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: theme.space(3),
+              padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`,
+              minWidth: 0,
+              "& > :last-child": { flex: 1, minWidth: 0 },
+            }}
+          >
+            <span css={{ flexShrink: 0, color: theme.color.text, fontSize: 13, fontWeight: 600, lineHeight: "32px" }}>Reason</span>
             {controls.reasonField(tool)}
-          </div>
+          </label>
         </Collapse>
       ) : state === "rejected" ? (
         <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>

@@ -304,7 +304,7 @@ export function AskUserPrompt({
               autoSize={{ minRows: 1, maxRows: 4 }}
               maxLength={1000}
               disabled={isLocked}
-              placeholder="Reason for rejection (optional)"
+              placeholder="Optional"
               value={rejectionReasons.get(tool.id) ?? ""}
               onChange={(event) => setRejectionReason(tool.id, event.target.value)}
             />
