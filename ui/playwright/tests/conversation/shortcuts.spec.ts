@@ -2,6 +2,9 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import { agentConversation, instances, loadPage, routes } from "../../helpers/app";
 import { beginTurn, expectTurnFinished } from "../../helpers/conversation";
+import { LIFECYCLE_TIMEOUT } from "../../helpers/resource";
+
+test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
 /** The shortcuts dialog: opened by key and button, and a Send shortcut changed, cleared and reset. */
 
