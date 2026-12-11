@@ -1,8 +1,10 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -225,7 +227,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		if req.Config != nil {
 			historyLength = req.Config.HistoryLength
 		}
-		task, err := s.acceptedTask(ctx, session.Id, initialID, historyLength)
+		task, err := s.acceptedTask(ctx, session.Id, req.Message, historyLength)
 		if err != nil {
 			return nil, err
 		}
@@ -616,12 +618,44 @@ func interactionStoreError(ctx context.Context, err error) error {
 }
 
 // acceptedTask recovers an admitted first message without dispatching it again.
-func (s *InteractionService) acceptedTask(ctx context.Context, sessionID, messageID string, historyLength *int) (*a2atype.Task, error) {
-	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", messageID)
+// A retry must repeat the original message: reusing its ID for different content
+// is refused, so the new content is never silently dropped.
+func (s *InteractionService) acceptedTask(ctx context.Context, sessionID string, message *a2atype.Message, historyLength *int) (*a2atype.Task, error) {
+	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", string(message.ID))
 	if err != nil {
 		return nil, interactionStoreError(ctx, err)
 	}
+	for _, original := range task.History {
+		if original != nil && original.ID == message.ID && !sameMessageContent(original, message) {
+			return nil, interactionStoreError(ctx, database.ErrIdempotencyConflict)
+		}
+	}
 	return shapeTask(task, historyLength, true), nil
+}
+
+// sameMessageContent reports whether two messages carry the same role and parts.
+// Metadata is ignored because the gateway adds its own to stored messages.
+func sameMessageContent(a, b *a2atype.Message) bool {
+	if a.Role != b.Role || len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	for i := range a.Parts {
+		if !samePartContent(a.Parts[i], b.Parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func samePartContent(a, b *a2atype.Part) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	left, right := *a, *b
+	left.Metadata, right.Metadata = nil, nil
+	leftJSON, leftErr := json.Marshal(&left)
+	rightJSON, rightErr := json.Marshal(&right)
+	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
 }
 
 func (s *InteractionService) taskSession(ctx context.Context, agent types.NamespacedName, verb auth.Verb, taskID a2atype.TaskID) (*apiv1.Session, error) {

@@ -85,6 +85,43 @@ func TestPrepareSendStampsInboundTimeline(t *testing.T) {
 	}
 }
 
+func TestPrepareSendAcceptedRetryRequiresSameContent(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		text    string
+		wantErr bool
+	}{
+		{name: "identical retry returns the original task", text: "ALPHA"},
+		{name: "reused ID with different text is refused", text: "BRAVO", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id := uuid.NewString()
+			agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+			stored := &apiv1.Session{Id: id, ContextId: id, State: apiv1.RuntimeState_RUNTIME_STATE_READY,
+				Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE,
+				Agent:     &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
+			original := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("ALPHA"))
+			tasks := &interactionTestStore{
+				task: &a2atype.Task{ID: "task", ContextID: id,
+					Status:  a2atype.TaskStatus{State: a2atype.TaskStateCompleted},
+					History: []*a2atype.Message{original}},
+				dispatchErr: database.ErrMessageAccepted,
+			}
+			service := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), false, false)
+			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(test.text))
+			message.ID, message.ContextID = original.ID, id
+			prepared, err := service.PrepareSend(serviceTestContext("alice"), agent, &a2atype.SendMessageRequest{Message: message})
+			if test.wantErr {
+				require.ErrorIs(t, err, a2atype.ErrInvalidRequest)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, prepared.AcceptedTask)
+			require.Equal(t, a2atype.TaskID("task"), prepared.AcceptedTask.ID)
+		})
+	}
+}
+
 func TestPrepareSendReservesTaskOpeningMessages(t *testing.T) {
 	for _, test := range []struct {
 		name   string
