@@ -35,7 +35,7 @@ func (headerProvider) UpstreamAuth(*http.Request, auth.Session, string) error { 
 
 func extendedHandler(t *testing.T, extend func(*mcp.Server) error) (*Handler, error) {
 	t.Helper()
-	return New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &fakeGateway{}, Extensions: extend})
+	return New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &fakeGateway{}, Extensions: extend})
 }
 
 func TestExtensionsServeToolsAndResourcesBehindTheCoreAuthenticator(t *testing.T) {

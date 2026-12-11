@@ -5,8 +5,10 @@ import (
 
 	"buf.build/go/protovalidate"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/service/kubecrud"
 )
 
@@ -37,10 +39,43 @@ func (h *Handler) listAgents(ctx context.Context, _ *mcp.CallToolRequest, input 
 	if err != nil {
 		return toolError(err), listAgentsOutput{}, nil
 	}
+	templates, err := h.referencedTemplateDescriptions(ctx, items)
+	if err != nil {
+		return toolError(err), listAgentsOutput{}, nil
+	}
 	output := listAgentsOutput{Agents: make([]agentReference, 0, len(items)), NextPageToken: next}
 	for _, item := range items {
-		output.Agents = append(output.Agents, agentReference{Namespace: item.Namespace, Name: item.Name})
+		output.Agents = append(output.Agents, agentReference{Namespace: item.Namespace, Name: item.Name, Description: agentDescription(item, templates)})
 	}
 	// Let the SDK include the references and continuation token in text content too.
 	return nil, output, nil
+}
+
+func (h *Handler) referencedTemplateDescriptions(ctx context.Context, agents []*v1alpha3.Agent) (map[types.NamespacedName]string, error) {
+	descriptions := map[types.NamespacedName]string{}
+	listed := map[string]bool{}
+	for _, agent := range agents {
+		if agent.Spec.Template.Ref == nil || listed[agent.Namespace] {
+			continue
+		}
+		listed[agent.Namespace] = true
+		templates, err := h.agentTemplates.List(ctx, agent.Namespace)
+		if err != nil {
+			return nil, err
+		}
+		for _, template := range templates {
+			descriptions[types.NamespacedName{Namespace: template.Namespace, Name: template.Name}] = template.Spec.Description
+		}
+	}
+	return descriptions, nil
+}
+
+func agentDescription(agent *v1alpha3.Agent, templates map[types.NamespacedName]string) string {
+	if inline := agent.Spec.Template.Inline; inline != nil {
+		return inline.Description
+	}
+	if ref := agent.Spec.Template.Ref; ref != nil {
+		return templates[types.NamespacedName{Namespace: agent.Namespace, Name: ref.Name}]
+	}
+	return ""
 }
