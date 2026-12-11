@@ -64,7 +64,7 @@ func run(logLevel, host, port, configDir string) error {
 	if kagentAPIURL == "" {
 		return fmt.Errorf("runtime.control_plane_url is required")
 	}
-	logger, err := logging.New(os.Stderr, cmp.Or(logLevel, runtime.LogLevel, "info"))
+	logger, err := logging.New(os.Stderr, cmp.Or(logLevel, runtime.LogLevel, "info"), logging.WithOTLP(runtime.GetTelemetry().GetBridgeLogs()))
 	if err != nil {
 		return err
 	}

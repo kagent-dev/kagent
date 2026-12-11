@@ -370,6 +370,9 @@ message TelemetryConfig {
     lte: 65536
   }];
   bool openai_native_tracing = 8;
+  // Also send the process's own logs to the logs exporter, with severity and
+  // trace context. It has no effect without a logs exporter. Stdout logs stay on.
+  bool bridge_logs = 9;
 }
 
 message OTLPConfig {
