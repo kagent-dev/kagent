@@ -6,6 +6,7 @@ import { LinkFile } from "@/api/conversation/attachments";
 import { themeFor } from "@/theme/theme";
 import { ConversationComposer, type ConversationComposerHandle } from "./ConversationComposer";
 import { QueuedMessages } from "./QueuedMessages";
+import { setBinding } from "./shortcuts";
 import { joinResults, withSpoken, wordGap } from "./useDictation";
 
 const TEXT = "read https://files.example/a.pdf and https://example.com/docs";
@@ -433,6 +434,92 @@ describe("ConversationComposer dictation", () => {
     expect(input.readOnly).toBe(false);
   });
 
+  it("stops on the first typed key and keeps it after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "x" });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+    FakeRecognition.last.hear("hello there");
+    expect(input.value).toBe("hello x");
+    expect(input.readOnly).toBe(false);
+  });
+
+  it("adds punctuation straight after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "." });
+    expect(input.value).toBe("hello.");
+  });
+
+  it("keeps listening for shortcuts, composition and Enter", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "c", metaKey: true });
+    fireEvent.keyDown(input, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "a", isComposing: true });
+    fireEvent.keyDown(input, { key: "ArrowLeft" });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(FakeRecognition.last.abort).not.toHaveBeenCalled();
+    expect(input.value).toBe("hello");
+  });
+
+  it.each([
+    ["Option", { altKey: true }],
+    ["AltGr", { ctrlKey: true, altKey: true }],
+  ])("types an %s character like any other key", (_, modifiers) => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.keyDown(input, { key: "@", ...modifiers });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.value).toBe("hello@");
+  });
+
+  it("stops without typing on an IME's first key so composition can start", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    expect(fireEvent.keyDown(input, { key: "Process" })).toBe(true);
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.value).toBe("hello");
+  });
+
+  it.each(["Backspace", "Delete"])("stops on %s and leaves the key to edit the box", (key) => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    expect(fireEvent.keyDown(input, { key })).toBe(true);
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.readOnly).toBe(false);
+  });
+
+  it("stops on paste and adds the pasted text after the dictated text", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    fireEvent.click(mic());
+    FakeRecognition.last.hear("hello");
+
+    fireEvent.paste(input, { clipboardData: { getData: () => " world", files: [], types: ["text/plain"] } });
+    expect(FakeRecognition.last.abort).toHaveBeenCalled();
+    expect(input.value).toBe("hello world");
+  });
+
   it("drops late words on send and clears a dictation error", async () => {
     vi.stubGlobal("SpeechRecognition", FakeRecognition);
     const { input, send } = renderComposer();
@@ -531,5 +618,109 @@ describe("joinResults", () => {
     [["今日は", "いい天気"], "", "今日はいい天気"],
   ])("%j", (transcripts, gap, expected) => {
     expect(joinResults(transcripts, gap)).toBe(expected);
+  });
+});
+
+describe("ConversationComposer shortcuts", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+  });
+
+  it("sends on Ctrl+Enter off a Mac", async () => {
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  });
+
+  it("sends on Cmd+Enter on a Mac", async () => {
+    vi.resetModules();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    // Fresh modules so the platform is read again.
+    const { ConversationComposer: MacComposer } = await import("./ConversationComposer");
+    const emotion = await import("@emotion/react");
+    const { themeFor: macTheme } = await import("@/theme/theme");
+    vi.restoreAllMocks();
+    const send = vi.fn(async () => {});
+    render(
+      <emotion.ThemeProvider theme={macTheme("dark")}>
+        <MacComposer send={send} />
+      </emotion.ThemeProvider>,
+    );
+    const input = screen.getByTestId("conversation-input");
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", metaKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  });
+
+  it("ignores shortcuts inside an IME composition", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(input, { key: " ", code: "Space", ctrlKey: true, shiftKey: true, isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("starts and stops dictation with its shortcut, and Escape stops it", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const { input } = renderComposer();
+    const toggle = () => fireEvent.keyDown(input, { key: " ", code: "Space", ctrlKey: true, shiftKey: true });
+
+    toggle();
+    expect(mic().getAttribute("aria-pressed")).toBe("true");
+    toggle();
+    expect(FakeRecognition.last.stop).toHaveBeenCalledOnce();
+    FakeRecognition.last.end();
+    expect(mic().getAttribute("aria-pressed")).toBe("false");
+
+    toggle();
+    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
+    expect(FakeRecognition.last.stop).toHaveBeenCalledOnce();
+  });
+
+  it("follows a changed send shortcut, and sends on nothing but Enter once cleared", async () => {
+    const { input, send } = renderComposer();
+    fireEvent.change(input, { target: { value: "hi" } });
+    act(() => setBinding("send", { key: "j", mod: true }));
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "j", code: "KeyJ", ctrlKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    fireEvent.change(input, { target: { value: "again" } });
+    act(() => setBinding("send", null));
+    fireEvent.keyDown(input, { key: "j", code: "KeyJ", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", ctrlKey: true });
+    expect(send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ConversationComposer while loading", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const buttons = ["attach", "checkpoint", "dictate", "send"];
+
+  it("shows every button disabled in place, then enables them", () => {
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    const ui = (loading: boolean) => (
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationComposer send={vi.fn(async () => {})} onCheckpoint={() => {}} canAttach loading={loading} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(ui(true));
+
+    expect(screen.getByTestId("conversation-composer").getAttribute("aria-busy")).toBe("true");
+    for (const name of buttons) expect(screen.getByTestId(`conversation-${name}`).hasAttribute("disabled")).toBe(true);
+
+    rerender(ui(false));
+    expect(screen.getByTestId("conversation-composer").hasAttribute("aria-busy")).toBe(false);
+    for (const name of ["attach", "dictate"]) {
+      expect(screen.getByTestId(`conversation-${name}`).hasAttribute("disabled")).toBe(false);
+    }
   });
 });

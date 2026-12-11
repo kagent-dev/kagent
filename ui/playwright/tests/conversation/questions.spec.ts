@@ -184,3 +184,26 @@ test("conversation: a question is asked, answered, given up, and answered with t
     await expect(page.getByTestId("conversation-input")).toBeFocused();
   });
 });
+
+test("conversation: a tool approval is decided and its outcomes land on the tool calls", async ({ page }) => {
+  await page.goto(`${AGENT_CONVERSATION}?conversation=approves`);
+  await page.getByTestId("conversation-input").fill("Restart checkout and scale the cart to zero");
+  await page.getByTestId("conversation-send").click();
+  const prompt = page.getByTestId("conversation-awaiting-reply");
+  await expect(prompt).toHaveAttribute("data-kind", "tool_approval", { timeout: 20_000 });
+
+  // Allow one, deny the other with a reason.
+  await prompt.getByRole("button", { name: "Allow", exact: true }).first().click();
+  await prompt.getByRole("button", { name: "Deny", exact: true }).nth(1).click();
+  await prompt.getByTestId(/conversation-approval-reason-/).fill("Cart must stay up");
+
+  await prompt.getByTestId("conversation-approval-submit").click();
+  // The calls' own tool group shows each decision; no separate record card.
+  const group = page.getByTestId("conversation-tool-group").last();
+  await expect(group.getByTestId("conversation-approval-outcome")).toHaveText(["Allowed", "Denied"]);
+  await expect(group.getByTestId("conversation-tool-error")).toHaveText("“Cart must stay up”");
+  await expect(page.getByTestId("conversation-tool-approval-record")).toHaveCount(0);
+  await expect(page.getByTestId("conversation-message").last()).toContainText("Noted: 1 of 2 tools approved", {
+    timeout: 20_000,
+  });
+});

@@ -281,6 +281,8 @@ point lives.
 | `app_agents_agentConversation_snapshotDivider_actions` | `{ snapshotId: string; instanceId: string; label: string }` |
 | `app_dashboard_dashboardOverview_summaryGrid_leadingCard` | none |
 
+A run of back-to-back tool-only messages renders as one message, so the per-message point gets the run's first message id.
+
 Mount a component by naming the point:
 
 ```tsx
@@ -597,6 +599,8 @@ conversationPartRenderers: {
 
 The replacement owns the part completely, bubble included. Empty text parts are
 not rendered at all, so a `text` renderer never sees a reply before it has words.
+The core draws back-to-back tool parts as one collapsible line; a tool key you
+replace is drawn part by part with your renderer instead.
 
 ## App-level providers
 

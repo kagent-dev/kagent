@@ -64,7 +64,10 @@ export type URLElicitationAction = "accept" | "decline";
 
 /** A tool the agent wants permission to run. */
 export interface HitlTool {
+  /** The approval's own id, which a decision answers. */
   id: string;
+  /** The id of the tool call this approval gates; the runtime sends `id` when it has none. */
+  callId?: string;
   name: string;
   args: Record<string, unknown>;
   /**
@@ -391,6 +394,7 @@ function readTools(value: unknown): HitlTool[] {
     const urlElicitation = readURLElicitation(entry.url_elicitation);
     return {
       id: typeof entry.id === "string" ? entry.id : "",
+      ...(typeof entry.call_id === "string" && entry.call_id !== "" ? { callId: entry.call_id } : {}),
       name: typeof entry.name === "string" ? entry.name : "",
       args: isObject(entry.args) ? entry.args : {},
       ...(urlElicitation ? { urlElicitation } : {}),

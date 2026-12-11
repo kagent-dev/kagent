@@ -923,7 +923,7 @@ export function QuickstartPage() {
                           </a>
                           .
                           <div css={{ marginTop: theme.space(2), minWidth: 0 }}>
-                            <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" copyable testId="quickstart-enable-command" />
+                            <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" testId="quickstart-enable-command" />
                           </div>
                           {TOOLS_HINT ? null : (
                             <p data-testid="quickstart-tools-note" css={{ margin: `${theme.space(2)} 0 0` }}>

@@ -135,6 +135,8 @@ test("conversation: the agent panel stays open while a new conversation starts",
         if (document.querySelector('[data-testid="conversation-agent-context-session-loading"]')) seen.skeleton = true;
       }).observe(document.body, { childList: true, subtree: true, attributes: true });
     });
+    // Enter waits, like Send, until the agent has loaded.
+    await expect(page.getByTestId("conversation-composer")).not.toHaveAttribute("aria-busy");
     await page.getByTestId("conversation-input").fill("Which pods are failing?");
     await page.getByTestId("conversation-input").press("Enter");
     await expect(page).toHaveURL(/\/conversation$/);
@@ -264,7 +266,7 @@ test("conversation: the harness, an MCP server and the model open from a convers
     const group = page.getByTestId("conversation-agent-context-server-group").filter({ hasText: "kagent/kagent-tool-server" });
     const count = group.getByTestId("conversation-agent-context-server-count");
     const toggle = group.getByTestId("conversation-agent-context-server-toggle");
-    await expect(count).toHaveText(/^\d+ of 3$/);
+    await expect(count).toHaveText(/^\d+ of 5$/);
     const tool = group.getByTestId("conversation-agent-context-tool").filter({ hasText: "k8s_get_events" });
     // Collapsed until asked for, and really hidden, not just flagged.
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -281,7 +283,7 @@ test("conversation: the harness, an MCP server and the model open from a convers
     await group.getByTestId("conversation-agent-context-server").click();
     await expect(page).toHaveURL(/\/mcp-servers\/kagent\/kagent-tool-server\?kind=RemoteMCPServer\.api\.kagent\.dev$/);
     const tools = page.getByTestId("mcp-server-tools");
-    await expect(tools.getByTestId("tool-list-item")).toHaveCount(3, { timeout: 30_000 });
+    await expect(tools.getByTestId("tool-list-item")).toHaveCount(5, { timeout: 30_000 });
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
     const k8sAgentRow = page.getByRole("row").filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
