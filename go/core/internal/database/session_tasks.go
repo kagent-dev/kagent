@@ -136,6 +136,20 @@ func (c *Client) UpdateSessionTask(ctx context.Context, sessionID string, expect
 	return c.writeRuntimeTask(ctx, sessionID, expectedVersion, mutationHash, task, event, dispatchID)
 }
 
+// UpdateSessionTaskArtifact applies an artifact update to the version the runtime
+// read, without the runtime sending the task again. The next task is the stored
+// one with the event applied, so the status, metadata, and history are unchanged.
+// Versions, retries, and conflicts behave as in UpdateSessionTask.
+func (c *Client) UpdateSessionTaskArtifact(ctx context.Context, sessionID string, expectedVersion int64, mutationHash []byte, event *a2a.TaskArtifactUpdateEvent, dispatchID string) (int64, error) {
+	if expectedVersion <= 0 {
+		return 0, fmt.Errorf("task update requires a stored version")
+	}
+	if event == nil || event.Artifact == nil {
+		return 0, fmt.Errorf("artifact update requires an artifact")
+	}
+	return c.writeRuntimeTask(ctx, sessionID, expectedVersion, mutationHash, nil, event, dispatchID)
+}
+
 // CreateRuntimeTask stores a new SDK task and its history atomically. An identical
 // storage retry returns the original version; a different write to the same ID
 // conflicts. It does not deduplicate user requests or grant execution permission.
@@ -143,10 +157,14 @@ func (c *Client) CreateRuntimeTask(ctx context.Context, sessionID string, mutati
 	return c.writeRuntimeTask(ctx, sessionID, 0, mutationHash, task, task, dispatchID)
 }
 
+// writeRuntimeTask commits one runtime save. A nil task means the event alone
+// describes the update, which UpdateSessionTaskArtifact restricts to artifact
+// updates of a stored task: those leave the task's state as stored.
 func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expectedVersion int64, mutationHash []byte, task *a2a.Task, event a2a.Event, dispatchID string) (int64, error) {
-	if expectedVersion < 0 || len(mutationHash) != 32 || task == nil || event == nil {
+	if expectedVersion < 0 || len(mutationHash) != 32 || event == nil || (task == nil && expectedVersion == 0) {
 		return 0, fmt.Errorf("runtime task update requires a version, digest, task, and event")
 	}
+	taskID, contextID := updatedTask(task, event)
 	var version int64
 	err := c.withTx(ctx, func(tx pgx.Tx) error {
 		session, err := lockSession(ctx, tx, sessionID)
@@ -156,7 +174,7 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 		if session.State == apiv1.RuntimeState_RUNTIME_STATE_DELETED.String() {
 			return ErrNotFound
 		}
-		if task.ContextID != session.ContextID.String() {
+		if contextID != session.ContextID.String() {
 			return fmt.Errorf("task context does not match Session: %w", ErrFailedPrecondition)
 		}
 		type receipt struct {
@@ -166,7 +184,7 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 		previous, err := queryOne(ctx, tx, `
 			SELECT sequence, mutation_hash FROM session_task_event
 			WHERE history_id = $1 AND task_id = $2 AND expected_version = $3
-		`, pgx.RowToStructByName[receipt], session.HistoryID, string(task.ID), expectedVersion)
+		`, pgx.RowToStructByName[receipt], session.HistoryID, taskID, expectedVersion)
 		if err == nil {
 			if !bytes.Equal(previous.MutationHash, mutationHash) {
 				if expectedVersion == 0 {
@@ -180,8 +198,12 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		var stored *a2a.Task
-		row, err := readSessionTask(ctx, tx, session.HistoryID, string(task.ID))
+		// The state column always matches the stored projection, so the task
+		// itself is decoded once, where its transition is computed.
+		var stored *a2a.TaskState
+		storedState, err := queryOne(ctx, tx, `
+			SELECT state FROM session_task WHERE history_id = $1 AND id = $2
+		`, pgx.RowTo[string], session.HistoryID, taskID)
 		if expectedVersion == 0 {
 			if err == nil {
 				return ErrIdempotencyConflict
@@ -193,22 +215,29 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 			if err != nil {
 				return notFoundOr(err)
 			}
-			version, err = taskVersion(ctx, tx, session.HistoryID, string(task.ID))
+			version, err = taskVersion(ctx, tx, session.HistoryID, taskID)
 			if err != nil {
 				return err
 			}
 			if expectedVersion != version {
 				return ErrConflict
 			}
-			stored, err = unmarshalSessionTask(row.Data)
-			if err != nil {
-				return err
-			}
-			if stored.Status.State.Terminal() {
+			stored = new(a2a.TaskState(storedState))
+			if stored.Terminal() {
 				return fmt.Errorf("a terminal task cannot be updated: %w", ErrFailedPrecondition)
 			}
 		}
-		wasWaiting := stored != nil && (stored.Status.State == a2a.TaskStateInputRequired || stored.Status.State == a2a.TaskStateAuthRequired)
+		// An update without a task leaves the stored state as it is.
+		var state a2a.TaskState
+		switch {
+		case task != nil:
+			state = task.Status.State
+		case stored != nil:
+			state = *stored
+		default:
+			return ErrNotFound
+		}
+		wasWaiting := stored != nil && (*stored == a2a.TaskStateInputRequired || *stored == a2a.TaskStateAuthRequired)
 		if session.State != "RUNTIME_STATE_READY" || session.Operation != "RUNTIME_OPERATION_NONE" {
 			return fmt.Errorf("session cannot accept runtime updates during a lifecycle operation: %w", ErrConflict)
 		}
@@ -217,7 +246,7 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 				UPDATE session SET dispatch_id = CASE WHEN $3 THEN dispatch_id END,
 				    dispatch_expires_at = CASE WHEN $3 THEN dispatch_expires_at END
 				WHERE id = $1 AND dispatch_id = $2 AND dispatch_expires_at > clock_timestamp()
-			`, session.ID, dispatchID, stored != nil && stored.Status.State == task.Status.State)
+			`, session.ID, dispatchID, stored != nil && *stored == state)
 			if err != nil {
 				return err
 			}
@@ -246,7 +275,7 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 				return err
 			}
 		}
-		boundary := task.Status.State.Terminal() || ((task.Status.State == a2a.TaskStateInputRequired || task.Status.State == a2a.TaskStateAuthRequired) && (stored == nil || stored.Status.State != task.Status.State))
+		boundary := state.Terminal() || ((state == a2a.TaskStateInputRequired || state == a2a.TaskStateAuthRequired) && (stored == nil || *stored != state))
 		if expectedVersion == 0 && boundary {
 			// A first event may already finish the task. Retain a non-final
 			// projection until native cleanup finishes.
@@ -256,20 +285,25 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 				return err
 			}
 		}
-		if err := storeSessionTaskEvent(ctx, tx, session, task, event, boundary); err != nil {
+		if task == nil {
+			err = storeArtifactUpdate(ctx, tx, session, expectedVersion, event.(*a2a.TaskArtifactUpdateEvent))
+		} else {
+			err = storeSessionTaskEvent(ctx, tx, session, task, event, boundary)
+		}
+		if err != nil {
 			return err
 		}
 		// Clear the old waiting notice when execution resumes. Input-only saves
 		// while waiting and ordinary active progress do not need this cleanup.
-		if wasWaiting && (task.Status.State == a2a.TaskStateSubmitted || task.Status.State == a2a.TaskStateWorking) {
-			if err := clearTaskPushDelivery(ctx, tx, session.HistoryID, string(task.ID)); err != nil {
+		if wasWaiting && (state == a2a.TaskStateSubmitted || state == a2a.TaskStateWorking) {
+			if err := clearTaskPushDelivery(ctx, tx, session.HistoryID, taskID); err != nil {
 				return err
 			}
 		}
-		if err := bindInitialPushForTask(ctx, tx, session.HistoryID, string(task.ID)); err != nil {
+		if err := bindInitialPushForTask(ctx, tx, session.HistoryID, taskID); err != nil {
 			return err
 		}
-		version, err = taskVersion(ctx, tx, session.HistoryID, string(task.ID))
+		version, err = taskVersion(ctx, tx, session.HistoryID, taskID)
 		if err != nil {
 			return err
 		}
@@ -277,7 +311,7 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 			if err := execSQL(ctx, tx, `
 				UPDATE session_task_event SET published = FALSE
 				WHERE history_id = $1 AND task_id = $2 AND sequence > $3 AND sequence <= $4
-			`, session.HistoryID, string(task.ID), expectedVersion, version); err != nil {
+			`, session.HistoryID, taskID, expectedVersion, version); err != nil {
 				return err
 			}
 		}
@@ -287,9 +321,19 @@ func (c *Client) writeRuntimeTask(ctx context.Context, sessionID string, expecte
 		`, version, expectedVersion, mutationHash, boundary)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("update Session task %s: %w", task.ID, err)
+		return 0, fmt.Errorf("update Session task %s: %w", taskID, err)
 	}
 	return version, nil
+}
+
+// updatedTask names the task an update addresses: the supplied task, or the
+// event's task when the event alone describes the update.
+func updatedTask(task *a2a.Task, event a2a.Event) (taskID, contextID string) {
+	if task != nil {
+		return string(task.ID), task.ContextID
+	}
+	info := event.TaskInfo()
+	return string(info.TaskID), info.ContextID
 }
 
 // GetVersionedSessionTask returns one consistent task, full history, and
@@ -305,18 +349,22 @@ func (c *Client) GetVersionedSessionTask(ctx context.Context, sessionID, taskID 
 			HistoryID uuid.UUID
 			Data      []byte
 			Version   int64
+			Pending   [][]byte
 		}
 		row, err := queryOne(ctx, tx, `
 			SELECT t.history_id, t.data,
 			    (SELECT MAX(e.sequence) FROM session_task_event e
-			     WHERE e.history_id = t.history_id AND e.task_id = t.id) AS version
+			     WHERE e.history_id = t.history_id AND e.task_id = t.id) AS version,
+			    ARRAY(SELECT e.data FROM session_task_event e
+			      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+			        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
 			FROM session_task t JOIN session_record i ON i.history_id = t.history_id
 			WHERE i.id = $1 AND i.state <> 'RUNTIME_STATE_DELETED' AND t.id = $2
 		`, pgx.RowToStructByName[storedTask], sessionID, taskID)
 		if err != nil {
 			return notFoundOr(err)
 		}
-		task, err = unmarshalSessionTask(row.Data)
+		task, err = currentSessionTask(row.Data, row.Pending)
 		if err != nil {
 			return err
 		}
@@ -364,34 +412,35 @@ func taskVersion(ctx context.Context, db dbExecutor, historyID uuid.UUID, taskID
 // storeSessionTaskEvent persists a task transition and its messages in the
 // caller's transaction. The caller must hold the session row lock;
 // checkpoint creation blocks the write. The caller checks the storage version
-// before invoking this shared persistence operation.
+// before invoking this shared persistence operation. Saving the task brings the
+// stored copy up to date with the artifact updates storeArtifactUpdate left
+// pending.
 func storeSessionTaskEvent(ctx context.Context, tx pgx.Tx, session sessionRow, task *a2a.Task, event a2a.Event, deferPublication bool) error {
 	if session.State == "RUNTIME_STATE_DELETED" {
 		return ErrNotFound
 	}
 	historyID := session.HistoryID
-	if event.TaskInfo().ContextID != session.ContextID.String() || task.ContextID != session.ContextID.String() {
+	taskID, contextID := string(task.ID), task.ContextID
+	if event.TaskInfo().ContextID != session.ContextID.String() || contextID != session.ContextID.String() {
 		return fmt.Errorf("task event context does not match Session")
 	}
-	creating, err := queryOne(ctx, tx, `
-		SELECT EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = $1 AND state = 'CREATING')
-	`, pgx.RowTo[bool], session.ID)
-	if err != nil {
+	if err := requireNoCheckpointCreation(ctx, tx, session.ID); err != nil {
 		return err
-	}
-	if creating {
-		return fmt.Errorf("session %s has a checkpoint being created: %w", session.ID, ErrConflict)
 	}
 	var stored *a2apb.Task
 	var taskRow sessionTaskRow
 	if row, err := queryOne(ctx, tx, `
-		SELECT history_id, id, state, status_timestamp, data, created_at, snapshot_atespace, snapshot_uri, snapshot_fidelity, history_sequence, position FROM
-		    session_task WHERE history_id = $1 AND id = $2 FOR UPDATE
-	`, pgx.RowToStructByName[sessionTaskRow], historyID, string(task.ID)); err == nil {
+		SELECT t.history_id, t.id, t.state, t.status_timestamp, t.data, t.created_at, t.snapshot_atespace, t.snapshot_uri,
+		    t.snapshot_fidelity, t.history_sequence, t.position,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
+		FROM session_task t WHERE t.history_id = $1 AND t.id = $2 FOR UPDATE OF t
+	`, pgx.RowToStructByName[sessionTaskRow], historyID, taskID); err == nil {
 		taskRow = row
-		stored = &a2apb.Task{}
-		if err := proto.Unmarshal(row.Data, stored); err != nil {
-			return fmt.Errorf("decode stored task: %w", err)
+		stored, err = currentTask(row.Data, row.Pending)
+		if err != nil {
+			return err
 		}
 		if _, err := pbconv.FromProtoTask(stored); err != nil {
 			return err
@@ -402,19 +451,20 @@ func storeSessionTaskEvent(ctx context.Context, tx pgx.Tx, session sessionRow, t
 		switch event.(type) {
 		case *a2a.Message, *a2a.TaskStatusUpdateEvent:
 			if message := stored.Status.Message; message != nil {
-				message.TaskId, message.ContextId = string(task.ID), task.ContextID
+				message.TaskId, message.ContextId = taskID, contextID
 				messages = append(messages, message)
 			}
 		}
 		if len(messages) > 0 {
-			if err := storeProtoTaskMessages(ctx, tx, historyID, string(task.ID), task.ContextID, messages); err != nil {
+			if err := storeProtoTaskMessages(ctx, tx, historyID, taskID, contextID, messages); err != nil {
 				return fmt.Errorf("archive Session task history: %w", err)
 			}
 		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("get Session task %s: %w", task.ID, err)
+		return fmt.Errorf("get Session task %s: %w", taskID, err)
 	}
 	newTask := stored == nil
+	state, statusTimestamp := string(task.Status.State), task.Status.Timestamp
 	stored, durable, err := taskTransition(stored, task, event)
 	if err != nil {
 		return err
@@ -424,12 +474,12 @@ func storeSessionTaskEvent(ctx context.Context, tx pgx.Tx, session sessionRow, t
 		return err
 	}
 	if !deferPublication {
-		taskRow, err = saveTaskProjection(ctx, tx, historyID, string(task.ID), string(task.Status.State), task.Status.Timestamp, data)
+		taskRow, err = saveTaskProjection(ctx, tx, historyID, taskID, state, statusTimestamp, data)
 		if err != nil {
 			if isActiveTaskConflict(err) {
 				return fmt.Errorf("session %s already has an active task: %w", session.ID, ErrConflict)
 			}
-			return fmt.Errorf("store Session task %s: %w", task.ID, err)
+			return fmt.Errorf("store Session task %s: %w", taskID, err)
 		}
 	}
 
@@ -462,13 +512,90 @@ func storeSessionTaskEvent(ctx context.Context, tx pgx.Tx, session sessionRow, t
 			return err
 		}
 		_, err = insertTaskEvent(ctx, tx, taskEventWrite{
-			HistoryID: historyID, TaskID: string(task.ID), Data: eventData,
+			HistoryID: historyID, TaskID: taskID, Data: eventData,
 		})
 		if err != nil {
 			return fmt.Errorf("store Session task event: %w", err)
 		}
 	}
 
+	return nil
+}
+
+// storeArtifactUpdate records an artifact update of a stored task as its event
+// alone, so a streamed chunk costs its own size. The stored copy stays as it is:
+// readers apply the updates saved since (see currentTask) and the next save of
+// the task writes the result. The caller holds the session lock and has checked
+// that version is the task's latest, which is where the stored copy stands when
+// no update is pending yet.
+func storeArtifactUpdate(ctx context.Context, tx pgx.Tx, session sessionRow, version int64, update *a2a.TaskArtifactUpdateEvent) error {
+	taskID := string(update.TaskID)
+	if err := requireNoCheckpointCreation(ctx, tx, session.ID); err != nil {
+		return err
+	}
+	type artifacts struct {
+		Pending     bool
+		ArtifactIDs []string
+		Data        []byte
+	}
+	// Only the first update after a save of the task reads the task, to record
+	// which artifacts it has.
+	row, err := queryOne(ctx, tx, `
+		SELECT artifact_ids IS NOT NULL AS pending, artifact_ids,
+		    CASE WHEN artifact_ids IS NULL THEN data END AS data
+		FROM session_task WHERE history_id = $1 AND id = $2 FOR UPDATE
+	`, pgx.RowToStructByName[artifacts], session.HistoryID, taskID)
+	if err != nil {
+		return notFoundOr(err)
+	}
+	ids := row.ArtifactIDs
+	if !row.Pending {
+		stored := &a2apb.Task{}
+		if err := proto.Unmarshal(row.Data, stored); err != nil {
+			return fmt.Errorf("decode stored task: %w", err)
+		}
+		for _, artifact := range stored.Artifacts {
+			ids = append(ids, artifact.ArtifactId)
+		}
+	}
+	next, err := artifactIDsAfter(ids, update)
+	if err != nil {
+		return err
+	}
+	if !row.Pending || len(next) != len(ids) {
+		if err := execSQL(ctx, tx, `
+			UPDATE session_task SET projected_sequence = COALESCE(projected_sequence, $3), artifact_ids = $4
+			WHERE history_id = $1 AND id = $2
+		`, session.HistoryID, taskID, version, next); err != nil {
+			return err
+		}
+	}
+	durable, err := pbconv.ToProtoStreamResponse(update)
+	if err != nil {
+		return err
+	}
+	data, err := proto.Marshal(durable)
+	if err != nil {
+		return err
+	}
+	if _, err := insertTaskEvent(ctx, tx, taskEventWrite{HistoryID: session.HistoryID, TaskID: taskID, Data: data}); err != nil {
+		return fmt.Errorf("store Session task event: %w", err)
+	}
+	return nil
+}
+
+// requireNoCheckpointCreation rejects task writes while a checkpoint of the
+// session is being created, with ErrConflict.
+func requireNoCheckpointCreation(ctx context.Context, db dbExecutor, sessionID uuid.UUID) error {
+	creating, err := queryOne(ctx, db, `
+		SELECT EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = $1 AND state = 'CREATING')
+	`, pgx.RowTo[bool], sessionID)
+	if err != nil {
+		return err
+	}
+	if creating {
+		return fmt.Errorf("session %s has a checkpoint being created: %w", sessionID, ErrConflict)
+	}
 	return nil
 }
 
@@ -496,22 +623,26 @@ func (c *Client) getPublicTask(ctx context.Context, sessionID, taskID string, hi
 			HistoryID uuid.UUID
 			Data      []byte
 			CreatedAt time.Time
-			Pending   bool
+			Unsettled bool
+			Pending   [][]byte
 		}
 		row, err := queryOne(ctx, tx, `
 			SELECT t.history_id, t.data, t.created_at,
 			    ($3::boolean AND EXISTS (SELECT 1 FROM session_task_event e
-			      WHERE e.history_id = t.history_id AND e.task_id = t.id AND NOT e.published)) AS pending
+			      WHERE e.history_id = t.history_id AND e.task_id = t.id AND NOT e.published)) AS unsettled,
+			    ARRAY(SELECT e.data FROM session_task_event e
+			      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+			        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
 			FROM session_task t JOIN session_record i ON i.history_id = t.history_id
 			WHERE i.id = $1 AND i.state <> 'RUNTIME_STATE_DELETED' AND t.id = $2
 		`, pgx.RowToStructByName[publicTask], sessionID, taskID, settled)
 		if err != nil {
 			return notFoundOr(err)
 		}
-		if row.Pending {
+		if row.Unsettled {
 			return ErrConflict
 		}
-		task, err = unmarshalSessionTask(row.Data)
+		task, err = currentSessionTask(row.Data, row.Pending)
 		if err != nil {
 			return err
 		}
@@ -548,7 +679,11 @@ func (c *Client) ListSessionTasks(ctx context.Context, sessionID, afterID string
 	rows, err := queryMany(ctx, c.db, `
 		SELECT t.history_id, t.id, t.state, t.status_timestamp, t.data, t.created_at,
 		    t.snapshot_atespace, t.snapshot_uri, t.snapshot_fidelity,
-		    t.history_sequence, t.position FROM session_task t
+		    t.history_sequence, t.position,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
+		FROM session_task t
 		WHERE t.history_id = $1
 		  AND ($2::text = '' OR t.position > (
 		      SELECT cursor.position FROM session_task cursor
@@ -568,7 +703,7 @@ func (c *Client) ListSessionTasks(ctx context.Context, sessionID, afterID string
 	}
 	tasks := make([]*a2a.Task, 0, len(rows))
 	for _, row := range rows {
-		task, err := unmarshalSessionTask(row.Data)
+		task, err := currentSessionTask(row.Data, row.Pending)
 		if err != nil {
 			return nil, 0, fmt.Errorf("decode Session task %s: %w", row.ID, err)
 		}
@@ -728,6 +863,23 @@ func unmarshalSessionTask(data []byte) (*a2a.Task, error) {
 	return task, nil
 }
 
+// currentSessionTask decodes a stored task with the artifact updates saved after
+// it applied.
+func currentSessionTask(data []byte, pending [][]byte) (*a2a.Task, error) {
+	if len(pending) == 0 {
+		return unmarshalSessionTask(data)
+	}
+	wire, err := currentTask(data, pending)
+	if err != nil {
+		return nil, err
+	}
+	task, err := pbconv.FromProtoTask(wire)
+	if err != nil {
+		return nil, fmt.Errorf("convert Session task: %w", err)
+	}
+	return task, nil
+}
+
 type sessionTaskRow struct {
 	HistoryID        uuid.UUID
 	ID               string
@@ -740,6 +892,9 @@ type sessionTaskRow struct {
 	SnapshotFidelity *string
 	HistorySequence  *int64
 	Position         int64
+	// Pending holds the artifact updates saved after Data, oldest first. The
+	// task is Data with these applied; see currentTask.
+	Pending [][]byte
 }
 
 type sessionTaskEventRow struct {
@@ -805,14 +960,19 @@ func insertTaskEvent(ctx context.Context, db dbExecutor, event taskEventWrite) (
 // history. Missing tasks return pgx.ErrNoRows; callers authorize access.
 func readSessionTask(ctx context.Context, db dbExecutor, historyID uuid.UUID, taskID string) (sessionTaskRow, error) {
 	return queryOne(ctx, db, `
-		SELECT history_id, id, state, status_timestamp, data, created_at, snapshot_atespace, snapshot_uri, snapshot_fidelity, history_sequence, position FROM
-		    session_task
-		WHERE history_id = $1 AND id = $2
+		SELECT t.history_id, t.id, t.state, t.status_timestamp, t.data, t.created_at, t.snapshot_atespace, t.snapshot_uri,
+		    t.snapshot_fidelity, t.history_sequence, t.position,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
+		FROM session_task t
+		WHERE t.history_id = $1 AND t.id = $2
 	`, pgx.RowToStructByName[sessionTaskRow], historyID, taskID)
 }
 
 // saveTaskProjection inserts or replaces current task state while preserving existing
-// creation and snapshot metadata. Callers validate the transition and persist its
+// creation and snapshot metadata. The saved task includes every artifact update
+// that was pending, so none remain. Callers validate the transition and persist its
 // events in the same transaction.
 func saveTaskProjection(ctx context.Context, db dbExecutor, historyID uuid.UUID, taskID, state string, statusTimestamp *time.Time, data []byte) (sessionTaskRow, error) {
 	return queryOne(ctx, db, `
@@ -821,8 +981,11 @@ func saveTaskProjection(ctx context.Context, db dbExecutor, historyID uuid.UUID,
 		ON CONFLICT (history_id, id) DO UPDATE SET
 		    state = EXCLUDED.state,
 		    status_timestamp = EXCLUDED.status_timestamp,
-		    data = EXCLUDED.data
-		RETURNING history_id, id, state, status_timestamp, data, created_at, snapshot_atespace, snapshot_uri, snapshot_fidelity, history_sequence, position
+		    data = EXCLUDED.data,
+		    projected_sequence = NULL,
+		    artifact_ids = NULL
+		RETURNING history_id, id, state, status_timestamp, data, created_at, snapshot_atespace, snapshot_uri, snapshot_fidelity,
+		    history_sequence, position, '{}'::bytea[] AS pending
 	`, pgx.RowToStructByName[sessionTaskRow], historyID, taskID, state, statusTimestamp, data)
 }
 

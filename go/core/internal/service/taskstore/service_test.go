@@ -67,7 +67,7 @@ func TestSettleTaskWakesOnlyAfterCommit(t *testing.T) {
 					pushWakes <- struct{}{}
 				}
 				before := len(wakes)
-				service := NewService(store, wakes, pushWakes)
+				service := NewService(store, wakes, pushWakes, false)
 				ctx, cancel := context.WithCancel(runtimeContext(t))
 				cancel() // A disconnected caller must not suppress the post-commit hint.
 				done := make(chan error, 1)
@@ -134,7 +134,7 @@ func TestListTasksEndsPageBySize(t *testing.T) {
 	for _, id := range []a2atype.TaskID{"task-1", "task-2", "task-3"} {
 		tasks = append(tasks, &a2atype.Task{ID: id, Artifacts: []*a2atype.Artifact{{ID: "a", Parts: a2atype.ContentParts{a2atype.NewTextPart(big)}}}})
 	}
-	service := NewService(&pagedTaskStore{tasks: tasks}, nil, nil)
+	service := NewService(&pagedTaskStore{tasks: tasks}, nil, nil, false)
 	sessionID := "00000000-0000-0000-0000-000000000001"
 	list := func(token string) *a2atype.ListTasksResponse {
 		request, err := pbconv.ToProtoListTasksRequest(&a2atype.ListTasksRequest{IncludeArtifacts: true, PageToken: token})
@@ -154,4 +154,68 @@ func TestListTasksEndsPageBySize(t *testing.T) {
 	require.Len(t, second.Tasks, 1)
 	require.Equal(t, a2atype.TaskID("task-3"), second.Tasks[0].ID)
 	require.Empty(t, second.NextPageToken)
+}
+
+type versionedTaskStore struct {
+	Store
+	task *a2atype.Task
+}
+
+func (s *versionedTaskStore) GetSessionForRuntime(_ context.Context, id, _ string) (*apiv1.Session, error) {
+	return &apiv1.Session{Id: id, A2AAuthority: substrate.ActorHost("team-a", substrate.ActorName(id), "")}, nil
+}
+
+func (s *versionedTaskStore) CreateRuntimeTask(context.Context, string, []byte, *a2atype.Task, string) (int64, error) {
+	return 1, nil
+}
+
+func (s *versionedTaskStore) GetVersionedSessionTask(context.Context, string, string) (*a2atype.Task, int64, error) {
+	return s.task, 1, nil
+}
+
+func (s *versionedTaskStore) UpdateSessionTask(context.Context, string, int64, []byte, *a2atype.Task, a2atype.Event, string) (int64, error) {
+	return 2, nil
+}
+
+func (s *versionedTaskStore) UpdateSessionTaskArtifact(context.Context, string, int64, []byte, *a2atype.TaskArtifactUpdateEvent, string) (int64, error) {
+	return 3, nil
+}
+
+func TestResponsesReportIncrementalArtifactSaves(t *testing.T) {
+	const session = "00000000-0000-0000-0000-000000000001"
+	task := &a2atype.Task{ID: "task", ContextID: "conversation", Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}}
+	wire, err := pbconv.ToProtoTask(task)
+	require.NoError(t, err)
+	chunk, err := pbconv.ToProtoStreamResponse(&a2atype.TaskArtifactUpdateEvent{
+		TaskID: task.ID, ContextID: task.ContextID,
+		Artifact: &a2atype.Artifact{ID: "answer", Parts: a2atype.ContentParts{a2atype.NewTextPart("words")}},
+	})
+	require.NoError(t, err)
+	for _, scenario := range []struct {
+		name    string
+		enabled bool
+	}{
+		{name: "Given incremental artifact saves are disabled, when a runtime creates, reads, and updates a task, assert that no response reports them and an update without the task is still stored"},
+		{name: "Given incremental artifact saves are enabled, when a runtime creates, reads, and updates a task, assert that every response reports them", enabled: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			service := NewService(&versionedTaskStore{task: task}, nil, nil, scenario.enabled)
+			ctx := runtimeContext(t)
+
+			created, err := service.CreateTask(ctx, &runtimev1.TaskStoreServiceCreateTaskRequest{SessionId: session, Task: wire})
+			require.NoError(t, err)
+			read, err := service.GetTask(ctx, &runtimev1.TaskStoreServiceGetTaskRequest{SessionId: session, TaskId: "task"})
+			require.NoError(t, err)
+			saved, err := service.UpdateTask(ctx, &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: session, Task: wire, ExpectedVersion: 1})
+			require.NoError(t, err)
+			streamed, err := service.UpdateTask(ctx, &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: session, Event: chunk, ExpectedVersion: 2})
+			require.NoError(t, err)
+
+			require.Equal(t, scenario.enabled, created.IncrementalArtifactSaves)
+			require.Equal(t, scenario.enabled, read.IncrementalArtifactSaves)
+			require.Equal(t, scenario.enabled, saved.IncrementalArtifactSaves)
+			require.Equal(t, scenario.enabled, streamed.IncrementalArtifactSaves)
+			require.Equal(t, int64(3), streamed.Version)
+		})
+	}
 }

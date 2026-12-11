@@ -287,6 +287,26 @@ telemetry:
 	require.Equal(t, map[string]string{"123": "off"}, cfg.GetTelemetry().GetResourceAttributes())
 }
 
+func TestSessionIncrementalArtifactSaves(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"omitted", "{}", false},
+		{"disabled", "sessions: {incrementalArtifactSaves: false}", false},
+		{"enabled", "sessions: {incrementalArtifactSaves: true}", true},
+	} {
+		t.Run("Given controller config with incremental artifact saves "+scenario.name+", when it loads, assert that the setting is preserved", func(t *testing.T) {
+			cfg := &configv1.ControllerConfig{}
+			require.NoError(t, config.Decode([]byte(scenario.input), cfg))
+			config.DefaultController(cfg)
+			setLogins(cfg)
+			require.NoError(t, config.Validate(cfg))
+			require.Equal(t, scenario.want, cfg.GetSessions().GetIncrementalArtifactSaves())
+		})
+	}
+}
+
 func TestYAMLConfigReadsOnlyFirstDocument(t *testing.T) {
 	cfg := &configv1.ControllerConfig{}
 	require.NoError(t, config.Decode([]byte("logging: {level: debug}\n---\n["), cfg))

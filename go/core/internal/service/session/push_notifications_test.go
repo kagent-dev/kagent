@@ -862,7 +862,7 @@ func TestPushWorkerConcurrentHTTPDelivery(t *testing.T) {
 	require.NoError(t, store.SaveTaskPushConfig(t.Context(), fastSession.Id, fastRequest.TaskId, &a2a.PushConfig{
 		ID: "fast", URL: receiver.URL + "/fast",
 	}))
-	_, err = taskstore.NewService(store, nil, wake).SettleTask(settlementContext(t, fastSession), fastRequest)
+	_, err = taskstore.NewService(store, nil, wake, false).SettleTask(settlementContext(t, fastSession), fastRequest)
 	require.NoError(t, err)
 	select {
 	case <-fastFinished:
@@ -903,7 +903,7 @@ func TestPushWorkersDrainAcrossReplicas(t *testing.T) {
 	for range 2 {
 		wake := make(chan struct{}, 1)
 		startPushWorker(t, NewPushWorker(writes, &gatedPushSender{entered: entered, release: release}, nil, wake, testPushWorkerConfig(time.Hour), noop.NewMeterProvider()))
-		services = append(services, taskstore.NewService(store, nil, wake))
+		services = append(services, taskstore.NewService(store, nil, wake, false))
 	}
 	require.Eventually(t, func() bool { return writes.idle.Load() >= 2 }, 5*time.Second, time.Millisecond)
 	for i := range 2 {

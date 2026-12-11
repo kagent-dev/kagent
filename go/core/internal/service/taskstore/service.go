@@ -30,6 +30,7 @@ type Store interface {
 	CreateRuntimeTask(context.Context, string, []byte, *a2a.Task, string) (int64, error)
 	GetVersionedSessionTask(context.Context, string, string) (*a2a.Task, int64, error)
 	UpdateSessionTask(context.Context, string, int64, []byte, *a2a.Task, a2a.Event, string) (int64, error)
+	UpdateSessionTaskArtifact(context.Context, string, int64, []byte, *a2a.TaskArtifactUpdateEvent, string) (int64, error)
 	ListSessionTasks(context.Context, string, string, a2a.TaskState, *time.Time, int, *int) ([]*a2a.Task, int, error)
 }
 
@@ -39,10 +40,17 @@ type Service struct {
 	store          Store
 	quiescenceWake chan<- struct{}
 	pushWake       chan<- struct{}
+	// incrementalArtifactSaves is reported in every response that carries a task
+	// version. Runtimes save an artifact update without its task only while it
+	// is set. The service accepts such a save either way, because a runtime acts
+	// on the last response it received.
+	incrementalArtifactSaves bool
 }
 
-func NewService(store Store, quiescenceWake, pushWake chan<- struct{}) *Service {
-	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake}
+// NewService returns the runtime persistence service. incrementalArtifactSaves
+// is sessions.incrementalArtifactSaves from controller config.
+func NewService(store Store, quiescenceWake, pushWake chan<- struct{}, incrementalArtifactSaves bool) *Service {
+	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake, incrementalArtifactSaves: incrementalArtifactSaves}
 }
 
 func (s *Service) session(ctx context.Context, sessionID string) (*apiv1.Session, error) {
@@ -72,7 +80,7 @@ func (s *Service) CreateTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	}
 	hash := sha256.Sum256(data)
 	version, err := s.store.CreateRuntimeTask(ctx, input.SessionId, hash[:], task, input.GetDispatchId())
-	return &runtimev1.TaskStoreServiceCreateTaskResponse{Version: version}, storageError(err)
+	return &runtimev1.TaskStoreServiceCreateTaskResponse{Version: version, IncrementalArtifactSaves: s.incrementalArtifactSaves}, storageError(err)
 }
 
 func (s *Service) GetTask(ctx context.Context, input *runtimev1.TaskStoreServiceGetTaskRequest) (*runtimev1.TaskStoreServiceGetTaskResponse, error) {
@@ -80,7 +88,7 @@ func (s *Service) GetTask(ctx context.Context, input *runtimev1.TaskStoreService
 		return nil, err
 	}
 	stored, err := s.getTask(ctx, input.SessionId, input.TaskId)
-	return &runtimev1.TaskStoreServiceGetTaskResponse{Stored: stored}, err
+	return &runtimev1.TaskStoreServiceGetTaskResponse{Stored: stored, IncrementalArtifactSaves: s.incrementalArtifactSaves}, err
 }
 
 func (s *Service) getTask(ctx context.Context, sessionID, taskID string) (*runtimev1.StoredTask, error) {
@@ -92,16 +100,17 @@ func (s *Service) getTask(ctx context.Context, sessionID, taskID string) (*runti
 	return &runtimev1.StoredTask{Task: wire, Version: version}, err
 }
 
+// UpdateTask persists one SDK update. An artifact update may arrive without the
+// task: the store applies it to the task it holds, so a streamed chunk costs its
+// own size on the wire rather than the size of the task. Runtimes send one only
+// after a response reported incrementalArtifactSaves.
 func (s *Service) UpdateTask(ctx context.Context, input *runtimev1.TaskStoreServiceUpdateTaskRequest) (*runtimev1.TaskStoreServiceUpdateTaskResponse, error) {
 	if _, err := s.session(ctx, input.SessionId); err != nil {
 		return nil, err
 	}
-	task, err := pbconv.FromProtoTask(input.Task)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	var event a2a.Event = task
+	var event a2a.Event
 	if input.Event != nil {
+		var err error
 		event, err = pbconv.FromProtoStreamResponse(input.Event)
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -112,8 +121,23 @@ func (s *Service) UpdateTask(ctx context.Context, input *runtimev1.TaskStoreServ
 		return nil, err
 	}
 	hash := sha256.Sum256(data)
+	if input.Task == nil {
+		update, ok := event.(*a2a.TaskArtifactUpdateEvent)
+		if !ok {
+			return nil, status.Error(codes.InvalidArgument, "task is required unless the event is an artifact update")
+		}
+		version, err := s.store.UpdateSessionTaskArtifact(ctx, input.SessionId, input.ExpectedVersion, hash[:], update, input.GetDispatchId())
+		return &runtimev1.TaskStoreServiceUpdateTaskResponse{Version: version, IncrementalArtifactSaves: s.incrementalArtifactSaves}, storageError(err)
+	}
+	task, err := pbconv.FromProtoTask(input.Task)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if event == nil {
+		event = task
+	}
 	version, err := s.store.UpdateSessionTask(ctx, input.SessionId, input.ExpectedVersion, hash[:], task, event, input.GetDispatchId())
-	return &runtimev1.TaskStoreServiceUpdateTaskResponse{Version: version}, storageError(err)
+	return &runtimev1.TaskStoreServiceUpdateTaskResponse{Version: version, IncrementalArtifactSaves: s.incrementalArtifactSaves}, storageError(err)
 }
 
 func (s *Service) ListTasks(ctx context.Context, input *runtimev1.TaskStoreServiceListTasksRequest) (*runtimev1.TaskStoreServiceListTasksResponse, error) {

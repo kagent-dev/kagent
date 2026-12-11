@@ -26,7 +26,7 @@ import a2a_pb2 as a2a__pb2
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1b\x62uf/validate/validate.proto\"K\n\nStoredTask\x12#\n\x04task\x18\x01 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskR\x04task\x12\x18\n\x07version\x18\x02 \x01(\x03R\x07version\"\xb1\x02\n!TaskStoreServiceCreateTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12+\n\x04task\x18\x02 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskB\x06\xbaH\x03\xc8\x01\x01R\x04task\x12.\n\x0b\x64ispatch_id\x18\x03 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01H\x00R\ndispatchId\x88\x01\x01:v\xbaHs\x1aq\n\x1atask_store.create_identity\x12!task and context IDs are required\x1a\x30this.task.id != \'\' && this.task.context_id != \'\'B\x0e\n\x0c_dispatch_id\">\n\"TaskStoreServiceCreateTaskResponse\x12\x18\n\x07version\x18\x01 \x01(\x03R\x07version\"k\n\x1eTaskStoreServiceGetTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n\x07task_id\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x06taskId\"X\n\x1fTaskStoreServiceGetTaskResponse\x12\x35\n\x06stored\x18\x01 \x01(\x0b\x32\x1d.kagent.runtime.v1.StoredTaskR\x06stored\"\x94\x03\n!TaskStoreServiceUpdateTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12+\n\x04task\x18\x02 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskB\x06\xbaH\x03\xc8\x01\x01R\x04task\x12\x32\n\x10\x65xpected_version\x18\x03 \x01(\x03\x42\x07\xbaH\x04\"\x02 \x00R\x0f\x65xpectedVersion\x12/\n\x05\x65vent\x18\x04 \x01(\x0b\x32\x19.lf.a2a.v1.StreamResponseR\x05\x65vent\x12.\n\x0b\x64ispatch_id\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01H\x00R\ndispatchId\x88\x01\x01:t\xbaHq\x1ao\n\x18task_store.task_identity\x12!task and context IDs are required\x1a\x30this.task.id != \'\' && this.task.context_id != \'\'B\x0e\n\x0c_dispatch_id\">\n\"TaskStoreServiceUpdateTaskResponse\x12\x18\n\x07version\x18\x01 \x01(\x03R\x07version\"\x8a\x01\n TaskStoreServiceListTasksRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12=\n\x07request\x18\x02 \x01(\x0b\x32\x1b.lf.a2a.v1.ListTasksRequestB\x06\xbaH\x03\xc8\x01\x01R\x07request\"Y\n!TaskStoreServiceListTasksResponse\x12\x34\n\x06result\x18\x01 \x01(\x0b\x32\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\x91\x01\n!TaskStoreServiceSettleTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n\x07task_id\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x06taskId\x12!\n\x07version\x18\x03 \x01(\x03\x42\x07\xbaH\x04\"\x02 \x00R\x07version\"$\n\"TaskStoreServiceSettleTaskResponse\"L\n!TaskStoreServiceReportIdleRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"$\n\"TaskStoreServiceReportIdleResponse2\xe8\x05\n\x10TaskStoreService\x12y\n\nCreateTask\x12\x34.kagent.runtime.v1.TaskStoreServiceCreateTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceCreateTaskResponse\x12p\n\x07GetTask\x12\x31.kagent.runtime.v1.TaskStoreServiceGetTaskRequest\x1a\x32.kagent.runtime.v1.TaskStoreServiceGetTaskResponse\x12y\n\nUpdateTask\x12\x34.kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse\x12v\n\tListTasks\x12\x33.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a\x34.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12y\n\nSettleTask\x12\x34.kagent.runtime.v1.TaskStoreServiceSettleTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceSettleTaskResponse\x12y\n\nReportIdle\x12\x34.kagent.runtime.v1.TaskStoreServiceReportIdleRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceReportIdleResponseBEZCgithub.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1;runtimev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1b\x62uf/validate/validate.proto\"K\n\nStoredTask\x12#\n\x04task\x18\x01 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskR\x04task\x12\x18\n\x07version\x18\x02 \x01(\x03R\x07version\"\xb1\x02\n!TaskStoreServiceCreateTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12+\n\x04task\x18\x02 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskB\x06\xbaH\x03\xc8\x01\x01R\x04task\x12.\n\x0b\x64ispatch_id\x18\x03 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01H\x00R\ndispatchId\x88\x01\x01:v\xbaHs\x1aq\n\x1atask_store.create_identity\x12!task and context IDs are required\x1a\x30this.task.id != \'\' && this.task.context_id != \'\'B\x0e\n\x0c_dispatch_id\"|\n\"TaskStoreServiceCreateTaskResponse\x12\x18\n\x07version\x18\x01 \x01(\x03R\x07version\x12<\n\x1aincremental_artifact_saves\x18\x02 \x01(\x08R\x18incrementalArtifactSaves\"k\n\x1eTaskStoreServiceGetTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n\x07task_id\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x06taskId\"\x96\x01\n\x1fTaskStoreServiceGetTaskResponse\x12\x35\n\x06stored\x18\x01 \x01(\x0b\x32\x1d.kagent.runtime.v1.StoredTaskR\x06stored\x12<\n\x1aincremental_artifact_saves\x18\x02 \x01(\x08R\x18incrementalArtifactSaves\"\xd5\x06\n!TaskStoreServiceUpdateTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12#\n\x04task\x18\x02 \x01(\x0b\x32\x0f.lf.a2a.v1.TaskR\x04task\x12\x32\n\x10\x65xpected_version\x18\x03 \x01(\x03\x42\x07\xbaH\x04\"\x02 \x00R\x0f\x65xpectedVersion\x12/\n\x05\x65vent\x18\x04 \x01(\x0b\x32\x19.lf.a2a.v1.StreamResponseR\x05\x65vent\x12.\n\x0b\x64ispatch_id\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01H\x00R\ndispatchId\x88\x01\x01:\xbc\x04\xbaH\xb8\x04\x1a\x84\x01\n\x18task_store.task_identity\x12!task and context IDs are required\x1a\x45!has(this.task) || (this.task.id != \'\' && this.task.context_id != \'\')\x1a\x90\x01\n\"task_store.task_or_artifact_update\x12\x37task is required unless the event is an artifact update\x1a\x31has(this.task) || has(this.event.artifact_update)\x1a\x9b\x02\n#task_store.artifact_update_identity\x12;an artifact update requires task, context, and artifact IDs\x1a\xb6\x01!has(this.event.artifact_update) || (this.event.artifact_update.task_id != \'\' && this.event.artifact_update.context_id != \'\' && this.event.artifact_update.artifact.artifact_id != \'\')B\x0e\n\x0c_dispatch_id\"|\n\"TaskStoreServiceUpdateTaskResponse\x12\x18\n\x07version\x18\x01 \x01(\x03R\x07version\x12<\n\x1aincremental_artifact_saves\x18\x02 \x01(\x08R\x18incrementalArtifactSaves\"\x8a\x01\n TaskStoreServiceListTasksRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12=\n\x07request\x18\x02 \x01(\x0b\x32\x1b.lf.a2a.v1.ListTasksRequestB\x06\xbaH\x03\xc8\x01\x01R\x07request\"Y\n!TaskStoreServiceListTasksResponse\x12\x34\n\x06result\x18\x01 \x01(\x0b\x32\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\x91\x01\n!TaskStoreServiceSettleTaskRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12 \n\x07task_id\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x06taskId\x12!\n\x07version\x18\x03 \x01(\x03\x42\x07\xbaH\x04\"\x02 \x00R\x07version\"$\n\"TaskStoreServiceSettleTaskResponse\"L\n!TaskStoreServiceReportIdleRequest\x12\'\n\nsession_id\x18\x01 \x01(\tB\x08\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"$\n\"TaskStoreServiceReportIdleResponse2\xe8\x05\n\x10TaskStoreService\x12y\n\nCreateTask\x12\x34.kagent.runtime.v1.TaskStoreServiceCreateTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceCreateTaskResponse\x12p\n\x07GetTask\x12\x31.kagent.runtime.v1.TaskStoreServiceGetTaskRequest\x1a\x32.kagent.runtime.v1.TaskStoreServiceGetTaskResponse\x12y\n\nUpdateTask\x12\x34.kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse\x12v\n\tListTasks\x12\x33.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a\x34.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12y\n\nSettleTask\x12\x34.kagent.runtime.v1.TaskStoreServiceSettleTaskRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceSettleTaskResponse\x12y\n\nReportIdle\x12\x34.kagent.runtime.v1.TaskStoreServiceReportIdleRequest\x1a\x35.kagent.runtime.v1.TaskStoreServiceReportIdleResponseBEZCgithub.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1;runtimev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -48,14 +48,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TASKSTORESERVICEGETTASKREQUEST'].fields_by_name['task_id']._serialized_options = b'\272H\004r\002\020\001'
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['session_id']._loaded_options = None
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['session_id']._serialized_options = b'\272H\005r\003\260\001\001'
-  _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['task']._loaded_options = None
-  _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['task']._serialized_options = b'\272H\003\310\001\001'
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['expected_version']._loaded_options = None
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['expected_version']._serialized_options = b'\272H\004\"\002 \000'
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['dispatch_id']._loaded_options = None
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST'].fields_by_name['dispatch_id']._serialized_options = b'\272H\005r\003\260\001\001'
   _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._loaded_options = None
-  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_options = b'\272Hq\032o\n\030task_store.task_identity\022!task and context IDs are required\0320this.task.id != \'\' && this.task.context_id != \'\''
+  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_options = b'\272H\270\004\032\204\001\n\030task_store.task_identity\022!task and context IDs are required\032E!has(this.task) || (this.task.id != \'\' && this.task.context_id != \'\')\032\220\001\n\"task_store.task_or_artifact_update\0227task is required unless the event is an artifact update\0321has(this.task) || has(this.event.artifact_update)\032\233\002\n#task_store.artifact_update_identity\022;an artifact update requires task, context, and artifact IDs\032\266\001!has(this.event.artifact_update) || (this.event.artifact_update.task_id != \'\' && this.event.artifact_update.context_id != \'\' && this.event.artifact_update.artifact.artifact_id != \'\')'
   _globals['_TASKSTORESERVICELISTTASKSREQUEST'].fields_by_name['session_id']._loaded_options = None
   _globals['_TASKSTORESERVICELISTTASKSREQUEST'].fields_by_name['session_id']._serialized_options = b'\272H\005r\003\260\001\001'
   _globals['_TASKSTORESERVICELISTTASKSREQUEST'].fields_by_name['request']._loaded_options = None
@@ -73,27 +71,27 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TASKSTORESERVICECREATETASKREQUEST']._serialized_start=175
   _globals['_TASKSTORESERVICECREATETASKREQUEST']._serialized_end=480
   _globals['_TASKSTORESERVICECREATETASKRESPONSE']._serialized_start=482
-  _globals['_TASKSTORESERVICECREATETASKRESPONSE']._serialized_end=544
-  _globals['_TASKSTORESERVICEGETTASKREQUEST']._serialized_start=546
-  _globals['_TASKSTORESERVICEGETTASKREQUEST']._serialized_end=653
-  _globals['_TASKSTORESERVICEGETTASKRESPONSE']._serialized_start=655
-  _globals['_TASKSTORESERVICEGETTASKRESPONSE']._serialized_end=743
-  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_start=746
-  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_end=1150
-  _globals['_TASKSTORESERVICEUPDATETASKRESPONSE']._serialized_start=1152
-  _globals['_TASKSTORESERVICEUPDATETASKRESPONSE']._serialized_end=1214
-  _globals['_TASKSTORESERVICELISTTASKSREQUEST']._serialized_start=1217
-  _globals['_TASKSTORESERVICELISTTASKSREQUEST']._serialized_end=1355
-  _globals['_TASKSTORESERVICELISTTASKSRESPONSE']._serialized_start=1357
-  _globals['_TASKSTORESERVICELISTTASKSRESPONSE']._serialized_end=1446
-  _globals['_TASKSTORESERVICESETTLETASKREQUEST']._serialized_start=1449
-  _globals['_TASKSTORESERVICESETTLETASKREQUEST']._serialized_end=1594
-  _globals['_TASKSTORESERVICESETTLETASKRESPONSE']._serialized_start=1596
-  _globals['_TASKSTORESERVICESETTLETASKRESPONSE']._serialized_end=1632
-  _globals['_TASKSTORESERVICEREPORTIDLEREQUEST']._serialized_start=1634
-  _globals['_TASKSTORESERVICEREPORTIDLEREQUEST']._serialized_end=1710
-  _globals['_TASKSTORESERVICEREPORTIDLERESPONSE']._serialized_start=1712
-  _globals['_TASKSTORESERVICEREPORTIDLERESPONSE']._serialized_end=1748
-  _globals['_TASKSTORESERVICE']._serialized_start=1751
-  _globals['_TASKSTORESERVICE']._serialized_end=2495
+  _globals['_TASKSTORESERVICECREATETASKRESPONSE']._serialized_end=606
+  _globals['_TASKSTORESERVICEGETTASKREQUEST']._serialized_start=608
+  _globals['_TASKSTORESERVICEGETTASKREQUEST']._serialized_end=715
+  _globals['_TASKSTORESERVICEGETTASKRESPONSE']._serialized_start=718
+  _globals['_TASKSTORESERVICEGETTASKRESPONSE']._serialized_end=868
+  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_start=871
+  _globals['_TASKSTORESERVICEUPDATETASKREQUEST']._serialized_end=1724
+  _globals['_TASKSTORESERVICEUPDATETASKRESPONSE']._serialized_start=1726
+  _globals['_TASKSTORESERVICEUPDATETASKRESPONSE']._serialized_end=1850
+  _globals['_TASKSTORESERVICELISTTASKSREQUEST']._serialized_start=1853
+  _globals['_TASKSTORESERVICELISTTASKSREQUEST']._serialized_end=1991
+  _globals['_TASKSTORESERVICELISTTASKSRESPONSE']._serialized_start=1993
+  _globals['_TASKSTORESERVICELISTTASKSRESPONSE']._serialized_end=2082
+  _globals['_TASKSTORESERVICESETTLETASKREQUEST']._serialized_start=2085
+  _globals['_TASKSTORESERVICESETTLETASKREQUEST']._serialized_end=2230
+  _globals['_TASKSTORESERVICESETTLETASKRESPONSE']._serialized_start=2232
+  _globals['_TASKSTORESERVICESETTLETASKRESPONSE']._serialized_end=2268
+  _globals['_TASKSTORESERVICEREPORTIDLEREQUEST']._serialized_start=2270
+  _globals['_TASKSTORESERVICEREPORTIDLEREQUEST']._serialized_end=2346
+  _globals['_TASKSTORESERVICEREPORTIDLERESPONSE']._serialized_start=2348
+  _globals['_TASKSTORESERVICEREPORTIDLERESPONSE']._serialized_end=2384
+  _globals['_TASKSTORESERVICE']._serialized_start=2387
+  _globals['_TASKSTORESERVICE']._serialized_end=3131
 # @@protoc_insertion_point(module_scope)

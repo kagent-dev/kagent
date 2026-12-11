@@ -22,6 +22,8 @@ from ._idle import IdleMonitor
 from ._telemetry import TelemetryExecutor, TelemetryRequestHandlerMixin
 
 _VERSION = "kagent.task_store.versions"
+# The task as the controller stored it at each version in _VERSION.
+_SAVED = "kagent.task_store.saved"
 _PERSISTED = "kagent.task_store.persisted"
 _NATIVE_SETTLED = "kagent.task_store.native_settled"
 _PRODUCER = "kagent.task_store.producer"
@@ -49,6 +51,9 @@ class KAgentTaskStore(TaskStore):
         self._executions: dict[str, asyncio.Event] = {}
         self._execution_lock = asyncio.Lock()
         self.idle = IdleMonitor(None, self._session_id, self.report_idle)
+        # What the controller's most recent response said about accepting an
+        # artifact update without its task. False is accepted by every controller.
+        self._incremental_artifact_saves = False
         # Drain state. draining refuses new sends; aborted fails native runs.
         self.draining = False
         self.aborted = False
@@ -133,8 +138,21 @@ class KAgentTaskStore(TaskStore):
             request = task_store_pb2.TaskStoreServiceCreateTaskRequest(task=task)
             method = self.client.task_store_service.CreateTask
         else:
-            request = task_store_pb2.TaskStoreServiceUpdateTaskRequest(task=task, expected_version=version)
+            # The SDK passes only the task. When one artifact update explains the
+            # change and the controller reports incremental artifact saves, send
+            # that instead: the controller applies it to the task it stored, so a
+            # streamed chunk is not sent with the whole task.
+            saved = self._saved(context).get(task.id) if self._incremental_artifact_saves else None
+            update = _artifact_update(saved, task) if saved is not None else None
+            if update is not None:
+                request = task_store_pb2.TaskStoreServiceUpdateTaskRequest(
+                    event=a2a_pb2.StreamResponse(artifact_update=update), expected_version=version
+                )
+            else:
+                request = task_store_pb2.TaskStoreServiceUpdateTaskRequest(task=task, expected_version=version)
             method = self.client.task_store_service.UpdateTask
+        current = a2a_pb2.Task()
+        current.CopyFrom(task)
         request.session_id = await self._session_id()
         if dispatch_id := context.state.get("headers", {}).get(_DISPATCH_HEADER):
             request.dispatch_id = dispatch_id
@@ -149,7 +167,9 @@ class KAgentTaskStore(TaskStore):
             if producer is not None and producer is not asyncio.current_task():
                 producer.cancel()
             raise
+        self._incremental_artifact_saves = result.incremental_artifact_saves
         self._versions(context)[task.id] = result.version
+        self._saved(context)[task.id] = current
         if task.status.state in (a2a_pb2.TASK_STATE_SUBMITTED, a2a_pb2.TASK_STATE_WORKING):
             if persisted := context.state.get(_PERSISTED):
                 persisted.set()
@@ -175,10 +195,18 @@ class KAgentTaskStore(TaskStore):
             )
         except grpc.aio.AioRpcError as error:
             if error.code() == grpc.StatusCode.NOT_FOUND:
-                self._versions(context).setdefault(task_id, 0)
+                if self._versions(context).setdefault(task_id, 0) == 0:
+                    self._saved(context).pop(task_id, None)
                 return None
             raise
-        self._versions(context).setdefault(task_id, response.stored.version)
+        self._incremental_artifact_saves = response.incremental_artifact_saves
+        versions = self._versions(context)
+        if task_id not in versions:
+            versions[task_id] = response.stored.version
+            # Copy: the SDK mutates the task it is given in place.
+            saved = a2a_pb2.Task()
+            saved.CopyFrom(response.stored.task)
+            self._saved(context)[task_id] = saved
         return response.stored.task
 
     async def list(self, params: a2a_pb2.ListTasksRequest, context: ServerCallContext) -> a2a_pb2.ListTasksResponse:
@@ -194,6 +222,52 @@ class KAgentTaskStore(TaskStore):
     @staticmethod
     def _versions(context: ServerCallContext) -> dict[str, int]:
         return cast(dict[str, int], context.state.setdefault(_VERSION, {}))
+
+    @staticmethod
+    def _saved(context: ServerCallContext) -> dict[str, a2a_pb2.Task]:
+        return cast(dict[str, a2a_pb2.Task], context.state.setdefault(_SAVED, {}))
+
+
+def _artifact_update(saved: a2a_pb2.Task, task: a2a_pb2.Task) -> a2a_pb2.TaskArtifactUpdateEvent | None:
+    """Return the one artifact update that turns saved into task, or None when no single one does.
+
+    The controller applies the update as the A2A SDK does: an append adds parts to
+    the artifact with that ID, anything else replaces it or adds it at the end.
+    """
+    if (
+        saved.id != task.id
+        or saved.context_id != task.context_id
+        or saved.status != task.status
+        or saved.metadata != task.metadata
+        or list(saved.history) != list(task.history)
+    ):
+        return None
+    ids = [artifact.artifact_id for artifact in saved.artifacts]
+    changed = [i for i, (old, new) in enumerate(zip(saved.artifacts, task.artifacts, strict=False)) if old != new]
+    append = False
+    if len(task.artifacts) == len(ids) + 1 and not changed:
+        artifact = task.artifacts[-1]
+        if artifact.artifact_id in ids:
+            return None
+    elif len(task.artifacts) == len(ids) and len(changed) == 1:
+        old, artifact = saved.artifacts[changed[0]], task.artifacts[changed[0]]
+        # The controller updates the first artifact with this ID.
+        if artifact.artifact_id != old.artifact_id or ids.index(old.artifact_id) != changed[0]:
+            return None
+        kept = len(old.parts)
+        grown = a2a_pb2.Artifact()
+        grown.CopyFrom(old)
+        grown.parts.extend(artifact.parts[kept:])
+        if len(artifact.parts) > kept and grown == artifact:
+            append = True
+            artifact = a2a_pb2.Artifact(artifact_id=old.artifact_id, parts=artifact.parts[kept:])
+    else:
+        return None
+    if not artifact.artifact_id:
+        return None
+    return a2a_pb2.TaskArtifactUpdateEvent(
+        task_id=task.id, context_id=task.context_id, artifact=artifact, append=append
+    )
 
 
 class _PersistingRequestHandler(DefaultRequestHandlerV2):
@@ -348,6 +422,7 @@ class _SettledExecutor(AgentExecutor):
         # can precede an in-flight save from Execute, so obtain the version at
         # the next serialized save instead of retaining that earlier read.
         context.call_context.state.pop(_VERSION, None)
+        context.call_context.state.pop(_SAVED, None)
         await self._run(self.executor.cancel, context, events)
 
     async def _run(self, operation, context, events, cancelable: bool = False):
