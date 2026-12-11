@@ -7,7 +7,7 @@ import { paths } from "@/router/routes";
 /** Where every rail icon's left edge sits, from the row's inset: the same expanded and collapsed. */
 export const NAV_INSET = 18;
 
-/** Where the docs links point, from the chart's `ui.quickstart.docsUrl`. */
+/** Where the docs links point, from the `KAGENT_UI_DOCS_URL` setting. */
 export const DOCS_URL = env("DOCS_URL");
 
 export interface NavItem {

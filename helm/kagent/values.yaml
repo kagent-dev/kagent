@@ -599,16 +599,6 @@ ui:
   # -- Prefix a reverse proxy strips before forwarding, e.g. `/ui`; root-relative URLs such as `publicBackendUrl` get it too.
   # With oauth2-proxy, set `OIDC_REDIRECT_URL` under it and restart oauth2-proxy after changing it.
   basePath: ""
-  # Text and links the UI shows on the Quickstart and the Getting started card.
-  quickstart:
-    # -- Chart the Quickstart's `helm upgrade` command names. Set it when the chart is published elsewhere.
-    chartRef: oci://ghcr.io/kagent-dev/kagent/helm/kagent
-    # -- Add `--set kagent-tools.enabled=true` to that command. When false, the Quickstart explains the option instead.
-    enableToolsHint: true
-    # -- Where the UI's docs links point.
-    docsUrl: https://kagent.dev/docs/kagent
-    # -- Show the GitHub and Community links on the Getting started card.
-    showCommunityLinks: true
   # -- Pod-level security context for the UI pod. Overrides the global podSecurityContext.
   # @default -- (uses global podSecurityContext)
   podSecurityContext: {}

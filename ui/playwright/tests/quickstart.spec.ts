@@ -769,7 +769,7 @@ test("quickstart: agents cannot be made until the harness exists", async ({ page
   await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
 });
 
-test("quickstart: the chart ref, tools hint and docs link from the chart reach the command, the note and the links", async ({ page }) => {
+test("quickstart: the chart ref, tools hint and docs link settings reach the command, the note and the links", async ({ page }) => {
   await page.addInitScript(() => {
     const quickstart = {
       CHART_REF: "oci://registry.example.com/charts/kagent",
