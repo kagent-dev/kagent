@@ -5,12 +5,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -225,7 +228,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		if req.Config != nil {
 			historyLength = req.Config.HistoryLength
 		}
-		task, err := s.acceptedTask(ctx, session.Id, initialID, historyLength)
+		task, err := s.acceptedTask(ctx, session.Id, req.Message, historyLength)
 		if err != nil {
 			return nil, err
 		}
@@ -616,12 +619,45 @@ func interactionStoreError(ctx context.Context, err error) error {
 }
 
 // acceptedTask recovers an admitted first message without dispatching it again.
-func (s *InteractionService) acceptedTask(ctx context.Context, sessionID, messageID string, historyLength *int) (*a2atype.Task, error) {
-	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", messageID)
+func (s *InteractionService) acceptedTask(ctx context.Context, sessionID string, message *a2atype.Message, historyLength *int) (*a2atype.Task, error) {
+	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", message.ID)
 	if err != nil {
 		return nil, interactionStoreError(ctx, err)
 	}
-	return shapeTask(task, historyLength, true), nil
+	for _, saved := range task.History {
+		if saved == nil || saved.ID != message.ID {
+			continue
+		}
+		original, err := openingContent(saved)
+		if err != nil {
+			return nil, interactionStoreError(ctx, err)
+		}
+		retry, err := openingContent(message)
+		if err != nil {
+			return nil, a2atype.ErrInvalidParams
+		}
+		if !proto.Equal(original, retry) {
+			return nil, interactionStoreError(ctx, database.ErrIdempotencyConflict)
+		}
+		return shapeTask(task, historyLength, true), nil
+	}
+	return nil, interactionStoreError(ctx, errors.New("accepted message missing from task history"))
+}
+
+// Routing IDs and the gateway timeline stamp can be assigned after the first send.
+func openingContent(message *a2atype.Message) (proto.Message, error) {
+	content := *message
+	content.ContextID, content.TaskID = "", ""
+	content.Metadata = maps.Clone(message.Metadata)
+	delete(content.Metadata, apia2a.TimelinePositionMetadataKey)
+	if len(content.Metadata) == 0 {
+		content.Metadata = nil
+	}
+	req, err := pbconv.ToProtoSendMessageRequest(&a2atype.SendMessageRequest{Message: &content})
+	if err != nil {
+		return nil, err
+	}
+	return req.Message, nil
 }
 
 func (s *InteractionService) taskSession(ctx context.Context, agent types.NamespacedName, verb auth.Verb, taskID a2atype.TaskID) (*apiv1.Session, error) {
