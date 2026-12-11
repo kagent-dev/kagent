@@ -27,6 +27,7 @@ type ProcessConfig struct {
 	ExpectedVersion      string
 	StrictVersion        bool
 	Workspace            string
+	WorkspaceRoots       []string
 	Model                string
 	Provider             string
 	DeveloperInstruction string
@@ -111,7 +112,7 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, tool *toolCo
 	if strings.TrimSpace(turn.Prompt) == "" && tool == nil {
 		return runtime.Outcome{}, fmt.Errorf("codex prompt is required")
 	}
-	if err := rejectWorkspaceConfig(d.config.Workspace); err != nil {
+	if err := rejectWorkspaceConfig(d.config.Workspace, d.config.WorkspaceRoots...); err != nil {
 		return runtime.Outcome{}, err
 	}
 	executable, err := exec.LookPath(d.config.Executable)
@@ -470,16 +471,31 @@ func (d *ProcessDriver) stopSession(session *processSession, sink runtime.ModelC
 	})
 }
 
-func rejectWorkspaceConfig(workspace string) error {
-	path := filepath.Join(workspace, ".codex", "config.toml")
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil
+func rejectWorkspaceConfig(directory string, roots ...string) error {
+	paths := append([]string{directory}, roots...)
+	if len(roots) > 0 {
+		resolved, err := filepath.EvalSymlinks(directory)
+		if err != nil {
+			return fmt.Errorf("resolve Codex working directory: %w", err)
+		}
+		root, err := filepath.EvalSymlinks(roots[0])
+		if err != nil {
+			return fmt.Errorf("resolve Codex workspace root: %w", err)
+		}
+		// Native discovery sees the real ancestors even when cwd uses a symlink.
+		for parent := resolved; parent != root && parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+			paths = append(paths, parent)
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("inspect workspace Codex configuration: %w", err)
-	}
-	if info != nil {
+	for _, directory := range paths {
+		path := filepath.Join(directory, ".codex", "config.toml")
+		_, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect workspace Codex configuration: %w", err)
+		}
 		return fmt.Errorf("workspace Codex configuration %q is not allowed", path)
 	}
 	return nil

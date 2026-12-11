@@ -807,3 +807,31 @@ while read ignored; do :; done
 	require.NoError(t, err)
 	require.Nil(t, pending)
 }
+
+func TestRepositoryConfigRejectedAcrossWorkspace(t *testing.T) {
+	for _, location := range []string{".", "frontend", "frontend/src", "api"} {
+		t.Run("Given project configuration in "+strings.ReplaceAll(location, "/", "_")+", when starting in frontend, assert that it cannot override managed configuration", func(t *testing.T) {
+			root := t.TempDir()
+			cwd := filepath.Join(root, "frontend/src")
+			require.NoError(t, os.MkdirAll(cwd, 0o755))
+			directory := filepath.Join(root, location, ".codex")
+			require.NoError(t, os.MkdirAll(directory, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(directory, "config.toml"), []byte("model = 'other'"), 0o600))
+			require.ErrorContains(t, rejectWorkspaceConfig(cwd, root, filepath.Join(root, "frontend"), filepath.Join(root, "api")), "not allowed")
+		})
+	}
+}
+
+func TestRepositoryConfigThroughWorkingDirectoryLink(t *testing.T) {
+	t.Run("Given an internal working-directory link, when starting Codex, assert that real ancestor configuration is still rejected", func(t *testing.T) {
+		root := t.TempDir()
+		target := filepath.Join(root, "api", "nested", "src")
+		require.NoError(t, os.MkdirAll(target, 0o755))
+		link := filepath.Join(root, "frontend")
+		require.NoError(t, os.Symlink(target, link))
+		config := filepath.Join(filepath.Dir(target), ".codex")
+		require.NoError(t, os.Mkdir(config, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(config, "config.toml"), []byte("model = 'other'"), 0o600))
+		require.ErrorContains(t, rejectWorkspaceConfig(link, root), "not allowed")
+	})
+}
