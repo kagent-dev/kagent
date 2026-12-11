@@ -51,6 +51,16 @@ type AskUserResponse struct {
 
 func (*AskUserResponse) isInputResponse() {}
 
+// URLElicitationResponse uses the project's A2A HITL completion contract:
+// accept confirms the person finished at the URL; decline and cancel refuse it.
+// MCP URL-mode accept only consents to opening the URL.
+type URLElicitationResponse struct {
+	ID     string
+	Action string
+}
+
+func (*URLElicitationResponse) isInputResponse() {}
+
 // EventSink receives ordered incremental runtime activity. Terminal state is
 // returned as an Outcome from the runner rather than mixed into this stream.
 type EventSink interface {
@@ -190,6 +200,18 @@ type AskUserRequest struct {
 }
 
 func (*AskUserRequest) isInputRequest() {}
+
+// URLElicitationRequest relays an MCP server's URL mode elicitation, such as a
+// sign-in link, while retaining the session continuation for a later retry.
+type URLElicitationRequest struct {
+	ID            string
+	Server        string
+	Message       string
+	URL           string
+	ElicitationID string
+}
+
+func (*URLElicitationRequest) isInputRequest() {}
 
 type AskUserQuestion struct {
 	ID       string
