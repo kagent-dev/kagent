@@ -36,6 +36,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "kagent.fullname" . }}-ui
+      automountServiceAccountToken: false
       volumes:
         - name: tmp
           emptyDir:
