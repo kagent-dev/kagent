@@ -27,7 +27,6 @@ from google.adk.a2a.executor.a2a_agent_executor import (
 from google.adk.a2a.executor.a2a_agent_executor import (
     A2aAgentExecutorConfig as UpstreamA2aAgentExecutorConfig,
 )
-from google.adk.events import Event, EventActions
 from google.adk.flows.llm_flows.functions import REQUEST_CONFIRMATION_FUNCTION_CALL_NAME
 from google.adk.runners import Runner
 from google.adk.sessions import Session
@@ -54,11 +53,17 @@ from typing_extensions import override
 from ._bearer_token import bearer_token, extract_bearer_token
 from ._mcp_toolset import is_anyio_cross_task_cancel_scope_error
 from ._remote_a2a_tool import SubagentSessionProvider
+from ._request_headers import HEADERS_STATE_KEY
 from .converters.event_converter import convert_event_to_a2a_events, serialize_metadata_value
 from .converters.part_converter import convert_a2a_part_to_genai_part, convert_genai_part_to_a2a_part
 from .converters.request_converter import convert_a2a_request_to_adk_run_args
 
 logger = logging.getLogger("kagent_adk." + __name__)
+
+# Key under which the A2A server stores inbound request headers in the
+# per-request call context (see kagent.core.a2a._requests). This is request
+# memory, not session state.
+_CALL_CONTEXT_HEADERS_KEY = "headers"
 
 
 class A2aAgentExecutorConfig(BaseModel):
@@ -531,6 +536,18 @@ class A2aAgentExecutor(UpstreamA2aAgentExecutor):
         # ensure the session exists
         session = await self._prepare_session(context, run_args, runner)
 
+        # Hand this request's headers to the run as temp-scoped state, for
+        # normal and HITL-resume requests alike. Headers carry credentials, so
+        # they must live for this turn only and never be stored: a resumed turn
+        # reads its own request's headers, not the ones of the turn that paused.
+        call_state = context.call_context.state if context.call_context else {}
+        headers = call_state.get(_CALL_CONTEXT_HEADERS_KEY, {})
+        headers = headers if isinstance(headers, dict) else {}
+        run_args["state_delta"] = {HEADERS_STATE_KEY: headers}
+        # Also stash the token in a ContextVar for consumers with no
+        # callback_context of their own - see _bearer_token.py.
+        bearer_token.set(extract_bearer_token(headers))
+
         # HITL resume: translate A2A approval/rejection to ADK FunctionResponse
         decision = extract_decision_from_message(context.message)
         if decision:
@@ -538,25 +555,6 @@ class A2aAgentExecutor(UpstreamA2aAgentExecutor):
             if parts:
                 run_args["new_message"] = genai_types.Content(role="user", parts=parts)
             # Fall through to normal execution with the constructed FunctionResponse
-        else:
-            # Normal flow: set request headers to session state
-            headers = context.call_context.state.get("headers", {})
-            headers = headers if isinstance(headers, dict) else {}
-            state_changes = {
-                "headers": headers,
-            }
-            # Also stash the token in a ContextVar for consumers with no
-            # callback_context of their own - see _bearer_token.py.
-            bearer_token.set(extract_bearer_token(headers))
-
-            actions_with_update = EventActions(state_delta=state_changes)
-            system_event = Event(
-                invocation_id="header_update",
-                author="system",
-                actions=actions_with_update,
-            )
-
-            await runner.session_service.append_event(session, system_event)
 
         # create invocation context
         invocation_context = runner._new_invocation_context(
