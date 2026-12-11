@@ -22,6 +22,7 @@ from kagent.core.a2a._requests import KAgentUser
 import kagent.adk._agent_executor as executor_module
 from kagent.adk._agent_executor import A2aAgentExecutor, A2aAgentExecutorConfig
 from kagent.adk._bearer_token import bearer_token
+from kagent.adk._request_headers import HEADERS_STATE_KEY
 from kagent.adk._request_identity import request_user_id
 
 
@@ -57,7 +58,7 @@ def test_request_converter_adds_headers_without_mutating_message_metadata(stream
     run_request = executor._convert_request(context, None)
 
     assert run_request.run_config.streaming_mode == expected_mode
-    assert run_request.state_delta == {"headers": {"authorization": "Bearer token"}}
+    assert run_request.state_delta == {HEADERS_STATE_KEY: {"authorization": "Bearer token"}}
     assert not context.message.metadata
 
 
