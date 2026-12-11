@@ -424,7 +424,11 @@ function Row({
             }}
           >
             {/* Centred on the input's first 32px line. */}
-            <span css={{ flexShrink: 0, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: "32px" }}>Deny reason</span>
+            <span css={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: "32px" }}>
+              {/* The row's denied icon, so the field reads as part of that choice. */}
+              <Ban size={13} aria-hidden css={{ color: theme.color.dangerText }} />
+              Deny reason
+            </span>
             {controls.reasonField(tool)}
           </label>
         </Collapse>
