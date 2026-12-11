@@ -92,6 +92,7 @@ import {
   SPECIALISTS,
   specialistTemplate,
   specialistUnavailable,
+  toolsHintEnabled,
   templateName,
   toolServer,
   unavailableReason,
@@ -102,6 +103,7 @@ const { Text, Title } = Typography;
 // Settings load synchronously before any module runs, so these are read once.
 const NS = quickstartNamespace();
 const ENABLE_EXAMPLES_COMMAND = enableExamplesCommand();
+const TOOLS_HINT = toolsHintEnabled();
 
 /** A plain line per built-in skill. A skill missing here shows the catalog's own text. */
 const SKILL_SUMMARIES: Record<string, string> = {
@@ -905,8 +907,16 @@ export function QuickstartPage() {
                       title="Built-in skills are disabled"
                       description={
                         <>
-                          These templates need the built-in skills to proceed with the Quickstart wizard. To enable
-                          them, set <code>examples.enabled</code> and <code>kagent-tools.enabled</code> with this command, then reload. See the{" "}
+                          These templates need the built-in skills to proceed with the Quickstart wizard.{" "}
+                          {TOOLS_HINT ? (
+                            <>
+                              To enable them, set <code>examples.enabled</code> and <code>kagent-tools.enabled</code> with this
+                              command, then reload.
+                            </>
+                          ) : (
+                            <>Turn on <code>examples.enabled</code> with this command. The skills also need the tool server. Then reload.</>
+                          )}{" "}
+                          See the{" "}
                           <a href={DOCS_URL} target="_blank" rel="noreferrer" css={inlineLink(theme)}>
                             docs
                             <ExternalLink size={12} aria-hidden css={{ marginLeft: 3, verticalAlign: "-1px" }} />
@@ -915,6 +925,14 @@ export function QuickstartPage() {
                           <div css={{ marginTop: theme.space(2), minWidth: 0 }}>
                             <CodeBlock code={ENABLE_EXAMPLES_COMMAND} fence="bash" copyable testId="quickstart-enable-command" />
                           </div>
+                          {TOOLS_HINT ? null : (
+                            <p data-testid="quickstart-tools-note" css={{ margin: `${theme.space(2)} 0 0` }}>
+                              The example skills need the tool server. If it is off, add{" "}
+                              <code>--set kagent-tools.enabled=true</code> to turn it on. By default, that gives its service
+                              account cluster-admin. You can narrow it with <code>kagent-tools.rbac.readOnly</code> or{" "}
+                              <code>kagent-tools.rbac.namespaces</code>.
+                            </p>
+                          )}
                         </>
                       }
                     />
@@ -1034,7 +1052,9 @@ export function QuickstartPage() {
                 {current && step < steps.length - 1 ? (
                   <Tooltip
                     title={skillsBlock
-                      ? "Needs built-in skills. Set examples.enabled and kagent-tools.enabled in the Helm chart."
+                      ? TOOLS_HINT
+                        ? "Needs built-in skills. Set examples.enabled and kagent-tools.enabled in the Helm chart."
+                        : "Needs built-in skills. Set examples.enabled and turn on the tool server (kagent-tools.enabled)."
                       : modelBlocksNext
                         ? "Pick or create a model first."
                         : createBlocksNext && !working && current.key === "templates"

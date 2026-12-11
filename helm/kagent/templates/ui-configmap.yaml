@@ -33,4 +33,8 @@ data:
   KAGENT_UI_RELEASE_NAME: {{ .Release.Name | quote }}
   KAGENT_UI_RELEASE_NAMESPACE: {{ .Release.Namespace | quote }}
   KAGENT_UI_CHART_VERSION: {{ .Chart.Version | quote }}
+  KAGENT_UI_CHART_REF: {{ dig "ui" "quickstart" "chartRef" "oci://ghcr.io/kagent-dev/kagent/helm/kagent" .Values.AsMap | quote }}
+  KAGENT_UI_ENABLE_TOOLS_HINT: {{ dig "ui" "quickstart" "enableToolsHint" true .Values.AsMap | toString | quote }}
+  KAGENT_UI_DOCS_URL: {{ dig "ui" "quickstart" "docsUrl" "https://kagent.dev/docs/kagent" .Values.AsMap | quote }}
+  KAGENT_UI_SHOW_COMMUNITY_LINKS: {{ dig "ui" "quickstart" "showCommunityLinks" true .Values.AsMap | toString | quote }}
 {{- end }}

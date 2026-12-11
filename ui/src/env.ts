@@ -40,6 +40,14 @@ export interface EnvironmentVariables {
   RELEASE_NAMESPACE: string;
   /** Empty when unknown, and the command then leaves out `--version`. */
   CHART_VERSION: string;
+  /** Chart the Quickstart's `helm upgrade` command names. */
+  CHART_REF: string;
+  /** `"false"` leaves `--set kagent-tools.enabled=true` out of that command and shows a note instead. */
+  ENABLE_TOOLS_HINT: string;
+  /** Where the docs links point. */
+  DOCS_URL: string;
+  /** `"false"` hides the GitHub and Community links on the dashboard's Getting started card. */
+  SHOW_COMMUNITY_LINKS: string;
 }
 
 /**
@@ -68,6 +76,10 @@ export const CORE_ENV_VARS = {
   RELEASE_NAME: "KAGENT_UI_RELEASE_NAME",
   RELEASE_NAMESPACE: "KAGENT_UI_RELEASE_NAMESPACE",
   CHART_VERSION: "KAGENT_UI_CHART_VERSION",
+  CHART_REF: "KAGENT_UI_CHART_REF",
+  ENABLE_TOOLS_HINT: "KAGENT_UI_ENABLE_TOOLS_HINT",
+  DOCS_URL: "KAGENT_UI_DOCS_URL",
+  SHOW_COMMUNITY_LINKS: "KAGENT_UI_SHOW_COMMUNITY_LINKS",
 } as const satisfies Record<keyof EnvironmentVariables, string>;
 
 /**
@@ -89,6 +101,10 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   RELEASE_NAME: "kagent",
   RELEASE_NAMESPACE: "kagent",
   CHART_VERSION: "",
+  CHART_REF: "oci://ghcr.io/kagent-dev/kagent/helm/kagent",
+  ENABLE_TOOLS_HINT: "true",
+  DOCS_URL: "https://kagent.dev/docs/kagent",
+  SHOW_COMMUNITY_LINKS: "true",
 };
 
 declare global {
