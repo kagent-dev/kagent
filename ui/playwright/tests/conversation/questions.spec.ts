@@ -195,7 +195,10 @@ test("conversation: a tool approval is decided and its outcomes land on the tool
   // Allow one, deny the other with a reason.
   await prompt.getByRole("button", { name: "Allow", exact: true }).first().click();
   await prompt.getByRole("button", { name: "Deny", exact: true }).nth(1).click();
-  await prompt.getByTestId(/conversation-approval-reason-/).fill("Cart must stay up");
+  // The reason opens in a popover from Deny, outside the prompt.
+  await page.getByTestId(/conversation-approval-reason-/).fill("Cart must stay up");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId(/conversation-approval-reason-/)).toBeHidden();
 
   await prompt.getByTestId("conversation-approval-submit").click();
   // The calls' own tool group shows each decision; no separate record card.

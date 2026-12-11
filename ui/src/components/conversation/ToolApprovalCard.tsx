@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, RotateCcw, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
-import { ConfigProvider, Tooltip } from "antd";
+import { ConfigProvider, Popover, Tooltip } from "antd";
 import { useLocation } from "react-router-dom";
 import type { HitlTool, ToolApprovalDecision, ToolsResponse } from "@/api";
 import { ResourceLink } from "@/components/common/ResourceLink";
@@ -269,6 +269,9 @@ function Row({
   const state = decision === undefined ? "pending" : decision.approved ? "approved" : "rejected";
   // Layout effect: the prompt's unmount cleanup runs before the outcome tag's mount effect reads it.
   const choicesRef = useRef<HTMLDivElement>(null);
+  // With row buttons, the reason opens in a popover from Deny, so nothing below shifts.
+  const [isReasonOpen, setReasonOpen] = useState(false);
+  const reasonRef = useRef<HTMLDivElement>(null);
   const hasControls = Boolean(controls);
   useLayoutEffect(() => {
     if (!hasControls) return;
@@ -370,16 +373,46 @@ function Row({
             >
               {tool.urlElicitation ? "Done" : "Allow"}
             </ApprovalButton>
-            <ApprovalButton
-              kind="deny"
-              isOn={state === "rejected"}
-              isOff={state === "approved"}
-              icon={<X size={ICON} aria-hidden />}
-              disabled={controls?.isLocked}
-              onClick={() => controls?.decide(tool.id, false)}
-            >
-              Deny
-            </ApprovalButton>
+            <ConfigProvider theme={{ token: { motion: false } }}>
+              <Popover
+                open={Boolean(controls) && state === "rejected" && isReasonOpen}
+                onOpenChange={setReasonOpen}
+                // Mounted in a portal after the click, so autoFocus misses it; focus once shown.
+                afterOpenChange={(open) => open && reasonRef.current?.querySelector("textarea")?.focus()}
+                trigger="click"
+                placement="bottomRight"
+                arrow={false}
+                title="Reason (optional)"
+                content={
+                  controls ? (
+                    <div
+                      ref={reasonRef}
+                      css={{ width: 300, maxWidth: "calc(100vw - 32px)" }}
+                      // Enter or Escape closes it back to Deny; Shift+Enter is a new line.
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey)) return;
+                        event.preventDefault();
+                        setReasonOpen(false);
+                        choicesRef.current?.querySelectorAll("button")[1]?.focus();
+                      }}
+                    >
+                      {controls.reasonField(tool)}
+                    </div>
+                  ) : null
+                }
+              >
+                <ApprovalButton
+                  kind="deny"
+                  isOn={state === "rejected"}
+                  isOff={state === "approved"}
+                  icon={<X size={ICON} aria-hidden />}
+                  disabled={controls?.isLocked}
+                  onClick={() => controls?.decide(tool.id, false)}
+                >
+                  Deny
+                </ApprovalButton>
+              </Popover>
+            </ConfigProvider>
             {/* Its space is kept while hidden, so choosing doesn't shift the row. */}
             <ConfigProvider theme={{ token: { motion: false } }}>
               <Tooltip title="Reset">
@@ -410,8 +443,8 @@ function Row({
       </div>
       {controls?.rowExtra ? controls.rowExtra(tool) : null}
       {controls ? (
-        // Slides open rather than popping in under the row.
-        <Collapse open={state === "rejected"} lazy>
+        // A lone tool has no row buttons, so its reason slides open under the row.
+        <Collapse open={!hasChoices && state === "rejected"} lazy>
           <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>
             {controls.reasonField(tool)}
           </div>
