@@ -452,6 +452,11 @@ func (p *TokenPropagationPlugin) HeaderProvider(ctx context.Context) map[string]
 
 	entry, ok := p.getCachedToken(sessionID, subject)
 	if !ok {
+		// Plain propagation already forwards the incoming bearer on MCP requests.
+		// A child session can legitimately have no cache entry of its own.
+		if p.integration == nil {
+			return nil
+		}
 		// The caller is identified but has no usable entry, so this request loses
 		// its delegated identity. Reported above debug: nothing else says so.
 		p.logger.WarnContext(ctx, "no valid cached STS token for this caller, MCP request will use existing headers", "session_id", sessionID)

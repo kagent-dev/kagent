@@ -412,6 +412,17 @@ spec:
                             work to this binding.
                           minLength: 1
                           type: string
+                        mode:
+                          description: |-
+                            Mode selects how the parent runs the subagent. Omitting it selects Handoff.
+                            AsTool returns each call's result to the parent from a fresh in-memory ADK
+                            session in the same Actor. An MCP request for URL elicitation fails the
+                            call. The Go ADK implements this mode. BYO images
+                            must implement the binding themselves.
+                          enum:
+                          - Handoff
+                          - AsTool
+                          type: string
                         name:
                           minLength: 1
                           type: string

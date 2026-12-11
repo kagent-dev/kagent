@@ -12,9 +12,12 @@ import (
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/runner"
 	adksession "google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/agenttool"
 	"google.golang.org/genai"
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
@@ -75,7 +78,12 @@ func storedTaskWithUsage(input, output, total float64) *a2atype.Task {
 // executor and returns the terminal status update.
 func runUsageAgent(t *testing.T, storedTask *a2atype.Task, responses ...model.LLMResponse) *a2atype.TaskStatusUpdateEvent {
 	t.Helper()
-	executor := newUsageExecutor(t, scriptedAgent(t, nil, responses...))
+	return executeUsageTurn(t, scriptedAgent(t, nil, responses...), storedTask)
+}
+
+func executeUsageTurn(t *testing.T, agent adkagent.Agent, storedTask *a2atype.Task) *a2atype.TaskStatusUpdateEvent {
+	t.Helper()
+	executor := newUsageExecutor(t, agent)
 	reqCtx := &a2asrv.ExecutorContext{
 		TaskID:     "task-1",
 		ContextID:  "context-1",
@@ -470,5 +478,44 @@ func TestRunningUsageTracksOnlyTheLatestExecution(t *testing.T) {
 	untrackSecond()
 	if got := running.of("task-1"); got != nil {
 		t.Fatalf("of(task-1) = %p, want nil after the execution ends", got)
+	}
+}
+
+type usageTestModel struct {
+	responses []model.LLMResponse
+}
+
+func (*usageTestModel) Name() string                     { return "usage-test" }
+func (*usageTestModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (m *usageTestModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		response := m.responses[0]
+		m.responses = m.responses[1:]
+		yield(&response, nil)
+	}
+}
+
+func TestTurnUsageIncludesCalledSubagent(t *testing.T) {
+	childResponse := usageResponse("child result", 10, 5, 15)
+	childResponse.ModelVersion = "child-model"
+	child, err := llmagent.New(llmagent.Config{Name: "child", Model: &usageTestModel{responses: []model.LLMResponse{childResponse}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := usageResponse("", 2, 3, 5)
+	call.Content.Parts = []*genai.Part{genai.NewPartFromFunctionCall("child", map[string]any{"request": "review"})}
+	parent, err := llmagent.New(llmagent.Config{Name: "parent", Model: &usageTestModel{responses: []model.LLMResponse{call, usageResponse("parent answer", 4, 1, 5)}}, Tools: []tool.Tool{agenttool.New(child, nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	terminal := executeUsageTurn(t, parent, nil)
+	if terminal.Status.State != a2atype.TaskStateCompleted {
+		t.Fatalf("task status = %+v", terminal.Status)
+	}
+	usage := usageFrom(t, terminal)
+	assertTotals(t, usage, 16, 9, 25)
+	if len(usage.Models) != 2 || usage.Models[0].Model != "child-model" || usage.Models[0].TotalTokens != 15 {
+		t.Fatalf("model usage = %+v, want child usage of 15 plus parent usage", usage.Models)
 	}
 }

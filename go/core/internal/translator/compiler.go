@@ -58,6 +58,7 @@ type resolvedTemplate struct {
 type resolvedTemplateBinding struct {
 	Name        string
 	Description string
+	Mode        v1alpha3.SubAgentMode
 	Agent       *resolvedTemplate
 }
 
@@ -90,6 +91,7 @@ type ResolvedMCPTool struct {
 type AgentInputBinding struct {
 	Name        string
 	Description string
+	Mode        v1alpha3.SubAgentMode
 	Agent       *AgentInput
 }
 
@@ -280,7 +282,7 @@ func (c *Compiler) resolveTree(ctx context.Context, harness *HarnessConfiguratio
 			if child {
 				return nil, NewValidationError("consecutive Shared AgentTemplate tools exceed the kagent runtime boundary")
 			}
-			resolved.Shared = append(resolved.Shared, resolvedTemplateBinding{Name: binding.Name, Description: binding.Description, Agent: agent})
+			resolved.Shared = append(resolved.Shared, resolvedTemplateBinding{Name: binding.Name, Description: binding.Description, Mode: binding.Mode, Agent: agent})
 		}
 		return resolved, nil
 	}
@@ -352,7 +354,10 @@ func (c *Compiler) buildInputs(ctx context.Context, tree *resolvedTemplateTree) 
 			if err != nil {
 				return nil, err
 			}
-			input.Shared = append(input.Shared, AgentInputBinding{Name: binding.Name, Description: binding.Description, Agent: child})
+			if err := validateSubAgentMode(harnessType(tree.Harness), binding.Name, binding.Mode, input, child); err != nil {
+				return nil, err
+			}
+			input.Shared = append(input.Shared, AgentInputBinding{Name: binding.Name, Description: binding.Description, Mode: binding.Mode, Agent: child})
 		}
 		return input, nil
 	}
