@@ -89,6 +89,7 @@ from kagent.adk._approval import make_approval_callback
 from kagent.adk._mcp_apps import MCPAppToolNames, make_mcp_app_model_result_callback
 from kagent.adk._mcp_toolset import KAgentMcpToolset
 from kagent.adk._remote_a2a_tool import KAgentRemoteA2AToolset
+from kagent.adk._request_headers import HEADERS_STATE_KEY
 from kagent.adk.models._anthropic import FoundryAnthropic, KAgentAnthropicLlm
 from kagent.adk.models._bedrock import KAgentBedrockLlm
 from kagent.adk.models._gemini import KAgentGeminiLlm, KAgentGeminiVertexAILlm
@@ -106,9 +107,6 @@ logger = logging.getLogger(__name__)
 PROXY_HOST_HEADER = "x-kagent-host"
 
 DEFAULT_TIMEOUT = 30.0
-
-# Key used to store headers in session state
-HEADERS_STATE_KEY = "headers"
 
 
 def create_header_provider(
