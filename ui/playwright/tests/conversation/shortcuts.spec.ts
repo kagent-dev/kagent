@@ -4,9 +4,8 @@ import { agentConversation, instances, loadPage, routes } from "../../helpers/ap
 import { beginTurn, expectTurnFinished } from "../../helpers/conversation";
 import { LIFECYCLE_TIMEOUT } from "../../helpers/resource";
 
-test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
-
 /** The shortcuts dialog: opened by key and button, and a Send shortcut changed, cleared and reset. */
+test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
 const fromReader = (page: Page, text: string) =>
   page.locator('[data-testid="conversation-message"][data-role="user"]').filter({ hasText: text });
