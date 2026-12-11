@@ -10,7 +10,7 @@ import { backLinkState } from "@/router/backLink";
 import { mcpServerTo } from "@/router/routes";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { ApprovalButton, ApprovalOutcome } from "./ApprovalButton";
-import { Collapse, ExpandAllButton } from "./Collapse";
+import { Collapse, ExpandAllButton, NO_MOTION } from "./Collapse";
 import { Payload } from "./ToolCallCard";
 import { mix, useNestedTile } from "./markdownPalette";
 import { stableJson } from "./stableJson";
@@ -381,7 +381,7 @@ function Row({
               Deny
             </ApprovalButton>
             {/* Its space is kept while hidden, so choosing doesn't shift the row. */}
-            <ConfigProvider theme={{ token: { motion: false } }}>
+            <ConfigProvider theme={NO_MOTION}>
               <Tooltip title="Reset">
                 <ApprovalButton
                   kind="quiet"
@@ -460,7 +460,7 @@ export function ApprovalOutcomeTag({ tool, approved }: { tool: HitlTool; approve
   }, [tool.id]);
   const state = approved ? "approved" : "rejected";
   return (
-    <ConfigProvider theme={{ token: { motion: false } }}>
+    <ConfigProvider theme={NO_MOTION}>
       <Tooltip title={outcomeNote(state, tool)} placement="left">
         <ApprovalOutcome
           ref={tagRef}
@@ -564,7 +564,7 @@ function StatusIcon({ state, label }: { state: "pending" | "approved" | "rejecte
     : <CircleDashed {...props} css={{ color: theme.color.warningText }} />;
   // The icon is the row's only status, so it names it on hover and to screen readers.
   return (
-    <ConfigProvider theme={{ token: { motion: false } }}>
+    <ConfigProvider theme={NO_MOTION}>
       <Tooltip title={label}>
         <span role="img" aria-label={label} data-testid="conversation-approval-status" css={{ display: "inline-flex", flexShrink: 0, marginTop: 3 }}>
           {icon}

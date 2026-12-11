@@ -3,6 +3,9 @@ import { useTheme } from "@emotion/react";
 import { ConfigProvider, Tooltip } from "antd";
 import { ListChevronsDownUp, ListChevronsUpDown } from "lucide-react";
 
+/** One shared object, so antd hashes its theme once instead of per instance. */
+export const NO_MOTION = { token: { motion: false } };
+
 const DURATION = "50ms";
 
 /**
@@ -49,7 +52,7 @@ export function ExpandAllButton({
   const label = isAllOpen ? "Collapse all" : "Expand all";
   const Icon = isAllOpen ? ListChevronsDownUp : ListChevronsUpDown;
   return (
-    <ConfigProvider theme={{ token: { motion: false } }}>
+    <ConfigProvider theme={NO_MOTION}>
       <Tooltip title={label}>
         <button
           type="button"

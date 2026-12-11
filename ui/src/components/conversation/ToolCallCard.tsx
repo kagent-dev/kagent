@@ -6,7 +6,7 @@ import type { ConversationDataPart, ToolsResponse } from "@/api";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { markdownPalette, useNestedTile, type SyntaxColors } from "./markdownPalette";
-import { Collapse, EXPAND_ALL_WIDTH, ExpandAllButton } from "./Collapse";
+import { Collapse, EXPAND_ALL_WIDTH, ExpandAllButton, NO_MOTION } from "./Collapse";
 import { CodeFrame } from "./CodeFrame";
 import { CODE_METRICS } from "./codeMetrics";
 import { stableJson } from "./stableJson";
@@ -420,7 +420,7 @@ function StatusIcon({ status, neutral = false }: { status: ToolStatus; neutral?:
   const Icon = status === "running" ? LoaderCircle : status === "failed" ? X : status === "not run" ? Ban : status === "no result" ? CircleDashed : Check;
   // The icon is the row's only status, so it names it on hover and to screen readers.
   return (
-    <ConfigProvider theme={{ token: { motion: false } }}>
+    <ConfigProvider theme={NO_MOTION}>
       <Tooltip title={STATUS_LABEL[status]}>
         <span role="img" aria-label={STATUS_LABEL[status]} data-testid="conversation-tool-status" css={{ display: "inline-flex" }}>
           <Icon {...props} css={{ ...props.css, ...spinner }} />
