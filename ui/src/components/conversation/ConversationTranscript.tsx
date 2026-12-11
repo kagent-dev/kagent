@@ -744,7 +744,8 @@ export function ConversationTranscript({
                  */
                 "&.ant-btn": {
                   color: theme.color.primaryText,
-                  borderColor: `color-mix(in srgb, ${theme.color.primaryText} 45%, transparent)`,
+                  borderWidth: 2,
+                  borderColor: `color-mix(in srgb, ${theme.color.primaryText} 60%, transparent)`,
                   transition: "none",
                 },
                 // A purple wash, with hover at half the press. The variant class outranks antd's own hover rule.
