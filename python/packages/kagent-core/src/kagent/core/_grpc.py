@@ -89,18 +89,24 @@ class AsyncControllerClient:
             self._task_store_service = task_store_pb2_grpc.TaskStoreServiceStub(self.channel)
         return self._task_store_service
 
-    async def call_options(self, user_id: str | None = None) -> dict[str, Any]:
+    async def call_options(
+        self,
+        user_id: str | None = None,
+        *,
+        include_user_id: bool = True,
+    ) -> dict[str, Any]:
         # Substrate replaces this placeholder at the controller's runtime origin.
         token = await self.token_provider.get_token() if self.token_provider is not None else None
         metadata: list[tuple[str, str]] = [("authorization", f"Bearer {token or 'placeholder'}")]
         if self.agent_name:
             metadata.append(("x-agent-name", self.agent_name))
-        if not user_id:
-            from .a2a._context import get_request_user_id
+        if include_user_id:
+            if not user_id:
+                from .a2a._context import get_request_user_id
 
-            user_id = get_request_user_id()
-        if user_id:
-            metadata.append(("x-user-id", user_id))
+                user_id = get_request_user_id()
+            if user_id:
+                metadata.append(("x-user-id", user_id))
         return {"metadata": metadata, "timeout": self.timeout}
 
     async def close(self) -> None:

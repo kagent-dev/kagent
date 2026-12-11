@@ -2,7 +2,9 @@ package a2agateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
@@ -28,6 +30,8 @@ type RuntimeDialer struct {
 	transport     credentials.TransportCredentials
 	authenticator auth.AuthProvider
 }
+
+const runtimeActorJWTPlaceholder = "Bearer placeholder"
 
 // NewRuntimeDialer configures private A2A gRPC calls through Substrate's
 // shared Atenet router; ate-target-actor selects the Actor.
@@ -76,9 +80,23 @@ func (u *upstreamAuthInterceptor) Before(ctx context.Context, req *a2aclient.Req
 	if err != nil {
 		return ctx, nil, err
 	}
-	if session, ok := auth.AuthSessionFrom(ctx); ok {
+	session, hasSession := auth.AuthSessionFrom(ctx)
+	if hasSession {
 		if err := u.authenticator.UpstreamAuth(httpRequest, session, u.session.GetId()); err != nil {
 			return ctx, nil, err
+		}
+		if _, ok := session.(auth.ControlPlaneSession); ok {
+			_, actorName, ok := strings.Cut(u.targetActor, "/")
+			if !ok || actorName != substrate.ActorName(u.session.GetId()) {
+				return ctx, nil, errors.New("control-plane runtime call has an invalid destination Actor")
+			}
+			httpRequest.Header.Del("X-User-Id")
+			httpRequest.Header.Set("Authorization", runtimeActorJWTPlaceholder)
+			for key := range req.ServiceParams {
+				if strings.EqualFold(key, "authorization") || strings.EqualFold(key, "x-user-id") {
+					delete(req.ServiceParams, key)
+				}
+			}
 		}
 	}
 	for key, values := range httpRequest.Header {
