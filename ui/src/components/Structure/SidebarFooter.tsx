@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Tooltip } from "antd";
+import { useMatch } from "react-router-dom";
+import { paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
-import { formatBinding, usePageShortcuts, useShortcutBindings, withKeys } from "@/components/conversation/shortcuts";
+import { usePageShortcuts, useShortcutBindings, withKeys } from "@/components/conversation/shortcuts";
 import { ShortcutsDialog } from "@/components/conversation/ShortcutsDialog";
 import {
   BookOpen,
@@ -37,8 +39,12 @@ export function SidebarFooter({
   const { mode, toggle, canToggle } = useThemeMode();
   const bindings = useShortcutBindings();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  // Here because the sidebar is on every page, so ? opens the list from anywhere.
-  usePageShortcuts({ help: () => setShortcutsOpen(true), helpWhileTyping: () => setShortcutsOpen(true) });
+  // Every shortcut is a chat one, so the row and ? only exist on the chat pages.
+  const inConversation = useMatch(paths.agentConversation);
+  const inNewConversation = useMatch(paths.agentNewConversation);
+  const onChat = Boolean(inConversation ?? inNewConversation);
+  const openShortcuts = onChat ? () => setShortcutsOpen(true) : undefined;
+  usePageShortcuts({ help: openShortcuts, helpWhileTyping: openShortcuts });
 
   // Same height and icon column as the nav rows above, in the muted text role.
   const row = {
@@ -128,7 +134,9 @@ export function SidebarFooter({
         </a>
       </Tooltip>
 
-      <Tooltip title={collapsed ? withKeys("Keyboard shortcuts", bindings.help) : undefined} placement="right">
+      {onChat ? (
+      // The key shows in the tooltip, not as a chip on the row.
+      <Tooltip title={withKeys("Keyboard shortcuts", bindings.help)} placement="right">
         <button
           type="button"
           onClick={() => setShortcutsOpen(true)}
@@ -139,30 +147,9 @@ export function SidebarFooter({
         >
           <Keyboard size={16} aria-hidden />
           {label("Keyboard shortcuts")}
-          {collapsed || !bindings.help ? null : (
-            <kbd
-              aria-hidden
-              css={{
-                marginInlineStart: "auto",
-                minWidth: 20,
-                height: 20,
-                padding: "0 5px",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                borderRadius: 5,
-                border: `1px solid ${theme.color.border}`,
-                fontFamily: theme.font.body,
-                fontSize: 11,
-                fontWeight: 600,
-                color: "inherit",
-              }}
-            >
-              {formatBinding(bindings.help)}
-            </kbd>
-          )}
         </button>
       </Tooltip>
+      ) : null}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose

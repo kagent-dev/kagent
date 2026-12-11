@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
-import { agentConversation, instances, loadPage } from "../../helpers/app";
+import { agentConversation, instances, loadPage, routes } from "../../helpers/app";
 import { beginTurn, expectTurnFinished } from "../../helpers/conversation";
 
 /** The shortcuts dialog: opened by key and button, and a Send shortcut changed, cleared and reset. */
@@ -116,5 +116,13 @@ test("conversation: the shortcuts dialog opens, and Send can be changed, cleared
     await expect(page.getByTestId("shortcuts-reset-all")).toBeDisabled();
     await page.keyboard.press("Escape");
     await pressToSend(page, "after reset", "ControlOrMeta+Enter", true);
+  });
+
+  await test.step("9. off the chat pages, the sidebar has no entry and ? does nothing", async () => {
+    await loadPage(page, routes.agents);
+    await expect(page.getByTestId("sidebar-docs")).toBeVisible();
+    await expect(button).toHaveCount(0);
+    await page.keyboard.press("?");
+    await expect(dialog).toHaveCount(0);
   });
 });
