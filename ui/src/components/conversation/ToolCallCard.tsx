@@ -244,11 +244,7 @@ function ToolRow({
         </span>
       </ToggleLine>
       {reason ? (
-        <div css={{ display: "flex", alignItems: "center", gap: 5, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5, paddingInline: `${INDENT}px 12px` }}>
-          {/* Hangs left of the label, so the text stays in line with the reason below. */}
-          <Ban size={13} aria-hidden css={{ color: theme.color.dangerText, marginInlineStart: -(13 + 5) }} />
-          Denied reason
-        </div>
+        <div css={{ color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5, paddingInline: `${INDENT}px 12px` }}>Denied reason</div>
       ) : null}
       {note ? (
         <div css={nested ? { paddingBottom: theme.space(3) } : undefined}>
