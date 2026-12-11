@@ -90,6 +90,7 @@ export function ConversationTranscript({
   onDeleteCheckpoint,
   onManageTaskPush,
   onRecover,
+  onScrolledToLatest,
   isRecovering = false,
   retryLabel = "Retry",
   footInset = 0,
@@ -125,6 +126,8 @@ export function ConversationTranscript({
    * read-only.
    */
   onRecover?: () => void;
+  /** After "Scroll to bottom" is clicked, e.g. to focus the composer. */
+  onScrolledToLatest?: () => void;
   /** A revert from `onRecover` is in flight. */
   isRecovering?: boolean;
   /** "Dismiss" when `retry` only clears the failure because its message is gone. */
@@ -172,7 +175,7 @@ export function ConversationTranscript({
     // Pairs only the tool parts the core draws; an extension draws the rest itself.
     const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
     // After pairing, which reads the records to mark denied calls as not run.
-    const folded = foldApprovals(merged);
+    const folded = foldApprovals(merged, (part) => !partRenderers[part.dataKind]);
     // A message holding only results already drawn under their calls has nothing left to show.
     const drawn = folded.messages.filter(
       (message) =>
@@ -328,7 +331,7 @@ export function ConversationTranscript({
       // A click anywhere on a closed tool row's tile opens it too.
       const toggle =
         target.closest("button[aria-expanded='false'], button[aria-label='Expand all']") ??
-        target.closest("[data-testid='conversation-tool-call']")?.querySelector(":scope > button[aria-expanded='false']");
+        (target.closest("[data-row-details]") ? null : target.closest("[data-tile-toggle]")?.querySelector(":scope > button[aria-expanded='false']"));
       const item = toggle?.closest(EXPANDABLE_ITEM);
       if (!item) return;
       const wasAtBottom = atBottom();
@@ -707,6 +710,7 @@ export function ConversationTranscript({
           css={{
             opacity: isAtBottom ? 0 : 1,
             visibility: isAtBottom ? "hidden" : "visible",
+            pointerEvents: isAtBottom ? "none" : undefined,
             transition: "opacity 100ms linear, visibility 100ms linear",
             position: "sticky",
             bottom: `calc(${theme.space(3)} + ${footInset}px)`,
@@ -718,16 +722,18 @@ export function ConversationTranscript({
             zIndex: 5,
           }}
         >
-          <Tooltip title={withKeys("Scroll to bottom", bindings.latest)}>
+          {/* Closed when hidden: the button stays mounted, so no mouseleave would close it. */}
+          <Tooltip title={withKeys("Scroll to bottom", bindings.latest)} open={isAtBottom ? false : undefined}>
             <Button
               shape="circle"
               data-testid="conversation-scroll-bottom"
               aria-label="Scroll to bottom"
               icon={<ChevronDown size={15} />}
-              onClick={() => {
+              onClick={(event) => {
                 scrollToLatest();
-                // At the bottom, the next thing to do is reply.
-                document.querySelector<HTMLElement>("[data-testid='conversation-input']")?.focus({ preventScroll: true });
+                // The button hides, so focus leaves it for the caller's target or nowhere.
+                event.currentTarget.blur();
+                onScrolledToLatest?.();
               }}
               css={{
                 transform: "translateY(-100%)",

@@ -877,6 +877,8 @@ export function AgentConversationPage() {
             onDeleteCheckpoint={deleteCheckpoint}
             // A conversation that is not ready has its own alert with Recover.
             onRecover={canSend ? () => void recover() : undefined}
+            // At the bottom, the next thing to do is reply.
+            onScrolledToLatest={() => composerRef.current?.focus()}
             isRecovering={isRecovering}
             // The mock conversation client has no A2A push store; hide the control rather
             // than showing a backend error over an otherwise scripted transcript.

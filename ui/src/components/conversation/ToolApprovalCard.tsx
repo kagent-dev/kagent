@@ -1,9 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTheme, type Theme } from "@emotion/react";
 import { Ban, Check, ChevronRight, CircleDashed, RotateCcw, Shield, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { ConfigProvider, Tooltip } from "antd";
 import { useLocation } from "react-router-dom";
-import { useTools, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
+import type { HitlTool, ToolApprovalDecision, ToolsResponse } from "@/api";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { backLinkState } from "@/router/backLink";
@@ -14,6 +14,7 @@ import { Collapse, ExpandAllButton } from "./Collapse";
 import { Payload } from "./ToolCallCard";
 import { mix, useNestedTile } from "./markdownPalette";
 import { stableJson } from "./stableJson";
+import { useDiscoveredTools } from "./toolRuns";
 
 export type ApprovalRow = { tool: HitlTool; decision?: ToolApprovalDecision };
 
@@ -96,9 +97,7 @@ export function ToolApprovalCard({
   dataKind?: string;
 }) {
   const theme = useTheme();
-  // Server and description come from the discovered tools, matched by name; a tool not found shows neither.
-  const { data: allTools } = useTools();
-  const discovered = useMemo(() => new Map(allTools?.map((tool) => [tool.id, tool])), [allTools]);
+  const discovered = useDiscoveredTools();
   // Rows with anything to open: arguments, or the tool's server and description.
   const withArgs = rows.filter((row) => hasArgs(row.tool) || discovered.has(row.tool.name)).map((row) => row.tool.id);
   const isDecided = !controls;
@@ -168,7 +167,8 @@ export function ToolApprovalCard({
                 data-testid={approved ? "conversation-approval-allow-all" : "conversation-approval-deny-all"}
                 icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
                 disabled={controls.isLocked}
-                onClick={() => rows.forEach((row) => controls.decide(row.tool.id, approved))}
+                // A URL step is confirmed only by the person who opened its link.
+                onClick={() => rows.forEach((row) => (approved && row.tool.urlElicitation ? null : controls.decide(row.tool.id, approved)))}
               >
                 {approved ? "Allow all" : "Deny all"}
               </ApprovalButton>
@@ -178,7 +178,11 @@ export function ToolApprovalCard({
               data-testid="conversation-approval-reset"
               icon={<RotateCcw size={ICON} aria-hidden />}
               disabled={controls.isLocked || rows.every((row) => row.decision === undefined)}
-              onClick={controls.reset}
+              onClick={(event) => {
+                // Reset disables itself; focus stays in the header instead of dropping to the page.
+                event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-testid='conversation-approval-allow-all']")?.focus();
+                controls.reset();
+              }}
             >
               Reset
             </ApprovalButton>
@@ -195,10 +199,11 @@ export function ToolApprovalCard({
       </div>
       {/* Raised tiles, inset like the rows of an open tool group. */}
       <div css={{ display: "grid", gap: 6, padding: `6px ${theme.space(2)}`, minWidth: 0 }}>
-        {rows.map((row) => (
+        {rows.map((row, index) => (
           <Row
             key={row.tool.id}
             row={row}
+            position={rows.filter((other) => other.tool.name === row.tool.name).length > 1 ? index + 1 : undefined}
             discovered={discovered.get(row.tool.name)}
             controls={controls}
             hasChoices={rows.length > 1}
@@ -242,6 +247,7 @@ export function ToolApprovalCard({
 /** One tool, laid out like a tool-call row: icon and name, then its status or Allow/Deny at the right end. */
 function Row({
   row,
+  position,
   discovered,
   controls,
   hasChoices,
@@ -249,6 +255,8 @@ function Row({
   onToggle,
 }: {
   row: ApprovalRow;
+  /** Set when another row has the same tool name, to tell their labels apart. */
+  position?: number;
   discovered?: ToolsResponse;
   controls?: ApprovalControls;
   hasChoices: boolean;
@@ -337,7 +345,7 @@ function Row({
           >
             <ChevronRight size={ICON} aria-hidden css={chevronCss} />
             {line}
-            <span css={visuallyHidden}>{isOpen ? "Hide arguments" : "Show arguments"}</span>
+            <span css={visuallyHidden}>{isOpen ? "Hide details" : "Show details"}</span>
           </button>
         ) : (
           <div css={lineCss}>
@@ -377,11 +385,15 @@ function Row({
               <Tooltip title="Reset">
                 <ApprovalButton
                   kind="quiet"
-                  aria-label={`Reset ${tool.name || "tool"}`}
+                  aria-label={`Reset ${tool.name || "tool"}${position ? ` (row ${position})` : ""}`}
                   data-testid={`conversation-approval-clear-${tool.id}`}
                   icon={<RotateCcw size={ICON} aria-hidden />}
                   disabled={controls?.isLocked || state === "pending"}
-                  onClick={() => controls?.clear(tool.id)}
+                  onClick={() => {
+                    // This button hides once cleared, so focus moves to the row's Allow.
+                    choicesRef.current?.querySelector("button")?.focus();
+                    controls?.clear(tool.id);
+                  }}
                   css={{ visibility: state === "pending" ? "hidden" : undefined }}
                 />
               </Tooltip>
@@ -455,7 +467,7 @@ export function ApprovalOutcomeTag({ tool, approved }: { tool: HitlTool; approve
 export function ToolInfo({ tool }: { tool: ToolsResponse }) {
   const theme = useTheme();
   const location = useLocation();
-  const [namespace, name] = tool.server_name.includes("/") ? tool.server_name.split("/", 2) : ["", tool.server_name];
+  const [namespace, name] = tool.server_name.split("/", 2);
   const text = tool.description;
   const ref = useRef<HTMLDivElement>(null);
   const [isOpen, setOpen] = useState(false);
@@ -471,7 +483,10 @@ export function ToolInfo({ tool }: { tool: ToolsResponse }) {
   return (
     <div css={{ display: "grid", justifyItems: "start", gap: 2, color: theme.color.textMuted, fontSize: 12, lineHeight: 1.5 }}>
       <div css={{ color: theme.color.text, fontWeight: 600 }}>MCP server</div>
-      {/* Opens the server's page searched to this tool. */}
+      {/* Opens the server's page searched to this tool; a name without a namespace has no page to open. */}
+      {name === undefined ? (
+        <span css={{ fontFamily: theme.font.mono, color: theme.color.text }}>{tool.server_name}</span>
+      ) : (
       <ResourceLink
         mono
         to={mcpServerTo({ namespace, name, groupKind: tool.group_kind }, tool.id)}
@@ -482,6 +497,7 @@ export function ToolInfo({ tool }: { tool: ToolsResponse }) {
       >
         {tool.server_name}
       </ResourceLink>
+      )}
       {text ? <div css={{ color: theme.color.text, fontWeight: 600, marginTop: 7 }}>Description</div> : null}
       <div
         ref={ref}

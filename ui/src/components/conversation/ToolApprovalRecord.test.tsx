@@ -26,7 +26,7 @@ describe("ToolApprovalRecord", () => {
     expect(screen.getByTestId("conversation-approval-summary")).toHaveTextContent("You allowed it");
     // Arguments stay behind the row's toggle until opened.
     expect(screen.queryByText(/"name": "old"/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /show arguments/i }));
+    fireEvent.click(screen.getByRole("button", { name: /show details/i }));
     expect(screen.getByTestId("conversation-approval-args")).toHaveTextContent('"name": "old"');
   });
 
@@ -55,9 +55,9 @@ describe("ToolApprovalRecord", () => {
     expect(screen.getAllByTestId("conversation-approval-outcome").map((tag) => tag.textContent)).toEqual(["Allowed", "Denied"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
-    expect(screen.getAllByRole("button", { name: /hide arguments/i })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /hide details/i })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
-    expect(screen.getAllByRole("button", { name: /show arguments/i })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /show details/i })).toHaveLength(2);
   });
 
   it("keeps a rejection reason with the completed decision", () => {

@@ -37,9 +37,20 @@ test("conversation: a tool group opens and closes without waiting on its animati
       last = y;
       return still;
     }).toBe(true);
-    // The second click as an event: a pointer press can straddle the open's reveal scroll.
-    await first.click();
-    await first.dispatchEvent("click");
+    // Both clicks in one task, so the second lands before the open's first frame; the
+    // recorded states show the first click opened it, so the close is the second's doing.
+    const states = await first.evaluate(async (el) => {
+      const seen: (string | null)[] = [];
+      const watch = new MutationObserver(() => seen.push(el.getAttribute("aria-expanded")));
+      watch.observe(el, { attributes: true, attributeFilter: ["aria-expanded"] });
+      (el as HTMLElement).click();
+      await Promise.resolve();
+      (el as HTMLElement).click();
+      await new Promise(requestAnimationFrame);
+      watch.disconnect();
+      return seen;
+    });
+    expect(states).toEqual(["true", "false"]);
     await expect(first).toHaveAttribute("aria-expanded", "false");
   });
 

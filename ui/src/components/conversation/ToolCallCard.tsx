@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { keyframes, useTheme, type Theme } from "@emotion/react";
 import { ConfigProvider, Tooltip } from "antd";
 import { Ban, Check, ChevronRight, CircleDashed, LoaderCircle, Wrench, X } from "lucide-react";
-import { useTools, type ConversationDataPart, type ToolsResponse } from "@/api";
+import type { ConversationDataPart, ToolsResponse } from "@/api";
 import { useThemeMode } from "@/theme/useThemeMode";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { markdownPalette, useNestedTile, type SyntaxColors } from "./markdownPalette";
@@ -11,7 +11,7 @@ import { CodeFrame } from "./CodeFrame";
 import { CODE_METRICS } from "./codeMetrics";
 import { stableJson } from "./stableJson";
 import { splitToolImages } from "./toolImages";
-import { pairToolParts, type ToolApproval, type ToolApprovals, type ToolPairing, type ToolUse } from "./toolRuns";
+import { pairToolParts, useDiscoveredTools, type ToolApproval, type ToolApprovals, type ToolPairing, type ToolUse } from "./toolRuns";
 import { ApprovalOutcomeTag, ToolInfo } from "./ToolApprovalCard";
 
 type ToolStatus = "running" | "done" | "failed" | "not run" | "no result";
@@ -67,8 +67,7 @@ export function ToolCallGroup({
   // Indexes of the rows whose details are open; rows are keyed by index too.
   const [openRows, setOpenRows] = useState<ReadonlySet<number>>(() => new Set());
   // Each tool's server and description, matched by name, for its details.
-  const { data: allTools } = useTools();
-  const discovered = useMemo(() => new Map(allTools?.map((tool) => [tool.id, tool])), [allTools]);
+  const discovered = useDiscoveredTools();
   const uses = pairing ?? pairToolParts(parts, true);
   // A result missing from the pairing is drawn with its call, which may sit in an earlier message.
   const tools = parts.flatMap((part) => {
@@ -194,6 +193,7 @@ function ToolRow({
   return (
     <div
       data-testid="conversation-tool-call"
+      data-tile-toggle={nested && hasDetails(tool) ? "" : undefined}
       data-tool-name={tool.name}
       data-status={tool.status}
       onClick={

@@ -1,4 +1,5 @@
-import type { ConversationDataPart, ConversationMessage, ConversationPart, HitlTool, ToolApprovalDecision } from "@/api";
+import { useMemo } from "react";
+import { useTools, type ConversationDataPart, type ConversationMessage, type ConversationPart, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(["tool_call", "tool_result", "tool_not_run"]);
 
@@ -126,10 +127,15 @@ export type ToolApprovals = ReadonlyMap<string, ToolApproval>;
  * Moves approval records onto the tool calls they decided. A record whose calls all show
  * in a tool group is dropped; one with a call drawn nowhere stays as its own card.
  */
-export function foldApprovals(messages: ConversationMessage[]): { messages: ConversationMessage[]; approvals: ToolApprovals } {
+export function foldApprovals(
+  messages: ConversationMessage[],
+  draws: (part: ConversationDataPart) => boolean = () => true,
+): { messages: ConversationMessage[]; approvals: ToolApprovals } {
+  // Only calls this view draws: an extension drawing its own never gets the outcome.
   const drawnCalls = new Set<string>();
   for (const message of messages)
-    for (const part of message.parts) if (part.kind === "data" && part.dataKind === "tool_call") drawnCalls.add(String(part.data.id));
+    for (const part of message.parts)
+      if (part.kind === "data" && part.dataKind === "tool_call" && draws(part)) drawnCalls.add(String(part.data.id));
   const approvals = new Map<string, ToolApproval>();
   const folded = messages.flatMap((message) => {
     const parts = message.parts.filter((part) => {
@@ -148,4 +154,19 @@ export function foldApprovals(messages: ConversationMessage[]): { messages: Conv
     return parts.length ? [{ ...message, parts }] : [];
   });
   return { messages: folded, approvals };
+}
+
+/**
+ * Live discovered tools by name, for a tool's server and description. A name that more
+ * than one server lists is left out, since the bare name cannot say which one ran.
+ */
+export function useDiscoveredTools(): Map<string, ToolsResponse> {
+  const { data } = useTools();
+  return useMemo(() => {
+    const byName = new Map<string, ToolsResponse[]>();
+    for (const tool of data ?? []) {
+      if (!tool.deleted_at) byName.set(tool.id, [...(byName.get(tool.id) ?? []), tool]);
+    }
+    return new Map([...byName].flatMap(([name, matches]) => (matches.length === 1 ? [[name, matches[0]!] as const] : [])));
+  }, [data]);
 }
