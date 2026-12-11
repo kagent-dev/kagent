@@ -300,7 +300,7 @@ export function AskUserPrompt({
               css={{ "&&&:not(:hover):not(:focus-within)": { borderColor: theme.color.border } }}
               data-testid={`conversation-approval-reason-${tool.id}`}
               aria-label={`Reason for rejecting ${tool.name}`}
-              autoFocus
+              autoFocus={isSingle}
               autoSize={{ minRows: 1, maxRows: 4 }}
               maxLength={1000}
               disabled={isLocked}
