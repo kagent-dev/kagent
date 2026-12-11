@@ -117,6 +117,13 @@ func OriginOf(target string) (origin *url.URL, isHost bool) {
 	return origin, true
 }
 
+// ClusterInternal reports whether origin names a service inside the cluster or a private zone.
+// Such a name may be granted, but approvers should be told what it reaches.
+func ClusterInternal(origin *url.URL) bool {
+	host := origin.Hostname()
+	return host == "kubernetes.default" || strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".cluster.local") || strings.HasSuffix(host, ".internal")
+}
+
 // CanonicalAccess merges equivalent origins and validates destinations,
 // credentials and tokenPassthrough targets. Credentials cannot use a target's origin.
 func CanonicalAccess(destinations []string, credentials []Credential, targets []egresspolicy.GatewayTarget) (Access, error) {

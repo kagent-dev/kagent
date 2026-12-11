@@ -6,17 +6,58 @@ import (
 	"slices"
 )
 
-// PolicyStore reads effective policy from persisted revision inputs and source grants.
-// A missing or malformed policy is an error, never permission to retain old access.
+// PolicyStore reads a runtime instance's effective policy at a revision it pins. A
+// missing or malformed policy is an error, never permission to retain old access.
 type PolicyStore interface {
-	GetRuntimeEgressPolicy(context.Context, string) (Access, error)
+	GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (Access, []SessionGrantStatus, error)
 }
 
-// EffectiveAccess retains the base and all grants compatible with this revision.
-// Stored grants can conflict with an older actor's pinned base.
-func EffectiveAccess(base, grants Access) (Access, error) {
+// SessionGrantStatus is a session grant evaluated against the Agent's policy:
+// its origin, and why it was dropped, or empty when it is in effect.
+type SessionGrantStatus struct{ Origin, DroppedReason string }
+
+const (
+	// DroppedCovered means the Agent's policy allows the origin, so its rule and credentials win.
+	DroppedCovered = "The agent's egress policy already allows this origin"
+	// DroppedConflict means the origin does not fit beside the Agent's policy.
+	DroppedConflict = "This origin conflicts with the agent's egress policy"
+)
+
+// EffectiveAccess merges the revision base, the grants compatible with it, then the session's grants.
+// Session origins must be unique; of two that conflict, the first is kept.
+func EffectiveAccess(base, grants Access, session []string) (Access, []SessionGrantStatus, error) {
 	filtered, _ := FilterConflicts(base, grants)
-	return MergeAccess(base, filtered)
+	agent, err := MergeAccess(base, filtered)
+	if err != nil {
+		return Access{}, nil, err
+	}
+	// Each origin is parsed alone: two session origins may conflict with each other.
+	origins := make([]string, 0, len(session))
+	var uncovered Access
+	for _, raw := range session {
+		origin, err := ParseOrigin(raw)
+		if err != nil {
+			return Access{}, nil, fmt.Errorf("session grant: %w", err)
+		}
+		origins = append(origins, origin.String())
+		if !agent.Allows(origin) {
+			uncovered.Destinations = append(uncovered.Destinations, origin.String())
+		}
+	}
+	kept, conflicts := FilterConflicts(agent, uncovered)
+	sessionGrants := make([]SessionGrantStatus, 0, len(origins))
+	for _, origin := range origins {
+		d := SessionGrantStatus{Origin: origin}
+		switch {
+		case !slices.Contains(uncovered.Destinations, origin):
+			d.DroppedReason = DroppedCovered
+		case slices.Contains(conflicts, origin):
+			d.DroppedReason = DroppedConflict
+		}
+		sessionGrants = append(sessionGrants, d)
+	}
+	access, err := MergeAccess(agent, kept)
+	return access, sessionGrants, err
 }
 
 // MergeAccess validates live grants against the pinned runtime's credentials and

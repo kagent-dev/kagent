@@ -28,10 +28,16 @@ type BlockerReport struct {
 	Kind, Key string
 }
 
-// AccessRequest is the access request that received a report.
+// AccessRequest is a stored access request.
 type AccessRequest struct {
-	ID        string
-	Kind, Key string
+	ID                        string
+	AgentNamespace, AgentName string
+	Kind, Key                 string
+}
+
+// StoredBlockerReport is a report as its session creator reads it.
+type StoredBlockerReport struct {
+	ID, SessionID, Target, Reason string
 }
 
 // ReportLimits bounds one session's access reports. Open counts the requests
@@ -91,9 +97,6 @@ func (c *Client) AddBlockerReport(ctx context.Context, report BlockerReport, lim
 
 // claimAccessRequest returns the request a report joins, and whether this call created it.
 func claimAccessRequest(ctx context.Context, tx pgx.Tx, report BlockerReport) (AccessRequest, bool, error) {
-	request := AccessRequest{
-		Kind: report.Kind, Key: report.Key,
-	}
 	// The no-op update returns the key's existing row; xmax = 0 marks a fresh insert.
 	row, err := queryOne(ctx, tx, `
         INSERT INTO access_request (id, agent_uid, agent_namespace, agent_name, kind, key, opening_session_id)
@@ -107,6 +110,43 @@ func claimAccessRequest(ctx context.Context, tx pgx.Tx, report BlockerReport) (A
 	if err != nil {
 		return AccessRequest{}, false, err
 	}
-	request.ID = row.ID
-	return request, row.Created, nil
+	return AccessRequest{
+		ID: row.ID, AgentNamespace: report.AgentNamespace, AgentName: report.AgentName, Kind: report.Kind, Key: report.Key,
+	}, row.Created, nil
+}
+
+// GetAccessRequest returns a request and the viewer's newest 100 reports on it.
+// Callers decide visibility. A missing request fails with ErrNotFound.
+func (c *Client) GetAccessRequest(ctx context.Context, id, viewer string) (*AccessRequest, []StoredBlockerReport, error) {
+	request, err := queryOne(ctx, c.db, `
+        SELECT id::text AS id, agent_namespace, agent_name, kind, key
+        FROM access_request WHERE id = $1
+    `, pgx.RowToStructByName[AccessRequest], id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get access request %s: %w", id, notFoundOr(err))
+	}
+	reports, err := queryMany(ctx, c.db, `
+        SELECT id::text AS id, session_id::text AS session_id, target, reason
+        FROM blocker_report WHERE access_request_id = $1 AND creator = $2
+        ORDER BY id DESC LIMIT 100
+    `, pgx.RowToStructByName[StoredBlockerReport], id, viewer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get reports for access request %s: %w", id, err)
+	}
+	return &request, reports, nil
+}
+
+// HasBlockerReport reports whether creator reported in the session on the access request,
+// over all of their reports. Callers decide visibility.
+func (c *Client) HasBlockerReport(ctx context.Context, id, sessionID, creator string) (bool, error) {
+	found, err := queryOne(ctx, c.db, `
+        SELECT EXISTS (
+            SELECT 1 FROM blocker_report
+            WHERE access_request_id = $1 AND session_id = $2 AND creator = $3
+        )
+    `, pgx.RowTo[bool], id, sessionID, creator)
+	if err != nil {
+		return false, fmt.Errorf("failed to check reports of session %s on access request %s: %w", sessionID, id, err)
+	}
+	return found, nil
 }

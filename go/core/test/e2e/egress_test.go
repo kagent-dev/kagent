@@ -127,15 +127,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		require.Positive(t, requests("live_allowed"))
 		waitEgressCondition := func(reason string) {
 			t.Helper()
-			require.NoError(t, wait.PollUntilContextTimeout(t.Context(), 200*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
-				if err := kube.Get(ctx, key, agent); err != nil {
-					return false, err
-				}
-				condition := apimeta.FindStatusCondition(agent.Status.Conditions, v1alpha3.AgentConditionEgressPoliciesApplied)
-				return condition != nil && condition.Reason == reason &&
-					condition.ObservedGeneration == agent.Generation &&
-					apimeta.IsStatusConditionTrue(agent.Status.Conditions, v1alpha3.AgentConditionReady), nil
-			}))
+			agent = waitAgentEgress(t, kube, key, reason)
 			require.Equal(t, revision, agent.Status.LatestSuccessfulRevision)
 		}
 		waitEgressCondition(v1alpha3.EgressPoliciesReasonApplied)
@@ -627,4 +619,21 @@ func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {
 		require.Equal(t, a2atype.TaskStateFailed, task.Status.State, "redirect task text = %q", taskText(task))
 		require.False(t, reachedDenied.Load(), "redirect reached an unconfigured destination")
 	})
+}
+
+// waitAgentEgress waits until the Agent's current generation has the egress condition
+// reason and is Ready, so new Sessions use its egress policy refs.
+func waitAgentEgress(t *testing.T, kube ctrlclient.Client, key ctrlclient.ObjectKey, reason string) *v1alpha3.Agent {
+	t.Helper()
+	agent := &v1alpha3.Agent{}
+	require.NoError(t, wait.PollUntilContextTimeout(t.Context(), 200*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+		if err := kube.Get(ctx, key, agent); err != nil {
+			return false, err
+		}
+		condition := apimeta.FindStatusCondition(agent.Status.Conditions, v1alpha3.AgentConditionEgressPoliciesApplied)
+		return condition != nil && condition.Reason == reason &&
+			condition.ObservedGeneration == agent.Generation &&
+			apimeta.IsStatusConditionTrue(agent.Status.Conditions, v1alpha3.AgentConditionReady), nil
+	}), "last Agent conditions: %+v", agent.Status.Conditions)
+	return agent
 }

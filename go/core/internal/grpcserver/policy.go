@@ -117,6 +117,10 @@ func DefaultMethodPolicies() MethodPolicies {
 	policies[apiv1.ScheduledRunService_ListScheduledRuns_FullMethodName] = auth.AccessRead
 	policies[apiv1.ScheduledRunService_GetScheduledRunExecution_FullMethodName] = auth.AccessRead
 	policies[apiv1.ScheduledRunService_ListScheduledRunExecutions_FullMethodName] = auth.AccessRead
+	policies[apiv1.AccessRequestService_GetAccessRequest_FullMethodName] = auth.AccessRead
+	policies[apiv1.AccessRequestService_GrantForSession_FullMethodName] = auth.AccessUpdate
+	policies[apiv1.AccessRequestService_ListSessionGrants_FullMethodName] = auth.AccessRead
+	policies[apiv1.AccessRequestService_RevokeSessionGrant_FullMethodName] = auth.AccessDelete
 	policies[apiv1.SandboxService_CreateSandbox_FullMethodName] = auth.AccessCreate
 	policies[apiv1.SandboxService_GetSandbox_FullMethodName] = auth.AccessRead
 	policies[apiv1.SandboxService_ListSandboxes_FullMethodName] = auth.AccessRead
