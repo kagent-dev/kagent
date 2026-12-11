@@ -325,6 +325,45 @@ var ErrRuntimeRecovering = a2atype.NewError(a2atype.ErrUnsupportedOperation, "in
 var ErrSendNotAccepted = a2atype.NewError(a2atype.ErrUnsupportedOperation, "input was not accepted; retry after the session becomes available").
 	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED", "retryAfterMs": "100"})
 
+// Reasons a send's ErrorInfo metadata carries once the runtime accepted the input
+// and then returned no result for it. Clients tell them apart from other internal
+// errors; both leave the turn's result to the task and its push.
+const (
+	// ReasonRuntimeCrashed says Substrate confirmed the runtime crashed, so the
+	// turn will not finish.
+	ReasonRuntimeCrashed = "KAGENT_RUNTIME_CRASHED"
+	// ReasonRuntimeUnavailable says the runtime returned no result and a crash is
+	// not confirmed, so the turn may still finish. It covers a lost connection and
+	// a failure the runtime reported without an A2A reason.
+	ReasonRuntimeUnavailable = "KAGENT_RUNTIME_UNAVAILABLE"
+)
+
+// ErrRuntimeCrashed answers an accepted send whose runtime crashed mid-turn.
+var ErrRuntimeCrashed = a2atype.NewError(a2atype.ErrInternalError, "The runtime crashed before this turn completed.").
+	WithErrorInfoMeta(map[string]string{"reason": ReasonRuntimeCrashed})
+
+// LostRuntimeError names the failure of an accepted send that got no result from
+// the runtime: ErrRuntimeCrashed once Substrate confirms the crash, and otherwise
+// the cause under ReasonRuntimeUnavailable, because the turn may still be running.
+// It only reads; settling the turn is left to recovery.
+func (s *InteractionService) LostRuntimeError(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, cause error) error {
+	unavailable := a2atype.NewError(a2atype.ErrInternalError, cause.Error()).
+		WithErrorInfoMeta(map[string]string{"reason": ReasonRuntimeUnavailable})
+	session, err := s.messageSession(ctx, agent, message)
+	if err != nil {
+		return unavailable
+	}
+	crashed, err := s.sessions.workflow.RuntimeCrashed(ctx, session)
+	if err != nil {
+		logging.FromContext(ctx).WarnContext(ctx, "observe runtime after a lost send", "session_id", session.Id, "error", err)
+		return unavailable
+	}
+	if crashed {
+		return ErrRuntimeCrashed
+	}
+	return unavailable
+}
+
 // RevokeSend releases an unused attempt. A true result proves that the input was
 // not accepted, allowing the gateway to distinguish rejection from uncertainty.
 // A failed delivery that the runtime never accepted may have interrupted an

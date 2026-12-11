@@ -68,6 +68,11 @@ func (w gatewayTestWorkflow) Revert(_ context.Context, session *apiv1.Session) (
 	return session, nil
 }
 
+func (w gatewayTestWorkflow) RuntimeCrashed(context.Context, *apiv1.Session) (bool, error) {
+	w.store.crashChecks++
+	return w.store.crashed, w.store.crashErr
+}
+
 func (gatewayTestWorkflow) Create(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
 	return session, nil
 }

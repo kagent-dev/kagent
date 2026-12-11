@@ -241,8 +241,13 @@ message SubstrateConfig {
 }
 
 message SessionsConfig {
-  // Recover crashed runtimes during sends. Disabled by default; explicit revert remains available.
+  // Recover crashed runtimes during sends and in the background. Disabled by default; explicit revert remains available.
   bool automatic_recovery = 5;
+  // How often background recovery looks for crashed runtimes while automatic_recovery is on.
+  google.protobuf.Duration automatic_recovery_interval = 6 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
   // Zero disables idle expiration.
   google.protobuf.Duration idle_ttl = 1 [(buf.validate.field).duration = {
     gte: {}

@@ -168,6 +168,15 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'automaticRecovery: true'
+  - it: renders the automatic recovery interval when set
+    template: controller-configmap.yaml
+    set:
+      config.sessions.automaticRecovery: true
+      config.sessions.automaticRecoveryInterval: 30s
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'automaticRecoveryInterval: 30s'
   - it: preserves explicit false and zero duration
     template: controller-configmap.yaml
     set:
