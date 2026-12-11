@@ -435,6 +435,7 @@ func TestFinishReason(t *testing.T) {
 	}{
 		{name: "completed", result: tracing.Result{TaskState: string(a2atype.TaskStateCompleted)}, want: tracing.FinishReasonStop},
 		{name: "parked for input", result: tracing.Result{TaskState: string(a2atype.TaskStateInputRequired)}, want: tracing.FinishReasonToolCall},
+		{name: "parked for authorization", result: tracing.Result{TaskState: string(a2atype.TaskStateAuthRequired)}, want: tracing.FinishReasonToolCall},
 		{name: "failed", result: tracing.Result{TaskState: string(a2atype.TaskStateFailed), Error: "runtime_failure"}, want: tracing.FinishReasonError},
 		{name: "rejected", result: tracing.Result{Error: "invalid_request"}, want: tracing.FinishReasonError},
 		{name: "canceled", result: tracing.Result{TaskState: string(a2atype.TaskStateCanceled), Disposition: tracing.DispositionCanceled}, want: tracing.DispositionCanceled},
@@ -1492,7 +1493,7 @@ func (p *tracedPendingTurn) TraceOrigin() runtime.TraceOrigin { return p.origin 
 func TestRestoredLegacyPendingHasNoOriginLink(t *testing.T) {
 	recorder := newTraceRecorder(t)
 	request := requestContext("task-legacy-trace", "write")
-	message, err := inputRequiredMessage(request, &runtime.ApprovalRequest{ID: "1", CallID: "call-1", Name: "tools.write"})
+	message, err := pendingInputMessage(request, &runtime.ApprovalRequest{ID: "1", CallID: "call-1", Name: "tools.write"})
 	if err != nil {
 		t.Fatal(err)
 	}

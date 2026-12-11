@@ -73,9 +73,43 @@ type PendingTurn interface {
 ```
 
 The handle owns the live native process or session. The shared A2A executor
-keeps it while the task is `input-required`, then calls either `Resume` with the
-validated response or `Cancel`. A resumed process can return another pending
-handle for sequential questions.
+keeps it while the task is `input-required` or `auth-required`, then calls either
+`Resume` with the validated response or `Cancel`. A resumed process can return
+another pending handle for sequential questions.
+
+An MCP server's URL mode elicitation, such as a sign-in link, is a
+`runtime.URLElicitationRequest`. The executor parks it as `input-required` with
+a `url_elicitation_request` payload of the HITL extension. The native process
+exits before the pause, and its continuation survives suspension. Approvals and
+user questions use `input-required`. The client answers with a
+`url_elicitation_response` whose `action` is `accept` once the person completed
+the interaction at the URL, or `decline` or `cancel`. Opening the URL alone does
+not complete the interaction. This completion confirmation belongs to kagent's
+A2A HITL extension. In [MCP URL mode](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests),
+`accept` means consent to open the URL; it does not prove completion or grant
+authorization. The MCP server must verify authorization when the call resumes.
+The harness does not implement an OAuth client, exchange credentials, or infer
+authorization from the A2A task state.
+The state names here are shorthand; the pinned A2A SDK serializes
+`TASK_STATE_AUTH_REQUIRED` and `TASK_STATE_INPUT_REQUIRED`.
+Clients must activate the HITL extension to receive a URL interaction. Other
+callers receive a failed task after local pending-input cleanup, without a model
+retry or URL in status text. Status text omits server-authored prose; the typed
+HITL payload retains it for clients that can render it safely.
+
+Both native harnesses intercept root MCP calls before execution and execute
+the retained operation through the shared MCP client. An `input_required` result
+keeps its `requestState` and correlated `inputResponses` in private durable
+storage. Responses retry that operation rather than asking the model to invent
+a replacement call. Native URL callbacks are declined because they omit the
+state needed for durable continuation. Claude's `tool.run` mod supplies the
+saved result to the original native call. Codex's `turn/start.toolOutput`
+supplies a standalone named output in a new turn; its original call ID is kept
+in harness events only. Legacy standalone `elicitation/create` upcalls are
+declined; they do not carry the durable MRTR continuation.
+
+Legacy `notifications/elicitation/complete` messages do not automatically resume
+a task; this interaction requires the person's explicit response.
 
 The executor also serializes access to the Actor's one native conversation. Its
 state is either active, parked on a `PendingTurn`, canceling that handle, or
