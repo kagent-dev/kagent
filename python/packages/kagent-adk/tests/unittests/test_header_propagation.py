@@ -3,6 +3,7 @@
 from google.adk.tools.mcp_tool import SseConnectionParams, StreamableHTTPConnectionParams
 
 from kagent.adk.types import (
+    HEADERS_STATE_KEY,
     HttpMcpServerConfig,
     SseMcpServerConfig,
     create_header_provider,
@@ -40,7 +41,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                     "x-tenant-id": "tenant-123",
                     "x-secret-header": "should-not-propagate",
@@ -62,7 +63,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                 }
             }
@@ -85,7 +86,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                 }
             }
@@ -117,7 +118,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     # Request uses lowercase "authorization"
                     "authorization": "Bearer malicious-token",
                     "x-user-email": "test@example.com",
@@ -141,7 +142,7 @@ class TestCreateHeaderProvider:
         provider = create_header_provider(sts_header_provider=mock_sts_provider)
         assert provider is not None
 
-        context = MockReadonlyContext(state={"headers": {}})
+        context = MockReadonlyContext(state={HEADERS_STATE_KEY: {}})
         headers = provider(context)
         assert headers == {"Authorization": "Bearer token123"}
 
@@ -195,3 +196,16 @@ class TestMcpServerConfigAllowedHeaders:
             params=SseConnectionParams(url="http://localhost:8080"),
         )
         assert config.allowed_headers is None
+
+
+def test_headers_state_key_is_temp_scoped_and_shared_with_agentsts():
+    """Request headers carry credentials, so the key must be temp: scoped (ADK
+    never stores temp: state), and the STS plugin must read the same key the
+    executor writes. agentsts-adk cannot import kagent-adk, so it keeps its own
+    constant; this pins the two together.
+    """
+    from agentsts.adk import HEADERS_KEY
+    from google.adk.sessions import State
+
+    assert HEADERS_STATE_KEY.startswith(State.TEMP_PREFIX)
+    assert HEADERS_KEY == HEADERS_STATE_KEY
