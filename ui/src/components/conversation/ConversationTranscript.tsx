@@ -701,9 +701,13 @@ export function ConversationTranscript({
         keeps it over the conversation on every surface, including a shared one whose
         page is a different shape.
       */}
-      {isAtBottom ? null : (
         <div
+          // Stays mounted so it can fade; hidden, it takes no clicks or focus.
+          aria-hidden={isAtBottom || undefined}
           css={{
+            opacity: isAtBottom ? 0 : 1,
+            visibility: isAtBottom ? "hidden" : "visible",
+            transition: "opacity 100ms linear, visibility 100ms linear",
             position: "sticky",
             bottom: `calc(${theme.space(3)} + ${footInset}px)`,
             display: "flex",
@@ -766,7 +770,6 @@ export function ConversationTranscript({
             />
           </Tooltip>
         </div>
-      )}
     </div>
   );
 }

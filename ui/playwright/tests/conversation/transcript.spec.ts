@@ -328,7 +328,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
   const button = page.getByTestId("conversation-scroll-bottom");
 
   await test.step("1. at the foot, there is nothing to offer", async () => {
-    await expect(button).toHaveCount(0);
+    await expect(button).toBeHidden();
   });
 
   await test.step("2. scrolling up offers the way back", async () => {
@@ -346,7 +346,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
      * thing a reader sees. Measuring the offset instead reads a moving target: a
      * transcript that re-reads itself on a timer changes height under the assertion.
      */
-    await expect(button).toHaveCount(0, { timeout: 10_000 });
+    await expect(button).toBeHidden({ timeout: 10_000 });
     await expect(page.getByTestId("conversation-input")).toBeFocused();
   });
 
@@ -361,7 +361,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
       node.dispatchEvent(new Event("scroll"));
     });
 
-    await expect(button).toHaveCount(0);
+    await expect(button).toBeHidden();
   });
 });
 
