@@ -110,6 +110,40 @@ func TestCompileProviderCredentials(t *testing.T) {
 	}
 }
 
+func TestCompileOpenAIReasoningEffort(t *testing.T) {
+	responses := v1alpha3.OpenAIAPIFormatResponses
+	scenarios := []struct {
+		name   string
+		effort *v1alpha3.OpenAIReasoningEffort
+		want   json.RawMessage
+	}{
+		{"Given no reasoning effort, when compiling, assert that runtime config omits effort", nil, nil},
+		{"Given medium reasoning effort, when compiling, assert that runtime config carries medium", new(v1alpha3.OpenAIReasoningEffort("medium")), json.RawMessage(`"medium"`)},
+		{"Given explicit none, when compiling, assert that runtime config preserves none", new(v1alpha3.OpenAIReasoningEffort("none")), json.RawMessage(`"none"`)},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			model := v1alpha3.ModelConfigSpec{
+				Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-5.2-codex",
+				APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+				OpenAI: &v1alpha3.OpenAIConfig{APIFormat: &responses, ReasoningEffort: scenario.effort},
+			}
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			result, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(result.ConfigJSON, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if got := wire["reasoning_effort"]; !bytes.Equal(got, scenario.want) {
+				t.Fatalf("reasoning_effort = %s, want %s", got, scenario.want)
+			}
+		})
+	}
+}
+
 func TestCompileAllowsRuntimeOTELEndpoint(t *testing.T) {
 	responses := v1alpha3.OpenAIAPIFormatResponses
 	model := v1alpha3.ModelConfigSpec{
