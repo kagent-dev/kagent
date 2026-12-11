@@ -134,6 +134,11 @@ type ModelCall struct {
 	// ErrorType is the harness's own error category for a failed call, such as
 	// Claude Code's rate_limit. Empty means the harness gave none.
 	ErrorType string
+	// ServerAddress and ServerPort are the model endpoint the call went to.
+	// Empty or zero means the driver reports none; the runtime then uses the
+	// endpoint the agent is compiled against.
+	ServerAddress string
+	ServerPort    int
 	// Retries is how many times the harness retried the call after a transient error.
 	Retries int
 	// ParentToolID is the ID of the tool call that started this call's subagent, such as an Agent call.

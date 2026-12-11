@@ -4107,10 +4107,11 @@ refinements:
       - /tmp/my.sock
       key: server.address
       note: |
-        When observed from the client side, and when communicating through an intermediary, `server.address` SHOULD represent the server address behind any intermediaries, for example proxies, if it\u0027s available.
+        The host of the endpoint the agent is compiled against, from the ModelConfig base URL or the provider default. It is the configured endpoint, not one observed per request.
       provenance:
         source: https://opentelemetry.io/schemas/1.44.0
-      requirement_level: recommended
+      requirement_level:
+        conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
       sampling_relevant: true
       stability: stable
       type: string
@@ -4120,12 +4121,11 @@ refinements:
       - 8080
       - 443
       key: server.port
-      note: |
-        When observed from the client side, and when communicating through an intermediary, `server.port` SHOULD represent the server port behind any intermediaries, for example proxies, if it\u0027s available.
+      note: The port of the endpoint that `server.address` names.
       provenance:
         source: https://opentelemetry.io/schemas/1.44.0
       requirement_level:
-        conditionally_required: If `server.address` is set.
+        conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
       sampling_relevant: true
       stability: stable
       type: int

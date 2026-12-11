@@ -552,7 +552,7 @@ func TestCompileRuntimeTelemetry(t *testing.T) {
 	// Changing the Harness name must not change the Agent runtime identity.
 	want := tracing.RuntimeTelemetry{
 		Runtime: tracing.RuntimeClaude, AgentName: "runnable-agent", AgentNamespace: "test",
-		Provider: "anthropic", Model: "claude-sonnet-4-5",
+		Provider: "anthropic", Model: "claude-sonnet-4-5", ServerAddress: "api.anthropic.com", ServerPort: 443,
 	}
 	if config.RuntimeTelemetry != want {
 		t.Fatalf("runtime telemetry = %#v, want %#v", config.RuntimeTelemetry, want)

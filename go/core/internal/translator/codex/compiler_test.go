@@ -296,7 +296,7 @@ func TestCompileRuntimeTelemetry(t *testing.T) {
 	// Changing the Harness name must not change the Agent runtime identity.
 	want := tracing.RuntimeTelemetry{
 		Runtime: tracing.RuntimeCodex, AgentName: "runnable-agent", AgentNamespace: "test",
-		Provider: "openai", Model: "gpt-5.2-codex",
+		Provider: "openai", Model: "gpt-5.2-codex", ServerAddress: "api.openai.com", ServerPort: 443,
 		Exporters: &telemetry.Config{Traces: &telemetry.OTLPConfig{Endpoint: "http://collector:4317", Protocol: "grpc"}},
 	}
 	if !reflect.DeepEqual(config.RuntimeTelemetry, want) {

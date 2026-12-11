@@ -686,6 +686,50 @@ func TestModelCallRecordsChatSpan(t *testing.T) {
 	}
 }
 
+func TestModelCallRecordsTheModelEndpoint(t *testing.T) {
+	start := time.Unix(100, 0)
+	compiled := tracing.RuntimeTelemetry{Provider: "openai", Model: "gpt-5", ServerAddress: "api.openai.com", ServerPort: 443}
+	for _, tc := range []struct {
+		name        string
+		compiled    tracing.RuntimeTelemetry
+		call        runtime.ModelCall
+		wantAddress string
+		wantPort    int64
+	}{
+		{name: "compiled endpoint", compiled: compiled, call: runtime.ModelCall{Start: start, End: start}, wantAddress: "api.openai.com", wantPort: 443},
+		{
+			name: "driver endpoint wins", compiled: compiled, wantAddress: "llm.internal", wantPort: 8443,
+			call: runtime.ModelCall{ServerAddress: "llm.internal", ServerPort: 8443, Start: start, End: start},
+		},
+		{
+			name: "address without port", compiled: tracing.RuntimeTelemetry{ServerAddress: "llm.internal"}, wantAddress: "llm.internal",
+			call: runtime.ModelCall{Start: start, End: start},
+		},
+		{name: "no endpoint", call: runtime.ModelCall{Start: start, End: start}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := newTraceRecorder(t)
+			run := func(_ context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+				sink.ModelCall(tc.call)
+				return runtime.Outcome{}, nil
+			}
+			executor := newExecutor(t, run, tc.compiled)
+			for range executor.Execute(recorder.segment(t.Context()), requestContext("task-endpoint", "hello")) {
+			}
+
+			chat := recorder.spans(t, 2)[0]
+			address, hasAddress := attributeOf(chat, "server.address")
+			port, hasPort := attributeOf(chat, "server.port")
+			if hasAddress != (tc.wantAddress != "") || address.AsString() != tc.wantAddress {
+				t.Errorf("server.address = %q (present %v), want %q", address.AsString(), hasAddress, tc.wantAddress)
+			}
+			if hasPort != (tc.wantPort != 0) || port.AsInt64() != tc.wantPort {
+				t.Errorf("server.port = %d (present %v), want %d", port.AsInt64(), hasPort, tc.wantPort)
+			}
+		})
+	}
+}
+
 func TestUsageOnlyModelCallRecordsNoSpan(t *testing.T) {
 	recorder := newTraceRecorder(t)
 	run := func(_ context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {

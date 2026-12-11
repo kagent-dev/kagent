@@ -173,8 +173,14 @@ type RuntimeTelemetry struct {
 	// Provider and Model describe the model the agent is compiled against, in
 	// the GenAI conventions' vocabulary. They let a consumer attribute usage
 	// that a native runtime reports without naming the model.
-	Provider        string `json:"provider,omitempty"`
-	Model           string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	// ServerAddress and ServerPort name the endpoint the model is compiled
+	// against, from the ModelConfig base URL or the provider default. They
+	// stamp the endpoint on model-call spans and metrics for a runtime whose
+	// driver does not report one. The port is only meaningful with an address.
+	ServerAddress   string `json:"server_address,omitempty"`
+	ServerPort      int    `json:"server_port,omitempty"`
 	CaptureContent  bool   `json:"capture_content,omitempty"`
 	MaxCaptureBytes int    `json:"max_capture_bytes,omitempty"`
 }
@@ -208,10 +214,16 @@ func (t RuntimeTelemetry) Validate() error {
 	if present != 0 && present != 3 {
 		return fmt.Errorf("telemetry identity requires a runtime, agent name, and namespace together")
 	}
-	for _, value := range []string{t.AgentName, t.AgentNamespace, t.Provider, t.Model} {
+	for _, value := range []string{t.AgentName, t.AgentNamespace, t.Provider, t.Model, t.ServerAddress} {
 		if strings.TrimSpace(value) != value {
 			return fmt.Errorf("telemetry identity must not have surrounding whitespace")
 		}
+	}
+	if t.ServerPort < 0 || t.ServerPort > 65535 {
+		return fmt.Errorf("telemetry server port must be between 0 and 65535")
+	}
+	if t.ServerPort != 0 && t.ServerAddress == "" {
+		return fmt.Errorf("telemetry server port requires a server address")
 	}
 	if t.MaxCaptureBytes < 0 || t.MaxCaptureBytes > MaxCaptureBytes {
 		return fmt.Errorf("telemetry capture limit must be between 0 and %d bytes", MaxCaptureBytes)

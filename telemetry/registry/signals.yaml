@@ -394,6 +394,17 @@ span_refinements:
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
         note: The model the agent is compiled against.
+      - ref: server.address
+        requirement_level:
+          conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
+        note: >
+          The host of the endpoint the agent is compiled against, from the
+          ModelConfig base URL or the provider default. It is the configured
+          endpoint, not one observed per request.
+      - ref: server.port
+        requirement_level:
+          conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
+        note: The port of the endpoint that `server.address` names.
       - ref: error.type
         requirement_level:
           conditionally_required: The call ended with finish reason `error` and was not canceled.
