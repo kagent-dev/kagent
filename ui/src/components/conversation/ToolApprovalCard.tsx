@@ -412,18 +412,16 @@ function Row({
       {controls ? (
         // Slides open rather than popping in under the row.
         <Collapse open={state === "rejected"} lazy>
-          {/* A label wraps the field, so a click on it focuses the input; it lines up with the first line. */}
+          {/* A label wraps the field, so a click on it focuses the input; styled like the decided row's "Denied reason". */}
           <label
             css={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: theme.space(3),
+              display: "grid",
+              gap: 2,
               padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`,
               minWidth: 0,
-              "& > :last-child": { flex: 1, minWidth: 0 },
             }}
           >
-            <span css={{ flexShrink: 0, color: theme.color.text, fontSize: 13, fontWeight: 600, lineHeight: "32px" }}>Reason</span>
+            <span css={{ color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5 }}>Deny reason</span>
             {controls.reasonField(tool)}
           </label>
         </Collapse>
