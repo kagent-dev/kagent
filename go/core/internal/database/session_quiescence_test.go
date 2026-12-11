@@ -25,18 +25,18 @@ func TestReportSessionIdle(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, session.Id, work.Session.Id)
 		require.Empty(t, work.TaskID, "no task boundary exists to receive the snapshot")
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrDispatchSuspending)
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, nil), "an already suspended actor may have no snapshot")
 		_, err = client.ClaimSessionQuiescence(t.Context())
 		require.ErrorIs(t, err, ErrNotFound)
 		require.Equal(t, quiescenceColumns{}, readQuiescenceColumns(t, client, session.Id))
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 	})
 
 	t.Run("Given a live dispatch, when the runtime reports idle, assert that it must retry until the dispatch is revoked", func(t *testing.T) {
 		client, session := readySessionFixture(t)
 		dispatchID := uuid.New()
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, "", nil))
 
 		require.ErrorIs(t, client.ReportSessionIdle(t.Context(), session.Id), ErrFailedPrecondition)
 
@@ -66,7 +66,7 @@ func TestReportSessionIdle(t *testing.T) {
 		_, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("complete"), task, task, "")
 		require.NoError(t, err)
 		// SettleTask failed, so the saved result blocks sends and suspension.
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrConflict)
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrConflict)
 
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 
@@ -78,7 +78,7 @@ func TestReportSessionIdle(t *testing.T) {
 		require.Equal(t, session.Id, work.Session.Id)
 		require.Equal(t, string(task.ID), work.TaskID)
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, &SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/idle", Fidelity: testVolumesFidelity}))
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 	})
 
 	t.Run("Given a turn that saved progress but no result, when the runtime reports idle, assert that it must retry and nothing is published", func(t *testing.T) {
@@ -138,7 +138,7 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 		dispatchID := uuid.New()
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, ""), "an unclaimed request never blocks sends")
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, "", nil), "an unclaimed request never blocks sends")
 		_, err := client.ClaimSessionQuiescence(t.Context())
 		require.ErrorIs(t, err, ErrNotFound, "a live dispatch defers suspension")
 
@@ -154,7 +154,7 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 		client, session := readySessionFixture(t)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id))
 		dispatchID := uuid.New()
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatchID, "", nil))
 
 		_, err := client.RevokeSessionDispatch(t.Context(), session.Id, dispatchID, "unused")
 
@@ -170,10 +170,10 @@ func TestIdleSuspensionAndSendOrderings(t *testing.T) {
 		work, err := client.ClaimSessionQuiescence(t.Context())
 		require.NoError(t, err)
 
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrDispatchSuspending)
 
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), work, nil))
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 	})
 }
 
@@ -249,7 +249,8 @@ func TestClaimSessionQuiescenceOrderingAndNonStarvation(t *testing.T) {
 				version, err = client.UpdateSessionTask(t.Context(), low.Id, version, taskMutationHash("complete"), task, task, "")
 				require.NoError(t, err)
 				if blocker == "foreign claim" {
-					require.NoError(t, client.SettleSessionTask(t.Context(), low.Id, string(task.ID), version))
+					_, err = client.SettleSessionTask(t.Context(), low.Id, string(task.ID), version)
+					require.NoError(t, err)
 					_, err = client.db.Exec(t.Context(), `UPDATE session_task_event SET quiescence_executor_id = $2 WHERE sequence = $1`, version, uuid.New())
 					require.NoError(t, err)
 				} else {
@@ -309,11 +310,11 @@ func TestIdleSuspensionLeaseTakeover(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotEqual(t, first.ExecutorID, second.ExecutorID)
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending, "admission stays closed during takeover")
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrDispatchSuspending, "admission stays closed during takeover")
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), first, nil), "the replaced worker's late finish is a no-op")
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrDispatchSuspending)
 		require.NoError(t, client.FinishSessionQuiescence(t.Context(), second, nil))
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 	})
 }
 
@@ -351,7 +352,7 @@ func TestIdleSuspensionHonorsLegacyBoundaryMarkers(t *testing.T) {
 		_, err = client.ClaimSessionQuiescence(t.Context())
 
 		require.ErrorIs(t, err, ErrNotFound)
-		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), ErrDispatchSuspending)
+		require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil), ErrDispatchSuspending)
 		require.NoError(t, client.ReportSessionIdle(t.Context(), session.Id), "pending legacy suspension satisfies an idle report")
 	})
 
@@ -447,7 +448,8 @@ func settledCompletionFixture(t *testing.T, client *Client) (*apiv1.Session, int
 	task.Status = a2a.TaskStatus{State: a2a.TaskStateCompleted}
 	version, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash("complete"), task, task, "")
 	require.NoError(t, err)
-	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+	_, err = client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version)
+	require.NoError(t, err)
 	return session, version
 }
 
@@ -553,6 +555,6 @@ func TestClaimSessionQuiescenceRollingUpgrade(t *testing.T) {
 		pending, err := queryOne(t.Context(), client.db, `SELECT quiescence_pending FROM session_task_event WHERE sequence = $1`, pgx.RowTo[bool], work.Version)
 		require.NoError(t, err)
 		require.False(t, pending)
-		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "", nil))
 	})
 }
