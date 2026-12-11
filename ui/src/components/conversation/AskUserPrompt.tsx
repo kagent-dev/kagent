@@ -21,7 +21,7 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Radio, Space } from "antd";
 import { useTheme } from "@emotion/react";
-import { ArrowLeft, Ban, Check, ExternalLink, Send, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, CircleX, ExternalLink, Send, X } from "lucide-react";
 import type { HitlTool, PendingRequest, ToolApprovalDecision, URLElicitationAction } from "@/api";
 import { ApprovalButton } from "./ApprovalButton";
 import { APPROVAL_NESTED_PADDING, ToolApprovalCard } from "./ToolApprovalCard";
@@ -266,7 +266,7 @@ export function AskUserPrompt({
         kind="primary"
         data-testid="conversation-approval-submit"
         disabled={isLocked || !request.tools.every((tool) => toolDecisions.has(tool.id))}
-        icon={<Send size={14} aria-hidden />}
+        icon={<CheckCheck size={14} aria-hidden />}
         onClick={submitToolDecisions}
       >
         Submit decisions
@@ -310,7 +310,7 @@ export function AskUserPrompt({
             />
           ),
           secondary: (
-            <ApprovalButton kind="neutral" data-testid="conversation-dismiss-question" icon={<Ban size={14} aria-hidden />} onClick={onDismiss}>
+            <ApprovalButton kind="neutral" data-testid="conversation-dismiss-question" icon={<CircleX size={14} aria-hidden />} onClick={onDismiss}>
               Cancel request
             </ApprovalButton>
           ),
