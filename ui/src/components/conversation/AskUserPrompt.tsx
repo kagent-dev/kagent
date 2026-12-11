@@ -25,6 +25,7 @@ import { ArrowLeft, Check, CheckCheck, CircleX, ExternalLink, Send, X } from "lu
 import type { HitlTool, PendingRequest, ToolApprovalDecision, URLElicitationAction } from "@/api";
 import { ApprovalButton } from "./ApprovalButton";
 import { APPROVAL_NESTED_PADDING, ToolApprovalCard } from "./ToolApprovalCard";
+import { denyReasonId } from "./toolRuns";
 
 /** The server's message and its link. The URL was validated when the request was read. */
 function URLElicitationLink({ elicitation }: { elicitation: NonNullable<HitlTool["urlElicitation"]> }) {
@@ -299,7 +300,8 @@ export function AskUserPrompt({
               // A softer edge at rest than a main field; hover and focus keep theirs.
               css={{ "&&&:not(:hover):not(:focus-within)": { borderColor: theme.color.border } }}
               data-testid={`conversation-approval-reason-${tool.id}`}
-              aria-label={`Reason for rejecting ${tool.name}`}
+              id={denyReasonId(tool.id)}
+              aria-label={`Deny reason for ${tool.name}`}
               autoFocus={isSingle}
               autoSize={{ minRows: 1, maxRows: 4 }}
               maxLength={1000}

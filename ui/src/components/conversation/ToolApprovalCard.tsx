@@ -10,11 +10,12 @@ import { backLinkState } from "@/router/backLink";
 import { mcpServerTo } from "@/router/routes";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { ApprovalButton, ApprovalOutcome } from "./ApprovalButton";
-import { Collapse, ExpandAllButton, NO_MOTION } from "./Collapse";
+import { Collapse, ExpandAllButton } from "./Collapse";
+import { NO_MOTION } from "./noMotion";
 import { Payload } from "./ToolCallCard";
 import { mix, useNestedTile } from "./markdownPalette";
 import { stableJson } from "./stableJson";
-import { useDiscoveredTools } from "./toolRuns";
+import { denyReasonId, useDiscoveredTools } from "./toolRuns";
 
 export type ApprovalRow = { tool: HitlTool; decision?: ToolApprovalDecision };
 
@@ -412,8 +413,8 @@ function Row({
       {controls ? (
         // Slides open rather than popping in under the row.
         <Collapse open={state === "rejected"} lazy>
-          {/* A label wraps the field, so a click on it focuses the input; styled like the decided row's "Denied reason". */}
-          <label
+          {/* Styled like the decided row's "Denied reason"; clicking the label focuses the input. */}
+          <div
             css={{
               display: "flex",
               alignItems: "flex-start",
@@ -424,9 +425,14 @@ function Row({
             }}
           >
             {/* Centred on the input's first 32px line. */}
-            <span css={{ flexShrink: 0, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: "32px" }}>Deny reason</span>
+            <label
+              htmlFor={denyReasonId(tool.id)}
+              css={{ flexShrink: 0, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: "32px" }}
+            >
+              Deny reason
+            </label>
             {controls.reasonField(tool)}
-          </label>
+          </div>
         </Collapse>
       ) : state === "rejected" ? (
         <div css={{ padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`, minWidth: 0 }}>

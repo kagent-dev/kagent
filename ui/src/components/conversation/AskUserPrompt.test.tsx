@@ -66,7 +66,7 @@ describe("AskUserPrompt tool approval", () => {
 
     fireEvent.click(screen.getByTestId("conversation-approval-reject"));
     expect(onToolApproval).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Reason for rejecting delete_pod"), {
+    fireEvent.change(screen.getByLabelText("Deny reason for delete_pod"), {
       target: { value: "The production pod is still serving traffic" },
     });
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));

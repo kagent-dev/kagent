@@ -166,7 +166,10 @@ export function useDiscoveredTools(): ReadonlyMap<string, ToolsResponse> {
   return useContext(DiscoveredToolsContext);
 }
 
-/** The lookup for one agent (`namespace/name`): tools from the MCP servers its spec binds. */
+/**
+ * The lookup for one agent (`namespace/name`): tools from the MCP servers its spec binds.
+ * A lone match is assumed to be the tool that ran, even for a built-in tool of the same name.
+ */
 export function useAgentDiscoveredTools(agentRef: string | undefined): Map<string, ToolsResponse> {
   const [namespace, name] = agentRef?.split("/", 2) ?? [];
   const definition = useAgent(namespace, name);
@@ -179,3 +182,6 @@ export function useAgentDiscoveredTools(agentRef: string | undefined): Map<strin
     [bindings, tools, namespace],
   );
 }
+
+/** The deny reason input's id, shared by its label and `reasonField`. */
+export const denyReasonId = (toolId: string) => `deny-reason-${toolId}`;

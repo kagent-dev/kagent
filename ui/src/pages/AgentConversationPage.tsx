@@ -1,4 +1,3 @@
-import { DiscoveredToolsProvider, useAgentDiscoveredTools } from "@/components/conversation/toolRuns";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Tooltip } from "antd";
@@ -38,6 +37,7 @@ import { useCheckpoints } from "@/api/hooks/useCheckpoints";
 import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
+import { DiscoveredToolsProvider, useAgentDiscoveredTools } from "@/components/conversation/toolRuns";
 import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";

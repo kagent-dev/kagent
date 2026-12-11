@@ -135,22 +135,22 @@ export function SidebarFooter({
       </Tooltip>
 
       {onChat ? (
-      // The key shows in the tooltip, not as a chip on the row.
-      <Tooltip title={withKeys("Keyboard shortcuts", bindings.help)} placement="right">
-        <button
-          type="button"
-          onClick={() => setShortcutsOpen(true)}
-          data-testid="sidebar-shortcuts"
-          aria-label="Keyboard shortcuts"
-          aria-haspopup="dialog"
-          css={row}
-        >
-          <Keyboard size={16} aria-hidden />
-          {label("Keyboard shortcuts")}
-        </button>
-      </Tooltip>
+        // The key shows in the tooltip, not as a chip on the row.
+        <Tooltip title={collapsed || bindings.help ? withKeys("Keyboard shortcuts", bindings.help) : undefined} placement="right">
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            data-testid="sidebar-shortcuts"
+            aria-label="Keyboard shortcuts"
+            aria-haspopup="dialog"
+            css={row}
+          >
+            <Keyboard size={16} aria-hidden />
+            {label("Keyboard shortcuts")}
+          </button>
+        </Tooltip>
       ) : null}
-      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsDialog open={onChat && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose
           components can only be read on a dark page says so, and a toggle that

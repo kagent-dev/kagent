@@ -2,9 +2,8 @@ import { useState, type ReactNode } from "react";
 import { useTheme } from "@emotion/react";
 import { ConfigProvider, Tooltip } from "antd";
 import { ListChevronsDownUp, ListChevronsUpDown } from "lucide-react";
+import { NO_MOTION } from "./noMotion";
 
-/** One shared object, so antd hashes its theme once instead of per instance. */
-export const NO_MOTION = { token: { motion: false } };
 
 const DURATION = "50ms";
 
