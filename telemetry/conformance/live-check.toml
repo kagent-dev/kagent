@@ -44,13 +44,13 @@ signal = "gen_ai.invoke_agent.internal"
 id = "match.gen_ai.invoke_workflow"
 sample_type = "span"
 when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] == "invoke_workflow"'
-signal = "gen_ai.invoke_workflow.internal"
+signal = "gen_ai.invoke_agent.internal"
 
 [[live-check.matchers]]
 id = "match.gen_ai.execute_tool"
 sample_type = "span"
 when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] == "execute_tool"'
-signal = "gen_ai.execute_tool.internal"
+signal = "gen_ai.execute_tool"
 
 [[live-check.matchers]]
 id = "match.gen_ai.inference"
@@ -64,7 +64,7 @@ signal = "gen_ai.client.inference"
 [[live-check.matchers]]
 id = "match.kagent.request"
 sample_type = "span"
-when = '"a2a.task.id" in attributes || "gen_ai.conversation.id" in attributes || "a2a.method" in attributes'
+when = '"a2a.task.id" in attributes || "gen_ai.conversation.id" in attributes || "a2a.method.name" in attributes'
 attribute_groups = ["kagent.request"]
 
 [[live-check.matchers]]

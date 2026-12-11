@@ -9,9 +9,6 @@ This page lists what the [registry](../../telemetry/registry) defines.
 
 | Attribute | Type | Values | Description |
 | --- | --- | --- | --- |
-| `a2a.method` | enum | `SendMessage`, `SendStreamingMessage` | The A2A method that started the invocation. |
-| `a2a.task.id` | string |  | The A2A task that an invocation executes. The GenAI conventions have no task identity, so it stays in the A2A namespace. Never on a resource or a metric. |
-| `a2a.task.state` | enum | `TASK_STATE_SUBMITTED`, `TASK_STATE_WORKING`, `TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`, `TASK_STATE_INPUT_REQUIRED`, `TASK_STATE_REJECTED`, `TASK_STATE_AUTH_REQUIRED` | The A2A task state that execution reported. The values are the A2A v1 wire names. An absent state does not mean success. |
 | `kagent.capture.input_truncated` | boolean |  | Whether the captured input messages or tool arguments were shortened to the capture budget. |
 | `kagent.capture.output_truncated` | boolean |  | Whether the captured output messages or tool result were shortened to the capture budget. |
 | `kagent.gc.stage` | enum | `discovery`, `collection` | The stage of a runtime revision garbage collection attempt. |
@@ -49,6 +46,7 @@ Refines `gen_ai.client.inference.operation.input_tokens` as `kagent.client.infer
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
+| `error.type` | conditionally required: If the operation ended in an error. | The `error.type` SHOULD match the error code returned by the Generative AI provider or the client library, the canonical name of exception that occurred, or another low-cardinality error identifier. Instrumentations SHOULD document the list of errors they report. |
 | `gen_ai.operation.name` | required | Always `chat`. |
 | `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | Semantic conventions for individual GenAI operations SHOULD clarify which kinds of providers (e.g. inference, embeddings, retrieval, memory, hosted agent providers) apply when it is not clear from context. The attribute SHOULD be set based on the instrumentation's best knowledge and may differ from the actual upstream provider. For example, a client SDK may be configured against a proxy or hosting platform that transparently relays requests to a different provider. The `gen_ai.provider.name` attribute acts as a discriminator that identifies the GenAI telemetry format flavor specific to that provider within GenAI semantic conventions. It SHOULD be set consistently with provider-specific attributes and signals. For example, GenAI spans, metrics, and events related to AWS Bedrock should have the `gen_ai.provider.name` set to `aws.bedrock` and include applicable `aws.bedrock.*` attributes and are not expected to include `openai.*` attributes. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | The name of the GenAI model a request is being made to. If the model is supplied by a vendor, then the value must be the exact name of the model requested. If the model is a fine-tuned custom model, the value should have a more specific name than the base model that's been fine-tuned. |
@@ -62,6 +60,7 @@ Refines `gen_ai.client.inference.operation.output_tokens` as `kagent.client.infe
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
+| `error.type` | conditionally required: If the operation ended in an error. | The `error.type` SHOULD match the error code returned by the Generative AI provider or the client library, the canonical name of exception that occurred, or another low-cardinality error identifier. Instrumentations SHOULD document the list of errors they report. |
 | `gen_ai.operation.name` | required | Always `chat`. |
 | `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | Semantic conventions for individual GenAI operations SHOULD clarify which kinds of providers (e.g. inference, embeddings, retrieval, memory, hosted agent providers) apply when it is not clear from context. The attribute SHOULD be set based on the instrumentation's best knowledge and may differ from the actual upstream provider. For example, a client SDK may be configured against a proxy or hosting platform that transparently relays requests to a different provider. The `gen_ai.provider.name` attribute acts as a discriminator that identifies the GenAI telemetry format flavor specific to that provider within GenAI semantic conventions. It SHOULD be set consistently with provider-specific attributes and signals. For example, GenAI spans, metrics, and events related to AWS Bedrock should have the `gen_ai.provider.name` set to `aws.bedrock` and include applicable `aws.bedrock.*` attributes and are not expected to include `openai.*` attributes. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | The name of the GenAI model a request is being made to. If the model is supplied by a vendor, then the value must be the exact name of the model requested. If the model is a fine-tuned custom model, the value should have a more specific name than the base model that's been fine-tuned. |
@@ -158,6 +157,7 @@ Refines `gen_ai.invoke_agent.duration` as `kagent.invoke_agent.duration`. Instru
 | --- | --- | --- |
 | `error.type` | conditionally required: The invocation failed. | The same bounded kagent vocabulary as on the span. |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
+| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | This attribute SHOULD be populated if and only if the instrumented library allows to set only a single model per agent. It SHOULD NOT be populated for agents that support multiple models or dynamic selection. |
 
 ### `gen_ai.invoke_agent.inference_calls`
@@ -167,6 +167,7 @@ Refines `gen_ai.invoke_agent.inference_calls` as `kagent.invoke_agent.inference_
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
+| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
 
 ### `gen_ai.invoke_agent.tool_calls`
 
@@ -175,6 +176,7 @@ Refines `gen_ai.invoke_agent.tool_calls` as `kagent.invoke_agent.tool_calls`. In
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
+| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
 
 ### `kagent.push.delivery.claimed`
 
@@ -231,7 +233,7 @@ Tool identity propagated to an outbound request as W3C baggage.
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
-| `gen_ai.tool.call.id` | required |  |
+| `gen_ai.tool.call.id` | required | This attribute SHOULD be set to the identifier received from the model or provider if and only if one was supplied. |
 | `gen_ai.tool.name` | required | For an MCP tool, the MCP tool name without the server. |
 
 ### `kagent.capture`
@@ -251,7 +253,7 @@ The compiled agent an invocation belongs to.
 | --- | --- | --- |
 | `gen_ai.agent.id` | required | The agent identity qualified by its namespace, `<namespace>/<agent>`. |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
-| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `ollama` and `sap.ai_core`, which the conventions do not list. |
+| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `sap.ai_core`, which the conventions do not list. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | The ADK runtimes report the model on each inference span instead. |
 
 ### `kagent.inference`
@@ -278,7 +280,7 @@ How an invocation ended.
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
-| `a2a.task.state` | conditionally required: Execution reported a task state. | The values are the A2A v1 wire names. An absent state does not mean success. |
+| `a2a.task.state` | conditionally required: Execution reported a task state. | See the A2A specification for [TaskState](https://a2a-protocol.org/latest/specification/#413-taskstate). |
 | `error.type` | conditionally required: The invocation failed. | A bounded kagent vocabulary: `runtime_panic`, `invalid_request`, `continuation_unavailable`, `actor_unavailable`, `runtime_error`, `invalid_runtime_outcome`, `invalid_input_request`, `runtime_failure` and `transport_error`. Never a provider response, a credential or captured content. |
 | `kagent.invocation.disposition` | conditionally required: The task state does not say how the segment stopped. |  |
 
@@ -288,8 +290,8 @@ The A2A request an invocation serves.
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
-| `a2a.method` | required |  |
-| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | The GenAI conventions have no task identity, so it stays in the A2A namespace. Never on a resource or a metric. |
+| `a2a.method.name` | required | This attribute records the logical A2A operation name defined by the protocol. For example, `SendMessage` is the A2A operation name, while HTTP+JSON maps it to `POST /message:send`. See the A2A specification for [core operations](https://a2a-protocol.org/latest/specification/#31-core-operations) and [method mappings](https://a2a-protocol.org/latest/specification/#53-method-mapping-reference). |
+| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | See the A2A specification for the [Task](https://a2a-protocol.org/latest/specification/#411-task) object and [task identifier semantics](https://a2a-protocol.org/latest/specification/#342-task-identifier-semantics). |
 | `gen_ai.conversation.id` | conditionally required: The gateway assigned an A2A context. | The A2A context ID. |
 | `kagent.invocation.segment` | required | A task that pauses for an approval or a question runs as several segments. Count turns by this attribute, not by invoke_agent spans. |
 | `user.id` | conditionally required: A trusted identity reached the runtime. | Absent when the gateway forwarded no trusted identity. Never on a resource or a metric. Hashing the value is an operator decision. |
@@ -316,7 +318,7 @@ One tool call of an invocation.
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `error.type` | conditionally required: The tool reported a failure or never finished. | `tool_error` when the tool reported a failure, `unfinished` when its result never arrived. Never the tool output. |
-| `gen_ai.tool.call.id` | required |  |
+| `gen_ai.tool.call.id` | required | This attribute SHOULD be set to the identifier received from the model or provider if and only if one was supplied. |
 | `gen_ai.tool.name` | required | For an MCP tool, the MCP tool name without the server. |
 | `kagent.mcp.server.name` | conditionally required: The tool is an MCP tool. | The value is the server name in the runtime's MCP configuration. A `.` in a RemoteMCPServer name shows as `_`. The `gen_ai.tool.name` attribute holds the tool name without the server, so the same tool groups together in all runtimes. |
 
@@ -328,14 +330,14 @@ Kind `internal`. One execution segment of a runtime that emits its own invoke_ag
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
-| `a2a.method` | required |  |
-| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | The GenAI conventions have no task identity, so it stays in the A2A namespace. Never on a resource or a metric. |
-| `a2a.task.state` | conditionally required: Execution reported a task state. | The values are the A2A v1 wire names. An absent state does not mean success. |
+| `a2a.method.name` | required | This attribute records the logical A2A operation name defined by the protocol. For example, `SendMessage` is the A2A operation name, while HTTP+JSON maps it to `POST /message:send`. See the A2A specification for [core operations](https://a2a-protocol.org/latest/specification/#31-core-operations) and [method mappings](https://a2a-protocol.org/latest/specification/#53-method-mapping-reference). |
+| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | See the A2A specification for the [Task](https://a2a-protocol.org/latest/specification/#411-task) object and [task identifier semantics](https://a2a-protocol.org/latest/specification/#342-task-identifier-semantics). |
+| `a2a.task.state` | conditionally required: Execution reported a task state. | See the A2A specification for [TaskState](https://a2a-protocol.org/latest/specification/#413-taskstate). |
 | `error.type` | conditionally required: The invocation failed. | A bounded kagent vocabulary: `runtime_panic`, `invalid_request`, `continuation_unavailable`, `actor_unavailable`, `runtime_error`, `invalid_runtime_outcome`, `invalid_input_request`, `runtime_failure` and `transport_error`. Never a provider response, a credential or captured content. |
 | `gen_ai.agent.id` | required | The agent identity qualified by its namespace, `<namespace>/<agent>`. |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
 | `gen_ai.conversation.id` | conditionally required: The gateway assigned an A2A context. | The A2A context ID. |
-| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `ollama` and `sap.ai_core`, which the conventions do not list. |
+| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `sap.ai_core`, which the conventions do not list. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | The ADK runtimes report the model on each inference span instead. |
 | `kagent.invocation.disposition` | conditionally required: The task state does not say how the segment stopped. |  |
 | `kagent.invocation.segment` | required | A task that pauses for an approval or a question runs as several segments. Count turns by this attribute, not by invoke_agent spans. |
@@ -343,16 +345,16 @@ Kind `internal`. One execution segment of a runtime that emits its own invoke_ag
 
 ### `kagent.execute_tool.internal`
 
-Refines `gen_ai.execute_tool.internal`, kind `internal`. One tool call of a harness turn. Named `execute_tool {gen_ai.tool.name}`. The span runs from the tool call to its result. A subagent tool goes under the execute_tool span of the tool call that started the subagent when that parent is known in the segment. Other tools go under the invoke_agent span. For Claude and Codex DATA continuations, non-gated calls still open at input publication are recorded as unfinished; this indicates a missing final result, not proof of remote failure. An approved deferred attempt is recorded in the resumed segment, excluding approval wait time. Claude includes replay startup; Codex includes the harness MCP caller setup and cleanup. Proven pre-execution failures suppress the span. Denial and supplying a cached result create no execution span. Previous tool parents are not restored across suspension.
+Refines `gen_ai.execute_tool`, kind `internal`. One tool call of a harness turn. Named `execute_tool {gen_ai.tool.name}`. The span runs from the tool call to its result. A subagent tool goes under the execute_tool span of the tool call that started the subagent when that parent is known in the segment. Other tools go under the invoke_agent span. For Claude and Codex DATA continuations, non-gated calls still open at input publication are recorded as unfinished; this indicates a missing final result, not proof of remote failure. An approved deferred attempt is recorded in the resumed segment, excluding approval wait time. Claude includes replay startup; Codex includes the harness MCP caller setup and cleanup. Proven pre-execution failures suppress the span. Denial and supplying a cached result create no execution span. Previous tool parents are not restored across suspension.
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `error.type` | conditionally required: The tool reported a failure or never finished. | `tool_error` when the tool reported a failure, `unfinished` when its result never arrived. Never the tool output. |
-| `gen_ai.agent.name` | conditionally required: When applicable. |  |
+| `gen_ai.agent.name` | conditionally required: When applicable. | This attribute MUST have low cardinality. It is NOT RECOMMENDED to use instrumentation-time constants, framework defaults, or type names such as "StateGraph". When no meaningful, low-cardinality name is available, this attribute MUST NOT be captured by default. Semantic conventions for individual Generative AI frameworks SHOULD document how `gen_ai.agent.name` is recorded in the context of that framework. |
 | `gen_ai.conversation.id` | conditionally required: The gateway assigned an A2A context. | The A2A context ID. |
 | `gen_ai.operation.name` | required | Always `execute_tool`. |
 | `gen_ai.tool.call.arguments` | opt in | The tool input as JSON. It can hold sensitive data, so it is recorded only under `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY`. It is cut to the same byte budget as `gen_ai.input.messages`, so a cut value is not valid JSON. |
-| `gen_ai.tool.call.id` | required |  |
+| `gen_ai.tool.call.id` | required | This attribute SHOULD be set to the identifier received from the model or provider if and only if one was supplied. |
 | `gen_ai.tool.call.result` | opt in | The tool result as JSON, which can hold sensitive data, under the same rule and budget. Absent when the call failed or never finished. |
 | `gen_ai.tool.name` | required | For an MCP tool, the MCP tool name without the server. |
 | `kagent.capture.input_truncated` | conditionally required: gen_ai.tool.call.arguments is present. |  |
@@ -390,9 +392,9 @@ Refines `gen_ai.invoke_agent.internal`, kind `internal`. One execution segment o
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
-| `a2a.method` | required |  |
-| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | The GenAI conventions have no task identity, so it stays in the A2A namespace. Never on a resource or a metric. |
-| `a2a.task.state` | conditionally required: Execution reported a task state. | The values are the A2A v1 wire names. An absent state does not mean success. |
+| `a2a.method.name` | required | This attribute records the logical A2A operation name defined by the protocol. For example, `SendMessage` is the A2A operation name, while HTTP+JSON maps it to `POST /message:send`. See the A2A specification for [core operations](https://a2a-protocol.org/latest/specification/#31-core-operations) and [method mappings](https://a2a-protocol.org/latest/specification/#53-method-mapping-reference). |
+| `a2a.task.id` | conditionally required: The gateway assigned an A2A task. | See the A2A specification for the [Task](https://a2a-protocol.org/latest/specification/#411-task) object and [task identifier semantics](https://a2a-protocol.org/latest/specification/#342-task-identifier-semantics). |
+| `a2a.task.state` | conditionally required: Execution reported a task state. | See the A2A specification for [TaskState](https://a2a-protocol.org/latest/specification/#413-taskstate). |
 | `error.type` | conditionally required: The invocation failed. | A bounded kagent vocabulary: `runtime_panic`, `invalid_request`, `continuation_unavailable`, `actor_unavailable`, `runtime_error`, `invalid_runtime_outcome`, `invalid_input_request`, `runtime_failure` and `transport_error`. Never a provider response, a credential or captured content. |
 | `gen_ai.agent.id` | required | The agent identity qualified by its namespace, `<namespace>/<agent>`. |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
@@ -400,11 +402,11 @@ Refines `gen_ai.invoke_agent.internal`, kind `internal`. One execution segment o
 | `gen_ai.input.messages` | opt in | Bounded turn content, recorded only under `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY`. |
 | `gen_ai.operation.name` | required | Always `invoke_agent`. |
 | `gen_ai.output.messages` | opt in | Bounded turn content, recorded only under `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY`. |
-| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `ollama` and `sap.ai_core`, which the conventions do not list. |
+| `gen_ai.provider.name` | conditionally required: The runtime is a harness compiled against one model. | kagent also writes `sap.ai_core`, which the conventions do not list. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | The ADK runtimes report the model on each inference span instead. |
-| `gen_ai.response.finish_reasons` | opt in | Values correspond to generations in the same order as the returned choices/candidates. Each position SHOULD contain the finish reason for the corresponding choice/candidate. If a finish reason was expected but not received, for example because generation failed, was cancelled, or a stream ended before the final event, instrumentations SHOULD report `error` for that position instead of omitting it. `error` indicates that the generation ended abnormally, whether reported by the provider or inferred by the instrumentation. |
-| `gen_ai.usage.input_tokens` | opt in | This value SHOULD include all types of input tokens, including cached tokens. Instrumentations SHOULD make a best effort to populate this value, using a total provided by the provider when available or, depending on the provider API, by summing different token types parsed from the provider output. When the provider reports both billed token counts and model-consumed token counts (for example, Cohere exposes both `usage.billed_units` and `usage.tokens`), instrumentations SHOULD report the billed count so the value matches the units the customer is charged for. Detailed usage attributes are subsets of total and aggregate counts. For example, if a request has 100 text tokens (40 cached) and 200 image tokens: - `gen_ai.usage.input_tokens`: 300 - `gen_ai.usage.cache_read.input_tokens`: 40 - `gen_ai.usage.text.input_tokens`: 100 - `gen_ai.usage.text.cache_read.input_tokens`: 40 - `gen_ai.usage.image.input_tokens`: 200 |
-| `gen_ai.usage.output_tokens` | opt in | When the provider reports both billed token counts and model-consumed token counts (for example, Cohere exposes both `usage.billed_units` and `usage.tokens`), instrumentations SHOULD report the billed count so the value matches the units the customer is charged for. |
+| `gen_ai.response.finish_reasons` | opt in | Values correspond to generations in the same order as the returned choices/candidates. For interrupted generations, instrumentations SHOULD report the provider-reported interruption reason when available and `interrupted` otherwise. Each position SHOULD contain the finish reason for the corresponding choice/candidate. If a finish reason was expected but not received, for example because generation failed, was cancelled, or a stream ended before the final event, instrumentations SHOULD report `error` for that position instead of omitting it. `error` indicates that the generation ended abnormally, whether reported by the provider or inferred by the instrumentation. |
+| `gen_ai.usage.input_tokens` | opt in | This value SHOULD include cached tokens and input tokens of all modalities. Instrumentations SHOULD make a best effort to populate this value, using a total provided by the provider when available or, depending on the provider API, by summing different token types parsed from the provider output. When the provider reports both billed token counts and model-consumed token counts (for example, Cohere exposes both `usage.billed_units` and `usage.tokens`), instrumentations SHOULD report the billed count so the value matches the units the customer is charged for. Detailed usage attributes are subsets of total and aggregate counts. For example, if a request has 100 text tokens (40 cached) and 200 image tokens: - `gen_ai.usage.input_tokens`: 300 - `gen_ai.usage.cache_read.input_tokens`: 40 - `gen_ai.usage.text.input_tokens`: 100 - `gen_ai.usage.text.cache_read.input_tokens`: 40 - `gen_ai.usage.image.input_tokens`: 200 The same tokens can be reported on multiple types of spans. See [how to aggregate token usage](/docs/gen-ai/gen-ai-token-metrics.md#how-to-aggregate-token-usage). |
+| `gen_ai.usage.output_tokens` | opt in | This value SHOULD include reasoning tokens and tokens of all modalities. When the provider reports both billed token counts and model-consumed token counts (for example, Cohere exposes both `usage.billed_units` and `usage.tokens`), instrumentations SHOULD report the billed count so the value matches the units the customer is charged for. The same tokens can be reported on multiple types of spans. See [how to aggregate token usage](/docs/gen-ai/gen-ai-token-metrics.md#how-to-aggregate-token-usage). |
 | `kagent.capture.input_truncated` | conditionally required: gen_ai.input.messages is present. |  |
 | `kagent.capture.output_truncated` | conditionally required: gen_ai.output.messages is present. |  |
 | `kagent.invocation.disposition` | conditionally required: The task state does not say how the segment stopped. |  |
@@ -419,7 +421,7 @@ Refines the `gen_ai.main_agent` entity. An agent runtime compiled by kagent. kag
 
 | Attribute | Role | Requirement | Note |
 | --- | --- | --- | --- |
-| `gen_ai.main_agent.id` | identity | required | For main agents, this SHOULD be the provider-assigned stable identifier of the agent resource such as [AWS Bedrock agent ARN](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_agent_Agent.html) or [GCP Agent Registry identifier](https://docs.cloud.google.com/agent-registry/concepts#agent-identifier). Instrumentation MUST NOT generate `gen_ai.main_agent.id` from an in-memory or process-local identifier. If no stable identifier is available, the agent entity is not emitted, and instrumentation continues to report `gen_ai.agent.name` at the span level when relevant. |
+| `gen_ai.main_agent.id` | identity |  | For main agents, this SHOULD be the provider-assigned stable identifier of the agent resource such as [AWS Bedrock agent ARN](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_agent_Agent.html) or [GCP Agent Registry identifier](https://docs.cloud.google.com/agent-registry/concepts#agent-identifier). Instrumentation MUST NOT generate `gen_ai.main_agent.id` from an in-memory or process-local identifier. If no stable identifier is available, the agent entity is not emitted, and instrumentation continues to report `gen_ai.agent.name` at the span level when relevant. |
 | `gen_ai.main_agent.description` | description | recommended | In Agent-to-Agent (A2A) communication, this maps to the `description` property declared in the Agent Card. |
 | `gen_ai.main_agent.name` | description | required | The compiled agent identity, `<agent>`. |
 | `gen_ai.provider.name` | description | conditionally required: The runtime is a harness compiled against one model. | The provider the agent is compiled against. |
@@ -432,6 +434,6 @@ Refines the `gen_ai.main_agent` entity. An agent runtime compiled by kagent. kag
 
 The registry imports these upstream signals, so live-check compares the runtimes' own instrumentation with them.
 
-Spans: `gen_ai.client.inference`, `gen_ai.execute_tool.internal`, `gen_ai.invoke_agent.internal`, `gen_ai.invoke_workflow.internal`, `http.client`, `http.server`, `rpc.call.client`, `rpc.call.server`.
+Spans: `gen_ai.client.inference`, `gen_ai.execute_tool`, `gen_ai.invoke_agent.internal`, `http.client`, `http.server`, `rpc.call.client`, `rpc.call.server`.
 
-Metrics: `gen_ai.client.inference.duration`, `gen_ai.client.inference.operation.input_tokens`, `gen_ai.client.inference.operation.output_tokens`, `gen_ai.client.inference.time_per_output_chunk`, `gen_ai.client.inference.time_to_first_chunk`, `gen_ai.client.inference.usage.cache_read.input_tokens`, `gen_ai.client.inference.usage.cache_write.input_tokens`, `gen_ai.client.inference.usage.input_tokens`, `gen_ai.client.inference.usage.output_tokens`, `gen_ai.client.inference.usage.reasoning.output_tokens`, `gen_ai.execute_tool.duration`, `gen_ai.invoke_agent.duration`, `gen_ai.invoke_agent.inference_calls`, `gen_ai.invoke_agent.tool_calls`, `gen_ai.invoke_workflow.duration`, `http.client.active_requests`, `http.client.connection.duration`, `http.client.open_connections`, `http.client.request.body.size`, `http.client.request.duration`, `http.client.response.body.size`, `http.server.active_requests`, `http.server.request.body.size`, `http.server.request.duration`, `http.server.response.body.size`, `rpc.client.call.duration`, `rpc.client.duration`, `rpc.client.request.size`, `rpc.client.requests_per_rpc`, `rpc.client.response.size`, `rpc.client.responses_per_rpc`, `rpc.server.call.duration`, `rpc.server.duration`, `rpc.server.request.size`, `rpc.server.requests_per_rpc`, `rpc.server.response.size`, `rpc.server.responses_per_rpc`.
+Metrics: `gen_ai.client.inference.duration`, `gen_ai.client.inference.operation.input_tokens`, `gen_ai.client.inference.operation.output_tokens`, `gen_ai.client.inference.time_per_output_chunk`, `gen_ai.client.inference.time_to_first_chunk`, `gen_ai.client.inference.usage.cache_read.input_tokens`, `gen_ai.client.inference.usage.cache_write.input_tokens`, `gen_ai.client.inference.usage.input_tokens`, `gen_ai.client.inference.usage.output_tokens`, `gen_ai.client.inference.usage.reasoning.output_tokens`, `gen_ai.execute_tool.duration`, `gen_ai.invoke_agent.duration`, `gen_ai.invoke_agent.inference_calls`, `gen_ai.invoke_agent.tool_calls`, `http.client.active_requests`, `http.client.connection.duration`, `http.client.open_connections`, `http.client.request.body.size`, `http.client.request.duration`, `http.client.response.body.size`, `http.server.active_requests`, `http.server.request.body.size`, `http.server.request.duration`, `http.server.response.body.size`, `rpc.client.call.duration`, `rpc.client.duration`, `rpc.client.request.size`, `rpc.client.requests_per_rpc`, `rpc.client.response.size`, `rpc.client.responses_per_rpc`, `rpc.server.duration`, `rpc.server.request.size`, `rpc.server.requests_per_rpc`, `rpc.server.response.size`, `rpc.server.responses_per_rpc`.

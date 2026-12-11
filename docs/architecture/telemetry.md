@@ -4,7 +4,7 @@ Kagent exports OpenTelemetry traces from agent runtimes when a user enables them
 
 ## Contract
 
-The contract is a Weaver registry in [`telemetry/registry`](../../telemetry/registry). It defines every `kagent.*` and `a2a.*` attribute, and it references each upstream attribute kagent writes, with kagent's requirement level and notes. Everything else is generated from it:
+The contract is a Weaver registry in [`telemetry/registry`](../../telemetry/registry). It defines every `kagent.*` attribute and references each upstream GenAI and A2A attribute kagent writes, with kagent's requirement level and notes. Everything else is generated from it:
 
 - [Telemetry contract reference](telemetry-contract.md), the attribute, span and resource tables
 - `go/pkg/telemetry/conv`, the Go constants
@@ -239,7 +239,7 @@ When the bridge is on, stop collecting the same processes' stdout, for example w
 
 ## Conventions and versioning
 
-The registry depends on the core semantic conventions at v1.44.0 and on the GenAI conventions, which live in their own repository and have no release yet, pinned by commit in `telemetry/registry/manifest.yaml`. `telemetry/registry/imports.yaml` imports the upstream spans and metrics the runtimes emit through their instrumentation, so live-check can compare them. The `gen_ai.*` names in the generated constants come from that pin. Core names such as `service.*`, `user.id` and `error.type` come from the newest core Go package, `semconv/v1.43.0`, which is also the version the OpenTelemetry SDK uses, and every tracer kagent creates declares its schema URL. Only the `kagent.*` and `a2a.*` names are kagent's own. All of them are `development` until the v1.x contract is declared stable.
+The registry depends on the core semantic conventions at v1.45.0 and on the released GenAI conventions at v0.1.0, both pinned in `telemetry/registry/manifest.yaml`. `telemetry/registry/imports.yaml` imports the upstream spans and metrics the runtimes emit through their instrumentation, so live-check can compare them. The `gen_ai.*` and `a2a.*` names in the generated constants come from that pin. Core names such as `service.*`, `user.id` and `error.type` come from the newest core Go package, `semconv/v1.43.0`, which is also the version the OpenTelemetry SDK uses, and every tracer kagent creates declares its schema URL. Only the `kagent.*` names are kagent's own. All of them are `development` until the v1.x contract is declared stable.
 
 ## The invocation span
 
@@ -339,8 +339,7 @@ CI runs it in the e2e job and uploads the report with the e2e logs. It reports o
 
 ## Lint exceptions
 
-- `a2a.*` is not a registered OpenTelemetry namespace. kagent owns it until the conventions define A2A attributes.
-- `gen_ai.provider.name` takes `ollama` and `sap.ai_core`, which the conventions do not list. The attribute is an open enum.
+- `gen_ai.provider.name` takes `sap.ai_core`, which the conventions do not list. The attribute is an open enum.
 - `error.type` uses a bounded kagent vocabulary, listed in the reference.
 
 ## Blind spots

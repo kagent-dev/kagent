@@ -6,15 +6,15 @@ package conv
 import "go.opentelemetry.io/otel/attribute"
 
 const (
-	// A2AMethodKey is "a2a.method". The A2A method that started the invocation.
-	A2AMethodKey = attribute.Key("a2a.method")
-	// A2ATaskIDKey is "a2a.task.id". The A2A task that an invocation executes.
+	// A2AMethodNameKey is "a2a.method.name". The name of the A2A request method.
+	A2AMethodNameKey = attribute.Key("a2a.method.name")
+	// A2ATaskIDKey is "a2a.task.id". The unique identifier of an A2A task.
 	A2ATaskIDKey = attribute.Key("a2a.task.id")
-	// A2ATaskStateKey is "a2a.task.state". The A2A task state that execution reported.
+	// A2ATaskStateKey is "a2a.task.state". The state of an A2A task.
 	A2ATaskStateKey = attribute.Key("a2a.task.state")
 	// GenAIAgentIDKey is "gen_ai.agent.id". The unique and stable identifier of the GenAI hosted agent resource.
 	GenAIAgentIDKey = attribute.Key("gen_ai.agent.id")
-	// GenAIAgentNameKey is "gen_ai.agent.name". The human-readable name of the invoked GenAI agent.
+	// GenAIAgentNameKey is "gen_ai.agent.name". Human-readable name of the GenAI agent or workflow provided by the application.
 	GenAIAgentNameKey = attribute.Key("gen_ai.agent.name")
 	// GenAIConversationIDKey is "gen_ai.conversation.id". The unique identifier for a conversation (session, thread), used to store and correlate messages within this conversation.
 	GenAIConversationIDKey = attribute.Key("gen_ai.conversation.id")
@@ -36,15 +36,15 @@ const (
 	GenAIRequestModelKey = attribute.Key("gen_ai.request.model")
 	// GenAIResponseFinishReasonsKey is "gen_ai.response.finish_reasons". Array of reasons the model stopped generating tokens, corresponding to each generation received.
 	GenAIResponseFinishReasonsKey = attribute.Key("gen_ai.response.finish_reasons")
-	// GenAIResponseIDKey is "gen_ai.response.id". The unique identifier for the completion.
+	// GenAIResponseIDKey is "gen_ai.response.id". The identifier for the completion returned in the response.
 	GenAIResponseIDKey = attribute.Key("gen_ai.response.id")
-	// GenAIResponseModelKey is "gen_ai.response.model". The name of the model that generated the response.
+	// GenAIResponseModelKey is "gen_ai.response.model". The model name returned in the response.
 	GenAIResponseModelKey = attribute.Key("gen_ai.response.model")
 	// GenAITokenModalityKey is "gen_ai.token.modality". The modality of the tokens being counted.
 	GenAITokenModalityKey = attribute.Key("gen_ai.token.modality")
 	// GenAIToolCallArgumentsKey is "gen_ai.tool.call.arguments". Parameters passed to the tool call.
 	GenAIToolCallArgumentsKey = attribute.Key("gen_ai.tool.call.arguments")
-	// GenAIToolCallIDKey is "gen_ai.tool.call.id". The tool call identifier.
+	// GenAIToolCallIDKey is "gen_ai.tool.call.id". The tool call identifier supplied by the model or provider.
 	GenAIToolCallIDKey = attribute.Key("gen_ai.tool.call.id")
 	// GenAIToolCallResultKey is "gen_ai.tool.call.result". The result returned by the tool call (if any and if execution was successful).
 	GenAIToolCallResultKey = attribute.Key("gen_ai.tool.call.result")
@@ -52,15 +52,15 @@ const (
 	GenAIToolNameKey = attribute.Key("gen_ai.tool.name")
 	// GenAIToolTypeKey is "gen_ai.tool.type". Type of the tool utilized by the agent
 	GenAIToolTypeKey = attribute.Key("gen_ai.tool.type")
-	// GenAIUsageCacheReadInputTokensKey is "gen_ai.usage.cache_read.input_tokens". The number of input tokens served from a provider-managed cache.
+	// GenAIUsageCacheReadInputTokensKey is "gen_ai.usage.cache_read.input_tokens". The number of input tokens served from a provider-managed cache, as reported by the provider for this inference operation.
 	GenAIUsageCacheReadInputTokensKey = attribute.Key("gen_ai.usage.cache_read.input_tokens")
-	// GenAIUsageCacheWriteInputTokensKey is "gen_ai.usage.cache_write.input_tokens". The number of input tokens written to a provider-managed cache.
+	// GenAIUsageCacheWriteInputTokensKey is "gen_ai.usage.cache_write.input_tokens". The number of input tokens written to a provider-managed cache, as reported by the provider for this inference operation.
 	GenAIUsageCacheWriteInputTokensKey = attribute.Key("gen_ai.usage.cache_write.input_tokens")
-	// GenAIUsageInputTokensKey is "gen_ai.usage.input_tokens". The number of tokens used in the GenAI input (prompt).
+	// GenAIUsageInputTokensKey is "gen_ai.usage.input_tokens". The number of input tokens reported by the provider for this inference operation.
 	GenAIUsageInputTokensKey = attribute.Key("gen_ai.usage.input_tokens")
-	// GenAIUsageOutputTokensKey is "gen_ai.usage.output_tokens". The number of tokens used in the GenAI response (completion).
+	// GenAIUsageOutputTokensKey is "gen_ai.usage.output_tokens". The number of output tokens reported by the provider for this inference operation.
 	GenAIUsageOutputTokensKey = attribute.Key("gen_ai.usage.output_tokens")
-	// GenAIUsageReasoningOutputTokensKey is "gen_ai.usage.reasoning.output_tokens". The number of output tokens used for reasoning (e.g. chain-of-thought, extended thinking).
+	// GenAIUsageReasoningOutputTokensKey is "gen_ai.usage.reasoning.output_tokens". The number of output tokens used for reasoning (e.g. chain-of-thought, extended thinking), as reported by the provider for this inference operation.
 	GenAIUsageReasoningOutputTokensKey = attribute.Key("gen_ai.usage.reasoning.output_tokens")
 	// KagentCaptureInputTruncatedKey is "kagent.capture.input_truncated". Whether the captured input messages or tool arguments were shortened to the capture budget.
 	KagentCaptureInputTruncatedKey = attribute.Key("kagent.capture.input_truncated")
@@ -92,32 +92,52 @@ const (
 	KagentWorkerTriggerKey = attribute.Key("kagent.worker.trigger")
 )
 
-// Values of A2AMethodKey.
+// Values of A2AMethodNameKey.
 const (
-	// A2AMethodSendMessage: A unary A2A request.
-	A2AMethodSendMessage = "SendMessage"
-	// A2AMethodSendStreamingMessage: A streaming A2A request.
-	A2AMethodSendStreamingMessage = "SendStreamingMessage"
+	// A2AMethodNameSendMessage: Request to send a message to an agent and receive a non-streaming response.
+	A2AMethodNameSendMessage = "SendMessage"
+	// A2AMethodNameSendStreamingMessage: Request to send a message to an agent and receive a streaming response.
+	A2AMethodNameSendStreamingMessage = "SendStreamingMessage"
+	// A2AMethodNameGetTask: Request to get the current state of a task.
+	A2AMethodNameGetTask = "GetTask"
+	// A2AMethodNameCancelTask: Request to cancel a task.
+	A2AMethodNameCancelTask = "CancelTask"
+	// A2AMethodNameSubscribeToTask: Request to subscribe to task updates.
+	A2AMethodNameSubscribeToTask = "SubscribeToTask"
+	// A2AMethodNameListTasks: Request to list tasks.
+	A2AMethodNameListTasks = "ListTasks"
+	// A2AMethodNameCreateTaskPushNotificationConfig: Request to create or update a task push notification configuration.
+	A2AMethodNameCreateTaskPushNotificationConfig = "CreateTaskPushNotificationConfig"
+	// A2AMethodNameGetTaskPushNotificationConfig: Request to get a task push notification configuration.
+	A2AMethodNameGetTaskPushNotificationConfig = "GetTaskPushNotificationConfig"
+	// A2AMethodNameListTaskPushNotificationConfigs: Request to list task push notification configurations.
+	A2AMethodNameListTaskPushNotificationConfigs = "ListTaskPushNotificationConfigs"
+	// A2AMethodNameDeleteTaskPushNotificationConfig: Request to delete a task push notification configuration.
+	A2AMethodNameDeleteTaskPushNotificationConfig = "DeleteTaskPushNotificationConfig"
+	// A2AMethodNameGetExtendedAgentCard: Request to get the extended agent card.
+	A2AMethodNameGetExtendedAgentCard = "GetExtendedAgentCard"
 )
 
 // Values of A2ATaskStateKey.
 const (
-	// A2ATaskStateSubmitted: The task was accepted.
-	A2ATaskStateSubmitted = "TASK_STATE_SUBMITTED"
-	// A2ATaskStateWorking: The task is running.
-	A2ATaskStateWorking = "TASK_STATE_WORKING"
-	// A2ATaskStateCompleted: The task finished.
-	A2ATaskStateCompleted = "TASK_STATE_COMPLETED"
-	// A2ATaskStateFailed: The task failed.
-	A2ATaskStateFailed = "TASK_STATE_FAILED"
-	// A2ATaskStateCanceled: The task was canceled.
-	A2ATaskStateCanceled = "TASK_STATE_CANCELED"
-	// A2ATaskStateInputRequired: The task waits for an approval or an answer.
-	A2ATaskStateInputRequired = "TASK_STATE_INPUT_REQUIRED"
-	// A2ATaskStateRejected: The agent rejected the task.
-	A2ATaskStateRejected = "TASK_STATE_REJECTED"
-	// A2ATaskStateAuthRequired: The task waits for authentication.
-	A2ATaskStateAuthRequired = "TASK_STATE_AUTH_REQUIRED"
+	// A2ATaskStateTaskStateSubmitted: The task has been submitted.
+	A2ATaskStateTaskStateSubmitted = "TASK_STATE_SUBMITTED"
+	// A2ATaskStateTaskStateWorking: The task is being processed.
+	A2ATaskStateTaskStateWorking = "TASK_STATE_WORKING"
+	// A2ATaskStateTaskStateInputRequired: The task requires additional input.
+	A2ATaskStateTaskStateInputRequired = "TASK_STATE_INPUT_REQUIRED"
+	// A2ATaskStateTaskStateCompleted: The task completed successfully.
+	A2ATaskStateTaskStateCompleted = "TASK_STATE_COMPLETED"
+	// A2ATaskStateTaskStateCanceled: The task was canceled.
+	A2ATaskStateTaskStateCanceled = "TASK_STATE_CANCELED"
+	// A2ATaskStateTaskStateFailed: The task failed.
+	A2ATaskStateTaskStateFailed = "TASK_STATE_FAILED"
+	// A2ATaskStateTaskStateRejected: The task was rejected.
+	A2ATaskStateTaskStateRejected = "TASK_STATE_REJECTED"
+	// A2ATaskStateTaskStateAuthRequired: The task requires authentication.
+	A2ATaskStateTaskStateAuthRequired = "TASK_STATE_AUTH_REQUIRED"
+	// A2ATaskStateTaskStateUnspecified: The task state is unspecified.
+	A2ATaskStateTaskStateUnspecified = "TASK_STATE_UNSPECIFIED"
 )
 
 // Values of GenAIOperationNameKey.
@@ -126,11 +146,15 @@ const (
 	GenAIOperationNameChat = "chat"
 	// GenAIOperationNameGenerateContent: Multimodal content generation operation such as [Gemini Generate Content](https://ai.google.dev/api/generate-content)
 	GenAIOperationNameGenerateContent = "generate_content"
+	// GenAIOperationNameRealtimeInference: Server-side model generation within a realtime, bidirectional streaming session such as [OpenAI Realtime](https://platform.openai.com/docs/guides/realtime) or [Gemini Live](https://ai.google.dev/gemini-api/docs/live).
+	GenAIOperationNameRealtimeInference = "realtime_inference"
+	// GenAIOperationNameUserSpeech: Describes the process of recording user speech input.
+	GenAIOperationNameUserSpeech = "user_speech"
 	// GenAIOperationNameTextCompletion: Text completions operation such as [OpenAI Completions API (Legacy)](https://platform.openai.com/docs/api-reference/completions)
 	GenAIOperationNameTextCompletion = "text_completion"
 	// GenAIOperationNameEmbeddings: Embeddings operation such as [OpenAI Create embeddings API](https://platform.openai.com/docs/api-reference/embeddings/create)
 	GenAIOperationNameEmbeddings = "embeddings"
-	// GenAIOperationNameRetrieval: Retrieval operation such as [OpenAI Search Vector Store API](https://platform.openai.com/docs/api-reference/vector-stores/search)
+	// GenAIOperationNameRetrieval: Execution of a retrieval pipeline that returns documents relevant to a query
 	GenAIOperationNameRetrieval = "retrieval"
 	// GenAIOperationNameFetchResponse: Fetch a previously generated model response by its identifier, without performing inference, such as [OpenAI Get a model response](https://platform.openai.com/docs/api-reference/responses/get)
 	GenAIOperationNameFetchResponse = "fetch_response"
@@ -142,6 +166,8 @@ const (
 	GenAIOperationNameExecuteTool = "execute_tool"
 	// GenAIOperationNameInvokeWorkflow: Invoke GenAI workflow
 	GenAIOperationNameInvokeWorkflow = "invoke_workflow"
+	// GenAIOperationNameInvokeRunner: Invoke a framework runner that is not itself an agent or a workflow
+	GenAIOperationNameInvokeRunner = "invoke_runner"
 	// GenAIOperationNamePlan: Agent planning or task decomposition phase
 	GenAIOperationNamePlan = "plan"
 	// GenAIOperationNameSearchMemory: Search/query memories from a memory store
@@ -190,10 +216,12 @@ const (
 	GenAIProviderNameDeepseek = "deepseek"
 	// GenAIProviderNameGroq: [Groq](https://groq.com/)
 	GenAIProviderNameGroq = "groq"
-	// GenAIProviderNameMistralAI: [Mistral AI](https://mistral.ai/)
-	GenAIProviderNameMistralAI = "mistral_ai"
+	// GenAIProviderNameMistral: [Mistral](https://mistral.ai/)
+	GenAIProviderNameMistral = "mistral"
 	// GenAIProviderNameMoonshotAI: [Moonshot AI](https://www.moonshot.ai/)
 	GenAIProviderNameMoonshotAI = "moonshot_ai"
+	// GenAIProviderNameOllama: [Ollama](https://ollama.com/)
+	GenAIProviderNameOllama = "ollama"
 )
 
 // Values of GenAITokenModalityKey.

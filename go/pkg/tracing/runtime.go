@@ -49,14 +49,13 @@ const (
 	AttributeRequestModel = string(conv.GenAIRequestModelKey)
 	// AttributeConversationID is the A2A context that groups a conversation.
 	AttributeConversationID = string(conv.GenAIConversationIDKey)
-	// AttributeTaskID is the A2A task an invocation executes. The conventions
-	// have no task identity, so it stays in the A2A namespace.
+	// AttributeTaskID is the A2A task an invocation executes.
 	AttributeTaskID = string(conv.A2ATaskIDKey)
 	// AttributeUserID is the gateway-established user, absent when no trusted
 	// identity reached the runtime.
 	AttributeUserID = string(semconv.UserIDKey)
 	// AttributeMethod is the A2A method that started the invocation.
-	AttributeMethod = string(conv.A2AMethodKey)
+	AttributeMethod = string(conv.A2AMethodNameKey)
 	// AttributeTaskState is the A2A state execution actually reported.
 	AttributeTaskState = string(conv.A2ATaskStateKey)
 	// AttributeSegment distinguishes the first execution of a task from the

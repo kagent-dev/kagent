@@ -5,8 +5,7 @@ imports:
   spans:
     - gen_ai.client.inference
     - gen_ai.invoke_agent.internal
-    - gen_ai.execute_tool.internal
-    - gen_ai.invoke_workflow.internal
+    - gen_ai.execute_tool
     - span.http.server
     - span.http.client
     - span.rpc.call.server
@@ -16,7 +15,6 @@ imports:
     - gen_ai.invoke_agent.duration
     - gen_ai.invoke_agent.inference_calls
     - gen_ai.invoke_agent.tool_calls
-    - gen_ai.invoke_workflow.duration
     - gen_ai.execute_tool.duration
     - http.server.*
     - http.client.*

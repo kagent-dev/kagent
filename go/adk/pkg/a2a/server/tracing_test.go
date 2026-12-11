@@ -186,6 +186,26 @@ func TestRequestSpanCarriesStaticIdentityAndTrustedUser(t *testing.T) {
 	}
 }
 
+// The released A2A conventions name the method attribute a2a.method.name.
+// The request span must carry that name so consumers that follow the
+// conventions find it.
+func TestRequestSpanNamesTheA2AMethodPerTheConventions(t *testing.T) {
+	exporter := syncExporter(t)
+	server, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler), ServerConfig{Port: "0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sendMessage(t, server, &a2atype.SendMessageRequest{
+		Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi")),
+	})
+
+	span := requestSpan(t, exporter)
+	if got := spanAttribute(span, "a2a.method.name"); got != "SendMessage" {
+		t.Errorf("a2a.method.name = %q, want %q", got, "SendMessage")
+	}
+}
+
 func TestInvocationDurationOnlyForNativeHarnesses(t *testing.T) {
 	for _, test := range []struct {
 		name      string

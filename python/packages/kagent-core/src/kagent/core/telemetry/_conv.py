@@ -4,20 +4,20 @@
 from enum import StrEnum
 from typing import Final
 
-A2A_METHOD: Final = "a2a.method"
-"""The A2A method that started the invocation."""
+A2A_METHOD_NAME: Final = "a2a.method.name"
+"""The name of the A2A request method."""
 
 A2A_TASK_ID: Final = "a2a.task.id"
-"""The A2A task that an invocation executes."""
+"""The unique identifier of an A2A task."""
 
 A2A_TASK_STATE: Final = "a2a.task.state"
-"""The A2A task state that execution reported."""
+"""The state of an A2A task."""
 
 GEN_AI_AGENT_ID: Final = "gen_ai.agent.id"
 """The unique and stable identifier of the GenAI hosted agent resource."""
 
 GEN_AI_AGENT_NAME: Final = "gen_ai.agent.name"
-"""The human-readable name of the invoked GenAI agent."""
+"""Human-readable name of the GenAI agent or workflow provided by the application."""
 
 GEN_AI_CONVERSATION_ID: Final = "gen_ai.conversation.id"
 """The unique identifier for a conversation (session, thread), used to store and correlate messages within this conversation."""
@@ -50,16 +50,16 @@ GEN_AI_RESPONSE_FINISH_REASONS: Final = "gen_ai.response.finish_reasons"
 """Array of reasons the model stopped generating tokens, corresponding to each generation received."""
 
 GEN_AI_RESPONSE_ID: Final = "gen_ai.response.id"
-"""The unique identifier for the completion."""
+"""The identifier for the completion returned in the response."""
 
 GEN_AI_RESPONSE_MODEL: Final = "gen_ai.response.model"
-"""The name of the model that generated the response."""
+"""The model name returned in the response."""
 
 GEN_AI_TOOL_CALL_ARGUMENTS: Final = "gen_ai.tool.call.arguments"
 """Parameters passed to the tool call."""
 
 GEN_AI_TOOL_CALL_ID: Final = "gen_ai.tool.call.id"
-"""The tool call identifier."""
+"""The tool call identifier supplied by the model or provider."""
 
 GEN_AI_TOOL_CALL_RESULT: Final = "gen_ai.tool.call.result"
 """The result returned by the tool call (if any and if execution was successful)."""
@@ -68,19 +68,19 @@ GEN_AI_TOOL_NAME: Final = "gen_ai.tool.name"
 """Name of the tool utilized by the agent."""
 
 GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS: Final = "gen_ai.usage.cache_read.input_tokens"
-"""The number of input tokens served from a provider-managed cache."""
+"""The number of input tokens served from a provider-managed cache, as reported by the provider for this inference operation."""
 
 GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS: Final = "gen_ai.usage.cache_write.input_tokens"
-"""The number of input tokens written to a provider-managed cache."""
+"""The number of input tokens written to a provider-managed cache, as reported by the provider for this inference operation."""
 
 GEN_AI_USAGE_INPUT_TOKENS: Final = "gen_ai.usage.input_tokens"
-"""The number of tokens used in the GenAI input (prompt)."""
+"""The number of input tokens reported by the provider for this inference operation."""
 
 GEN_AI_USAGE_OUTPUT_TOKENS: Final = "gen_ai.usage.output_tokens"
-"""The number of tokens used in the GenAI response (completion)."""
+"""The number of output tokens reported by the provider for this inference operation."""
 
 GEN_AI_USAGE_REASONING_OUTPUT_TOKENS: Final = "gen_ai.usage.reasoning.output_tokens"
-"""The number of output tokens used for reasoning (e.g. chain-of-thought, extended thinking)."""
+"""The number of output tokens used for reasoning (e.g. chain-of-thought, extended thinking), as reported by the provider for this inference operation."""
 
 KAGENT_CAPTURE_INPUT_TRUNCATED: Final = "kagent.capture.input_truncated"
 """Whether the captured input messages or tool arguments were shortened to the capture budget."""
@@ -213,34 +213,54 @@ KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (
 )
 
 
-class A2aMethodValues(StrEnum):
-    """Values of A2A_METHOD."""
+class A2aMethodNameValues(StrEnum):
+    """Values of A2A_METHOD_NAME."""
 
     SEND_MESSAGE = "SendMessage"
-    """A unary A2A request."""
+    """Request to send a message to an agent and receive a non-streaming response."""
     SEND_STREAMING_MESSAGE = "SendStreamingMessage"
-    """A streaming A2A request."""
+    """Request to send a message to an agent and receive a streaming response."""
+    GET_TASK = "GetTask"
+    """Request to get the current state of a task."""
+    CANCEL_TASK = "CancelTask"
+    """Request to cancel a task."""
+    SUBSCRIBE_TO_TASK = "SubscribeToTask"
+    """Request to subscribe to task updates."""
+    LIST_TASKS = "ListTasks"
+    """Request to list tasks."""
+    CREATE_TASK_PUSH_NOTIFICATION_CONFIG = "CreateTaskPushNotificationConfig"
+    """Request to create or update a task push notification configuration."""
+    GET_TASK_PUSH_NOTIFICATION_CONFIG = "GetTaskPushNotificationConfig"
+    """Request to get a task push notification configuration."""
+    LIST_TASK_PUSH_NOTIFICATION_CONFIGS = "ListTaskPushNotificationConfigs"
+    """Request to list task push notification configurations."""
+    DELETE_TASK_PUSH_NOTIFICATION_CONFIG = "DeleteTaskPushNotificationConfig"
+    """Request to delete a task push notification configuration."""
+    GET_EXTENDED_AGENT_CARD = "GetExtendedAgentCard"
+    """Request to get the extended agent card."""
 
 
 class A2aTaskStateValues(StrEnum):
     """Values of A2A_TASK_STATE."""
 
-    SUBMITTED = "TASK_STATE_SUBMITTED"
-    """The task was accepted."""
-    WORKING = "TASK_STATE_WORKING"
-    """The task is running."""
-    COMPLETED = "TASK_STATE_COMPLETED"
-    """The task finished."""
-    FAILED = "TASK_STATE_FAILED"
-    """The task failed."""
-    CANCELED = "TASK_STATE_CANCELED"
+    TASK_STATE_SUBMITTED = "TASK_STATE_SUBMITTED"
+    """The task has been submitted."""
+    TASK_STATE_WORKING = "TASK_STATE_WORKING"
+    """The task is being processed."""
+    TASK_STATE_INPUT_REQUIRED = "TASK_STATE_INPUT_REQUIRED"
+    """The task requires additional input."""
+    TASK_STATE_COMPLETED = "TASK_STATE_COMPLETED"
+    """The task completed successfully."""
+    TASK_STATE_CANCELED = "TASK_STATE_CANCELED"
     """The task was canceled."""
-    INPUT_REQUIRED = "TASK_STATE_INPUT_REQUIRED"
-    """The task waits for an approval or an answer."""
-    REJECTED = "TASK_STATE_REJECTED"
-    """The agent rejected the task."""
-    AUTH_REQUIRED = "TASK_STATE_AUTH_REQUIRED"
-    """The task waits for authentication."""
+    TASK_STATE_FAILED = "TASK_STATE_FAILED"
+    """The task failed."""
+    TASK_STATE_REJECTED = "TASK_STATE_REJECTED"
+    """The task was rejected."""
+    TASK_STATE_AUTH_REQUIRED = "TASK_STATE_AUTH_REQUIRED"
+    """The task requires authentication."""
+    TASK_STATE_UNSPECIFIED = "TASK_STATE_UNSPECIFIED"
+    """The task state is unspecified."""
 
 
 class GenAiOperationNameValues(StrEnum):
@@ -250,12 +270,16 @@ class GenAiOperationNameValues(StrEnum):
     """Chat completion operation such as [OpenAI Chat API](https://platform.openai.com/docs/api-reference/chat)"""
     GENERATE_CONTENT = "generate_content"
     """Multimodal content generation operation such as [Gemini Generate Content](https://ai.google.dev/api/generate-content)"""
+    REALTIME_INFERENCE = "realtime_inference"
+    """Server-side model generation within a realtime, bidirectional streaming session such as [OpenAI Realtime](https://platform.openai.com/docs/guides/realtime) or [Gemini Live](https://ai.google.dev/gemini-api/docs/live)."""
+    USER_SPEECH = "user_speech"
+    """Describes the process of recording user speech input."""
     TEXT_COMPLETION = "text_completion"
     """Text completions operation such as [OpenAI Completions API (Legacy)](https://platform.openai.com/docs/api-reference/completions)"""
     EMBEDDINGS = "embeddings"
     """Embeddings operation such as [OpenAI Create embeddings API](https://platform.openai.com/docs/api-reference/embeddings/create)"""
     RETRIEVAL = "retrieval"
-    """Retrieval operation such as [OpenAI Search Vector Store API](https://platform.openai.com/docs/api-reference/vector-stores/search)"""
+    """Execution of a retrieval pipeline that returns documents relevant to a query"""
     FETCH_RESPONSE = "fetch_response"
     """Fetch a previously generated model response by its identifier, without performing inference, such as [OpenAI Get a model response](https://platform.openai.com/docs/api-reference/responses/get)"""
     CREATE_AGENT = "create_agent"
@@ -266,6 +290,8 @@ class GenAiOperationNameValues(StrEnum):
     """Execute a tool"""
     INVOKE_WORKFLOW = "invoke_workflow"
     """Invoke GenAI workflow"""
+    INVOKE_RUNNER = "invoke_runner"
+    """Invoke a framework runner that is not itself an agent or a workflow"""
     PLAN = "plan"
     """Agent planning or task decomposition phase"""
     SEARCH_MEMORY = "search_memory"
@@ -315,10 +341,12 @@ class GenAiProviderNameValues(StrEnum):
     """[DeepSeek](https://www.deepseek.com/)"""
     GROQ = "groq"
     """[Groq](https://groq.com/)"""
-    MISTRAL_AI = "mistral_ai"
-    """[Mistral AI](https://mistral.ai/)"""
+    MISTRAL = "mistral"
+    """[Mistral](https://mistral.ai/)"""
     MOONSHOT_AI = "moonshot_ai"
     """[Moonshot AI](https://www.moonshot.ai/)"""
+    OLLAMA = "ollama"
+    """[Ollama](https://ollama.com/)"""
 
 
 class KagentGcStageValues(StrEnum):

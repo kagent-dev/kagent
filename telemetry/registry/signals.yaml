@@ -125,8 +125,7 @@ attribute_groups:
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
         note: >
-          kagent also writes `ollama` and `sap.ai_core`, which the conventions do
-          not list.
+          kagent also writes `sap.ai_core`, which the conventions do not list.
       - ref: gen_ai.request.model
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
@@ -151,7 +150,7 @@ attribute_groups:
         note: >
           Absent when the gateway forwarded no trusted identity. Never on a
           resource or a metric. Hashing the value is an operator decision.
-      - ref: a2a.method
+      - ref: a2a.method.name
         requirement_level: required
       - ref: kagent.invocation.segment
         requirement_level: required
@@ -414,7 +413,7 @@ span_refinements:
       - ref_group: kagent.inference
 
   - id: kagent.execute_tool.internal
-    ref: gen_ai.execute_tool.internal
+    ref: gen_ai.execute_tool
     brief: One tool call of a harness turn.
     note: >
       Named `execute_tool {gen_ai.tool.name}`. The span runs from the tool call to
