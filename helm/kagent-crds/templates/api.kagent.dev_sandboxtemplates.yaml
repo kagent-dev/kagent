@@ -170,8 +170,8 @@ spec:
                   repositories:
                     description: |-
                       Repositories selects the Git repositories to check out during preparation.
-                      Currently, at most one repository is supported. It is checked out directly
-                      into /data/workspace. An empty list leaves the workspace empty.
+                      Named repositories occupy /data/workspace/<name>. A single unnamed
+                      repository occupies /data/workspace. An empty list leaves it empty.
                     items:
                       description: |-
                         GitWorkspaceSource prepares one repository. New instances reuse the prepared
@@ -238,6 +238,12 @@ spec:
                               and cannot be optional
                             rule: has(self.name) && self.name != '' && self.key !=
                               '' && (!has(self.optional) || !self.optional)
+                        name:
+                          description: Name is this checkout's directory name. Required
+                            for multiple repositories.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
                         ref:
                           description: |-
                             Ref selects a full commit SHA (recommended), branch, or tag.
@@ -262,10 +268,28 @@ spec:
                           may be set
                         rule: (has(self.credentialRef)?1:0)+(has(self.credentialProvider)?1:0)
                           <= 1
-                    maxItems: 1
+                    maxItems: 16
                     type: array
                     x-kubernetes-list-type: atomic
+                  workingDir:
+                    description: |-
+                      WorkingDir selects the starting directory relative to /data/workspace.
+                      Omitted or '.' selects the workspace root. It must exist after preparation.
+                    maxLength: 1024
+                    pattern: ^(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$
+                    type: string
                 type: object
+                x-kubernetes-validations:
+                - message: multiple repositories require a name for every checkout
+                  rule: '!has(self.repositories) || size(self.repositories) <= 1 ||
+                    self.repositories.all(r, has(r.name))'
+                - message: repository names must be unique
+                  rule: '!has(self.repositories) || self.repositories.all(r, !has(r.name)
+                    || self.repositories.filter(x, has(x.name) && x.name == r.name).size()
+                    == 1)'
+                - message: workingDir requires a repository or must be '.'
+                  rule: '!has(self.workingDir) || self.workingDir == ''.'' || (has(self.repositories)
+                    && size(self.repositories) > 0)'
             required:
             - substrate
             - workload

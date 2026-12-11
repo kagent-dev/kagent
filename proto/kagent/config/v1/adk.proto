@@ -458,19 +458,55 @@ message ADKRuntimeConfig {
   BuiltinToolsConfig builtin_tools = 11;
 }
 
-// GitWorkspaceConfig initializes a private repository before golden readiness.
-// It contains no credentials. Authorization is an inert header replaced by the
-// golden actor's egress gateway. Restored instances reuse the saved checkout.
+// GitWorkspaceConfig initializes a private workspace before golden readiness.
+// Authorization is an inert header replaced by the golden egress gateway.
 message GitWorkspaceConfig {
-  string url = 1 [(buf.validate.field).string = {
+  option (buf.validate.message).cel = {
+    id: "workspace.source_form"
+    message: "workspace requires either a legacy source or named repositories"
+    expression: "this.repositories.size() > 0 ? this.url == '' && this.ref == '' && !this.authorization : this.url != '' && this.ref != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "workspace.unique_names"
+    message: "repository names must be unique"
+    expression: "this.repositories.all(r, this.repositories.filter(x, x.name == r.name).size() == 1)"
+  };
+  // Legacy single-checkout fields retain the existing compiled representation.
+  string url = 1 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {max_len: 2048 prefix: "https://"}
+  }];
+  string ref = 2 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {max_len: 256 pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"}
+  }];
+  bool authorization = 3;
+  repeated GitRepositoryConfig repositories = 4 [(buf.validate.field).repeated.max_items = 16];
+  string working_dir = 5 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      max_len: 1024
+      pattern: "^(\\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$"
+    }
+  }];
+}
+
+// GitRepositoryConfig prepares one named checkout without carrying credentials.
+message GitRepositoryConfig {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+  }];
+  string url = 2 [(buf.validate.field).string = {
     min_len: 1
     max_len: 2048
     prefix: "https://"
   }];
-  string ref = 2 [(buf.validate.field).string = {
+  string ref = 3 [(buf.validate.field).string = {
     min_len: 1
     max_len: 256
     pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
   }];
-  bool authorization = 3;
+  bool authorization = 4;
 }

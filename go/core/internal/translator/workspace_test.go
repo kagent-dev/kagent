@@ -187,7 +187,7 @@ func TestWorkspaceRejectsUnsupportedAndMissingInputs(t *testing.T) {
 	}{
 		{"multiple repositories", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
 			a.Spec.Workspace.Repositories = append(a.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{URL: "https://github.com/org/other.git", Ref: "main"})
-		}, "at most one repository"},
+		}, "require a name"},
 		{"missing credential", func(_ *v1alpha3.Agent, _ *v1alpha3.Harness, s *corev1.Secret) { s.Data = nil }, "missing or empty"},
 		{"optional credential", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
 			a.Spec.Workspace.Repositories[0].CredentialRef.Optional = new(true)
@@ -255,4 +255,41 @@ func TestWorkspaceCredentialProvider(t *testing.T) {
 			require.Empty(t, access.Destinations)
 		})
 	}
+}
+
+func TestNamedWorkspaceCompilation(t *testing.T) {
+	agent, template, harness, secret := workspaceInputs()
+	agent.Spec.Workspace.Repositories[0].Name = new("frontend")
+	agent.Spec.Workspace.Repositories = append(agent.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{Name: new("api"), URL: "https://github.com/org/api.git", Ref: "release", CredentialRef: agent.Spec.Workspace.Repositories[0].CredentialRef})
+	agent.Spec.Workspace.WorkingDir = new("frontend")
+	c := compiler(t, modelConfig(), template, harness, secret)
+	first, err := c.CompileAgent(t.Context(), agent)
+	require.NoError(t, err)
+	var compiled struct {
+		Workspace *configv1.GitWorkspaceConfig `json:"workspace"`
+	}
+	require.NoError(t, json.Unmarshal(first.ConfigJSON, &compiled))
+	require.Equal(t, "frontend", compiled.Workspace.WorkingDir)
+	require.Equal(t, "api", compiled.Workspace.Repositories[0].Name)
+	require.Equal(t, "frontend", compiled.Workspace.Repositories[1].Name)
+	require.Len(t, first.GoldenAccess.Credentials, 1)
+	require.NotContains(t, string(first.ConfigJSON), "private-token")
+	agent.Spec.Workspace.Repositories[0], agent.Spec.Workspace.Repositories[1] = agent.Spec.Workspace.Repositories[1], agent.Spec.Workspace.Repositories[0]
+	reordered, err := c.CompileAgent(t.Context(), agent)
+	require.NoError(t, err)
+	firstID, err := first.Digest()
+	require.NoError(t, err)
+	reorderedID, err := reordered.Digest()
+	require.NoError(t, err)
+	require.Equal(t, firstID, reorderedID, "repository order must not select a working directory or alter prepared identity")
+	agent.Spec.Workspace.WorkingDir = new("api")
+	changed, err := c.CompileAgent(t.Context(), agent)
+	require.NoError(t, err)
+	changedID, err := changed.Digest()
+	require.NoError(t, err)
+	require.NotEqual(t, firstID, changedID)
+	agent.Spec.Workspace.Repositories[1].CredentialRef = nil
+	agent.Spec.Workspace.Repositories[1].CredentialProvider = &v1alpha3.EgressCredentialProvider{Name: "github.example.com", Path: "different"}
+	_, err = c.CompileAgent(t.Context(), agent)
+	require.ErrorContains(t, err, "conflict")
 }

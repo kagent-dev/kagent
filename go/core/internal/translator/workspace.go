@@ -4,8 +4,10 @@
 package translator
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
+	"slices"
 
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
@@ -19,13 +21,49 @@ import (
 // CompileWorkspace resolves the selected source and its preparation-only access.
 // Secret values never enter the compiled inputs.
 func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Secret], namespace string, selected *v1alpha3.WorkspaceSpec) (*configv1.GitWorkspaceConfig, egress.Access, error) {
-	if selected == nil || len(selected.Repositories) == 0 {
+	if selected == nil {
 		return nil, egress.Access{}, nil
 	}
-	if len(selected.Repositories) > 1 {
-		return nil, egress.Access{}, NewValidationError("workspace.repositories supports at most one repository")
+	if len(selected.Repositories) == 0 {
+		if selected.WorkingDir != nil && *selected.WorkingDir != "." {
+			return nil, egress.Access{}, NewValidationError("workspace workingDir requires a repository")
+		}
+		return nil, egress.Access{}, nil
 	}
-	source := selected.Repositories[0]
+	config := &configv1.GitWorkspaceConfig{}
+	if selected.WorkingDir != nil {
+		config.WorkingDir = *selected.WorkingDir
+	}
+	var destinations []string
+	var credentials []egress.Credential
+	for _, source := range selected.Repositories {
+		compiled, access, err := compileWorkspaceSource(ctx, secrets, namespace, source)
+		if err != nil {
+			return nil, egress.Access{}, err
+		}
+		if len(selected.Repositories) == 1 && source.Name == nil {
+			config.Url, config.Ref, config.Authorization = compiled.Url, compiled.Ref, compiled.Authorization
+		} else {
+			if source.Name == nil {
+				return nil, egress.Access{}, NewValidationError("multiple repositories require a name for every checkout")
+			}
+			config.Repositories = append(config.Repositories, &configv1.GitRepositoryConfig{Name: *source.Name, Url: compiled.Url, Ref: compiled.Ref, Authorization: compiled.Authorization})
+		}
+		destinations = append(destinations, access.Destinations...)
+		credentials = append(credentials, access.Credentials...)
+	}
+	slices.SortFunc(config.Repositories, func(a, b *configv1.GitRepositoryConfig) int { return cmp.Compare(a.Name, b.Name) })
+	if err := workspace.Validate(config); err != nil {
+		return nil, egress.Access{}, NewValidationError("invalid workspace: %v", err)
+	}
+	access, err := egress.CanonicalAccess(destinations, credentials, nil)
+	if err != nil {
+		return nil, egress.Access{}, NewValidationError("invalid workspace access: %v", err)
+	}
+	return config, access, nil
+}
+
+func compileWorkspaceSource(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Secret], namespace string, source v1alpha3.GitWorkspaceSource) (*configv1.GitWorkspaceConfig, egress.Access, error) {
 	config := &configv1.GitWorkspaceConfig{Url: source.URL, Ref: source.Ref, Authorization: source.CredentialRef != nil || source.CredentialProvider != nil}
 	if source.CredentialRef != nil && source.CredentialProvider != nil {
 		return nil, egress.Access{}, NewValidationError("workspace allows at most one of credentialRef and credentialProvider")

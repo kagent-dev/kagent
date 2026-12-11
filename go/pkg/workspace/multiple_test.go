@@ -1,0 +1,154 @@
+// Copyright 2026 The kagent Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package workspace
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+)
+
+func TestNamedRepositories(t *testing.T) {
+	for _, order := range []string{"api-first", "frontend-first"} {
+		t.Run("Given two repositories in "+order+" order, when prepared, assert that frontend is the selected directory", func(t *testing.T) {
+			fixture, config, apiCommit := repositoryPair(t)
+			if order == "frontend-first" {
+				config.Repositories[0], config.Repositories[1] = config.Repositories[1], config.Repositories[0]
+			}
+			root := t.TempDir()
+			require.NoError(t, Initialize(t.Context(), root, config))
+			cwd, err := ResolveWorkingDirectory(root, config)
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(Path(root), "frontend"), cwd)
+			require.Equal(t, fixture.commit, runGit(t, cwd, "rev-parse", "HEAD"))
+			require.Equal(t, apiCommit, runGit(t, filepath.Join(cwd, "../api"), "rev-parse", "HEAD"))
+			first, err := os.ReadFile(filepath.Join(cwd, "README.md"))
+			require.NoError(t, err)
+			sibling, err := os.ReadFile(filepath.Join(cwd, "../api/README.md"))
+			require.NoError(t, err)
+			require.Equal(t, "initial repository instructions\n", string(first))
+			require.Equal(t, "api repository\n", string(sibling))
+			var saved receipt
+			data, err := os.ReadFile(filepath.Join(root, stateDirectory, "complete.json"))
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(data, &saved))
+			require.Equal(t, map[string]string{"frontend": fixture.commit, "api": apiCommit}, saved.Commits)
+
+			fixture.server.Close()
+			one, two := t.TempDir(), t.TempDir()
+			require.NoError(t, os.CopyFS(one, os.DirFS(root)))
+			require.NoError(t, os.CopyFS(two, os.DirFS(root)))
+			for _, name := range []string{"frontend", "api"} {
+				dir := filepath.Join(Path(one), name)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("edited"), 0o644))
+				runGit(t, dir, "add", ".")
+				runGit(t, dir, "commit", "-m", "private edit")
+			}
+			require.NoError(t, Initialize(t.Context(), one, config))
+			require.NoError(t, Initialize(t.Context(), two, config))
+			for _, name := range []string{"frontend", "api"} {
+				require.NotEqual(t, runGit(t, filepath.Join(Path(one), name), "rev-parse", "HEAD"), runGit(t, filepath.Join(Path(two), name), "rev-parse", "HEAD"))
+			}
+		})
+	}
+}
+
+func TestNamedRepositoryPublicationRecovery(t *testing.T) {
+	for _, phase := range []string{"staged", "published"} {
+		t.Run("Given a "+phase+" pair, when initialization resumes, assert that both checkouts survive without fetching", func(t *testing.T) {
+			fixture, config, apiCommit := repositoryPair(t)
+			root := t.TempDir()
+			require.NoError(t, Initialize(t.Context(), root, config))
+			fixture.server.Close()
+			state := filepath.Join(root, stateDirectory)
+			require.NoError(t, os.Rename(filepath.Join(state, "complete.json"), filepath.Join(state, "prepared.json")))
+			if phase == "staged" {
+				require.NoError(t, os.Rename(Path(root), filepath.Join(state, "staging")))
+			}
+			require.NoError(t, Initialize(t.Context(), root, config))
+			require.Equal(t, apiCommit, runGit(t, filepath.Join(Path(root), "api"), "rev-parse", "HEAD"))
+			require.Equal(t, fixture.commit, runGit(t, filepath.Join(Path(root), "frontend"), "rev-parse", "HEAD"))
+		})
+	}
+}
+
+func TestPairFailureDoesNotPublish(t *testing.T) {
+	_, config, _ := repositoryPair(t)
+	config.Repositories[1].Ref = "missing-branch"
+	root := t.TempDir()
+	require.Error(t, Initialize(t.Context(), root, config))
+	require.NoDirExists(t, Path(root))
+	require.NoFileExists(t, filepath.Join(root, stateDirectory, "complete.json"))
+}
+
+func TestWorkingDirectoryPreparation(t *testing.T) {
+	for _, scenario := range []struct{ path, want string }{
+		{".", ""}, {"frontend", ""}, {"api/src", ""},
+		{"missing", "workingDir \"missing\" is unavailable"}, {"api/README.md", "not a directory"},
+		{"api/escape", "leaves the workspace"},
+	} {
+		t.Run("Given named repositories, when selecting "+strings.ReplaceAll(scenario.path, "/", "_")+", assert that preparation validates the directory", func(t *testing.T) {
+			_, config, _ := repositoryPair(t)
+			config.WorkingDir = scenario.path
+			root := t.TempDir()
+			err := Initialize(t.Context(), root, config)
+			if scenario.want != "" {
+				require.ErrorContains(t, err, scenario.want)
+				require.NoDirExists(t, Path(root))
+				return
+			}
+			require.NoError(t, err)
+			cwd, err := ResolveWorkingDirectory(root, config)
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(Path(root), scenario.path), cwd)
+		})
+	}
+}
+
+func TestNamedWorkspaceValidation(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		mutate func(*configv1.GitWorkspaceConfig)
+	}{
+		{"duplicate names", func(c *configv1.GitWorkspaceConfig) { c.Repositories[1].Name = "api" }},
+		{"unnamed checkout", func(c *configv1.GitWorkspaceConfig) { c.Repositories[0].Name = "" }},
+		{"escaping name", func(c *configv1.GitWorkspaceConfig) { c.Repositories[0].Name = "../api" }},
+		{"escaping directory", func(c *configv1.GitWorkspaceConfig) { c.WorkingDir = "frontend/../api" }},
+		{"absolute directory", func(c *configv1.GitWorkspaceConfig) { c.WorkingDir = "/tmp" }},
+		{"mixed source forms", func(c *configv1.GitWorkspaceConfig) { c.Url, c.Ref = "https://example.com/repo", "main" }},
+	} {
+		t.Run("Given "+scenario.name+", when validating the workspace, assert that it is rejected", func(t *testing.T) {
+			c := &configv1.GitWorkspaceConfig{Repositories: []*configv1.GitRepositoryConfig{
+				{Name: "api", Url: "https://example.com/api", Ref: "main"}, {Name: "frontend", Url: "https://example.com/frontend", Ref: "main"},
+			}}
+			scenario.mutate(c)
+			require.Error(t, Validate(c))
+		})
+	}
+}
+
+func repositoryPair(t *testing.T) (repositoryFixture, *configv1.GitWorkspaceConfig, string) {
+	t.Helper()
+	fixture := repository(t, false, "sha1")
+	runGit(t, fixture.root, "clone", "work", "api-work")
+	dir := filepath.Join(fixture.root, "api-work")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("api repository\n"), 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "src/example.txt"), []byte("source\n"), 0o644))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "escape")))
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-m", "api fixture")
+	commit := runGit(t, dir, "rev-parse", "HEAD")
+	runGit(t, fixture.root, "clone", "--bare", "api-work", "api.git")
+	return fixture, &configv1.GitWorkspaceConfig{WorkingDir: "frontend", Repositories: []*configv1.GitRepositoryConfig{
+		{Name: "api", Url: fixture.server.URL + "/api.git", Ref: commit},
+		{Name: "frontend", Url: fixture.config.Url, Ref: fixture.commit},
+	}}, commit
+}
