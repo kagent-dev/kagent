@@ -719,7 +719,7 @@ export function ConversationTranscript({
               shape="circle"
               data-testid="conversation-scroll-bottom"
               aria-label="Scroll to bottom"
-              icon={<ChevronDown size={18} />}
+              icon={<ChevronDown size={15} />}
               onClick={() => {
                 scrollToLatest();
                 // At the bottom, the next thing to do is reply.
@@ -744,11 +744,9 @@ export function ConversationTranscript({
                  */
                 "&.ant-btn": {
                   color: theme.color.primaryText,
-                  // Larger than a 32px button, so the thick ring leaves the chevron room.
-                  width: 38,
-                  minWidth: 38,
-                  height: 38,
-                  borderWidth: 3,
+                  borderWidth: 2,
+                  // A soft purple halo outside the ring makes it stand out without crowding the chevron.
+                  boxShadow: `0 0 0 4px color-mix(in srgb, ${theme.color.primaryText} 22%, transparent), 0 6px 18px -6px ${theme.color.bg}`,
                   borderColor: `color-mix(in srgb, ${theme.color.primaryText} 60%, transparent)`,
                   transition: "none",
                 },
