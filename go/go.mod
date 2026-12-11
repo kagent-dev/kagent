@@ -515,5 +515,3 @@ tool (
 )
 
 replace go.ate.dev/substrate => github.com/kagent-dev/substrate v1.1.0-alpha2
-
-replace github.com/modelcontextprotocol/go-sdk => github.com/QuentinBisson/go-sdk v1.8.1-0.20261210110107-91fdcc41b5e9

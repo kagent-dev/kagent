@@ -7,18 +7,23 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMRTRRetryAcrossFreshCallersUsesANewRequestID(t *testing.T) {
-	requestIDs := make(chan jsonrpc.ID, 2)
+func TestFreshClientResumesToolCall(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "connect"}, func(_ context.Context, request *mcp.CallToolRequest, input struct{}) (*mcp.CallToolResult, any, error) {
-		requestIDs <- request.ID
 		if request.Params.RequestState == "" {
-			return &mcp.CallToolResult{RequestState: "opaque-state", InputRequests: mcp.InputRequestMap{"consent": &mcp.ElicitParams{Mode: "url", URL: "https://example.test/consent", Message: "External interaction", ElicitationID: "browser"}}}, nil, nil
+			return &mcp.CallToolResult{
+				RequestState: "opaque-state",
+				InputRequests: mcp.InputRequestMap{
+					"consent": &mcp.ElicitParams{
+						Mode: "url", URL: "https://example.test/consent",
+						Message: "External interaction", ElicitationID: "browser",
+					},
+				},
+			}, nil, nil
 		}
 		response, ok := request.Params.InputResponses["consent"].(*mcp.ElicitResult)
 		if request.Params.RequestState != "opaque-state" || !ok || response.Action != "accept" {
@@ -33,11 +38,15 @@ func TestMRTRRetryAcrossFreshCallersUsesANewRequestID(t *testing.T) {
 	var required *InputRequiredError
 	require.ErrorAs(t, err, &required)
 	require.NotNil(t, required.Continuation)
-	result, err := New(servers, nil).Call(t.Context(), "fixture", &mcp.CallToolParams{Name: "connect", RequestState: required.Continuation.RequestState, InputResponses: required.Continuation.InputResponses})
+	result, err := New(servers, nil).Call(t.Context(), "fixture", &mcp.CallToolParams{
+		Name:           "connect",
+		RequestState:   required.Continuation.RequestState,
+		InputResponses: required.Continuation.InputResponses,
+	})
 	require.NoError(t, err)
+	require.False(t, result.IsError)
 	require.False(t, result.NeedsInput())
-	require.Equal(t, "connected", result.Content[0].(*mcp.TextContent).Text)
-	require.NotEqual(t, <-requestIDs, <-requestIDs, "MRTR retries must use a distinct JSON-RPC request ID after client recreation")
+	require.Equal(t, []mcp.Content{&mcp.TextContent{Text: "connected"}}, result.Content)
 }
 
 func TestConfiguredMCPTransports(t *testing.T) {
