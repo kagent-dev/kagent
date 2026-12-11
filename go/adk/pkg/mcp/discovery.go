@@ -19,12 +19,18 @@ type discoveryScopeKey struct{}
 // scope for each execution, even when an approval resume reuses InvocationID.
 // The scope contains no connections and needs no explicit cleanup.
 func WithDiscoveryScope(ctx context.Context) context.Context {
-	return context.WithValue(ctx, discoveryScopeKey{}, &discoveryScope{omitted: make(map[*mcpAppToolset]bool)})
+	return context.WithValue(ctx, discoveryScopeKey{}, &discoveryScope{
+		omitted: make(map[*mcpAppToolset]bool),
+		passes:  make(map[*mcpToolsetGroup]map[*mcpAppToolset][]tool.Tool),
+	})
 }
 
 type discoveryScope struct {
 	mu      sync.Mutex
 	omitted map[*mcpAppToolset]bool
+	// passes caches one step's resolved tools for sibling toolsets in a group
+	// so ADK's per-toolset Tools() loop does not repeat tools/list requests.
+	passes map[*mcpToolsetGroup]map[*mcpAppToolset][]tool.Tool
 }
 
 func (d *discoveryScope) isOmitted(ts *mcpAppToolset) bool {
@@ -37,6 +43,31 @@ func (d *discoveryScope) omit(ts *mcpAppToolset) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.omitted[ts] = true
+	for _, pass := range d.passes {
+		delete(pass, ts)
+	}
+}
+
+func (d *discoveryScope) takePass(group *mcpToolsetGroup, ts *mcpAppToolset) ([]tool.Tool, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tools, ok := d.passes[group][ts]
+	if ok {
+		delete(d.passes[group], ts)
+	}
+	return tools, ok
+}
+
+func (d *discoveryScope) storePass(group *mcpToolsetGroup, caller *mcpAppToolset, results map[*mcpAppToolset][]tool.Tool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pass := make(map[*mcpAppToolset][]tool.Tool, len(results))
+	for member, tools := range results {
+		if member != caller && !d.omitted[member] {
+			pass[member] = tools
+		}
+	}
+	d.passes[group] = pass
 }
 
 // Raw metadata survives SDK cache hits, including pages from incomplete lists.
@@ -49,9 +80,28 @@ type mcpAppDiscovery struct {
 	appToolNames   map[string]bool
 }
 
+func (d *mcpAppDiscovery) publish(raw, exposed []tool.Tool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, t := range raw {
+		rawName := t.Name()
+		exposedName := exposed[i].Name()
+		if d.listedAppNames[rawName] {
+			d.appToolNames[exposedName] = true
+		} else {
+			delete(d.appToolNames, exposedName)
+			delete(d.appToolNames, rawName)
+		}
+	}
+}
+
 type mcpAppToolset struct {
-	inner     tool.Toolset
-	discovery *mcpAppDiscovery
+	inner      tool.Toolset
+	discovery  *mcpAppDiscovery
+	basePrefix string
+	prefix     string
+	index      int
+	group      *mcpToolsetGroup
 }
 
 var _ tool.Toolset = (*mcpAppToolset)(nil)
@@ -66,31 +116,34 @@ func (m *mcpAppToolset) Tools(ctx adkagent.ReadonlyContext) ([]tool.Tool, error)
 	if scope != nil && scope.isOmitted(m) {
 		return nil, nil
 	}
-	tools, err := m.inner.Tools(ctx)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if m.group != nil {
+		return m.group.toolsFor(ctx, m, scope)
 	}
-	if err != nil {
-		if scope == nil {
-			return nil, err
-		}
-		scope.omit(m)
-		logging.FromContext(ctx).WarnContext(ctx, "failed to discover MCP tools; omitting toolset for this invocation", "error", err)
-		return nil, nil
+	tools, ok, err := m.discoverRaw(ctx, scope)
+	if err != nil || !ok {
+		return nil, err
 	}
-	m.discovery.mu.Lock()
-	for _, t := range tools {
-		if m.discovery.listedAppNames[t.Name()] {
-			m.discovery.appToolNames[t.Name()] = true
-		} else {
-			delete(m.discovery.appToolNames, t.Name())
-		}
-	}
-	m.discovery.mu.Unlock()
+	m.discovery.publish(tools, tools)
 	if scope != nil && scope.isOmitted(m) {
 		return nil, nil
 	}
 	return tools, nil
+}
+
+func (m *mcpAppToolset) discoverRaw(ctx adkagent.ReadonlyContext, scope *discoveryScope) ([]tool.Tool, bool, error) {
+	tools, err := m.inner.Tools(ctx)
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	if err != nil {
+		if scope == nil {
+			return nil, false, err
+		}
+		scope.omit(m)
+		logging.FromContext(ctx).WarnContext(ctx, "failed to discover MCP tools; omitting toolset for this invocation", "error", err)
+		return nil, false, nil
+	}
+	return tools, true, nil
 }
 
 // MCPAppToolNamesFromToolsets returns successfully discovered MCP App-capable

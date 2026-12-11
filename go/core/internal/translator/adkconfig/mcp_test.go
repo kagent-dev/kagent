@@ -22,6 +22,7 @@ func TestAddRemoteMCPServerPreservesBindingApproval(t *testing.T) {
 			assert: func(t *testing.T, config *configv1.ADKAgentConfig) {
 				require.Len(t, config.HttpTools, 1)
 				require.Equal(t, "github", config.HttpTools[0].GetName())
+				require.Equal(t, "tools", config.HttpTools[0].GetNamespace())
 				require.True(t, config.HttpTools[0].RequireApproval)
 				require.Nil(t, config.HttpTools[0].Tools)
 			},
@@ -32,6 +33,7 @@ func TestAddRemoteMCPServerPreservesBindingApproval(t *testing.T) {
 			assert: func(t *testing.T, config *configv1.ADKAgentConfig) {
 				require.Len(t, config.SseTools, 1)
 				require.Equal(t, "github", config.SseTools[0].GetName())
+				require.Equal(t, "tools", config.SseTools[0].GetNamespace())
 				require.True(t, config.SseTools[0].RequireApproval)
 				require.Equal(t, []string{"write"}, config.SseTools[0].Tools)
 			},
@@ -41,7 +43,7 @@ func TestAddRemoteMCPServerPreservesBindingApproval(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			config := &configv1.ADKAgentConfig{}
-			server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Name: "github"}, Spec: v1alpha3.RemoteMCPServerSpec{
+			server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "tools"}, Spec: v1alpha3.RemoteMCPServerSpec{
 				URL: "https://mcp.example.test", Protocol: test.protocol,
 			}}
 			var tools []string

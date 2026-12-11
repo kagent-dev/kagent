@@ -285,6 +285,8 @@ message ADKHTTPMCPServerConfig {
   // The server's configured name, which the person is shown when the server
   // asks them to open a URL. The server's self-reported name is never used.
   string name = 6;
+  // The server's Kubernetes namespace, when compiled from a cluster resource.
+  string namespace = 7;
 }
 message ADKSSEMCPServerConfig {
   ADKSSEConnectionParams params = 1 [(buf.validate.field).required = true];
@@ -296,6 +298,8 @@ message ADKSSEMCPServerConfig {
   // The server's configured name, which the person is shown when the server
   // asks them to open a URL. The server's self-reported name is never used.
   string name = 6;
+  // The server's Kubernetes namespace, when compiled from a cluster resource.
+  string namespace = 7;
 }
 message ADKStdioMCPServerConfig {
   string command = 1;
