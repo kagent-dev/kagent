@@ -158,7 +158,8 @@ export function foldApprovals(
 
 /**
  * Live discovered tools by name, for a tool's server and description. A name that more
- * than one server lists is left out, since the bare name cannot say which one ran.
+ * than one server lists is left out, since the bare name cannot say which one ran; a lone
+ * match is assumed to be the tool that ran, even for a built-in tool of the same name.
  */
 export function useDiscoveredTools(): Map<string, ToolsResponse> {
   const { data } = useTools();
