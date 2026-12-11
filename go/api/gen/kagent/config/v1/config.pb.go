@@ -1755,8 +1755,11 @@ type TelemetryConfig struct {
 	CaptureRawApiBodies bool                   `protobuf:"varint,6,opt,name=capture_raw_api_bodies,json=captureRawApiBodies,proto3" json:"capture_raw_api_bodies,omitempty"`
 	MaxCaptureBytes     *int32                 `protobuf:"varint,7,opt,name=max_capture_bytes,json=maxCaptureBytes,proto3,oneof" json:"max_capture_bytes,omitempty"`
 	OpenaiNativeTracing bool                   `protobuf:"varint,8,opt,name=openai_native_tracing,json=openaiNativeTracing,proto3" json:"openai_native_tracing,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Also send the process's own logs to the logs exporter, with severity and
+	// trace context. It has no effect without a logs exporter. Stdout logs stay on.
+	BridgeLogs    bool `protobuf:"varint,9,opt,name=bridge_logs,json=bridgeLogs,proto3" json:"bridge_logs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TelemetryConfig) Reset() {
@@ -1841,6 +1844,13 @@ func (x *TelemetryConfig) GetMaxCaptureBytes() int32 {
 func (x *TelemetryConfig) GetOpenaiNativeTracing() bool {
 	if x != nil {
 		return x.OpenaiNativeTracing
+	}
+	return false
+}
+
+func (x *TelemetryConfig) GetBridgeLogs() bool {
+	if x != nil {
+		return x.BridgeLogs
 	}
 	return false
 }
@@ -2375,7 +2385,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\rMetricsConfig\x12/\n" +
 	"\fbind_address\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\vbindAddress\x88\x01\x01\x12\x16\n" +
 	"\x06secure\x18\x02 \x01(\bR\x06secureB\x0f\n" +
-	"\r_bind_address\"\xca\x04\n" +
+	"\r_bind_address\"\xeb\x04\n" +
 	"\x0fTelemetryConfig\x124\n" +
 	"\x06traces\x18\x01 \x01(\v2\x1c.kagent.config.v1.OTLPConfigR\x06traces\x126\n" +
 	"\ametrics\x18\x02 \x01(\v2\x1c.kagent.config.v1.OTLPConfigR\ametrics\x120\n" +
@@ -2384,7 +2394,9 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x0fcapture_content\x18\x05 \x01(\bR\x0ecaptureContent\x123\n" +
 	"\x16capture_raw_api_bodies\x18\x06 \x01(\bR\x13captureRawApiBodies\x12<\n" +
 	"\x11max_capture_bytes\x18\a \x01(\x05B\v\xbaH\b\x1a\x06\x18\x80\x80\x04 \x00H\x00R\x0fmaxCaptureBytes\x88\x01\x01\x122\n" +
-	"\x15openai_native_tracing\x18\b \x01(\bR\x13openaiNativeTracing\x1aE\n" +
+	"\x15openai_native_tracing\x18\b \x01(\bR\x13openaiNativeTracing\x12\x1f\n" +
+	"\vbridge_logs\x18\t \x01(\bR\n" +
+	"bridgeLogs\x1aE\n" +
 	"\x17ResourceAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x14\n" +

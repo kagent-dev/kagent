@@ -30,7 +30,7 @@ func Telemetry(cfg *configv1.TelemetryConfig) telemetry.Config {
 	if cfg == nil {
 		return telemetry.Config{}
 	}
-	return telemetry.Config{Traces: otlp(cfg.GetTraces()), Metrics: otlp(cfg.GetMetrics()), Logs: otlp(cfg.GetLogs()), ResourceAttributes: maps.Clone(cfg.GetResourceAttributes())}
+	return telemetry.Config{Traces: otlp(cfg.GetTraces()), Metrics: otlp(cfg.GetMetrics()), Logs: otlp(cfg.GetLogs()), ResourceAttributes: maps.Clone(cfg.GetResourceAttributes()), BridgeLogs: cfg.GetBridgeLogs()}
 }
 
 func otlp(cfg *configv1.OTLPConfig) *telemetry.OTLPConfig {
