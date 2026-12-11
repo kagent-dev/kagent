@@ -67,6 +67,41 @@ in place; moving an existing IPv4-primary Service directly to IPv6-only requires
 a separate Service migration and coordinated consumer changes. Check cluster
 support and existing Service addresses before upgrading.
 
+### Anthropic self-hosted sandboxes
+
+Before enabling the adapter on a Helm install or upgrade, check how the worker
+will authenticate to PostgreSQL. It reuses the controller's database logins,
+roles, and connection Secrets; [the normal database setup](#preparing-your-own-database)
+already grants access to the adapter's tables.
+
+- **Password authentication:** Leave `database.postgres.clientCertificate.enabled`
+  off. The worker uses the read/write connection Secret, and its migration init
+  container uses the owner connection Secret. No signer setup is needed.
+- **Pod Certificates:** If `config.server.auth.serviceAccount.authority` is set,
+  the worker has its own ServiceAccount. **Before installing or upgrading
+  kagent**, add that account to `postgresClients` on the separate
+  [`substrate-podcert` Helm release](https://github.com/kagent-dev/substrate/tree/v1.1.0-alpha1/charts/substrate-podcert).
+  Keep the existing entries. If ServiceAccount authentication is off, the worker
+  reuses the controller's ServiceAccount and needs no new signer entry.
+
+For a kagent release named `kagent` in namespace `kagent`, append these entries
+to the signer's values:
+
+```yaml
+postgresClients:
+  # Keep existing entries here.
+  - kagent/kagent-anthropic-sandboxes=kagent_readwrite_user
+  - kagent/kagent-anthropic-sandboxes=kagent_owner_user
+```
+
+Use the worker ServiceAccount name and namespace from your rendered kagent chart.
+Omit the owner entry if `config.database.skipMigrations` is enabled. A plain
+Helm install or upgrade of kagent does not update the signer; `kagent install`
+does this automatically when it manages the bundled database.
+
+See [Enabling the Anthropic adapter](../docs/architecture/sandboxes.md#enabling-the-anthropic-adapter)
+for the environment Secret, SandboxTemplate, and worker settings.
+
 ### Controller RBAC
 
 The chart separates controller permissions into two Roles and bindings:
@@ -464,6 +499,9 @@ validation commands, defaults, and runtime configuration.
 
 ## Upgrading
 
+If the upgrade enables [Anthropic self-hosted sandboxes](#anthropic-self-hosted-sandboxes),
+check whether you need to update the PostgreSQL certificate signer first.
+
 When upgrading, make sure to upgrade both charts:
 
 ```bash
@@ -490,7 +528,7 @@ helm uninstall kagent-crds --namespace kagent
 
 ## Why Separate CRDs?
 
-Helm has a limitation where CRDs are installed but not removed during uninstallation. 
+Helm has a limitation where CRDs are installed but not removed during uninstallation.
 By separating CRDs into their own chart, we can:
 
 1. Allow proper version control of CRDs

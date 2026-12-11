@@ -34,7 +34,7 @@ func exportReferences() []SecretReference {
 func exportRunner() *recordingRunner {
 	return &recordingRunner{run: func(cmd Command) (string, error) {
 		if cmd.Args[1] != "kagent-install-values" {
-			return "kind: Deployment\nspec: {template: {spec: {serviceAccountName: test-controller}}}", nil
+			return controllerManifest + "kind: Deployment\nspec: {template: {spec: {serviceAccountName: test-controller}}}", nil
 		}
 		if cmd.SecretValues != "" {
 			return valuesManifest(map[string]any{"providers": map[string]any{"openAI": map[string]any{"apiKey": "placeholder"}}}), nil
@@ -186,7 +186,7 @@ func TestExportBuildsModelAPIKeyReference(t *testing.T) {
 				if cmd.Args[1] == "kagent-install-values" {
 					return valuesManifest(map[string]any{"providers": map[string]any{tc.path: map[string]any{"apiKey": "placeholder"}}}), nil
 				}
-				return "kind: Deployment\nspec: {template: {spec: {serviceAccountName: test-controller}}}", nil
+				return controllerManifest + "kind: Deployment\nspec: {template: {spec: {serviceAccountName: test-controller}}}", nil
 			}}
 			refs := []SecretReference{{Release: "untouched"}}
 			dir := filepath.Join(t.TempDir(), "export")

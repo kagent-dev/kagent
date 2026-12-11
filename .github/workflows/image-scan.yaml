@@ -46,6 +46,9 @@ jobs:
           - build_target: sandbox-guest
             image_name: sandbox-guest
             tag_suffix: ""
+          - build_target: anthropic-sandbox-worker
+            image_name: anthropic-sandbox-worker
+            tag_suffix: ""
     runs-on: blacksmith-2vcpu-ubuntu-2404
     services:
       registry:

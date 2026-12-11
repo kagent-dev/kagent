@@ -1,14 +1,18 @@
 package install
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/types"
+	kubeyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 )
 
@@ -106,21 +110,49 @@ func helmValueArgs(chart Chart) []string {
 	return args
 }
 
-func controllerServiceAccount(ctx context.Context, runner Runner, namespace string, chart Chart) (string, error) {
+func chartServiceAccounts(ctx context.Context, runner Runner, namespace string, chart Chart) (controller string, worker types.NamespacedName, err error) {
 	args := []string{"template", kagentRelease, chartReference(chart), "--version", chart.Version,
-		"--namespace", namespace, "--show-only", "templates/controller-deployment.yaml"}
+		"--namespace", namespace}
 	args = append(args, chartTransportArgs(chart)...)
 	args = append(args, helmValueArgs(chart)...)
 	manifest, err := runner.Run(ctx, Command{Program: "helm", Args: args, Stdin: chart.inlineValues, SecretValues: chart.secretValues})
 	if err != nil {
-		return "", fmt.Errorf("failed to render controller deployment: %w: %s", err, strings.TrimSpace(manifest))
+		return "", worker, fmt.Errorf("failed to render Kagent chart: %w: %s", err, strings.TrimSpace(manifest))
 	}
-	var deployment appsv1.Deployment
-	if err := yaml.Unmarshal([]byte(manifest), &deployment); err != nil {
-		return "", fmt.Errorf("failed to decode controller deployment: %w", err)
+	reader := kubeyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
+	for {
+		doc, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", worker, fmt.Errorf("failed to read Kagent manifests: %w", err)
+		}
+		content := strings.TrimSpace(strings.TrimPrefix(string(doc), "---\n"))
+		source, _, _ := strings.Cut(content, "\n")
+		isController := strings.HasPrefix(source, "# Source: ") && strings.HasSuffix(source, "/templates/controller-deployment.yaml")
+		isWorker := strings.HasPrefix(source, "# Source: ") && strings.HasSuffix(source, "/templates/anthropic-sandboxes-deployment.yaml")
+		if !isController && !isWorker {
+			continue
+		}
+		var deployment appsv1.Deployment
+		if err := yaml.Unmarshal(doc, &deployment); err != nil {
+			return "", worker, fmt.Errorf("failed to decode Kagent Deployment: %w", err)
+		}
+		if deployment.Kind != "Deployment" {
+			continue
+		}
+		if isController {
+			controller = deployment.Spec.Template.Spec.ServiceAccountName
+		} else {
+			worker = types.NamespacedName{Namespace: deployment.Namespace, Name: deployment.Spec.Template.Spec.ServiceAccountName}
+			if worker.Namespace == "" {
+				worker.Namespace = namespace
+			}
+		}
 	}
-	if deployment.Kind != "Deployment" || deployment.Spec.Template.Spec.ServiceAccountName == "" {
-		return "", fmt.Errorf("rendered controller deployment has no service account")
+	if controller == "" {
+		return "", worker, fmt.Errorf("rendered controller deployment has no service account")
 	}
-	return deployment.Spec.Template.Spec.ServiceAccountName, nil
+	return controller, worker, nil
 }

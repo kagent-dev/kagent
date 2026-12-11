@@ -1,0 +1,218 @@
+suite: Anthropic sandbox adapter
+templates:
+  - anthropic-sandboxes-deployment.yaml
+  - anthropic-sandboxes-configmap.yaml
+  - anthropic-sandboxes-serviceaccount.yaml
+tests:
+  - it: is not installed by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the worker configuration when environments are provided
+    template: anthropic-sandboxes-configmap.yaml
+    set:
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+          sandboxTemplateName: bash
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            environments:
+            - environmentSecretRef:
+                name: environment
+              sandboxTemplateName: bash
+
+  - it: uses the release controller and reuses external PostgreSQL Secret names, keys and roles
+    template: anthropic-sandboxes-deployment.yaml
+    release:
+      name: tenant
+      namespace: workloads
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+        - environmentSecretRef: {name: other-environment, idKey: CUSTOM_ID, credentialKey: CUSTOM_KEY}
+      database.postgres.ownerConnectionStringSecretRef: {name: pg-owner, key: owner-dsn}
+      database.postgres.readWriteConnectionStringSecretRef: {name: pg-runtime, key: runtime-dsn}
+      config.database.owner.role: tenant_owner
+      config.database.readWrite.role: tenant_runtime
+      config.database.schema: tenant_schema
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].env[0].value
+          value: tenant_schema
+      - equal:
+          path: metadata.namespace
+          value: workloads
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["--sandbox-idle=5s"]
+      - equal:
+          path: spec.template.spec.initContainers[0].env[1].value
+          value: tenant_owner
+      - equal:
+          path: spec.template.spec.initContainers[0].env[2].valueFrom.secretKeyRef
+          value: {name: pg-owner, key: owner-dsn}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_KAGENT_URL, value: 'http://tenant-controller.workloads.svc.cluster.local:8083'}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_DATABASE_ROLE, value: tenant_runtime}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_DATABASE_SCHEMA, value: tenant_schema}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_DATABASE_URL, valueFrom: {secretKeyRef: {name: pg-runtime, key: runtime-dsn}}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: tenant-anthropic-sandbox-encryption, key: key}}}
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "invocation-token")]
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "environments")].projected.sources
+          value:
+            - secret:
+                name: environment
+                items:
+                  - {key: environment-id, path: environment/environment-id}
+                  - {key: environment-key, path: environment/environment-key}
+            - secret:
+                name: other-environment
+                items:
+                  - {key: CUSTOM_ID, path: other-environment/environment-id}
+                  - {key: CUSTOM_KEY, path: other-environment/environment-key}
+
+  - it: rejects mounting the same environment Secret twice
+    template: anthropic-sandboxes-deployment.yaml
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: shared}
+        - environmentSecretRef: {name: shared}
+    asserts:
+      - failedTemplate:
+          errorMessage: 'duplicate environment Secret reference "shared"'
+
+  - it: requires ServiceAccount authentication in trusted-proxy mode
+    template: anthropic-sandboxes-deployment.yaml
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.server.auth.mode: trusted-proxy
+    asserts:
+      - failedTemplate:
+          errorMessage: the Anthropic sandbox adapter in trusted-proxy mode requires config.server.auth.serviceAccount.authority
+
+  - it: mounts an invocation token only in the worker when ServiceAccount authentication is enabled
+    template: anthropic-sandboxes-deployment.yaml
+    release:
+      name: tenant
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.server.auth.mode: trusted-proxy
+      config.server.auth.serviceAccount.authority: kubernetes
+      database.postgres.clientCertificate.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: tenant-anthropic-sandboxes
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "invocation-token")].projected.sources[0].serviceAccountToken
+          value: {audience: kagent-invocation, expirationSeconds: 3600, path: token}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_KAGENT_TOKEN_FILE, value: /var/run/kagent-invocation/token}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: invocation-token, mountPath: /var/run/kagent-invocation, readOnly: true}
+      - notExists:
+          path: spec.template.spec.initContainers[0].volumeMounts[?(@.name == "invocation-token")]
+
+  - it: creates the dedicated worker identity when ServiceAccount authentication is enabled
+    template: anthropic-sandboxes-serviceaccount.yaml
+    release:
+      name: tenant
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.server.auth.serviceAccount.authority: kubernetes
+    asserts:
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata.name
+          value: tenant-anthropic-sandboxes
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+
+  - it: uses the configured OTLP metrics destination
+    template: anthropic-sandboxes-deployment.yaml
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.telemetry.metrics:
+        endpoint: http://collector:4318/v1/metrics
+        protocol: http/protobuf
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, value: 'http://collector:4318/v1/metrics'}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_METRICS_PROTOCOL, value: http/protobuf}
+
+  - it: mounts the bundled database certificates separately using the registered service account
+    template: anthropic-sandboxes-deployment.yaml
+    set:
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      database.postgres.clientCertificate.enabled: true
+      controller.serviceAccount.name: custom-controller
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: encryption, key: key}}}
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: custom-controller
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - {name: postgres-owner-certificate, mountPath: /run/postgres.podcert.ate.dev, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: postgres-readwrite-certificate, mountPath: /run/postgres.podcert.ate.dev, readOnly: true}
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "postgres-owner-certificate")].projected.sources[0].podCertificate.credentialBundlePath
+          value: kagent_owner_user.pem
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "postgres-readwrite-certificate")].projected.sources[0].podCertificate.credentialBundlePath
+          value: kagent_readwrite_user.pem
+
+  - it: does not request the owner Secret or certificate when migrations are managed separately
+    template: anthropic-sandboxes-deployment.yaml
+    set:
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.database.skipMigrations: true
+      database.postgres.clientCertificate.enabled: true
+      database.postgres.ownerConnectionStringSecretRef.name: ""
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "postgres-owner-certificate")]
+      - exists:
+          path: spec.template.spec.volumes[?(@.name == "postgres-readwrite-certificate")]
