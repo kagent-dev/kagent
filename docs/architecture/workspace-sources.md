@@ -1,8 +1,8 @@
 # Prepared repository workspaces
 
-`Agent` and `SandboxTemplate` can select an initial Git
-repository. Kagent checks it out into `/data/workspace` during golden preparation,
-before runtime readiness. Substrate captures the checkout in its VOLUMES snapshot;
+`Agent` and `SandboxTemplate` can select initial Git repositories. Kagent checks
+them out under `/data/workspace` during golden preparation, before runtime
+readiness. Substrate captures the checkouts in its VOLUMES snapshot;
 new instances receive independent writable copies before their first turn or
 guest operation. Repository setup is independent of the agent's prompt.
 
@@ -26,9 +26,42 @@ spec:
         credentialRef: {name: github-git, key: authorization}
 ```
 
-The same `spec.workspace.repositories` list applies to SandboxTemplates. It
-currently accepts at most one repository, which becomes the working directory at
-`/data/workspace`. An omitted or empty list selects an empty initial workspace.
+The same `spec.workspace.repositories` list applies to SandboxTemplates. A single
+unnamed repository keeps the existing checkout at `/data/workspace`.
+An omitted or empty list selects an empty initial workspace. Up to 16 named
+repositories can be prepared together. Names are unique lowercase DNS labels,
+and each checkout occupies `/data/workspace/<name>`.
+
+```yaml
+workspace:
+  workingDir: frontend
+  repositories:
+    - name: frontend
+      url: https://github.com/org/frontend.git
+      ref: 0123456789abcdef0123456789abcdef01234567
+    - name: api
+      url: https://github.com/org/api.git
+      ref: 89abcdef0123456789abcdef0123456789abcdef
+```
+
+`workingDir` is relative to `/data/workspace`; omission or `.` selects that
+common parent. It can select a checkout or a directory within it. Preparation
+fails if the directory is absent, is a file, or resolves outside the workspace.
+Repository order does not select a default. Every repository must finish before
+the workspace is published. The existing three-minute checkout budget covers
+the complete set. Each entry retains its own ref and credential reference;
+conflicting credentials for the same origin remain invalid.
+
+The starting directory also controls native instruction discovery. Codex loads
+the instruction chain leading to that directory, not its siblings. For named
+checkouts kagent supplies a short directory map and asks Codex to read applicable
+`AGENTS.override.md` or `AGENTS.md` before working in a repository, including
+nested guidance. It does not merge the contents into a global instruction file.
+Instructions retain their directory scope. This guidance is model behavior,
+not enforced access control. Claude retains its native instruction loading.
+Go ADK prepares the files and uses the chosen directory for its tools; it does
+not acquire Codex's instruction loader. The Sandbox guest starts commands in
+the selected directory while its file API retains the complete workspace root.
 
 Repository selection belongs to the concrete Agent. AgentTemplates contain reusable
 behavior and have no workspace field, including when used inline. Several Agents
@@ -84,7 +117,7 @@ uses its managed guest's compiled startup configuration and has no Agent bundle.
 
 The shared Go runtime initializer stages a checkout on the durable filesystem and publishes
 it before readiness. A receipt in `/data/.kagent-workspace/complete.json` records
-the source fingerprint and original commit. Interrupted publication can resume;
+the source fingerprint and original commit for each checkout. Interrupted publication can resume;
 unexpected nonempty files without a receipt cause initialization to fail.
 
 The receipt sits outside the checkout. Restarts preserve changed HEAD, edited and
@@ -151,7 +184,7 @@ Sandbox tools images must contain Git. The managed guest is mounted as an
 executable volume, so Git in the guest image is not available to a different
 tools image. Missing Git fails preparation. Checkout has a three-minute timeout
 within a four-minute platform wakeup probe. Submodules, LFS downloads, dependency
-installation, setup scripts, SSH, and multiple repositories are not implemented.
+installation, setup scripts, and SSH are not implemented.
 
 The kagent installer enables the `GoldenEgressPolicy` and
 `PerTemplateSnapshotLocation` previews in Substrate. Substrate installs golden

@@ -38,6 +38,7 @@ import (
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
+	"github.com/kagent-dev/kagent/go/pkg/workspace"
 )
 
 // Default model names used when not specified in configuration
@@ -62,13 +63,13 @@ func CreateGoogleADKAgent(ctx context.Context, config *configv1.ADKConfig, agent
 	if config.Agent.GetMode() != configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED {
 		return nil, fmt.Errorf("the root agent sets a subagent mode, but it has no parent")
 	}
-	return createGoogleADKAgent(ctx, config.Agent, agentName, stsPlugin, runtimeconfig.ProcessConfig(config), false, extraTools...)
+	return createGoogleADKAgent(ctx, config.Agent, agentName, stsPlugin, runtimeconfig.ProcessConfig(config), workspace.WorkingDirectory("/data", config.Workspace), false, extraTools...)
 }
 
 // createGoogleADKAgent builds one agent and its subagents. standalone marks an
 // agent that runs as a tool in a session of its own: nothing it does can reach
 // a person, so it gets no ask_user tool and cannot require approvals.
-func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentConfig, agentName string, stsPlugin *sts.TokenPropagationPlugin, runtime *configv1.ADKRuntimeConfig, standalone bool, extraTools ...tool.Tool) (agent.Agent, error) {
+func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentConfig, agentName string, stsPlugin *sts.TokenPropagationPlugin, runtime *configv1.ADKRuntimeConfig, workingDir string, standalone bool, extraTools ...tool.Tool) (agent.Agent, error) {
 	log := logging.FromContext(ctx)
 
 	if agentConfig == nil {
@@ -90,7 +91,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	skillsDirectory := agentConfig.SkillsDirectory
 	builtinTools := runtime.GetBuiltinTools()
 	executionTools, err := tools.NewBuiltinTools(tools.BuiltinToolsConfig{
-		SkillsDirectory: skillsDirectory, BashVenvPath: builtinTools.GetBashVenvPath(),
+		Workspace: workingDir, SkillsDirectory: skillsDirectory, BashVenvPath: builtinTools.GetBashVenvPath(),
 		DisableFileSearch: builtinTools.GetDisableFileSearch(), DisableBash: builtinTools.GetDisableBash(),
 	})
 	if err != nil {
@@ -161,7 +162,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 			return nil, fmt.Errorf("subagent %q uses AsTool mode, which cannot be combined with in-process STS token exchange: the exchanged token is cached per session", childConfig.Name)
 		}
 		// A shared child of a standalone agent runs in that agent's session too.
-		child, err := createGoogleADKAgent(ctx, childConfig, childConfig.Name, stsPlugin, runtime, standalone || ownSession)
+		child, err := createGoogleADKAgent(ctx, childConfig, childConfig.Name, stsPlugin, runtime, workingDir, standalone || ownSession)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create sub-agent %q: %w", childConfig.Name, err)
 		}

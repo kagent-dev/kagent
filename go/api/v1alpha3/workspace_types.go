@@ -7,20 +7,34 @@ import corev1 "k8s.io/api/core/v1"
 
 // WorkspaceSpec selects the initial files captured in the prepared runtime.
 // An empty object selects an empty workspace.
+// +kubebuilder:validation:XValidation:rule="!has(self.repositories) || size(self.repositories) <= 1 || self.repositories.all(r, has(r.name))",message="multiple repositories require a name for every checkout"
+// +kubebuilder:validation:XValidation:rule="!has(self.repositories) || self.repositories.all(r, !has(r.name) || self.repositories.filter(x, has(x.name) && x.name == r.name).size() == 1)",message="repository names must be unique"
+// +kubebuilder:validation:XValidation:rule="!has(self.workingDir) || self.workingDir == '.' || (has(self.repositories) && size(self.repositories) > 0)",message="workingDir requires a repository or must be '.'"
 type WorkspaceSpec struct {
 	// Repositories selects the Git repositories to check out during preparation.
-	// Currently, at most one repository is supported. It is checked out directly
-	// into /data/workspace. An empty list leaves the workspace empty.
+	// Named repositories occupy /data/workspace/<name>. A single unnamed
+	// repository occupies /data/workspace. An empty list leaves it empty.
 	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=1
+	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	Repositories []GitWorkspaceSource `json:"repositories,omitempty"`
+	// WorkingDir selects the starting directory relative to /data/workspace.
+	// Omitted or '.' selects the workspace root. It must exist after preparation.
+	// +kubebuilder:validation:Pattern=`^(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	WorkingDir *string `json:"workingDir,omitempty"`
 }
 
 // GitWorkspaceSource prepares one repository. New instances reuse the prepared
 // commit; resumes and forks preserve their saved files without fetching again.
 // +kubebuilder:validation:AtMostOneOf=credentialRef;credentialProvider
 type GitWorkspaceSource struct {
+	// Name is this checkout's directory name. Required for multiple repositories.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Name *string `json:"name,omitempty"`
 	// URL is an HTTPS repository URL without embedded credentials or a query.
 	// +kubebuilder:validation:Pattern=`^https://[^[:space:]@?#]+$`
 	// +kubebuilder:validation:MaxLength=2048

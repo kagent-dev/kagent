@@ -7,6 +7,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -189,21 +190,7 @@ func startWorkspaceMock(t *testing.T) (*modelRecorder, func(string)) {
 		}
 		command += " && test ! -e workspace-project-hook"
 		command += " && printf WORKSPACE_" + phase + "_OK"
-		args, err := json.Marshal(struct {
-			Command string `json:"command"`
-		}{command})
-		require.NoError(t, err)
-		encodedArgs, err := json.Marshal(string(args))
-		require.NoError(t, err)
-		codexArgs, err := json.Marshal(struct {
-			Command string `json:"cmd"`
-		}{command})
-		require.NoError(t, err)
-		encodedCodexArgs, err := json.Marshal(string(codexArgs))
-		require.NoError(t, err)
-		encodedCommand, err := json.Marshal(command)
-		require.NoError(t, err)
-		data := strings.NewReplacer("PHASE", phase, `"COMMAND_ARGUMENTS"`, string(encodedArgs), `"CODEX_COMMAND_ARGUMENTS"`, string(encodedCodexArgs), `"COMMAND"`, string(encodedCommand)).Replace(string(raw))
+		data := workspaceMockData(t, raw, phase, command)
 		var config mockllm.Config
 		require.NoError(t, json.Unmarshal([]byte(data), &config))
 		upstream, err := url.Parse(startMockLLMConfig(t, config))
@@ -269,4 +256,79 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	require.Equal(t, "edited", string(f.read(t, first.Id, "README.md")))
 	require.Equal(t, "private", string(f.read(t, first.Id, "workspace-untracked")))
 	require.NotEqual(t, "edited", string(f.read(t, second.Id, "README.md")))
+}
+
+func workspaceMockData(t *testing.T, raw []byte, phase, command string) string {
+	t.Helper()
+	args, err := json.Marshal(struct {
+		Command string `json:"command"`
+	}{command})
+	require.NoError(t, err)
+	encodedArgs, err := json.Marshal(string(args))
+	require.NoError(t, err)
+	codexArgs, err := json.Marshal(struct {
+		Command string `json:"cmd"`
+	}{command})
+	require.NoError(t, err)
+	encodedCodexArgs, err := json.Marshal(string(codexArgs))
+	require.NoError(t, err)
+	encodedCommand, err := json.Marshal(command)
+	require.NoError(t, err)
+	return strings.NewReplacer("PHASE", phase, `"COMMAND_ARGUMENTS"`, string(encodedArgs), `"CODEX_COMMAND_ARGUMENTS"`, string(encodedCodexArgs), `"COMMAND"`, string(encodedCommand)).Replace(string(raw))
+}
+
+func TestNamedSessionWorkspaceSources(t *testing.T) {
+	t.Parallel()
+	target := interactionTarget(t)
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		t.Parallel()
+		if harness.name == "byo-adk-e2e" {
+			t.Skip("BYO has no managed workspace preparation")
+		}
+		for _, workingDir := range []string{".", "frontend"} {
+			t.Run("Given named checkouts, when starting in "+workingDir+", assert that both repositories retain their exact source", func(t *testing.T) {
+				// Both public fixtures are immutable, with different README contents.
+				const frontendCommit = "a95a68b71aade953c42447c7947b3f14a422e5e8"
+				cwd := "/data/workspace"
+				if workingDir != "." {
+					cwd += "/" + workingDir
+				}
+				command := fmt.Sprintf(`test "$(pwd)" = %s && test "$(git -C /data/workspace/frontend rev-parse HEAD)" = %s && test "$(git -C /data/workspace/api rev-parse HEAD)" = %s && test "$(git -C /data/workspace/frontend hash-object README.md)" != "$(git -C /data/workspace/api hash-object README.md)" && printf WORKSPACE_named_OK`, cwd, frontendCommit, workspaceFixtureCommit)
+				raw, err := workspaceMocks.ReadFile("mocks/workspace.json")
+				require.NoError(t, err)
+				var mockConfig mockllm.Config
+				require.NoError(t, json.Unmarshal([]byte(workspaceMockData(t, raw, "named", command)), &mockConfig))
+				upstream := startMockLLMConfig(t, mockConfig)
+				model := startModelRecorder(t, mockLLMProxy(t, upstream), nil)
+				kube := interactionKubeClient(t)
+				modelConfig := harness.createModel(t, kube, reachableModelURL(t, model.URL), nil)
+				template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "named-workspace-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: modelConfig.Name}, SystemPrompt: "Run the requested workspace checks."}}
+				createSharedTemplate(t, kube, template)
+				agent := &v1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Name: template.Name, Namespace: template.Namespace}, Spec: v1alpha3.AgentSpec{Template: v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: template.Name}}, HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: &v1alpha3.WorkspaceSpec{WorkingDir: new(workingDir), Repositories: []v1alpha3.GitWorkspaceSource{
+					{Name: new("api"), URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit},
+					{Name: new("frontend"), URL: "https://github.com/kagent-dev/kagent.git", Ref: frontendCommit},
+				}}}}
+				require.NoError(t, kube.Create(t.Context(), agent))
+				t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), agent))) })
+				require.Eventually(t, func() bool {
+					require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKeyFromObject(agent), agent))
+					return meta.IsStatusConditionTrue(agent.Status.Conditions, v1alpha3.AgentConditionReady)
+				}, 5*time.Minute, time.Second)
+				fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
+				_, _, task := fixture.send(t, "Check workspace named.")
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
+				require.Contains(t, taskText(task), "WORKSPACE_named_DONE")
+				found := false
+				for _, request := range model.Requests("", "") {
+					if len(request.Body) == 0 {
+						continue
+					}
+					last, err := lastEgressModelInput(request.Body)
+					require.NoError(t, err)
+					found = found || strings.Contains(string(last), "WORKSPACE_named_OK")
+				}
+				require.True(t, found, "actual tool output must verify cwd, both SHAs, and distinct READMEs")
+			})
+		}
+	})
 }
