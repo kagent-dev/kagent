@@ -1447,6 +1447,7 @@ type modelRecorder struct {
 
 type recordedModelRequest struct {
 	Method string
+	Path   string
 	Header http.Header
 	Body   []byte
 }
@@ -1467,7 +1468,7 @@ func startModelRecorder(t *testing.T, upstream http.Handler, inspect func(body [
 		}
 		_ = r.Body.Close()
 		recorder.mu.Lock()
-		recorder.requests = append(recorder.requests, recordedModelRequest{Method: r.Method, Header: r.Header.Clone(), Body: body})
+		recorder.requests = append(recorder.requests, recordedModelRequest{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
 		recorder.mu.Unlock()
 		if inspect != nil {
 			if err := inspect(body); err != nil {

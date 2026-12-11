@@ -70,6 +70,14 @@ new revision; create a new Session to use it. A2A task events remain streamable
 when model streaming is disabled. This setting does not configure
 the Codex or Claude harnesses.
 
+### Codex reasoning effort
+
+For an OpenAI ModelConfig on the Codex harness, set
+`spec.openAI.reasoningEffort` with `spec.openAI.apiFormat: responses`. Codex
+uses the selected model's default effort when the field is omitted. Supported
+effort levels depend on the model. Shared Codex agents must use the same
+provider configuration as the root, including this setting.
+
 ### Default Harnesses
 
 `kagent install` creates the release WorkerPool and three Harnesses in the
