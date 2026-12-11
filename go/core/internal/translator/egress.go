@@ -95,6 +95,7 @@ func compileEgressPolicies(namespace string, refs []v1alpha3.EgressPolicyReferen
 	return result
 }
 
+// compileEgressPolicy resolves one policy.
 func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSecret func(string) (*corev1.Secret, error)) (egress.Access, error) {
 	if len(policy.Spec.Destinations) == 0 || len(policy.Spec.Destinations) > 64 {
 		return egress.Access{}, NewValidationError("requires 1 to 64 destinations")
@@ -114,8 +115,14 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		if strings.Contains(origin.Host, "*") {
 			return egress.Access{}, NewValidationError("authentication requires an exact HTTP(S) origin")
 		}
-		if (auth.SecretKeyRef == nil) == (auth.ActorJWT == nil) {
-			return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef or actorJwt")
+		sources := 0
+		for _, set := range []bool{auth.SecretKeyRef != nil, auth.ActorJWT != nil, auth.CredentialProvider != nil} {
+			if set {
+				sources++
+			}
+		}
+		if sources != 1 {
+			return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef, actorJwt or credentialProvider")
 		}
 		binding := egress.Credential{Origin: origin.String(), Header: auth.Header}
 		if auth.Prefix != nil {
@@ -123,6 +130,15 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		}
 		if auth.ActorJWT != nil {
 			binding.ActorJWT = actorJWTSource(auth.ActorJWT)
+			credentials = append(credentials, binding)
+			continue
+		}
+		if provider := auth.CredentialProvider; provider != nil {
+			uri, err := egress.ProviderCredentialURI(provider.Name, namespace, provider.Path)
+			if err != nil {
+				return egress.Access{}, NewValidationError("%s", err.Error())
+			}
+			binding.URI = uri
 			credentials = append(credentials, binding)
 			continue
 		}

@@ -11,6 +11,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -437,10 +438,13 @@ func (x *InstallConfig) GetAtelet() *ChartConfig {
 }
 
 type ChartConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repository    *string                `protobuf:"bytes,1,opt,name=repository,proto3,oneof" json:"repository,omitempty"`
-	Version       *string                `protobuf:"bytes,2,opt,name=version,proto3,oneof" json:"version,omitempty"`
-	ValuesFiles   []string               `protobuf:"bytes,3,rep,name=values_files,json=valuesFiles,proto3" json:"values_files,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Repository  *string                `protobuf:"bytes,1,opt,name=repository,proto3,oneof" json:"repository,omitempty"`
+	Version     *string                `protobuf:"bytes,2,opt,name=version,proto3,oneof" json:"version,omitempty"`
+	ValuesFiles []string               `protobuf:"bytes,3,rep,name=values_files,json=valuesFiles,proto3" json:"values_files,omitempty"`
+	// Inline chart values override values_files, but not installer-generated --set
+	// values.
+	Values        *structpb.Struct `protobuf:"bytes,4,opt,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -492,6 +496,13 @@ func (x *ChartConfig) GetVersion() string {
 func (x *ChartConfig) GetValuesFiles() []string {
 	if x != nil {
 		return x.ValuesFiles
+	}
+	return nil
+}
+
+func (x *ChartConfig) GetValues() *structpb.Struct {
+	if x != nil {
+		return x.Values
 	}
 	return nil
 }
@@ -1744,8 +1755,11 @@ type TelemetryConfig struct {
 	CaptureRawApiBodies bool                   `protobuf:"varint,6,opt,name=capture_raw_api_bodies,json=captureRawApiBodies,proto3" json:"capture_raw_api_bodies,omitempty"`
 	MaxCaptureBytes     *int32                 `protobuf:"varint,7,opt,name=max_capture_bytes,json=maxCaptureBytes,proto3,oneof" json:"max_capture_bytes,omitempty"`
 	OpenaiNativeTracing bool                   `protobuf:"varint,8,opt,name=openai_native_tracing,json=openaiNativeTracing,proto3" json:"openai_native_tracing,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Also send the process's own logs to the logs exporter, with severity and
+	// trace context. It has no effect without a logs exporter. Stdout logs stay on.
+	BridgeLogs    bool `protobuf:"varint,9,opt,name=bridge_logs,json=bridgeLogs,proto3" json:"bridge_logs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TelemetryConfig) Reset() {
@@ -1830,6 +1844,13 @@ func (x *TelemetryConfig) GetMaxCaptureBytes() int32 {
 func (x *TelemetryConfig) GetOpenaiNativeTracing() bool {
 	if x != nil {
 		return x.OpenaiNativeTracing
+	}
+	return false
+}
+
+func (x *TelemetryConfig) GetBridgeLogs() bool {
+	if x != nil {
+		return x.BridgeLogs
 	}
 	return false
 }
@@ -2166,7 +2187,7 @@ var File_kagent_config_v1_config_proto protoreflect.FileDescriptor
 
 const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\n" +
-	"\x1dkagent/config/v1/config.proto\x12\x10kagent.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xea\x02\n" +
+	"\x1dkagent/config/v1/config.proto\x12\x10kagent.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xea\x02\n" +
 	"\tCLIConfig\x12B\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\".kagent.config.v1.ConnectionConfigR\n" +
@@ -2215,13 +2236,14 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x16bundled_postgres_image\x18\x05 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x01R\x14bundledPostgresImage\x88\x01\x01\x125\n" +
 	"\x06atelet\x18\x06 \x01(\v2\x1d.kagent.config.v1.ChartConfigR\x06ateletB\x19\n" +
 	"\x17_default_model_providerB\x19\n" +
-	"\x17_bundled_postgres_image\"\xaf\x01\n" +
+	"\x17_bundled_postgres_image\"\xe0\x01\n" +
 	"\vChartConfig\x12,\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\n" +
 	"repository\x88\x01\x01\x12&\n" +
 	"\aversion\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x01R\aversion\x88\x01\x01\x12/\n" +
-	"\fvalues_files\x18\x03 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\vvaluesFilesB\r\n" +
+	"\fvalues_files\x18\x03 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\vvaluesFiles\x12/\n" +
+	"\x06values\x18\x04 \x01(\v2\x17.google.protobuf.StructR\x06valuesB\r\n" +
 	"\v_repositoryB\n" +
 	"\n" +
 	"\b_version\"\xe3\v\n" +
@@ -2363,7 +2385,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\rMetricsConfig\x12/\n" +
 	"\fbind_address\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\vbindAddress\x88\x01\x01\x12\x16\n" +
 	"\x06secure\x18\x02 \x01(\bR\x06secureB\x0f\n" +
-	"\r_bind_address\"\xca\x04\n" +
+	"\r_bind_address\"\xeb\x04\n" +
 	"\x0fTelemetryConfig\x124\n" +
 	"\x06traces\x18\x01 \x01(\v2\x1c.kagent.config.v1.OTLPConfigR\x06traces\x126\n" +
 	"\ametrics\x18\x02 \x01(\v2\x1c.kagent.config.v1.OTLPConfigR\ametrics\x120\n" +
@@ -2372,7 +2394,9 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x0fcapture_content\x18\x05 \x01(\bR\x0ecaptureContent\x123\n" +
 	"\x16capture_raw_api_bodies\x18\x06 \x01(\bR\x13captureRawApiBodies\x12<\n" +
 	"\x11max_capture_bytes\x18\a \x01(\x05B\v\xbaH\b\x1a\x06\x18\x80\x80\x04 \x00H\x00R\x0fmaxCaptureBytes\x88\x01\x01\x122\n" +
-	"\x15openai_native_tracing\x18\b \x01(\bR\x13openaiNativeTracing\x1aE\n" +
+	"\x15openai_native_tracing\x18\b \x01(\bR\x13openaiNativeTracing\x12\x1f\n" +
+	"\vbridge_logs\x18\t \x01(\bR\n" +
+	"bridgeLogs\x1aE\n" +
 	"\x17ResourceAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x14\n" +
@@ -2461,6 +2485,7 @@ var file_kagent_config_v1_config_proto_goTypes = []any{
 	(*TokenPropagationConfig)(nil),       // 28: kagent.config.v1.TokenPropagationConfig
 	nil,                                  // 29: kagent.config.v1.TelemetryConfig.ResourceAttributesEntry
 	(*durationpb.Duration)(nil),          // 30: google.protobuf.Duration
+	(*structpb.Struct)(nil),              // 31: google.protobuf.Struct
 }
 var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	2,  // 0: kagent.config.v1.CLIConfig.connection:type_name -> kagent.config.v1.ConnectionConfig
@@ -2474,58 +2499,59 @@ var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	6,  // 8: kagent.config.v1.InstallConfig.substrate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 9: kagent.config.v1.InstallConfig.pod_certificate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 10: kagent.config.v1.InstallConfig.atelet:type_name -> kagent.config.v1.ChartConfig
-	9,  // 11: kagent.config.v1.ControllerConfig.kubernetes:type_name -> kagent.config.v1.KubernetesConfig
-	10, // 12: kagent.config.v1.ControllerConfig.server:type_name -> kagent.config.v1.ControllerServerConfig
-	13, // 13: kagent.config.v1.ControllerConfig.database:type_name -> kagent.config.v1.DatabaseConfig
-	16, // 14: kagent.config.v1.ControllerConfig.substrate:type_name -> kagent.config.v1.SubstrateConfig
-	17, // 15: kagent.config.v1.ControllerConfig.sessions:type_name -> kagent.config.v1.SessionsConfig
-	18, // 16: kagent.config.v1.ControllerConfig.gateway:type_name -> kagent.config.v1.GatewayConfig
-	20, // 17: kagent.config.v1.ControllerConfig.sandboxes:type_name -> kagent.config.v1.SandboxConfig
-	21, // 18: kagent.config.v1.ControllerConfig.scheduled_runs:type_name -> kagent.config.v1.ScheduledRunsConfig
-	22, // 19: kagent.config.v1.ControllerConfig.runtime_revisions:type_name -> kagent.config.v1.RuntimeRevisionsConfig
-	23, // 20: kagent.config.v1.ControllerConfig.metrics:type_name -> kagent.config.v1.MetricsConfig
-	4,  // 21: kagent.config.v1.ControllerConfig.logging:type_name -> kagent.config.v1.LoggingConfig
-	24, // 22: kagent.config.v1.ControllerConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
-	26, // 23: kagent.config.v1.ControllerConfig.runtime_defaults:type_name -> kagent.config.v1.RuntimeDefaultsConfig
-	8,  // 24: kagent.config.v1.ControllerConfig.harness_images:type_name -> kagent.config.v1.HarnessImagesConfig
-	19, // 25: kagent.config.v1.ControllerConfig.push:type_name -> kagent.config.v1.PushConfig
-	11, // 26: kagent.config.v1.ControllerServerConfig.auth:type_name -> kagent.config.v1.AuthenticationConfig
-	12, // 27: kagent.config.v1.AuthenticationConfig.service_account:type_name -> kagent.config.v1.ServiceAccountAuthentication
-	14, // 28: kagent.config.v1.DatabaseConfig.owner:type_name -> kagent.config.v1.DatabaseLoginConfig
-	14, // 29: kagent.config.v1.DatabaseConfig.read_write:type_name -> kagent.config.v1.DatabaseLoginConfig
-	15, // 30: kagent.config.v1.DatabaseConfig.pool:type_name -> kagent.config.v1.PostgresPoolConfig
-	30, // 31: kagent.config.v1.PostgresPoolConfig.max_conn_idle_time:type_name -> google.protobuf.Duration
-	30, // 32: kagent.config.v1.PostgresPoolConfig.max_conn_lifetime:type_name -> google.protobuf.Duration
-	30, // 33: kagent.config.v1.PostgresPoolConfig.connect_retry_timeout:type_name -> google.protobuf.Duration
-	30, // 34: kagent.config.v1.SessionsConfig.idle_ttl:type_name -> google.protobuf.Duration
-	30, // 35: kagent.config.v1.SessionsConfig.share_max_ttl:type_name -> google.protobuf.Duration
-	30, // 36: kagent.config.v1.SessionsConfig.expiration_interval:type_name -> google.protobuf.Duration
-	30, // 37: kagent.config.v1.SessionsConfig.quiescence_recovery_interval:type_name -> google.protobuf.Duration
-	30, // 38: kagent.config.v1.PushConfig.recovery_interval:type_name -> google.protobuf.Duration
-	30, // 39: kagent.config.v1.PushConfig.send_timeout:type_name -> google.protobuf.Duration
-	30, // 40: kagent.config.v1.PushConfig.signing_key_activation_delay:type_name -> google.protobuf.Duration
-	30, // 41: kagent.config.v1.SandboxConfig.default_ttl:type_name -> google.protobuf.Duration
-	30, // 42: kagent.config.v1.SandboxConfig.max_ttl:type_name -> google.protobuf.Duration
-	30, // 43: kagent.config.v1.SandboxConfig.expiration_interval:type_name -> google.protobuf.Duration
-	30, // 44: kagent.config.v1.ScheduledRunsConfig.poll_interval:type_name -> google.protobuf.Duration
-	30, // 45: kagent.config.v1.ScheduledRunsConfig.execution_interval:type_name -> google.protobuf.Duration
-	30, // 46: kagent.config.v1.RuntimeRevisionsConfig.gc_interval:type_name -> google.protobuf.Duration
-	25, // 47: kagent.config.v1.TelemetryConfig.traces:type_name -> kagent.config.v1.OTLPConfig
-	25, // 48: kagent.config.v1.TelemetryConfig.metrics:type_name -> kagent.config.v1.OTLPConfig
-	25, // 49: kagent.config.v1.TelemetryConfig.logs:type_name -> kagent.config.v1.OTLPConfig
-	29, // 50: kagent.config.v1.TelemetryConfig.resource_attributes:type_name -> kagent.config.v1.TelemetryConfig.ResourceAttributesEntry
-	30, // 51: kagent.config.v1.OTLPConfig.timeout:type_name -> google.protobuf.Duration
-	4,  // 52: kagent.config.v1.RuntimeDefaultsConfig.logging:type_name -> kagent.config.v1.LoggingConfig
-	24, // 53: kagent.config.v1.RuntimeDefaultsConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
-	28, // 54: kagent.config.v1.RuntimeDefaultsConfig.token_propagation:type_name -> kagent.config.v1.TokenPropagationConfig
-	27, // 55: kagent.config.v1.RuntimeDefaultsConfig.builtin_tools:type_name -> kagent.config.v1.BuiltinToolsConfig
-	30, // 56: kagent.config.v1.RuntimeDefaultsConfig.idle_timeout:type_name -> google.protobuf.Duration
-	30, // 57: kagent.config.v1.RuntimeDefaultsConfig.drain_timeout:type_name -> google.protobuf.Duration
-	58, // [58:58] is the sub-list for method output_type
-	58, // [58:58] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	31, // 11: kagent.config.v1.ChartConfig.values:type_name -> google.protobuf.Struct
+	9,  // 12: kagent.config.v1.ControllerConfig.kubernetes:type_name -> kagent.config.v1.KubernetesConfig
+	10, // 13: kagent.config.v1.ControllerConfig.server:type_name -> kagent.config.v1.ControllerServerConfig
+	13, // 14: kagent.config.v1.ControllerConfig.database:type_name -> kagent.config.v1.DatabaseConfig
+	16, // 15: kagent.config.v1.ControllerConfig.substrate:type_name -> kagent.config.v1.SubstrateConfig
+	17, // 16: kagent.config.v1.ControllerConfig.sessions:type_name -> kagent.config.v1.SessionsConfig
+	18, // 17: kagent.config.v1.ControllerConfig.gateway:type_name -> kagent.config.v1.GatewayConfig
+	20, // 18: kagent.config.v1.ControllerConfig.sandboxes:type_name -> kagent.config.v1.SandboxConfig
+	21, // 19: kagent.config.v1.ControllerConfig.scheduled_runs:type_name -> kagent.config.v1.ScheduledRunsConfig
+	22, // 20: kagent.config.v1.ControllerConfig.runtime_revisions:type_name -> kagent.config.v1.RuntimeRevisionsConfig
+	23, // 21: kagent.config.v1.ControllerConfig.metrics:type_name -> kagent.config.v1.MetricsConfig
+	4,  // 22: kagent.config.v1.ControllerConfig.logging:type_name -> kagent.config.v1.LoggingConfig
+	24, // 23: kagent.config.v1.ControllerConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
+	26, // 24: kagent.config.v1.ControllerConfig.runtime_defaults:type_name -> kagent.config.v1.RuntimeDefaultsConfig
+	8,  // 25: kagent.config.v1.ControllerConfig.harness_images:type_name -> kagent.config.v1.HarnessImagesConfig
+	19, // 26: kagent.config.v1.ControllerConfig.push:type_name -> kagent.config.v1.PushConfig
+	11, // 27: kagent.config.v1.ControllerServerConfig.auth:type_name -> kagent.config.v1.AuthenticationConfig
+	12, // 28: kagent.config.v1.AuthenticationConfig.service_account:type_name -> kagent.config.v1.ServiceAccountAuthentication
+	14, // 29: kagent.config.v1.DatabaseConfig.owner:type_name -> kagent.config.v1.DatabaseLoginConfig
+	14, // 30: kagent.config.v1.DatabaseConfig.read_write:type_name -> kagent.config.v1.DatabaseLoginConfig
+	15, // 31: kagent.config.v1.DatabaseConfig.pool:type_name -> kagent.config.v1.PostgresPoolConfig
+	30, // 32: kagent.config.v1.PostgresPoolConfig.max_conn_idle_time:type_name -> google.protobuf.Duration
+	30, // 33: kagent.config.v1.PostgresPoolConfig.max_conn_lifetime:type_name -> google.protobuf.Duration
+	30, // 34: kagent.config.v1.PostgresPoolConfig.connect_retry_timeout:type_name -> google.protobuf.Duration
+	30, // 35: kagent.config.v1.SessionsConfig.idle_ttl:type_name -> google.protobuf.Duration
+	30, // 36: kagent.config.v1.SessionsConfig.share_max_ttl:type_name -> google.protobuf.Duration
+	30, // 37: kagent.config.v1.SessionsConfig.expiration_interval:type_name -> google.protobuf.Duration
+	30, // 38: kagent.config.v1.SessionsConfig.quiescence_recovery_interval:type_name -> google.protobuf.Duration
+	30, // 39: kagent.config.v1.PushConfig.recovery_interval:type_name -> google.protobuf.Duration
+	30, // 40: kagent.config.v1.PushConfig.send_timeout:type_name -> google.protobuf.Duration
+	30, // 41: kagent.config.v1.PushConfig.signing_key_activation_delay:type_name -> google.protobuf.Duration
+	30, // 42: kagent.config.v1.SandboxConfig.default_ttl:type_name -> google.protobuf.Duration
+	30, // 43: kagent.config.v1.SandboxConfig.max_ttl:type_name -> google.protobuf.Duration
+	30, // 44: kagent.config.v1.SandboxConfig.expiration_interval:type_name -> google.protobuf.Duration
+	30, // 45: kagent.config.v1.ScheduledRunsConfig.poll_interval:type_name -> google.protobuf.Duration
+	30, // 46: kagent.config.v1.ScheduledRunsConfig.execution_interval:type_name -> google.protobuf.Duration
+	30, // 47: kagent.config.v1.RuntimeRevisionsConfig.gc_interval:type_name -> google.protobuf.Duration
+	25, // 48: kagent.config.v1.TelemetryConfig.traces:type_name -> kagent.config.v1.OTLPConfig
+	25, // 49: kagent.config.v1.TelemetryConfig.metrics:type_name -> kagent.config.v1.OTLPConfig
+	25, // 50: kagent.config.v1.TelemetryConfig.logs:type_name -> kagent.config.v1.OTLPConfig
+	29, // 51: kagent.config.v1.TelemetryConfig.resource_attributes:type_name -> kagent.config.v1.TelemetryConfig.ResourceAttributesEntry
+	30, // 52: kagent.config.v1.OTLPConfig.timeout:type_name -> google.protobuf.Duration
+	4,  // 53: kagent.config.v1.RuntimeDefaultsConfig.logging:type_name -> kagent.config.v1.LoggingConfig
+	24, // 54: kagent.config.v1.RuntimeDefaultsConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
+	28, // 55: kagent.config.v1.RuntimeDefaultsConfig.token_propagation:type_name -> kagent.config.v1.TokenPropagationConfig
+	27, // 56: kagent.config.v1.RuntimeDefaultsConfig.builtin_tools:type_name -> kagent.config.v1.BuiltinToolsConfig
+	30, // 57: kagent.config.v1.RuntimeDefaultsConfig.idle_timeout:type_name -> google.protobuf.Duration
+	30, // 58: kagent.config.v1.RuntimeDefaultsConfig.drain_timeout:type_name -> google.protobuf.Duration
+	59, // [59:59] is the sub-list for method output_type
+	59, // [59:59] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_kagent_config_v1_config_proto_init() }

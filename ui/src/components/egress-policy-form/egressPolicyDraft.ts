@@ -10,7 +10,7 @@ import { DEFAULT_NAMESPACE, isValidResourceName } from "@/components/common/reso
 import type { FieldIssue } from "@/components/form/useSubmitValidation";
 import { egressCopy } from "./egressPolicyCopy";
 
-export type AuthChoice = "none" | "secret" | "actorJwt";
+export type AuthChoice = "none" | "secret" | "actorJwt" | "credentialProvider";
 
 /** One destination as the form edits it: every field a string, auth as a choice. */
 export interface DestinationDraft {
@@ -23,6 +23,8 @@ export interface DestinationDraft {
   secretKey: string;
   audiences: string[];
   expirationSeconds: string;
+  providerName: string;
+  providerPath: string;
 }
 
 export interface EgressPolicyDraft {
@@ -44,6 +46,8 @@ export function emptyDestination(): DestinationDraft {
     secretKey: "",
     audiences: [],
     expirationSeconds: "",
+    providerName: "",
+    providerPath: "",
   };
 }
 
@@ -58,13 +62,21 @@ export function draftFromPolicy(policy: EgressPolicy): EgressPolicyDraft {
     destinations: policy.resource.spec.destinations.map(({ origin, authentication: auth }) => ({
       ...emptyDestination(),
       origin,
-      auth: auth?.secretKeyRef ? "secret" : auth?.actorJwt ? "actorJwt" : "none",
+      auth: auth?.secretKeyRef
+        ? "secret"
+        : auth?.actorJwt
+          ? "actorJwt"
+          : auth?.credentialProvider
+            ? "credentialProvider"
+            : "none",
       header: auth?.header ?? "",
       prefix: auth?.prefix ?? "",
       secretName: auth?.secretKeyRef?.name ?? "",
       secretKey: auth?.secretKeyRef?.key ?? "",
       audiences: auth?.actorJwt?.audiences ?? [],
       expirationSeconds: auth?.actorJwt?.expirationSeconds?.toString() ?? "",
+      providerName: auth?.credentialProvider?.name ?? "",
+      providerPath: auth?.credentialProvider?.path ?? "",
     })),
   };
 }
@@ -82,12 +94,14 @@ export function destinationFromDraft(row: DestinationDraft): EgressDestination {
       ...(row.prefix ? { prefix: row.prefix } : {}),
       ...(row.auth === "secret"
         ? { secretKeyRef: { name: row.secretName.trim(), key: row.secretKey.trim() } }
-        : {
-            actorJwt: {
-              audiences: row.audiences.map((entry) => entry.trim()),
-              ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
-            },
-          }),
+        : row.auth === "credentialProvider"
+          ? { credentialProvider: { name: row.providerName.trim(), path: row.providerPath.trim() } }
+          : {
+              actorJwt: {
+                audiences: row.audiences.map((entry) => entry.trim()),
+                ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
+              },
+            }),
     },
   };
 }
@@ -156,7 +170,7 @@ export function draftIssues(draft: EgressPolicyDraft): DraftIssues {
   return { policy, destinations, count };
 }
 
-export type DestinationField = "origin" | "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime";
+export type DestinationField = "origin" | "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime" | "providerName" | "providerPath";
 
 /** The key a destination field's issue is filed under. */
 export const destinationFieldKey = (rowId: number, field: DestinationField) => `destination-${rowId}-${field}`;
@@ -164,6 +178,8 @@ export const destinationFieldKey = (rowId: number, field: DestinationField) => `
 /** Which field of a destination a problem message belongs to. */
 function fieldOfProblem(problem: string, row: DestinationDraft): DestinationField {
   if (/wildcard|Actor JWT/.test(problem)) return "auth";
+  if (/provider name/.test(problem)) return "providerName";
+  if (/provider path/.test(problem)) return "providerPath";
   if (/header/i.test(problem)) return "header";
   if (/prefix/.test(problem)) return "prefix";
   if (/Secret name and key/.test(problem)) return row.secretName.trim() ? "secretKey" : "secretName";

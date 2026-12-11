@@ -3,12 +3,19 @@ import type { ActorJWT, ResourceMetadata, SecretKeySelector } from "./common";
 import type { Agent, AgentCondition, EgressPolicyRef } from "./agents";
 import type { SandboxTemplate } from "./sandboxTemplates";
 
-/** Exactly one of `secretKeyRef` or `actorJwt`. */
+/** One credential of an external credential provider. The policy's namespace always precedes `path`. */
+export interface EgressCredentialProvider {
+  name: string;
+  path: string;
+}
+
+/** Exactly one of `secretKeyRef`, `actorJwt` or `credentialProvider`. */
 export interface EgressAuthentication {
   header: string;
   prefix?: string;
   secretKeyRef?: SecretKeySelector;
   actorJwt?: ActorJWT;
+  credentialProvider?: EgressCredentialProvider;
 }
 
 export interface EgressDestination {
@@ -47,6 +54,8 @@ export const EGRESS_LIMITS = {
   audienceLength: 512,
   minExpirationSeconds: 300,
   maxExpirationSeconds: 3600,
+  providerNameLength: 253,
+  providerPathLength: 512,
 } as const;
 
 const LABEL = "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?";
@@ -55,6 +64,12 @@ const PORT = "(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|65
 export const EGRESS_ORIGIN = new RegExp(
   `^https?://(\\*\\.(${LABEL}\\.)+|(${LABEL}\\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?${PORT}$`,
 );
+/** The `credentialProvider.name` and `credentialProvider.path` patterns from the CRD, verbatim. */
+const PROVIDER_NAME = new RegExp(`^${LABEL}(\\.${LABEL})*$`);
+const PROVIDER_PATH = /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+/** Provider names the CRD keeps for Kubernetes Secrets and for kagent. */
+export const isReservedCredentialProvider = (name: string) =>
+  name === "k8s.io" || name === "kagent.dev" || name.endsWith(".kagent.dev");
 const HEADER_TOKEN = /^[!#$%&'*+.^_|~0-9A-Za-z-]+$/;
 // Tab is allowed; every other control character is not.
 // eslint-disable-next-line no-control-regex
@@ -91,7 +106,7 @@ export function destinationProblems(destination: EgressDestination): string[] {
   if (!authentication) return problems;
 
   if (isWildcardOrigin(origin)) problems.push("A wildcard origin can't use authentication.");
-  const { header, prefix, secretKeyRef, actorJwt } = authentication;
+  const { header, prefix, secretKeyRef, actorJwt, credentialProvider } = authentication;
   if (!header) problems.push("Enter a header name.");
   else if (header.length > EGRESS_LIMITS.headerLength || !HEADER_TOKEN.test(header)) {
     problems.push("The header name has characters that aren't allowed.");
@@ -101,14 +116,30 @@ export function destinationProblems(destination: EgressDestination): string[] {
   if (prefix !== undefined && (prefix.length > EGRESS_LIMITS.prefixLength || !PREFIX_TEXT.test(prefix))) {
     problems.push("The prefix is too long or has control characters.");
   }
-  if (Number(Boolean(secretKeyRef)) + Number(Boolean(actorJwt)) !== 1) {
-    problems.push("Choose a Secret key or an Actor JWT.");
+  if (Number(Boolean(secretKeyRef)) + Number(Boolean(actorJwt)) + Number(Boolean(credentialProvider)) !== 1) {
+    problems.push("Choose a Secret key, an Actor JWT or a credential provider.");
   }
   if (secretKeyRef && (!secretKeyRef.name || !secretKeyRef.key)) {
     problems.push("Enter the Secret name and key.");
   }
   if (secretKeyRef?.optional) problems.push("The Secret key can't be optional.");
   if (actorJwt) problems.push(...actorJwtProblems(actorJwt));
+  if (credentialProvider) problems.push(...credentialProviderProblems(credentialProvider));
+  return problems;
+}
+
+function credentialProviderProblems({ name, path }: EgressCredentialProvider): string[] {
+  const problems: string[] = [];
+  if (!name) problems.push("Enter the provider name.");
+  else if (name.length > EGRESS_LIMITS.providerNameLength || !PROVIDER_NAME.test(name)) {
+    problems.push("The provider name must be a lowercase DNS name, like vault.example.com.");
+  } else if (isReservedCredentialProvider(name)) {
+    problems.push("This provider name is reserved.");
+  }
+  if (!path) problems.push("Enter the provider path.");
+  else if (path.length > EGRESS_LIMITS.providerPathLength || !PROVIDER_PATH.test(path)) {
+    problems.push("The provider path uses letters, numbers, dots, hyphens and underscores, in parts split by a slash.");
+  }
   return problems;
 }
 
@@ -149,18 +180,19 @@ export function specProblems(spec: EgressPolicySpec): string[] {
 
 // region Reading a policy
 
-export type CredentialSource = "secret" | "actorJwt";
+export type CredentialSource = "secret" | "actorJwt" | "credentialProvider";
 
 export function credentialSource(destination: EgressDestination): CredentialSource | undefined {
   if (destination.authentication?.secretKeyRef) return "secret";
   if (destination.authentication?.actorJwt) return "actorJwt";
+  if (destination.authentication?.credentialProvider) return "credentialProvider";
   return undefined;
 }
 
 /** The credential sources a policy uses, in a fixed order. */
 export function credentialSources(policy: EgressPolicy): CredentialSource[] {
   const used = new Set(policy.resource.spec.destinations.map(credentialSource));
-  return (["secret", "actorJwt"] as const).filter((source) => used.has(source));
+  return (["secret", "actorJwt", "credentialProvider"] as const).filter((source) => used.has(source));
 }
 
 // region Used by

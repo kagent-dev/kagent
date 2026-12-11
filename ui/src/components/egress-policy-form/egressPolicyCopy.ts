@@ -43,6 +43,7 @@ export const egressCopy = {
     none: "None",
     secret: "Secret key",
     actorJwt: "Actor JWT",
+    credentialProvider: "Credential provider",
   },
   details: {
     description: (namespace: string) => `Egress policy in ${namespace}.`,
@@ -111,6 +112,10 @@ export const egressCopy = {
     secretKeyHelp: "The key that holds the credential.",
     secretNameRequired: "Enter the Secret name.",
     secretKeyRequired: "Enter the key in the Secret.",
+    providerName: "Provider name",
+    providerNameHelp: "A provider registered with the egress gateway, like vault.example.com.",
+    providerPath: "Path",
+    providerPathHelp: "The credential to fetch. The provider sees the policy's namespace before it.",
     audiences: "Audiences",
     audiencesHelp: "Services that accept the token. Commas or spaces split them.",
     lifetime: "Token lifetime",

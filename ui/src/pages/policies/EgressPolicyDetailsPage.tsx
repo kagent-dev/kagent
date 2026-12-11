@@ -111,6 +111,16 @@ export function EgressPolicyDetailsPage() {
             </Space>
           );
         }
+        if (auth?.credentialProvider) {
+          return (
+            <Space size={4} wrap>
+              <Tag>{egressCopy.auth.credentialProvider}</Tag>
+              <Text css={mono}>
+                {auth.credentialProvider.name}/{auth.credentialProvider.path}
+              </Text>
+            </Space>
+          );
+        }
         return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noAuth}</Text>;
       },
     },

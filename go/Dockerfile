@@ -19,6 +19,7 @@ COPY core/ core/
 COPY adk/ adk/
 COPY harness/ harness/
 COPY pkg/ pkg/
+COPY third_party/ third_party/
 
 # Build
 ARG LDFLAGS
