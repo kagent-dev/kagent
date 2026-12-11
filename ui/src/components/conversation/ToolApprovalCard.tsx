@@ -161,19 +161,6 @@ export function ToolApprovalCard({
         {/* Marks every row; Submit still sends, so a denial can carry a reason. */}
         {controls && rows.length > 1 ? (
           <div css={{ display: "flex", flexShrink: 0, marginBlock: -4 }}>
-            {([true, false] as const).map((approved) => (
-              <ApprovalButton
-                key={String(approved)}
-                kind="quiet"
-                data-testid={approved ? "conversation-approval-allow-all" : "conversation-approval-deny-all"}
-                icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
-                disabled={controls.isLocked}
-                // A URL step is confirmed only by the person who opened its link.
-                onClick={() => rows.forEach((row) => (approved && row.tool.urlElicitation ? null : controls.decide(row.tool.id, approved)))}
-              >
-                {approved ? "Allow all" : "Deny all"}
-              </ApprovalButton>
-            ))}
             <ApprovalButton
               kind="quiet"
               data-testid="conversation-approval-reset"
@@ -187,6 +174,19 @@ export function ToolApprovalCard({
             >
               Reset
             </ApprovalButton>
+            {([true, false] as const).map((approved) => (
+              <ApprovalButton
+                key={String(approved)}
+                kind="quiet"
+                data-testid={approved ? "conversation-approval-allow-all" : "conversation-approval-deny-all"}
+                icon={approved ? <Check size={ICON} aria-hidden /> : <X size={ICON} aria-hidden />}
+                disabled={controls.isLocked}
+                // A URL step is confirmed only by the person who opened its link.
+                onClick={() => rows.forEach((row) => (approved && row.tool.urlElicitation ? null : controls.decide(row.tool.id, approved)))}
+              >
+                {approved ? "Allow all" : "Deny all"}
+              </ApprovalButton>
+            ))}
           </div>
         ) : null}
         {withArgs.length > 1 ? (
@@ -361,6 +361,24 @@ function Row({
           </div>
         ) : hasChoices ? (
           <div ref={choicesRef} css={{ display: "flex", alignSelf: "center", gap: theme.space(1), marginInlineEnd: theme.space(1), flexShrink: 0 }}>
+            {/* Its space is kept while hidden, so choosing doesn't shift the row. */}
+            <ConfigProvider theme={NO_MOTION}>
+              <Tooltip title="Reset">
+                <ApprovalButton
+                  kind="quiet"
+                  aria-label={`Reset ${tool.name || "tool"}${position ? ` (row ${position})` : ""}`}
+                  data-testid={`conversation-approval-clear-${tool.id}`}
+                  icon={<RotateCcw size={ICON} aria-hidden />}
+                  disabled={controls?.isLocked || state === "pending"}
+                  onClick={() => {
+                    // This button hides once cleared, so focus moves to the row's Allow, next to it.
+                    choicesRef.current?.querySelectorAll("button")[1]?.focus();
+                    controls?.clear(tool.id);
+                  }}
+                  css={{ visibility: state === "pending" ? "hidden" : undefined }}
+                />
+              </Tooltip>
+            </ConfigProvider>
             <ApprovalButton
               kind="allow"
               isOn={state === "approved"}
@@ -381,24 +399,6 @@ function Row({
             >
               Deny
             </ApprovalButton>
-            {/* Its space is kept while hidden, so choosing doesn't shift the row. */}
-            <ConfigProvider theme={NO_MOTION}>
-              <Tooltip title="Reset">
-                <ApprovalButton
-                  kind="quiet"
-                  aria-label={`Reset ${tool.name || "tool"}${position ? ` (row ${position})` : ""}`}
-                  data-testid={`conversation-approval-clear-${tool.id}`}
-                  icon={<RotateCcw size={ICON} aria-hidden />}
-                  disabled={controls?.isLocked || state === "pending"}
-                  onClick={() => {
-                    // This button hides once cleared, so focus moves to the row's Allow.
-                    choicesRef.current?.querySelector("button")?.focus();
-                    controls?.clear(tool.id);
-                  }}
-                  css={{ visibility: state === "pending" ? "hidden" : undefined }}
-                />
-              </Tooltip>
-            </ConfigProvider>
           </div>
         ) : null}
       </div>
