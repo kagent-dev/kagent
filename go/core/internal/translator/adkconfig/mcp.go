@@ -9,6 +9,13 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
 )
 
+// AddActorMCP gives the root agent the controller's actor MCP server.
+// The harness compiler grants the control-plane origin.
+func AddActorMCP(config *configv1.ADKAgentConfig, controlPlaneURL string) {
+	url, headers := translator.ActorMCP(controlPlaneURL)
+	config.HttpTools = append(config.HttpTools, &configv1.ADKHTTPMCPServerConfig{Params: &configv1.ADKHTTPConnectionParams{Url: url, Headers: headers}})
+}
+
 // addRemoteMCPServer translates the two remote protocols supported by the ADK.
 // This path intentionally has no proxy URL or egress-gateway indirection.
 func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1alpha3.RemoteMCPServer, tools []string, requireApproval bool, headers map[string]string) error {

@@ -144,6 +144,29 @@ func TestControllerDeadlineCancellationOutcome(t *testing.T) {
 	}
 }
 
+func TestControllerLeavesAnExecutionWaitingOnAccess(t *testing.T) {
+	waiting := &a2atype.Task{ID: "original-task", Status: a2atype.TaskStatus{State: a2atype.TaskStateAuthRequired}}
+	for _, tc := range []struct {
+		name     string
+		deadline time.Time
+		want     apiv1.ScheduledRunExecutionState
+	}{
+		{"before its deadline, assert that it keeps running", time.Now().Add(time.Minute), apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING},
+		{"at its deadline, assert that it times out without canceling the task", time.Now().Add(-time.Minute), apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT},
+	} {
+		t.Run("Given a run whose task waits on access, when it is reconciled "+tc.name, func(t *testing.T) {
+			execution := &apiv1.ScheduledRunExecution{Id: "execution", SessionId: "original", TaskId: "original-task",
+				State: apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, Deadline: timestamppb.New(tc.deadline)}
+			gateway := &controllerTestCleanup{task: waiting}
+
+			require.NoError(t, NewController(controllerTestStore{session: &apiv1.Session{Id: "original"}}, nil, gateway, time.Second).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
+
+			require.Equal(t, tc.want, execution.State)
+			require.Zero(t, gateway.expires, "the waiting task stays resumable")
+		})
+	}
+}
+
 type taskLookupGateway struct {
 	a2asrv.RequestHandler
 	getTask   func(*a2atype.GetTaskRequest) (*a2atype.Task, error)
