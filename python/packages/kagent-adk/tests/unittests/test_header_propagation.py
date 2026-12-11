@@ -3,7 +3,9 @@
 from kagent.config.v1.adk_pb2 import ADKHTTPConnectionParams as StreamableHTTPConnectionParams
 from kagent.config.v1.adk_pb2 import ADKSSEConnectionParams as SseConnectionParams
 
+from kagent.adk._llm_passthrough_plugin import LLMPassthroughPlugin
 from kagent.adk.types import (
+    HEADERS_STATE_KEY,
     HttpMcpServerConfig,
     SseMcpServerConfig,
     create_header_provider,
@@ -41,7 +43,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                     "x-tenant-id": "tenant-123",
                     "x-secret-header": "should-not-propagate",
@@ -63,7 +65,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                 }
             }
@@ -86,7 +88,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-user-email": "test@example.com",
                 }
             }
@@ -118,7 +120,7 @@ class TestCreateHeaderProvider:
 
         context = MockReadonlyContext(
             state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     # Request uses lowercase "authorization"
                     "authorization": "Bearer malicious-token",
                     "x-user-email": "test@example.com",
@@ -142,7 +144,7 @@ class TestCreateHeaderProvider:
         provider = create_header_provider(sts_header_provider=mock_sts_provider)
         assert provider is not None
 
-        context = MockReadonlyContext(state={"headers": {}})
+        context = MockReadonlyContext(state={HEADERS_STATE_KEY: {}})
         headers = provider(context)
         assert headers == {"Authorization": "Bearer token123"}
 
@@ -196,3 +198,51 @@ class TestMcpServerConfigAllowedHeaders:
             params=SseConnectionParams(url="http://localhost:8080"),
         )
         assert not config.allowed_headers
+
+
+class TestHeadersStateKey:
+    """The key the executor writes is the key every reader looks under."""
+
+    def test_headers_are_kept_for_the_current_invocation_only(self):
+        from google.adk.sessions.state import State
+
+        assert HEADERS_STATE_KEY.startswith(State.TEMP_PREFIX)
+
+    def test_sts_integration_reads_the_key_the_executor_writes(self):
+        from agentsts.adk import HEADERS_KEY
+
+        assert HEADERS_KEY == HEADERS_STATE_KEY
+
+
+class TestLLMPassthroughPlugin:
+    """The passthrough plugin takes the model key from the current request's headers."""
+
+    class _PassthroughModel:
+        api_key_passthrough = True
+
+        def __init__(self):
+            self.key = None
+
+        def set_passthrough_key(self, token: str) -> None:
+            self.key = token
+
+    def _callback_context(self, state: dict, model):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(state=state, _invocation_context=SimpleNamespace(agent=SimpleNamespace(model=model)))
+
+    async def test_sets_model_key_from_request_headers(self):
+        model = self._PassthroughModel()
+        context = self._callback_context({HEADERS_STATE_KEY: {"authorization": "Bearer caller-token"}}, model)
+
+        await LLMPassthroughPlugin().before_model_callback(callback_context=context, llm_request=None)
+
+        assert model.key == "caller-token"
+
+    async def test_ignores_headers_stored_under_the_legacy_key(self):
+        model = self._PassthroughModel()
+        context = self._callback_context({"headers": {"authorization": "Bearer stale-token"}}, model)
+
+        await LLMPassthroughPlugin().before_model_callback(callback_context=context, llm_request=None)
+
+        assert model.key is None

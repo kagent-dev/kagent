@@ -33,6 +33,7 @@ from kagent.adk._remote_a2a_tool import (
     KAgentRemoteA2ATool,
     KAgentRemoteA2AToolset,
 )
+from kagent.adk._request_headers import HEADERS_STATE_KEY
 
 # ---------------------------------------------------------------------------
 # Test helpers
@@ -764,7 +765,7 @@ class TestLineageHeaderPropagation:
         """An agent at the top of the chain (no inbound lineage headers) sets
         both parent and root to its own session id."""
         tool = _make_tool()
-        ctx = MockToolContext(session_id="chat-1", session_state={"headers": {}})
+        ctx = MockToolContext(session_id="chat-1", session_state={HEADERS_STATE_KEY: {}})
 
         headers = self._build_headers(tool, ctx)
 
@@ -779,7 +780,7 @@ class TestLineageHeaderPropagation:
         ctx = MockToolContext(
             session_id="router-2",
             session_state={
-                "headers": {
+                HEADERS_STATE_KEY: {
                     "x-kagent-parent-context-id": "chat-1",
                     "x-kagent-root-context-id": "chat-1",
                 }
@@ -799,7 +800,7 @@ class TestLineageHeaderPropagation:
         tool = _make_tool()
         ctx = MockToolContext(
             session_id="router-2",
-            session_state={"headers": {"x-kagent-parent-context-id": "ignored-1"}},
+            session_state={HEADERS_STATE_KEY: {"x-kagent-parent-context-id": "ignored-1"}},
         )
 
         headers = self._build_headers(tool, ctx)
@@ -813,7 +814,7 @@ class TestLineageHeaderPropagation:
         pre-feature behavior so this change is non-breaking for callers that
         don't yet plumb session ids."""
         tool = _make_tool()
-        ctx = MockToolContext(session_id=None, session_state={"headers": {}})
+        ctx = MockToolContext(session_id=None, session_state={HEADERS_STATE_KEY: {}})
 
         headers = self._build_headers(tool, ctx)
 
@@ -823,7 +824,7 @@ class TestLineageHeaderPropagation:
         """A constructor-supplied header_provider can override lineage
         headers — escape hatch for custom propagation logic."""
         tool = _make_tool(header_provider=lambda _ctx: {"x-kagent-root-context-id": "forced"})
-        ctx = MockToolContext(session_id="router-2", session_state={"headers": {}})
+        ctx = MockToolContext(session_id="router-2", session_state={HEADERS_STATE_KEY: {}})
 
         headers = self._build_headers(tool, ctx)
 
