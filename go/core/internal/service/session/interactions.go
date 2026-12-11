@@ -229,6 +229,19 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		if err != nil {
 			return nil, err
 		}
+		state := task.Status.State
+		blockingReplay := req.Config == nil || !req.Config.ReturnImmediately
+		if blockingReplay && s.automaticRecovery && initialID != "" && !state.Terminal() && state != a2atype.TaskStateInputRequired && state != a2atype.TaskStateAuthRequired {
+			switch recoverErr := s.recoverForSend(ctx, session.Id); {
+			case recoverErr == nil:
+				task, err = s.store.GetSessionTask(ctx, session.Id, string(task.ID), historyLength)
+				if err != nil {
+					return nil, interactionStoreError(ctx, err)
+				}
+			case !errors.Is(recoverErr, errRecoveryUnavailable):
+				return nil, recoverErr
+			}
+		}
 		return &PreparedSend{Session: session, AcceptedTask: task}, nil
 	}
 	if err != nil {

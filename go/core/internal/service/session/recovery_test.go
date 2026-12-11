@@ -772,3 +772,76 @@ func TestSendRecoversACrashDuringSuspension(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptedOpeningRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		initial, after, want     a2a.TaskState
+		optOut, disabled, denied bool
+		reverts                  int
+	}{
+		{name: "crashed", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1},
+		{name: "healthy", initial: a2a.TaskStateSubmitted, after: a2a.TaskStateSubmitted, want: a2a.TaskStateSubmitted, reverts: 1},
+		{name: "create only", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, denied: true},
+		{name: "immediate replay", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, optOut: true},
+		{name: "disabled", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, disabled: true},
+		{name: "terminal", initial: a2a.TaskStateCompleted, after: a2a.TaskStateFailed, want: a2a.TaskStateCompleted},
+		{name: "awaiting authorization", initial: a2a.TaskStateAuthRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateAuthRequired},
+		{name: "awaiting input", initial: a2a.TaskStateInputRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateInputRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.NewString()
+			agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+			stored := &apiv1.Session{Id: id, ContextId: id, State: apiv1.RuntimeState_RUNTIME_STATE_READY, Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
+			tasks := &acceptedOpeningStore{interactionTestStore: &interactionTestStore{task: &a2a.Task{ID: "task", ContextID: id, Status: a2a.TaskStatus{State: tc.initial}}, dispatchErr: database.ErrMessageAccepted}}
+			workflow := &acceptedOpeningWorkflow{tasks: tasks, after: tc.after}
+			policy := &verbAuthorizer{denied: auth.VerbUpdate}
+			if tc.denied {
+				policy.err = serviceerrors.NewPermissionDenied("denied", nil)
+			}
+			svc := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, policy, workflow), false, !tc.disabled)
+			req := &a2a.SendMessageRequest{Message: &a2a.Message{ID: "opening", ContextID: id}}
+			if tc.optOut {
+				req.Config = &a2a.SendMessageConfig{ReturnImmediately: true}
+			}
+			prepared, err := svc.PrepareSend(serviceTestContext("alice"), agent, req)
+			require.NoError(t, err)
+			require.Equal(t, uuid.Nil, prepared.DispatchID)
+			require.Equal(t, tc.want, prepared.AcceptedTask.Status.State)
+			require.Equal(t, tc.reverts, workflow.reverts)
+			require.Equal(t, []string{"opening"}, tasks.reservedIDs)
+		})
+	}
+}
+
+type acceptedOpeningStore struct{ *interactionTestStore }
+
+func (s *acceptedOpeningStore) GetSessionTaskByMessage(_ context.Context, sessionID, taskID, messageID string) (*a2a.Task, error) {
+	if sessionID != s.task.ContextID || messageID != "opening" || taskID != "" {
+		return nil, database.ErrNotFound
+	}
+	s.taskReads++
+	return s.task, nil
+}
+
+func (s *acceptedOpeningStore) GetSessionTask(ctx context.Context, sessionID, taskID string, historyLength *int) (*a2a.Task, error) {
+	if sessionID != s.task.ContextID || taskID != string(s.task.ID) {
+		return nil, database.ErrNotFound
+	}
+	return s.interactionTestStore.GetSessionTask(ctx, sessionID, taskID, historyLength)
+}
+
+type acceptedOpeningWorkflow struct {
+	serviceTestWorkflow
+	tasks   *acceptedOpeningStore
+	after   a2a.TaskState
+	reverts int
+}
+
+func (w *acceptedOpeningWorkflow) Revert(_ context.Context, s *apiv1.Session) (*apiv1.Session, error) {
+	w.reverts++
+	task := *w.tasks.task
+	task.Status.State = w.after
+	w.tasks.task = &task
+	return s, nil
+}

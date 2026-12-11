@@ -22,6 +22,8 @@ import (
 // its request telemetry before the gateway closes the observation connection.
 const runtimeDrainTimeout = 2 * time.Second
 
+const blockingReplayWait = 10 * time.Second
+
 func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
 	if req == nil {
 		return nil, a2atype.ErrInvalidParams
@@ -63,9 +65,11 @@ func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, re
 }
 
 func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, req *a2atype.SendMessageRequest) (result a2atype.SendMessageResult, err error) {
+	var immediate bool
 	var historyLength *int
 	if req != nil && req.Config != nil {
 		historyLength = req.Config.HistoryLength
+		immediate = req.Config.ReturnImmediately
 	}
 	prepared, err := g.interactions.PrepareSend(ctx, agent, req)
 	if err != nil {
@@ -73,10 +77,19 @@ func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, r
 	}
 	session, dispatchID := prepared.Session, prepared.DispatchID
 	if task := prepared.AcceptedTask; task != nil {
-		if req.Config != nil && req.Config.ReturnImmediately {
+		if immediate {
 			return task, nil
 		}
-		return g.awaitTaskCompletion(ctx, agent, req.Message, task.ID, historyLength)
+		waitCtx, cancel := context.WithTimeoutCause(ctx, blockingReplayWait, errReplayWaitExpired)
+		defer cancel()
+		stored, err := g.awaitTaskCompletion(waitCtx, agent, req.Message, task.ID, historyLength)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && context.Cause(waitCtx) == errReplayWaitExpired {
+				return nil, errReplayWaitExpired
+			}
+			return nil, err
+		}
+		return stored, nil
 	}
 	ctx = a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
 	// A local dial failure starts no RPC, so it cannot interrupt a resume.
@@ -326,6 +339,9 @@ func (g *Gateway) dial(ctx context.Context, session *apiv1.Session) (*a2aclient.
 	}
 	return client, nil
 }
+
+var errReplayWaitExpired = a2atype.NewError(a2atype.ErrInternalError, "message was accepted but the blocking replay wait expired; check the task for its result").
+	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_REPLAY_WAIT_EXPIRED"})
 
 func (g *Gateway) awaitTaskCompletion(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, taskID a2atype.TaskID, historyLength *int) (*a2atype.Task, error) {
 	timer := time.NewTicker(50 * time.Millisecond)

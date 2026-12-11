@@ -196,8 +196,29 @@ the conversation. Dispatch checks its persisted input under the session lock;
 an accepted message returns its task (or subscribes to ongoing work) without a
 second execution. A retry may still fail while creation or lifecycle work is in
 progress; keep the same message ID to retry it. A new message ID starts a new
-conversation. Continuation sends do not gain this guarantee: once context/task IDs
-are known, use GetTask or SubscribeToTask after an ambiguous response. Storage RPC
+conversation. Replaying an accepted task-opening message in an existing context
+also reuses its task. Messages that specify a task ID continue that task and do
+not gain this guarantee; use GetTask or SubscribeToTask after an ambiguous response.
+
+For an accepted opening, blocking unary SendMessage waits up to 10 seconds for a
+published terminal, input-required, or auth-required result. If the task is still
+working or its events remain unpublished, expiry returns a JSON-RPC internal error
+(`-32603`, reason `KAGENT_REPLAY_WAIT_EXPIRED`), not a successful task snapshot.
+The wait limits the reply, not the turn: the input is still accepted, nothing is
+canceled or dispatched again, and clients can check the task or retry the same opening.
+A shorter caller deadline still applies. New sends have no replay wait budget.
+
+With automatic recovery enabled, a unary or streaming replay of an active task without
+`returnImmediately: true` first
+attempts the existing authorized recovery check once. A healthy Actor is left
+alone; after a confirmed crash the gateway reads the stored outcome. If the
+caller cannot revert the Session, the ordinary replay wait still applies. The
+recovery attempt (10 seconds, plus a status read of up to 5 seconds on error)
+precedes the completion wait; an admitted recovery can outlive the caller.
+Immediate unary replays skip the check and return the saved snapshot. Streaming
+replays never inherit the unary completion deadline.
+
+Storage RPC
 retries remain internal to the runtime adapter and have a separate guarantee.
 
 The scheduler records its single dispatch attempt before sending, using a message
