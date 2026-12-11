@@ -929,8 +929,8 @@ export function QuickstartPage() {
                             <p data-testid="quickstart-tools-note" css={{ margin: `${theme.space(2)} 0 0` }}>
                               The example skills need the tool server. If it is off, add{" "}
                               <code>--set kagent-tools.enabled=true</code> to turn it on. By default, that gives its service
-                              account cluster-admin. You can narrow it with <code>kagent-tools.rbac.readOnly</code> or{" "}
-                              <code>kagent-tools.rbac.namespaces</code>.
+                              account cluster-admin. You can narrow it with <code>kagent-tools.rbac.readOnly</code>,{" "}
+                              <code>kagent-tools.rbac.namespaces</code> or <code>global.watchNamespaces</code>.
                             </p>
                           )}
                         </>

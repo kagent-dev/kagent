@@ -1,14 +1,14 @@
 import { Boxes, LayoutDashboard, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { env } from "@/env";
+import { envTrimmed } from "@/env";
 import { paths } from "@/router/routes";
 
 /** Where every rail icon's left edge sits, from the row's inset: the same expanded and collapsed. */
 export const NAV_INSET = 18;
 
 /** Where the docs links point, from the `KAGENT_UI_DOCS_URL` setting. */
-export const DOCS_URL = env("DOCS_URL");
+export const DOCS_URL = envTrimmed("DOCS_URL");
 
 export interface NavItem {
   /** Stable identifier; also the antd Menu key. */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/ApiError";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import {
@@ -121,6 +121,18 @@ describe("quickstart install settings", () => {
     expect(enableExamplesCommand()).toBe(
       "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
     );
+  });
+
+  it("falls back to the default chart ref for a whitespace-only value", () => {
+    window.environmentVariables = { CHART_REF: "   " };
+    expect(enableExamplesCommand()).toContain(" oci://ghcr.io/kagent-dev/kagent/helm/kagent ");
+  });
+
+  it("falls back to the default docs URL for a whitespace-only value", async () => {
+    vi.resetModules();
+    window.environmentVariables = { DOCS_URL: "   " };
+    const { DOCS_URL } = await import("@/components/Structure/navItems");
+    expect(DOCS_URL).toBe("https://kagent.dev/docs/kagent");
   });
 
   it("falls back to the defaults for empty values", () => {

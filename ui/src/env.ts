@@ -130,6 +130,11 @@ export function env<K extends keyof EnvironmentVariables>(key: K): string {
   return typeof value === "string" && value.length > 0 ? value : ENV_DEFAULTS[key];
 }
 
+/** One setting, falling back to its default when unset, empty or only whitespace. */
+export function envTrimmed<K extends keyof EnvironmentVariables>(key: K): string {
+  return env(key).trim() || ENV_DEFAULTS[key];
+}
+
 /**
  * A setting the application has no opinion about, for an extension that ships
  * its own.

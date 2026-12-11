@@ -797,7 +797,7 @@ test("quickstart: the chart ref, tools hint and docs link settings reach the com
   );
   await expect(page.getByTestId("quickstart-enable-command")).not.toContainText("kagent-tools.enabled");
   await expect(page.getByTestId("quickstart-tools-note")).toHaveText(
-    "The example skills need the tool server. If it is off, add --set kagent-tools.enabled=true to turn it on. By default, that gives its service account cluster-admin. You can narrow it with kagent-tools.rbac.readOnly or kagent-tools.rbac.namespaces.",
+    "The example skills need the tool server. If it is off, add --set kagent-tools.enabled=true to turn it on. By default, that gives its service account cluster-admin. You can narrow it with kagent-tools.rbac.readOnly, kagent-tools.rbac.namespaces or global.watchNamespaces.",
   );
   await expect(page.getByTestId("quickstart-no-skills")).toContainText(
     "Turn on examples.enabled with this command. The skills also need the tool server. Then reload.",

@@ -164,6 +164,11 @@ func TestInstallSettings(t *testing.T) {
 		}
 	}
 
+	config, _ = render([]string{"KAGENT_UI_CHART_REF=   ", "KAGENT_UI_DOCS_URL=\t"})
+	if strings.Contains(config, "CHART_REF") || strings.Contains(config, "DOCS_URL") {
+		t.Errorf("env-config.js names settings that hold only whitespace:\n%s", config)
+	}
+
 	config, _ = render(nil)
 	if strings.Contains(config, "RELEASE_NAME") || strings.Contains(config, "CHART_VERSION") || strings.Contains(config, "HARNESS_WORKER_POOL") ||
 		strings.Contains(config, "CHART_REF") || strings.Contains(config, "ENABLE_TOOLS_HINT") ||

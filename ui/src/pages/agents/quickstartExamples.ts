@@ -7,7 +7,7 @@ import type { AgentTemplateResource, ToolBinding } from "@/api/domain/agentTempl
 import type { HarnessResource } from "@/api/domain/harnesses";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
-import { env } from "@/env";
+import { env, envTrimmed } from "@/env";
 
 /** The chart's install namespace and tool server, as the chart passes them to the UI. */
 export const quickstartNamespace = () => env("INSTALL_NAMESPACE");
@@ -26,7 +26,7 @@ export const QUICKSTART_HARNESS = "kagent-default";
 export function enableExamplesCommand(): string {
   const version = env("CHART_VERSION");
   return [
-    `helm upgrade ${env("RELEASE_NAME")} ${env("CHART_REF")} -n ${env("RELEASE_NAMESPACE")}`,
+    `helm upgrade ${env("RELEASE_NAME")} ${envTrimmed("CHART_REF")} -n ${env("RELEASE_NAMESPACE")}`,
     ...(version ? [`--version ${version}`] : []),
     `--reuse-values --set examples.enabled=true${toolsHintEnabled() ? " --set kagent-tools.enabled=true" : ""} --set examples.platformAgent.enabled=false`,
   ].join(" ");
