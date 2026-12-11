@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/ApiError";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import {
@@ -104,6 +104,39 @@ describe("quickstart install settings", () => {
   });
 
   it("upgrades the default release, without --version, when the chart passes nothing", () => {
+    expect(enableExamplesCommand()).toBe(
+      "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
+    );
+  });
+
+  it("names the chart the install publishes", () => {
+    window.environmentVariables = { CHART_REF: "oci://registry.example.com/charts/kagent" };
+    expect(enableExamplesCommand()).toBe(
+      "helm upgrade kagent oci://registry.example.com/charts/kagent -n kagent --reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
+    );
+  });
+
+  it("leaves the tool server out when the tools hint is off", () => {
+    window.environmentVariables = { ENABLE_TOOLS_HINT: "false" };
+    expect(enableExamplesCommand()).toBe(
+      "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+    );
+  });
+
+  it("falls back to the default chart ref for a whitespace-only value", () => {
+    window.environmentVariables = { CHART_REF: "   " };
+    expect(enableExamplesCommand()).toContain(" oci://ghcr.io/kagent-dev/kagent/helm/kagent ");
+  });
+
+  it("falls back to the default docs URL for a whitespace-only value", async () => {
+    vi.resetModules();
+    window.environmentVariables = { DOCS_URL: "   " };
+    const { DOCS_URL } = await import("@/components/Structure/navItems");
+    expect(DOCS_URL).toBe("https://kagent.dev/docs/kagent");
+  });
+
+  it("falls back to the defaults for empty values", () => {
+    window.environmentVariables = { CHART_REF: "", ENABLE_TOOLS_HINT: "" };
     expect(enableExamplesCommand()).toBe(
       "helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --reuse-values --set examples.enabled=true --set kagent-tools.enabled=true --set examples.platformAgent.enabled=false",
     );

@@ -768,3 +768,47 @@ test("quickstart: agents cannot be made until the harness exists", async ({ page
   await expect(rowCreateButtons(page)).toHaveCount(0);
   await expect(page.getByTestId("quickstart-create")).toHaveCount(0);
 });
+
+test("quickstart: the chart ref, tools hint and docs link settings reach the command, the note and the links", async ({ page }) => {
+  await page.addInitScript(() => {
+    const quickstart = {
+      CHART_REF: "oci://registry.example.com/charts/kagent",
+      ENABLE_TOOLS_HINT: "false",
+      DOCS_URL: "https://docs.example.com/kagent",
+    };
+    let settings: Record<string, string | undefined> = { ...quickstart };
+    Object.defineProperty(window, "environmentVariables", {
+      configurable: true,
+      get: () => settings,
+      set: (value: Record<string, string | undefined>) => {
+        settings = { ...value, ...quickstart };
+      },
+    });
+  });
+
+  await loadPage(page, "/agents/quickstart?skills=off", { scenario: "fresh", title: "Quickstart" });
+  await page.getByTestId("quickstart-create").click();
+  await expect(status(page, "kagent-default")).toHaveText("Created");
+  await page.getByTestId("quickstart-next").click();
+  await page.getByTestId("quickstart-next").click();
+
+  await expect(page.getByTestId("quickstart-enable-command")).toContainText(
+    "helm upgrade kagent oci://registry.example.com/charts/kagent -n kagent --reuse-values --set examples.enabled=true --set examples.platformAgent.enabled=false",
+  );
+  await expect(page.getByTestId("quickstart-enable-command")).not.toContainText("kagent-tools.enabled");
+  await expect(page.getByTestId("quickstart-tools-note")).toHaveText(
+    "The example skills need the tool server. If it is off, add --set kagent-tools.enabled=true to turn it on. By default, that gives its service account cluster-admin. You can narrow it with kagent-tools.rbac.readOnly, kagent-tools.rbac.namespaces or global.watchNamespaces.",
+  );
+  await expect(page.getByTestId("quickstart-no-skills")).toContainText(
+    "Turn on examples.enabled with this command. The skills also need the tool server. Then reload.",
+  );
+  await page.getByTestId("quickstart-next").hover({ force: true });
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Needs built-in skills. Set examples.enabled and turn on the tool server (kagent-tools.enabled).",
+  );
+  await expect(page.getByTestId("quickstart-no-skills").getByRole("link", { name: "docs" })).toHaveAttribute(
+    "href",
+    "https://docs.example.com/kagent",
+  );
+  await expect(page.getByTestId("sidebar-docs")).toHaveAttribute("href", "https://docs.example.com/kagent");
+});
