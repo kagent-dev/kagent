@@ -744,7 +744,7 @@ export function ConversationTranscript({
                  */
                 "&.ant-btn": {
                   color: theme.color.primaryText,
-                  borderWidth: 2,
+                  borderWidth: 3,
                   borderColor: `color-mix(in srgb, ${theme.color.primaryText} 60%, transparent)`,
                   transition: "none",
                 },
