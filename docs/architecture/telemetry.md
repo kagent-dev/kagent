@@ -210,7 +210,7 @@ kagent records `gen_ai.invoke_agent.duration` with every invoke_agent span it op
 
 The packaged Python runtimes export outbound HTTP metrics from httpx and the GenAI client metrics of their instrumentations. The Python gRPC server instrumentation records no metrics.
 
-Go and Python logs are single-line JSON. Records inside a span carry `trace_id`, `span_id` and `trace_flags`, and an exception's stack trace stays in one `exception.stacktrace` field. The Go processes can also send their logs over OTLP, as the next section describes. The Python runtimes do not yet.
+Go and Python logs are single-line JSON. Records inside a span carry `trace_id`, `span_id` and `trace_flags`, and an exception's stack trace stays in one `exception.stacktrace` field. kagent's processes can also send their logs over OTLP, as the next section describes.
 
 ### Exporting kagent's own logs
 
@@ -224,18 +224,19 @@ config:
     bridgeLogs: true
 ```
 
-Each record carries `SeverityNumber` and `SeverityText` (`DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17), its timestamp, the `TraceId` and `SpanId` of the span it was logged in, the message as its body and its fields as attributes. Its instrumentation scope is `github.com/kagent-dev/kagent/go/pkg/logging`, with the schema URL of the other kagent scopes. Records below the configured logging level are dropped, as on stdout. Go code in the same process can call `Providers.LogsBridged` to decide whether to bridge its own loggers.
+Each record carries `SeverityNumber` and `SeverityText` (`DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17), its timestamp, the `TraceId` and `SpanId` of the span it was logged in, the message as its body and its fields as attributes. In Go the instrumentation scope is `github.com/kagent-dev/kagent/go/pkg/logging`, with the schema URL of the other kagent scopes. In Python it is the name of the logger that wrote the record, such as `kagent.adk.cli` or `httpx`, without a schema URL, and a logged exception becomes `exception.type`, `exception.message` and `exception.stacktrace`. Records below the configured logging level are dropped, as on stdout. Go code in the same process can call `Providers.LogsBridged` to decide whether to bridge its own loggers.
 
-When the bridge is on, stop collecting the same processes' stdout, for example with an `exclude` in the Collector's `filelog` receiver, or every record arrives twice. Keep collecting stdout for processes that do not bridge, such as the Python runtimes.
+When the bridge is on, stop collecting the same processes' stdout, for example with an `exclude` in the Collector's `filelog` receiver, or every record arrives twice. The Python runtimes write their logs to stderr, which is in the same container log file, so the same `exclude` covers them. Keep collecting stdout for processes that do not bridge.
 
-- The bridge covers the controller, the Go ADK runtime, and the Claude Code and Codex harness runtimes. The Python runtimes ignore the switch for now.
-- A process writes a few records before its telemetry starts. Those go only to stdout.
+- The bridge covers the controller, the Go ADK runtime, the Claude Code and Codex harness runtimes, and the Python runtimes. A BYO image on `kagent-core` gets it when it calls `bootstrap` with its runtime config. A LangGraph, CrewAI or OpenAI Agents app built with `tracing=False` never calls `bootstrap`, so it does not bridge.
+- A process writes a few records before its telemetry starts, such as the Python runtimes' records from loading the agent. Those go only to stdout.
+- In Python the bridge is a handler on the root logger, so the logs of libraries such as httpx, a2a-sdk and google-adk are bridged too, at the configured level. A logger that does not propagate to the root logger is not bridged, and neither is anything logged after code replaces the root handlers, for example with `logging.basicConfig(force=True)`.
 - A runtime that Substrate checkpoints into its golden snapshot right after startup has not exported its startup records yet, so those go only to stdout. The session runtime started from that snapshot writes and exports its own.
 - The Go ADK session store logs through GORM's default logger, which writes straight to stdout, so lines such as `record not found` are not bridged.
 - The output of the Claude Code and Codex CLIs is not included, only the harness runtime's own logs.
 - The controller's Kubernetes client libraries log through klog, which is not bridged.
 - The Go ADK writes its own errors with Go's standard `log` package, so they arrive as `INFO` without trace context until [google/adk-go#2921](https://github.com/google/adk-go/issues/2921) is fixed.
-- Errors from the OpenTelemetry SDK itself, such as a failed export, go only to stdout, so a failed export is never exported again.
+- Errors from the OpenTelemetry SDK itself, such as a failed export, go only to stdout, so a failed export is never exported again. In Python this covers every `opentelemetry.*` logger and every record logged while an export runs, such as urllib3's request line for OTLP over HTTP at `debug`.
 
 ## Conventions and versioning
 
