@@ -415,13 +415,16 @@ function Row({
           {/* A label wraps the field, so a click on it focuses the input; styled like the decided row's "Denied reason". */}
           <label
             css={{
-              display: "grid",
-              gap: 2,
+              display: "flex",
+              alignItems: "flex-start",
+              gap: theme.space(3),
               padding: `${theme.space(1)} ${PAD}px ${theme.space(2)} ${NAME_INDENT}px`,
               minWidth: 0,
+              "& > :last-child": { flex: 1, minWidth: 0 },
             }}
           >
-            <span css={{ color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: 1.5 }}>Deny reason</span>
+            {/* Centred on the input's first 32px line. */}
+            <span css={{ flexShrink: 0, color: theme.color.text, fontSize: 12, fontWeight: 600, lineHeight: "32px" }}>Deny reason</span>
             {controls.reasonField(tool)}
           </label>
         </Collapse>
