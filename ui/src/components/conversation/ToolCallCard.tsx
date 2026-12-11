@@ -147,7 +147,7 @@ export function ToolCallGroup({
           />
         </div>
       ) : null}
-      {/* A group's rows are raised tiles on the card, under a 3:1 divider. */}
+      {/* A group's rows are raised tiles on the card, under a divider. */}
       {isGroup ? (
         <Collapse open={isOpen}>
           <div
@@ -155,7 +155,7 @@ export function ToolCallGroup({
               display: "grid",
               gap: 6,
               padding: `6px ${theme.space(2)}`,
-              borderTop: `1px solid ${theme.color.borderStrong}`,
+              borderTop: `1px solid ${theme.color.border}`,
               minWidth: 0,
             }}
           >
