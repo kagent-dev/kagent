@@ -317,6 +317,15 @@ func genaiToolsToAnthropicTools(tools []*genai.Tool) []anthropic.ToolUnionParam 
 					if s, ok := r.(string); ok {
 						reqStrings = append(reqStrings, s)
 					}
+					// Keep the definitions that $ref entries in properties point to.
+					for _, key := range []string{"$defs", "definitions"} {
+						if defs, ok := m[key]; ok {
+							if inputSchema.ExtraFields == nil {
+								inputSchema.ExtraFields = make(map[string]any)
+							}
+							inputSchema.ExtraFields[key] = defs
+						}
+					}
 				}
 				inputSchema.Required = reqStrings
 			}
