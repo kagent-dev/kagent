@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -160,6 +161,11 @@ func ActorTemplateForRevision(spec *translator.Revision, revisionID translator.R
 			Name: name, MountPath: image.MountPath(),
 		})
 	}
+	securityContext, err := actorSecurityContext(spec.AddCapabilities, spec.DropCapabilities)
+	if err != nil {
+		return nil, err
+	}
+	template.Containers[0].SecurityContext = securityContext
 	if spec.GoldenAccess != nil {
 		template.Containers[0].WakeupProbe.TimeoutSeconds = workspaceWakeupTimeoutSeconds
 	}
@@ -269,6 +275,47 @@ func actorTemplateEnvFromPodEnv(environment []corev1.EnvVar) ([]*ateapipb.EnvVar
 		result = append(result, &ateapipb.EnvVar{Name: value.Name, Value: value.Value})
 	}
 	return result, nil
+}
+
+// addableCapabilities are the capabilities Substrate lets a container add. They
+// mirror AllowedAddCapabilities in Substrate's internal/resources package, which
+// cannot be imported; recheck them when Substrate is upgraded.
+var addableCapabilities = []string{
+	"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL",
+	"NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+}
+
+// maxDroppedCapabilities is the most names Substrate accepts in a capability list.
+const maxDroppedCapabilities = 64
+
+// actorSecurityContext refuses capabilities Substrate would reject, so the
+// Agent's status can name them: Substrate's own rejection is not copied into
+// status. An added name must be one Substrate allows. A dropped name is only
+// checked for its spelling; whether it is a Linux capability is left to
+// Substrate.
+func actorSecurityContext(add, drop []string) (*ateapipb.SecurityContext, error) {
+	// Existing templates have no security context. An empty one would make
+	// them differ from what is compiled now.
+	if len(add) == 0 && len(drop) == 0 {
+		return nil, nil
+	}
+	for _, name := range add {
+		if !slices.Contains(addableCapabilities, name) {
+			return nil, fmt.Errorf("capability %q cannot be added; Substrate allows %s", name, strings.Join(addableCapabilities, ", "))
+		}
+	}
+	if len(drop) > maxDroppedCapabilities {
+		return nil, fmt.Errorf("%d capabilities are dropped; Substrate supports at most %d", len(drop), maxDroppedCapabilities)
+	}
+	for _, name := range drop {
+		if strings.HasPrefix(name, "CAP_") || name != strings.ToUpper(name) {
+			return nil, fmt.Errorf("capability %q cannot be dropped; name it in upper case without the CAP_ prefix, or use ALL", name)
+		}
+	}
+	return &ateapipb.SecurityContext{Capabilities: &ateapipb.Capabilities{
+		Add:  append([]string(nil), add...),
+		Drop: append([]string(nil), drop...),
+	}}, nil
 }
 
 // actorResources enforces the required limits at the Substrate boundary.

@@ -1,5 +1,5 @@
 import { referenceLabel, type ObjectReference, type ToolBinding } from "./agentTemplates";
-import type { DiscoveredTool, ToolServerResponse } from "./mcpServers";
+import type { DiscoveredTool, ToolServerResponse, ToolsResponse } from "./mcpServers";
 
 /** The tools a template exposes. `unknownServers` lists "all tools" servers with no discovered count. */
 export interface TemplateToolCount {
@@ -107,4 +107,27 @@ export function groupToolsByServer(
     groups.set(key, group);
   }
   return [...groups.values()].map((group) => (group.allTools ? { ...group, selected: [] } : group));
+}
+
+/** The catalog keys of the MCP servers an agent's bindings take tools from. */
+export function agentToolServerKeys(bindings: readonly ToolBinding[], ownerNamespace: string): Set<string> {
+  return new Set(
+    bindings.flatMap(({ mcp }) => (mcp ? [serverKey(bindingGroupKind(mcp.server), referenceLabel(mcp.server, ownerNamespace))] : [])),
+  );
+}
+
+/**
+ * Live tools by name, from the given servers only. A name two of them list is left out,
+ * since a tool call carries only the bare name. One pass, so it scales with the catalog.
+ */
+export function toolsByName(tools: readonly ToolsResponse[], serverKeys: ReadonlySet<string>): Map<string, ToolsResponse> {
+  const byName = new Map<string, ToolsResponse>();
+  const ambiguous = new Set<string>();
+  for (const tool of tools) {
+    if (tool.deleted_at || !serverKeys.has(serverKey(tool.group_kind, tool.server_name))) continue;
+    if (byName.has(tool.id)) ambiguous.add(tool.id);
+    else byName.set(tool.id, tool);
+  }
+  for (const name of ambiguous) byName.delete(name);
+  return byName;
 }

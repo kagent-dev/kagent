@@ -1,8 +1,14 @@
+import { useState } from "react";
 import { Tooltip } from "antd";
+import { useMatch } from "react-router-dom";
+import { paths } from "@/router/routes";
 import { useTheme } from "@emotion/react";
+import { usePageShortcuts, useShortcutBindings, withKeys } from "@/components/conversation/shortcuts";
+import { ShortcutsDialog } from "@/components/conversation/ShortcutsDialog";
 import {
   BookOpen,
   ExternalLink,
+  Keyboard,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -31,6 +37,16 @@ export function SidebarFooter({
 }) {
   const theme = useTheme();
   const { mode, toggle, canToggle } = useThemeMode();
+  const bindings = useShortcutBindings();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Every shortcut is a chat one, so the row and ? only exist on the chat pages.
+  const inConversation = useMatch(paths.agentConversation);
+  const inNewConversation = useMatch(paths.agentNewConversation);
+  const onChat = Boolean(inConversation ?? inNewConversation);
+  // Leaving the chat closes the list, so it doesn't reopen on the next chat page.
+  if (!onChat && shortcutsOpen) setShortcutsOpen(false);
+  const openShortcuts = onChat ? () => setShortcutsOpen(true) : undefined;
+  usePageShortcuts({ help: openShortcuts, helpWhileTyping: openShortcuts });
 
   // Same height and icon column as the nav rows above, in the muted text role.
   const row = {
@@ -100,7 +116,7 @@ export function SidebarFooter({
           {/* The label and its mark as one run of text, so the icon reads as part of the
               word rather than as a control at the other end of the row.
               
-              It is here because this row leaves the product and the other two do not:
+              It is here because this row leaves the product and the others do not:
               without it the row is indistinguishable from navigation, and it opens a new
               tab — a reader who did not expect that has to work out where their console
               went. `aria-hidden` because the anchor's own name already carries it. */}
@@ -119,6 +135,24 @@ export function SidebarFooter({
           )}
         </a>
       </Tooltip>
+
+      {onChat ? (
+        // The key shows in the tooltip, not as a chip on the row.
+        <Tooltip title={collapsed || bindings.help ? withKeys("Keyboard shortcuts", bindings.help) : undefined} placement="right">
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            data-testid="sidebar-shortcuts"
+            aria-label="Keyboard shortcuts"
+            aria-haspopup="dialog"
+            css={row}
+          >
+            <Keyboard size={16} aria-hidden />
+            {label("Keyboard shortcuts")}
+          </button>
+        </Tooltip>
+      ) : null}
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose
           components can only be read on a dark page says so, and a toggle that

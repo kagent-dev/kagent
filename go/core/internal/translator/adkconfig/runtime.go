@@ -156,3 +156,21 @@ func (c *Builder) applyMemory(result *Result, harness *translator.HarnessConfigu
 	result.Egress = append(result.Egress, model.Egress...)
 	return nil
 }
+
+// ValidateSubAgentMode rejects combinations the runtime cannot honor.
+//
+// STS token exchange caches the exchanged token by session ID. An AsTool
+// subagent runs in a new session, so its MCP requests would find no token and
+// fall back to the caller's own credential, which the exchange exists to
+// replace. Refuse the combination instead of sending the wrong credential.
+func ValidateSubAgentMode(config *configv1.ADKConfig) error {
+	if config.GetRuntime().GetTokenPropagation().GetStsWellKnownUri() == "" {
+		return nil
+	}
+	for _, sub := range config.GetAgent().GetSubAgents() {
+		if sub.GetMode() == configv1.ADKAgentMode_ADK_AGENT_MODE_AS_TOOL {
+			return translator.NewValidationError("subagent %q uses AsTool mode, which cannot be combined with in-process STS token exchange: the exchanged token is cached per session", sub.GetName())
+		}
+	}
+	return nil
+}

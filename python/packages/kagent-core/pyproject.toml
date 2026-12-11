@@ -20,6 +20,7 @@ dependencies = [
   "opentelemetry-distro>=0.63b0,<1",
   "opentelemetry-instrumentation-grpc>=0.66b2,<1",
   "opentelemetry-instrumentation-httpx>=0.66b3,<1",
+  "opentelemetry-instrumentation-logging>=0.66b3,<1",
   "typing-extensions>=4.16.0",
   "protovalidate>=2.1.0,<3",
 ]

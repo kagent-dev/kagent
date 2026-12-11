@@ -46,6 +46,8 @@ export interface SubAgentToolDraft {
   description: string;
   /** The template's bare name in the same namespace. */
   refName: string;
+  /** Run it in a session of its own instead of sharing the parent's. */
+  returnResultToParent?: boolean;
 }
 
 export type SkillSourceKind = "oci" | "git" | "s3";
@@ -230,6 +232,7 @@ export function draftFromSpec(spec: AgentTemplateSpec, namespace: string): Agent
         name: binding.subAgent?.name ?? "",
         description: binding.subAgent?.description ?? "",
         refName: binding.subAgent?.templateRef.name ?? "",
+        returnResultToParent: binding.subAgent?.mode === "AsTool",
       })),
     skills: (spec.skills ?? []).map(skillDraftFromSpec),
     pluginSkills: (spec.plugins ?? []).flatMap((plugin) => plugin.skills ?? []),
@@ -271,6 +274,8 @@ export function specFromDraft(
           name: tool.name.trim(),
           description: tool.description.trim(),
           templateRef: { name: tool.refName.trim() },
+          // Handoff is the default and omitempty on the CRD, so only AsTool is sent.
+          ...(tool.returnResultToParent ? { mode: "AsTool" as const } : {}),
         },
       })),
   ];
