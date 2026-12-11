@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useHref, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Button, Tooltip } from "antd";
 import { FileText, Share2 } from "lucide-react";
 import { useTheme } from "@emotion/react";
@@ -19,7 +19,7 @@ import { SnapshotRenameDialog } from "@/components/conversation/SnapshotRenameDi
 import { ConversationTranscript } from "@/components/conversation/ConversationTranscript";
 import { TaskPushNotificationsModal } from "@/components/conversation/TaskPushNotificationsModal";
 import { isLifecycleBusy, isRuntimeLost } from "@/components/conversation/lifecycleReading";
-import { paths } from "@/router/routes";
+import { CONVERSATION_DETAILS_PARAM, paths } from "@/router/routes";
 import {
   ApiError,
   apiClient,
@@ -38,8 +38,7 @@ import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
 import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
-import { useExtensionAgentLinks } from "@/appExtensions/hooks";
-import { agentUrl } from "@/components/agent/agentUrl";
+import { useConversationUrl } from "@/components/agent/agentUrl";
 import { isMockMode } from "@/api/config";
 import { randomId } from "@/api/randomId";
 
@@ -195,10 +194,28 @@ export function AgentConversationPage() {
   }, [conversation.messages]);
 
   const [isSharing, setSharing] = useState(false);
-  const [isShowingDetails, setShowingDetails] = useState(false);
+  /*
+   * Whether the details dialog is open, read from the address (see
+   * `CONVERSATION_DETAILS_PARAM`). Replaced rather than pushed, so opening and closing
+   * it adds no Back steps.
+   */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isShowingDetails = searchParams.has(CONVERSATION_DETAILS_PARAM);
+  const setShowingDetails = useCallback(
+    (show: boolean) =>
+      setSearchParams(
+        (params) => {
+          if (show) params.set(CONVERSATION_DETAILS_PARAM, "");
+          else params.delete(CONVERSATION_DETAILS_PARAM);
+          return params;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
 
   const invalidateConversations = useInvalidateConversations();
-  const links = useExtensionAgentLinks();
+  const conversationUrl = useConversationUrl();
   const checkpoints = useCheckpoints(id);
   /**
    * Boundaries saved since this page loaded, by the message they were saved at.
@@ -340,14 +357,14 @@ export function AgentConversationPage() {
         // Named for what was made, not what it came from: the fork carries the
         // snapshot's name, so naming the source here reports the wrong conversation.
         toast.success(forked.name ? `Forked into “${forked.name}”` : "Forked the conversation");
-        navigate(links?.conversation?.({ id: forked.id }) ?? agentUrl.conversation({ id: forked.id }));
+        navigate(conversationUrl({ id: forked.id }));
       } catch (cause: unknown) {
         const reason = cause instanceof Error ? cause.message : String(cause);
         console.error("Could not fork conversation:", cause);
         toast.error(`Could not fork: ${reason}`);
       }
     },
-    [invalidateConversations, links, navigate],
+    [conversationUrl, invalidateConversations, navigate],
   );
 
   /**

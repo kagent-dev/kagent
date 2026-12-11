@@ -121,13 +121,14 @@ One thing the suite used to cover no longer exists, and it should not be replace
 passing test of something adjacent. Two others that were listed here — the capabilities
 panel and the sharing loop — have since come back and are covered.
 
-### An agent's own tools, model and readiness on its details page
+### An agent's own tools, model and readiness on a conversation's record
 
-The details page showed a `SandboxAgent`'s spec: its model resolved from a `ModelConfig`,
-its tool bindings, and its `Ready` condition with a reason. It now shows the
-`AgentInstance` record instead — state, operation, the pair it was cut from, the prepared
-revision, the A2A authority and the failure — which is the whole of what the API knows
-about an instance.
+A conversation's details page once showed a `SandboxAgent`'s spec: its model resolved from
+a `ModelConfig`, its tool bindings, and its `Ready` condition with a reason. That page is
+gone; the record is the Conversation details dialog over the conversation, and it shows
+the `AgentInstance` — state, operation, the template and harness it was cut from, the
+prepared revision, the A2A authority and the failure — which is the whole of what the API
+knows about an instance.
 
 That is not a reduction to fix: an instance genuinely has no spec. The configuration
 belongs on the `AgentTemplate` and `Harness` surfaces, and those exist now — the agents

@@ -1,4 +1,6 @@
-import { paths } from "@/router/routes";
+import { useCallback } from "react";
+import { useExtensionAgentLinks } from "@/appExtensions/hooks";
+import { conversationDetailsTo, paths } from "@/router/routes";
 
 /** A conversation identified by UUID. */
 export interface AgentInstanceRef { id: string; }
@@ -18,9 +20,8 @@ function fill(template: string, ref: Partial<AgentInstanceRef>): string {
   return template.replace(":id", encodeURIComponent(ref.id));
 }
 
-/** A conversation's two surfaces. It has no spec to edit; its Agent does, at `paths.agentEdit`. */
+/** A conversation's surface; its record is a dialog there. Its Agent's spec is at `paths.agentEdit`. */
 export const agentUrl = {
-  details: (ref: Partial<AgentInstanceRef>) => fill(paths.agentDetail, ref),
   conversation: (ref: Partial<AgentInstanceRef>) => fill(paths.agentConversation, ref),
 };
 
@@ -32,4 +33,29 @@ export function agentPageUrl(ref: Partial<AgentRef>): string | undefined {
 export function agentNewConversationUrl(ref: Partial<AgentRef>): string | undefined {
  const base = agentPageUrl(ref);
  return base ? `${base}/new` : undefined;
+}
+
+/**
+ * A conversation's address: the distribution's, when it declares `agentLinks.conversation`,
+ * otherwise the app's own. Every surface that links to a conversation resolves it here.
+ */
+export function useConversationUrl(): (ref: Partial<AgentInstanceRef>) => string {
+  const links = useExtensionAgentLinks();
+  return useCallback(
+    (ref) => (ref.id ? links.conversation?.({ id: ref.id }) : undefined) ?? agentUrl.conversation(ref),
+    [links],
+  );
+}
+
+/**
+ * Where a rail row's "Conversation details" goes when its conversation is the page the
+ * reader is on: that page's own dialog, through the address, so a reload keeps it.
+ * Undefined for any other row, which opens a dialog of its own.
+ */
+export function openConversationDetailsTo(
+  row: { id: string; href: string; isActive: boolean },
+  search: string,
+) {
+  const own = agentUrl.conversation({ id: row.id });
+  return row.isActive && row.href === own ? conversationDetailsTo(own, search) : undefined;
 }
