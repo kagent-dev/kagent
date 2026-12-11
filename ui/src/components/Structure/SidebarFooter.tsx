@@ -43,6 +43,8 @@ export function SidebarFooter({
   const inConversation = useMatch(paths.agentConversation);
   const inNewConversation = useMatch(paths.agentNewConversation);
   const onChat = Boolean(inConversation ?? inNewConversation);
+  // Leaving the chat closes the list, so it doesn't reopen on the next chat page.
+  if (!onChat && shortcutsOpen) setShortcutsOpen(false);
   const openShortcuts = onChat ? () => setShortcutsOpen(true) : undefined;
   usePageShortcuts({ help: openShortcuts, helpWhileTyping: openShortcuts });
 
@@ -150,7 +152,7 @@ export function SidebarFooter({
           </button>
         </Tooltip>
       ) : null}
-      <ShortcutsDialog open={onChat && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose
           components can only be read on a dark page says so, and a toggle that

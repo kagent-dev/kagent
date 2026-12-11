@@ -66,6 +66,9 @@ describe("AskUserPrompt tool approval", () => {
 
     fireEvent.click(screen.getByTestId("conversation-approval-reject"));
     expect(onToolApproval).not.toHaveBeenCalled();
+    // The visible label points at the field too, not only the aria-label.
+    const label = screen.getByText("Deny reason", { selector: "label" }) as HTMLLabelElement;
+    expect(label.control).toBe(screen.getByLabelText("Deny reason for delete_pod"));
     fireEvent.change(screen.getByLabelText("Deny reason for delete_pod"), {
       target: { value: "The production pod is still serving traffic" },
     });
