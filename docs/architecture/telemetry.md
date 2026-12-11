@@ -230,6 +230,8 @@ When the bridge is on, stop collecting the same processes' stdout, for example w
 
 - The bridge covers the controller, the Go ADK runtime, and the Claude Code and Codex harness runtimes. The Python runtimes ignore the switch for now.
 - A process writes a few records before its telemetry starts. Those go only to stdout.
+- A runtime that Substrate checkpoints into its golden snapshot right after startup has not exported its startup records yet, so those go only to stdout. The session runtime started from that snapshot writes and exports its own.
+- The Go ADK session store logs through GORM's default logger, which writes straight to stdout, so lines such as `record not found` are not bridged.
 - The output of the Claude Code and Codex CLIs is not included, only the harness runtime's own logs.
 - The controller's Kubernetes client libraries log through klog, which is not bridged.
 - The Go ADK writes its own errors with Go's standard `log` package, so they arrive as `INFO` without trace context until [google/adk-go#2921](https://github.com/google/adk-go/issues/2921) is fixed.
