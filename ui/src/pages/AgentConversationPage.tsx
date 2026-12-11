@@ -1,3 +1,4 @@
+import { DiscoveredToolsProvider, useAgentDiscoveredTools } from "@/components/conversation/toolRuns";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Tooltip } from "antd";
@@ -158,6 +159,7 @@ export function AgentConversationPage() {
   const listedAgent = instances.data?.find((row) => row.id === id)?.agent;
   const agent = instance.data?.agent;
   const runtime = useAgentRuntime(agent);
+  const discoveredTools = useAgentDiscoveredTools(agent ?? listedAgent);
   const canAttach = runtime === undefined ? undefined : runtime === "kagent";
   const contextId = instance.data?.contextId;
   const conversationRef = useMemo(
@@ -706,6 +708,8 @@ export function AgentConversationPage() {
   }, [isBusy]);
 
   return (
+    // One tool lookup for the whole conversation, so tool cards stay cheap however many there are.
+    <DiscoveredToolsProvider value={discoveredTools}>
     <div data-testid="agent-surface">
       <div css={{
           display: "flex",
@@ -1027,5 +1031,6 @@ export function AgentConversationPage() {
         />
       ) : null}
     </div>
+    </DiscoveredToolsProvider>
   );
 }

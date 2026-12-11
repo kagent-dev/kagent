@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useTools, type ConversationDataPart, type ConversationMessage, type ConversationPart, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
+import { createContext, useContext, useMemo } from "react";
+import { agentToolServerKeys, toolsByName, useAgent, useAgentTemplate, useTools, type ConversationDataPart, type ConversationMessage, type ConversationPart, type HitlTool, type ToolApprovalDecision, type ToolsResponse } from "@/api";
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(["tool_call", "tool_result", "tool_not_run"]);
 
@@ -156,18 +156,26 @@ export function foldApprovals(
   return { messages: folded, approvals };
 }
 
-/**
- * Live discovered tools by name, for a tool's server and description. A name that more
- * than one server lists is left out, since the bare name cannot say which one ran; a lone
- * match is assumed to be the tool that ran, even for a built-in tool of the same name.
- */
-export function useDiscoveredTools(): Map<string, ToolsResponse> {
-  const { data } = useTools();
-  return useMemo(() => {
-    const byName = new Map<string, ToolsResponse[]>();
-    for (const tool of data ?? []) {
-      if (!tool.deleted_at) byName.set(tool.id, [...(byName.get(tool.id) ?? []), tool]);
-    }
-    return new Map([...byName].flatMap(([name, matches]) => (matches.length === 1 ? [[name, matches[0]!] as const] : [])));
-  }, [data]);
+const DiscoveredToolsContext = createContext<ReadonlyMap<string, ToolsResponse>>(new Map());
+
+/** Set once by the conversation page; every tool card reads the same lookup. */
+export const DiscoveredToolsProvider = DiscoveredToolsContext.Provider;
+
+/** Each tool's server and description, by name; empty outside a conversation that provides it. */
+export function useDiscoveredTools(): ReadonlyMap<string, ToolsResponse> {
+  return useContext(DiscoveredToolsContext);
+}
+
+/** The lookup for one agent (`namespace/name`): tools from the MCP servers its spec binds. */
+export function useAgentDiscoveredTools(agentRef: string | undefined): Map<string, ToolsResponse> {
+  const [namespace, name] = agentRef?.split("/", 2) ?? [];
+  const definition = useAgent(namespace, name);
+  const templateName = definition.data?.resource.spec.template.ref?.name;
+  const template = useAgentTemplate(namespace, templateName);
+  const bindings = (definition.data?.resource.spec.template.inline ?? template.data?.resource.spec)?.tools;
+  const { data: tools } = useTools();
+  return useMemo(
+    () => (bindings && tools && namespace ? toolsByName(tools, agentToolServerKeys(bindings, namespace)) : new Map()),
+    [bindings, tools, namespace],
+  );
 }
