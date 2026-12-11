@@ -66,13 +66,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   const [notice, setNotice] = useState<{ id: ShortcutId; text: string; error?: boolean }>();
   const anyCustom = SHORTCUT_IDS.some((id) => !sameBinding(bindings[id], SHORTCUTS[id].binding));
 
-  function close() {
-    setListening(undefined);
-    setNotice(undefined);
-    onClose();
-  }
-
-  // Closed from outside (a route change), it drops what it was doing.
+  // Closed, it drops what it was doing, however it was closed.
   if (!open && (listening || notice)) {
     setListening(undefined);
     setNotice(undefined);
@@ -80,7 +74,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
 
   // While listening, the next key or combo anywhere is the new binding; Escape or a click outside the row cancels.
   useEffect(() => {
-    if (!open || !listening) return;
+    if (!listening) return;
     const cancel = () => {
       setListening(undefined);
       setNotice(undefined);
@@ -106,7 +100,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, listening, bindings]);
+  }, [listening, bindings]);
 
   function act(id: ShortcutId, binding: Binding | null | undefined, text: string) {
     setListening(undefined);
@@ -142,7 +136,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   return (
     <Modal
       open={open}
-      onCancel={close}
+      onCancel={onClose}
       title="Keyboard shortcuts"
       width={680}
       // No open animation, and Escape belongs to the capture while it listens.
@@ -162,7 +156,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
           >
             Reset all
           </Button>
-          <Button type="primary" data-testid="shortcuts-done" onClick={close}>
+          <Button type="primary" data-testid="shortcuts-done" onClick={onClose}>
             Done
           </Button>
         </>
