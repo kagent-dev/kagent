@@ -6,9 +6,11 @@ import { ListPlus, Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
 import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
+import { visuallyHidden } from "@/theme/visuallyHidden";
 import { AttachmentChip } from "./AttachmentChip";
+import { formatBinding, matches, usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 import { historyStep } from "./messageHistory";
-import { useDictation, withSpoken } from "./useDictation";
+import { useDictation, withSpoken, wordGap } from "./useDictation";
 import { WindowFileDrop } from "./WindowFileDrop";
 
 // Stable React keys for staged files, which have no id of their own.
@@ -27,11 +29,17 @@ export type ConversationComposerHandle = {
 
 // Below this content width (28rem) the buttons get their own row under the text.
 const NARROW_WIDTH = 448;
-const SEND_TOOLTIP = "Send — press Enter, or Shift+Enter for a new line";
-const QUEUE_TOOLTIP = "Queue — press Enter, or Shift+Enter for a new line";
 // Fits "Send" and "Queue" with their icons.
 const SEND_SLOT_WIDTH = 96;
 const NO_HISTORY: readonly string[] = [];
+
+const RUNTIME_NAME: Record<string, string> = { codex: "Codex", claude: "Claude", byo: "a custom image" };
+
+/** Why Attach is off for a harness that takes no files. */
+function noFilesReason(runtime: string | null | undefined): string {
+  const name = runtime ? RUNTIME_NAME[runtime] : undefined;
+  return name ? `This agent runs on ${name}, which only takes text.` : "This agent only takes text.";
+}
 
 /** Whether the element's content box is narrower than `NARROW_WIDTH`, kept current. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -77,6 +85,8 @@ export function ConversationComposer({
   variant = "docked",
   autoFocus = false,
   canAttach,
+  runtime,
+  loading = false,
   keepDraftOnSend = false,
   enqueue,
   onRestoreQueuedMessages,
@@ -128,6 +138,10 @@ export function ConversationComposer({
   autoFocus?: boolean;
   /** Whether the harness takes files; undefined while unknown. Only kagent does. */
   canAttach?: boolean;
+  /** The harness runtime, so a disabled Attach can say why. */
+  runtime?: string | null;
+  /** The agent is still loading: every button shows disabled in its final place, Attach included. */
+  loading?: boolean;
   /** Leave the text in the box after Send, for a page that navigates away once sent. */
   keepDraftOnSend?: boolean;
   /**
@@ -167,6 +181,8 @@ export function ConversationComposer({
   };
   const pickerRef = useRef<HTMLInputElement>(null);
   const dictation = useDictation(!disabled);
+  const bindings = useShortcutBindings();
+  usePageShortcuts({ focusComposer: () => inputRef.current?.focus() });
 
   // Spoken words go after what was typed. The box is read-only while listening, so
   // each result can rewrite the whole tail; it is editable again once dictation ends.
@@ -179,6 +195,14 @@ export function ConversationComposer({
       setDraft(next);
     });
     inputRef.current?.focus();
+  }
+
+  // The box is read-only while listening, so typing or pasting stops dictation (dropping
+  // late results) and goes in after the dictated text, a word apart unless it is punctuation.
+  function takeOverFromDictation(text: string) {
+    dictation.abort();
+    const gap = /^[\p{L}\p{N}]/u.test(text) ? wordGap(navigator.language) : "";
+    setDraft((current) => (draftRef.current = withSpoken(current, text, gap)));
   }
 
   function addFiles(incoming: readonly File[]) {
@@ -254,7 +278,7 @@ export function ConversationComposer({
 
   async function submit() {
     const text = draft.trim();
-    if ((!text && !files.length) || disabled) return;
+    if ((!text && !files.length) || disabled || loading) return;
     const sendFiles = canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
     endBrowsing();
     editsRef.current.clear();
@@ -280,14 +304,16 @@ export function ConversationComposer({
     await send(text, sendFiles);
   }
 
-  const attach = canAttach ? (
+  // Always in its place; a harness that takes no files disables it, and the tooltip says why.
+  const noFiles = canAttach === false;
+  const attach = (
     <>
       <input
         ref={pickerRef}
         type="file"
         multiple
         hidden
-        disabled={disabled}
+        disabled={disabled || loading || noFiles}
         accept={ACCEPTED_FILES}
         data-testid="conversation-file-input"
         onChange={(event) => {
@@ -296,25 +322,27 @@ export function ConversationComposer({
           event.target.value = "";
         }}
       />
-      <Tooltip title="Attach files">
+      <Tooltip title={noFiles ? noFilesReason(runtime) : "Attach files"}>
         <Button
           data-testid="conversation-attach"
           aria-label="Attach files"
           icon={<Paperclip size={14} />}
-          disabled={disabled}
+          disabled={disabled || loading || noFiles}
           onClick={() => pickerRef.current?.click()}
           css={{ "&:disabled": { opacity: 1 } }}
         />
       </Tooltip>
     </>
-  ) : null;
+  );
 
   return (
     <div
       data-testid="conversation-composer"
       data-can-attach={canAttach}
+      aria-busy={loading || undefined}
       css={{ display: "grid", gap: theme.space(2) }}
     >
+      {loading ? <span css={visuallyHidden}>Loading</span> : null}
       <WindowFileDrop enabled={!!canAttach && !disabled} onFiles={addFiles} />
       {files.length ? (
         <div
@@ -396,8 +424,40 @@ export function ConversationComposer({
             if (box.value && height > oneLine + 4) setStacked(true);
           }}
           onKeyDown={(event) => {
+            const { key, ctrlKey, metaKey, altKey, nativeEvent } = event;
+            if (nativeEvent.isComposing) return;
+            if (matches(bindings.send, nativeEvent)) {
+              event.preventDefault();
+              void submit();
+              return;
+            }
+            if (dictation.supported && !loading && matches(bindings.dictate, nativeEvent)) {
+              event.preventDefault();
+              toggleDictation();
+              return;
+            }
+            // While dictating, only a lone character is typing. Ctrl+Alt is AltGr on Windows, so it types.
+            if (dictation.listening) {
+              if (key === "Escape") {
+                event.preventDefault();
+                dictation.stop();
+                return;
+              }
+              // An IME's first key ("Process") and an edit key act on the box: unlock it so they land, then stop.
+              if (key === "Process" || key === "Backspace" || key === "Delete") {
+                if (event.currentTarget instanceof HTMLTextAreaElement) event.currentTarget.readOnly = false;
+                dictation.abort();
+                return;
+              }
+              const isShortcut = metaKey || (ctrlKey && !altKey);
+              if (key.length !== 1 || isShortcut) return;
+              event.preventDefault();
+              takeOverFromDictation(key);
+              return;
+            }
+            // Arrows step through sent messages.
             const box = event.currentTarget;
-            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+            if (event.shiftKey || altKey || ctrlKey || metaKey) return;
             const browsing = browseRef.current;
             if (event.key === "ArrowUp") {
               // Fresh: only from an empty box or the very start. Once stepping: from the first line.
@@ -436,6 +496,12 @@ export function ConversationComposer({
             }
           }}
           onPaste={(event) => {
+            const text = event.clipboardData.getData("text/plain");
+            if (dictation.listening && text) {
+              event.preventDefault();
+              takeOverFromDictation(text);
+              return;
+            }
             // Office pastes carry text plus an image rendering of it; keep the text.
             const { files: pasted, types } = event.clipboardData;
             if (!canAttach || !pasted.length || types.includes("text/plain")) return;
@@ -445,7 +511,8 @@ export function ConversationComposer({
           onPressEnter={(event) => {
             // Enter sends, Shift+Enter breaks the line — the convention every
             // other messaging app uses, so doing otherwise is its own bug report.
-            if (event.shiftKey) return;
+            // Enter with ⌘, Ctrl or Alt is left to the configurable shortcuts.
+            if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
             event.preventDefault();
             void submit();
           }}
@@ -516,14 +583,14 @@ export function ConversationComposer({
                 aria-label="Take a snapshot. You can fork the conversation from one later."
                 icon={<Save size={14} />}
                 loading={isCheckpointing}
-                disabled={disabled || isStreaming || !canCheckpoint}
+                disabled={disabled || loading || isStreaming || !canCheckpoint}
                 onClick={onCheckpoint}
                 css={{ "&:disabled": { opacity: 1 } }}
               />
             </Tooltip>
           ) : null}
           {dictation.supported ? (
-            <Tooltip title={dictation.listening ? "Stop dictation" : "Dictate"}>
+            <Tooltip title={dictation.listening ? "Stop dictation (Esc)" : withKeys("Dictate", bindings.dictate)}>
               <Button
                 data-testid="conversation-dictate"
                 aria-label="Dictate"
@@ -531,7 +598,7 @@ export function ConversationComposer({
                 icon={<Mic size={14} />}
                 danger={dictation.listening}
                 type={dictation.listening ? "primary" : "default"}
-                disabled={disabled}
+                disabled={disabled || loading}
                 onClick={toggleDictation}
                 css={{ "&:disabled": { opacity: 1 } }}
               />
@@ -540,13 +607,13 @@ export function ConversationComposer({
           {/* Icon only when narrow, so every button fits on one row; the tooltip names it then.
               Send and Queue share one slot with a fixed minimum width, so neither shifts the row. */}
           {isStreaming && enqueue ? (
-            <Tooltip title={narrow ? QUEUE_TOOLTIP : undefined}>
+            <Tooltip title={`Queue with ${formatBinding({ key: "Enter" })}${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. ${formatBinding({ key: "Enter", shift: true })} adds a new line.`}>
               <Button
                 type="primary"
                 data-testid="conversation-queue"
                 aria-label="Queue"
                 icon={<ListPlus size={14} />}
-                disabled={disabled || (draft.trim() === "" && files.length === 0)}
+                disabled={disabled || loading || (draft.trim() === "" && files.length === 0)}
                 css={{ minWidth: narrow ? undefined : SEND_SLOT_WIDTH, "&:disabled": { opacity: 1 } }}
                 onClick={() => {
                   inputRef.current?.focus();
@@ -557,13 +624,13 @@ export function ConversationComposer({
               </Button>
             </Tooltip>
           ) : (
-            <Tooltip title={narrow ? SEND_TOOLTIP : undefined}>
+            <Tooltip title={`Send with ${formatBinding({ key: "Enter" })}${bindings.send ? ` or ${formatBinding(bindings.send)}` : ""}. ${formatBinding({ key: "Enter", shift: true })} adds a new line.`}>
               <Button
                 type="primary"
                 data-testid="conversation-send"
                 aria-label="Send"
                 icon={<Send size={14} />}
-                disabled={disabled || holdSend || isStreaming || (draft.trim() === "" && files.length === 0)}
+                disabled={disabled || loading || holdSend || isStreaming || (draft.trim() === "" && files.length === 0)}
                 // Opaque for the same reason as the box: a faded primary button reads as a
                 // page still settling rather than a control waiting for input.
                 css={{ minWidth: narrow ? undefined : SEND_SLOT_WIDTH, "&:disabled": { opacity: 1 } }}

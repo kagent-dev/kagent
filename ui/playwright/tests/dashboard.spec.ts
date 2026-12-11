@@ -149,6 +149,26 @@ test("dashboard: an empty install leads to the Quickstart, and a failed one does
   });
 });
 
+test("dashboard: the card hides the GitHub and Community links and follows the docs setting", async ({ page }) => {
+  await page.addInitScript(() => {
+    const links = { SHOW_COMMUNITY_LINKS: "false", DOCS_URL: "https://docs.example.com/kagent" };
+    let settings: Record<string, string | undefined> = { ...links };
+    Object.defineProperty(window, "environmentVariables", {
+      configurable: true,
+      get: () => settings,
+      set: (value: Record<string, string | undefined>) => {
+        settings = { ...value, ...links };
+      },
+    });
+  });
+  await loadPage(page, routes.dashboard, { scenario: "empty", title: "Dashboard" });
+
+  await expect(page.getByTestId("dashboard-getting-started")).toBeVisible();
+  await expect(page.getByTestId("dashboard-docs")).toHaveAttribute("href", "https://docs.example.com/kagent");
+  await expect(page.getByTestId("dashboard-github")).toHaveCount(0);
+  await expect(page.getByTestId("dashboard-community")).toHaveCount(0);
+});
+
 // The tile counts Agent resources, so it matches the Agents page, not the conversation count.
 test("dashboard: the Agents tile matches the Agents page", async ({ page }) => {
   await loadPage(page, routes.agents, { title: "Agents" });

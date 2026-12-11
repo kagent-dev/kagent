@@ -1,3 +1,5 @@
+import { DOCS_URL } from "@/components/Structure/navItems";
+
 /** Every user-facing string for the egress policy pages, in one place. */
 export const egressCopy = {
   page: {
@@ -13,7 +15,7 @@ export const egressCopy = {
     noPolicyNeeded: "Model and MCP server hosts work without a policy.",
     /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
     sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
-    sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
+    sandboxTemplateDocs: { label: "Set up sandbox templates", href: `${DOCS_URL}/main/sandboxes/templates` },
     diagramLabel: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
       agent: { kind: "Agent", detail: "Selects its policies." },

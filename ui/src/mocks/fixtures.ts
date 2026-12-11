@@ -209,6 +209,13 @@ export const mockMcpServers: ToolServerResponse[] = [
       { name: "k8s_get_pods", description: "List pods in a namespace." },
       { name: "k8s_describe_resource", description: "Describe any cluster resource." },
       { name: "k8s_get_events", description: "Read recent events for a resource." },
+      // The approval conversation asks about these; one is long enough to need "See more".
+      {
+        name: "k8s_rollout_restart",
+        description:
+          "Restart a deployment, daemonset or statefulset by patching its pod template, so every pod is replaced one at a time. Pods are drained under the workload's rollout strategy and disruption budget, and the command returns once the rollout starts, not when it finishes.",
+      },
+      { name: "k8s_scale", description: "Set the replica count of a deployment or statefulset." },
     ],
   },
   {

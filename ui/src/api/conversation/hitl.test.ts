@@ -97,7 +97,7 @@ describe("readHitlRequest", () => {
         [HITL_EXTENSION_URI]: {
           type: "tool_approval_request",
           hint: "This will delete a namespace.",
-          tools: [{ id: "t1", name: "k8s_delete", args: { namespace: "shop" } }],
+          tools: [{ id: "adk-t1", call_id: "call_t1", name: "k8s_delete", args: { namespace: "shop" } }],
         },
       },
       ACTIVE,
@@ -105,7 +105,7 @@ describe("readHitlRequest", () => {
     expect(request).toMatchObject({
       kind: "tool_approval",
       hint: "This will delete a namespace.",
-      tools: [{ id: "t1", name: "k8s_delete", args: { namespace: "shop" } }],
+      tools: [{ id: "adk-t1", callId: "call_t1", name: "k8s_delete", args: { namespace: "shop" } }],
     });
   });
 

@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha3
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -131,6 +132,44 @@ type HarnessWorkload struct {
 	Args []string `json:"args,omitempty"`
 }
 
+// HarnessCapabilities adds and drops Linux capabilities, with the fields of a
+// Kubernetes container's securityContext.capabilities. The lists are our own so
+// that they can carry the limits Substrate enforces.
+type HarnessCapabilities struct {
+	// Add lists capabilities granted on top of the actor's default set. Only
+	// the names Substrate lets a container add are accepted.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Enum=AUDIT_WRITE;CHOWN;DAC_OVERRIDE;FOWNER;FSETID;KILL;NET_BIND_SERVICE;SETFCAP;SETGID;SETPCAP;SETUID;SYS_CHROOT
+	// +optional
+	Add []corev1.Capability `json:"add,omitempty"`
+
+	// Drop lists capabilities removed from the actor's default set, named
+	// without the CAP_ prefix. ALL removes the whole set.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Drop []corev1.Capability `json:"drop,omitempty"`
+}
+
+// HarnessSecurityContext sets the security options of each actor that runs an
+// agent on a Harness.
+type HarnessSecurityContext struct {
+	// Capabilities adds and drops Linux capabilities relative to the actor's
+	// default set. Drop applies first, so dropping ALL and adding names gives
+	// exactly those names.
+	//
+	// What the runtime's process holds depends on the user its image runs as.
+	// A process that runs as root, as a BYO image or a workload image
+	// override may, holds the resulting capabilities itself. The built-in
+	// runtimes do not run as root, so their process holds none of them: the
+	// capabilities bound what a setuid-root program it starts can gain, such
+	// as newuidmap for a rootless container engine. The non-root behaviour was
+	// verified on the gVisor sandbox class only.
+	// +optional
+	Capabilities *HarnessCapabilities `json:"capabilities,omitempty"`
+}
+
 // HarnessSpec defines a reusable runtime and its infrastructure policy.
 //
 // Workload fields that only some adapters support are enforced here, one rule
@@ -167,6 +206,10 @@ type HarnessSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	Env []RuntimeEnvVar `json:"env,omitempty"`
+
+	// SecurityContext sets the security options of actors started from this Harness.
+	// +optional
+	SecurityContext *HarnessSecurityContext `json:"securityContext,omitempty"`
 
 	// +required
 	Substrate RuntimeSubstratePolicy `json:"substrate"`

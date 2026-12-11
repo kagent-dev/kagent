@@ -329,6 +329,78 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("Given a Harness that adds and drops capabilities, when it is created, assert that both lists are stored", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities", HarnessSpec{
+			Kagent: &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{
+				Add: []corev1.Capability{"SETUID", "SETGID"}, Drop: []corev1.Capability{"ALL"},
+			}},
+		})
+		want := harness.Spec.SecurityContext.DeepCopy()
+
+		require.NoError(t, cl.Create(ctx, harness))
+
+		stored := &Harness{}
+		require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(harness), stored))
+		require.Equal(t, want, stored.Spec.SecurityContext)
+	})
+
+	manyCapabilities := make([]corev1.Capability, 65)
+	for i := range manyCapabilities {
+		manyCapabilities[i] = corev1.Capability(fmt.Sprintf("NAME_%d", i))
+	}
+	for _, scenario := range []struct {
+		name, id     string
+		capabilities HarnessCapabilities
+		want         string
+	}{
+		{
+			name: "adds a capability Substrate does not allow", id: "add-not-allowed",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "NET_ADMIN"}},
+			want:         `Unsupported value: "NET_ADMIN"`,
+		},
+		{
+			name: "adds ALL", id: "add-all",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"ALL"}},
+			want:         `Unsupported value: "ALL"`,
+		},
+		{
+			name: "adds a capability twice", id: "add-twice",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETUID"}},
+			want:         `Duplicate value: "SETUID"`,
+		},
+		{
+			name: "drops a capability twice", id: "drop-twice",
+			capabilities: HarnessCapabilities{Drop: []corev1.Capability{"KILL", "KILL"}},
+			want:         `Duplicate value: "KILL"`,
+		},
+		{
+			name: "drops more capabilities than Substrate accepts", id: "drop-too-many",
+			capabilities: HarnessCapabilities{Drop: manyCapabilities},
+			want:         "must have at most 64 items",
+		},
+	} {
+		t.Run("Given a Harness that "+scenario.name+", when it is created, assert that admission rejects it", func(t *testing.T) {
+			harness := validHarness(namespace, "capabilities-"+scenario.id, HarnessSpec{
+				Kagent:          &KagentHarness{},
+				SecurityContext: &HarnessSecurityContext{Capabilities: &scenario.capabilities},
+			})
+
+			err := cl.Create(ctx, harness)
+
+			require.ErrorContains(t, err, scenario.want)
+		})
+	}
+
+	t.Run("Given a Harness that drops a name that is not a Linux capability, when it is created, assert that it is stored for Substrate to judge", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities-drop-unknown", HarnessSpec{
+			Kagent:          &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{Drop: []corev1.Capability{"NOT_A_CAPABILITY"}}},
+		})
+
+		require.NoError(t, cl.Create(ctx, harness))
+	})
+
 	cases := []struct {
 		name       string
 		object     ctrlclient.Object
@@ -470,6 +542,23 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name:   "AgentTemplate accepts outputSchemaStrict true with outputSchemaFrom",
 			object: unstructuredStrictTemplate(namespace, "strict-true-schema-from", true, nil, &ConfigMapKeyReference{Name: "schemas", Key: "output.json"}),
+		},
+		{
+			name:   "AgentTemplate accepts an AsTool subagent",
+			object: subAgentTemplate(namespace, "subagent-call", SubAgentModeAsTool),
+		},
+		{
+			name:   "AgentTemplate accepts a Handoff subagent",
+			object: subAgentTemplate(namespace, "subagent-handoff", SubAgentModeHandoff),
+		},
+		{
+			name:   "AgentTemplate accepts a subagent without mode",
+			object: subAgentTemplate(namespace, "subagent-default", ""),
+		},
+		{
+			name:       "AgentTemplate rejects an unknown subagent mode",
+			object:     subAgentTemplate(namespace, "subagent-isolated", SubAgentMode("Isolated")),
+			wantReject: "Unsupported value",
 		},
 		{
 			name: "AgentTemplate admits other MCP server kinds for the controller to reject",
@@ -745,6 +834,12 @@ func validAgentTemplate(namespace, name string, tools []ToolBinding) *AgentTempl
 			Tools:       tools,
 		},
 	}
+}
+
+func subAgentTemplate(namespace, name string, mode SubAgentMode) *AgentTemplate {
+	return validAgentTemplate(namespace, name, []ToolBinding{{SubAgent: &SubAgentToolBinding{
+		Name: "reviewer", Description: "Reviews work.", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Mode: mode,
+	}}})
 }
 
 func unstructuredStrictTemplate(namespace, name string, strict bool, schema *apiextensionsv1.JSON, schemaFrom *ConfigMapKeyReference) ctrlclient.Object {

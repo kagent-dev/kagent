@@ -5,10 +5,14 @@ import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
+import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
+import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
+import { usePageShortcuts, useShortcutBindings, withKeys } from "./shortcuts";
 
 /** Stable, so a transcript with no boundaries does not regroup on every render. */
 const EMPTY_CHECKPOINTS: ReadonlyMap<string, string> = new Map();
@@ -45,6 +49,28 @@ const PHASE_LABEL: Partial<Record<ConversationTurnPhase, string>> = {
   canceled: "Cancelled",
 };
 
+// What an expand toggle opens; closest() picks the innermost match.
+const EXPANDABLE_ITEM = [
+  "[data-testid='conversation-tool-call']",
+  "[data-testid='conversation-approval-row']",
+  "[data-testid='conversation-tool-group']",
+  "[data-testid='conversation-tool-approval-record']",
+  "[data-testid='conversation-awaiting-reply']",
+].join(", ");
+const REVEAL_GAP = 12;
+
+/** Drops the calls an approval prompt is asking about; the prompt lists them, and a message left empty goes too. */
+function withoutCalls(messages: ConversationMessage[], calls: ReadonlySet<string> | undefined): ConversationMessage[] {
+  if (!calls?.size) return messages;
+  return messages.flatMap((message) => {
+    const parts = message.parts.filter(
+      (part) => !(part.kind === "data" && part.dataKind === "tool_call" && calls.has(String(part.data.id))),
+    );
+    if (parts.length === message.parts.length) return [message];
+    return parts.length ? [{ ...message, parts }] : [];
+  });
+}
+
 /**
  * The conversation itself: history, the turn in flight, and whatever went wrong.
  *
@@ -64,12 +90,16 @@ export function ConversationTranscript({
   onDeleteCheckpoint,
   onManageTaskPush,
   onRecover,
+  onScrolledToLatest,
   isRecovering = false,
   retryLabel = "Retry",
   footInset = 0,
   checkpointsById,
   checkpointByMessage,
+  sentCount = 0,
 }: {
+  /** Bumped each time the reader sends from the composer, which jumps the transcript to its foot. */
+  sentCount?: number;
   conversation: ConversationController;
   /** Suppresses replies, approvals, cancellation, and retry controls. */
   readOnly?: boolean;
@@ -96,6 +126,8 @@ export function ConversationTranscript({
    * read-only.
    */
   onRecover?: () => void;
+  /** After "Scroll to bottom" is clicked, e.g. to focus the composer. */
+  onScrolledToLatest?: () => void;
   /** A revert from `onRecover` is in flight. */
   isRecovering?: boolean;
   /** "Dismiss" when `retry` only clears the failure because its message is gone. */
@@ -128,19 +160,46 @@ export function ConversationTranscript({
     () => (conversation.messages.length || !startingMessage ? conversation.messages : [startingMessage]),
     [conversation.messages, startingMessage],
   );
+  const partRenderers = useExtensionConversationPartRenderers();
+  const isLive = conversation.phase === "streaming" || Boolean(conversation.pendingQuestion);
   /* A boundary falls after the last message of the turn it was taken at, so the
      messages are grouped by turn before they are drawn and the line goes between. */
-  const groups = useMemo(
-    () => groupByCheckpoint(messages, checkpointByMessage ?? EMPTY_CHECKPOINTS),
-    [messages, checkpointByMessage],
+  const pending = conversation.pendingQuestion;
+  const awaitingCalls = useMemo(
+    () => (pending?.kind === "tool_approval" ? new Set(pending.tools.map((tool) => tool.callId ?? tool.id)) : undefined),
+    [pending],
   );
+  const { groups, toolPairing, approvals, labelledBy } = useMemo(() => {
+    const byMessage = checkpointByMessage ?? EMPTY_CHECKPOINTS;
+    const merged = mergeToolMessages(withoutCalls(messages, awaitingCalls), byMessage);
+    // Pairs only the tool parts the core draws; an extension draws the rest itself.
+    const pairing = pairTaskTools(merged, isLive, (part) => !partRenderers[part.dataKind]);
+    // After pairing, which reads the records to mark denied calls as not run.
+    const folded = foldApprovals(merged, (part) => !partRenderers[part.dataKind]);
+    // A message holding only results already drawn under their calls has nothing left to show.
+    const drawn = folded.messages.filter(
+      (message) =>
+        message.parts.length === 0 ||
+        !message.parts.every((part) => isToolPart(part) && !partRenderers[part.dataKind] && !pairing.has(part)),
+    );
+    // A message from the same sender in the same turn continues the one above, under its label.
+    const labelledBy = new Map<string, string>();
+    drawn.forEach((message, i) => {
+      const prev = drawn[i - 1];
+      const continues = prev && prev.role === message.role && message.taskId && prev.taskId === message.taskId;
+      labelledBy.set(message.id, continues ? labelledBy.get(prev.id)! : message.id);
+    });
+    return { groups: groupByCheckpoint(drawn, byMessage), toolPairing: pairing, approvals: folded.approvals, labelledBy };
+  }, [messages, checkpointByMessage, isLive, partRenderers, awaitingCalls]);
+  // Read from the drawn messages: a merged tool run keeps only its first message's id.
   const lastMessageByTask = useMemo(() => {
     const last = new Map<string, string>();
-    for (const message of conversation.messages) {
-      if (message.taskId) last.set(message.taskId, message.id);
+    for (const message of groups.flatMap((group) => group.messages)) {
+      // An agent message anchors the bell over the user's answer to it.
+      if (message.taskId && (message.role === "agent" || !last.has(message.taskId))) last.set(message.taskId, message.id);
     }
     return last;
-  }, [conversation.messages]);
+  }, [groups]);
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -160,6 +219,10 @@ export function ConversationTranscript({
    * closure over it would hold whatever was true when the effect was set up.
    */
   const pinnedRef = useRef(true);
+  const footInsetRef = useRef(footInset);
+  useLayoutEffect(() => {
+    footInsetRef.current = footInset;
+  }, [footInset]);
 
   /*
    * A return to the foot the reader asked for, still travelling.
@@ -260,7 +323,41 @@ export function ConversationTranscript({
     // The content, not only the box: the box's own size rarely changes, and it is the
     // conversation inside it that grows.
     if (box.firstElementChild) resize.observe(box.firstElementChild);
+    // Opening an item stops following the foot. It scrolls to show the item, or to the foot when the reader was there, but never past the item's top.
+    let reveal: ResizeObserver | undefined;
+    let revealTimer: number | undefined;
+    const expand = (event: MouseEvent) => {
+      const target = event.target as Element;
+      // A click anywhere on a closed tool row's tile opens it too.
+      const toggle =
+        target.closest("button[aria-expanded='false'], button[aria-label='Expand all']") ??
+        (target.closest("[data-row-details]") ? null : target.closest("[data-tile-toggle]")?.querySelector(":scope > button[aria-expanded='false']"));
+      const item = toggle?.closest(EXPANDABLE_ITEM);
+      if (!item) return;
+      const wasAtBottom = atBottom();
+      pinnedRef.current = false;
+      returningRef.current = false;
+      reveal?.disconnect();
+      window.clearTimeout(revealTimer);
+      const fit = () => {
+        const view = box.getBoundingClientRect();
+        const rect = item.getBoundingClientRect();
+        // The queue floats over the foot, so the visible bottom sits above it.
+        const bottom = view.bottom - footInsetRef.current;
+        const toShow = wasAtBottom ? box.scrollHeight - box.clientHeight - box.scrollTop : rect.bottom - bottom + REVEAL_GAP;
+        const by = Math.min(toShow, rect.top - view.top - REVEAL_GAP);
+        if (by > 0) box.scrollTop += by;
+      };
+      const observer = new ResizeObserver(fit);
+      observer.observe(item);
+      reveal = observer;
+      revealTimer = window.setTimeout(() => observer.disconnect(), 400);
+    };
+    box.addEventListener("click", expand, true);
     return () => {
+      box.removeEventListener("click", expand, true);
+      reveal?.disconnect();
+      window.clearTimeout(revealTimer);
       box.removeEventListener("scroll", measure);
       box.removeEventListener("wheel", release);
       box.removeEventListener("touchstart", release);
@@ -291,6 +388,22 @@ export function ConversationTranscript({
     setAtBottom(true);
   }, [conversation.messages.length]);
 
+  // The reader's own send, retry or answer jumps to the foot and re-pins, wherever they were.
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const jumps = sentCount + answeredCount;
+  const act = <T,>(run: (value: T) => Promise<void>) => (value: T) => {
+    setAnsweredCount((count) => count + 1);
+    void run(value);
+  };
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box || !jumps) return;
+    box.scrollTop = box.scrollHeight;
+    returningRef.current = false;
+    pinnedRef.current = true;
+    setAtBottom(true);
+  }, [jumps]);
+
   useEffect(() => {
     // Scrolling the box itself rather than asking a sentinel to bring itself into
     // view: `scrollIntoView` walks up to whichever ancestor it decides is scrollable
@@ -303,6 +416,36 @@ export function ConversationTranscript({
     // the bottom by hand.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.messages, conversation.turnPhase]);
+
+  function scrollToLatest() {
+    const box = scrollRef.current;
+    if (!box) return;
+    /*
+     * Said before it is done, because the reader has already said it.
+     *
+     * Waiting for the scroll listener to notice leaves the button on screen
+     * for the length of a smooth scroll, over a conversation that is
+     * visibly travelling to where the button would take it — and if the
+     * animation lands a fraction short, it stays. The listener still has
+     * the last word: scroll away again and it comes straight back.
+     */
+    returningRef.current = true;
+    pinnedRef.current = true;
+    setAtBottom(true);
+    /*
+     * The foot is a moving target, so the pin is what actually arrives.
+     *
+     * `scrollHeight` is read once, here, and a message that lands while the
+     * animation is running puts the real foot further down than the target
+     * — measured at 45px short on both engines, which is more than the
+     * tolerance, so the button came back. The pin above is what closes that:
+     * the resize observer re-pins on every growth, so the journey ends at
+     * whatever the foot has become rather than where it was when asked.
+     */
+    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  }
+  usePageShortcuts({ latest: scrollToLatest });
+  const bindings = useShortcutBindings();
 
   // Both fill the panel like the transcript does, or the composer jumps up while they show.
   if ((isLoading || conversation.isLoadingHistory) && !isStarting) {
@@ -363,7 +506,8 @@ export function ConversationTranscript({
         display: "grid",
         // Not `auto`, which grows to the widest table and scrolls the whole transcript sideways.
         gridTemplateColumns: "minmax(0, 1fr)",
-        gap: theme.space(4),
+        // Replies have no card, so the space between messages is what separates turns.
+        gap: theme.space(6),
         /*
          * Messages sit at the *bottom* of the space, not the top.
          *
@@ -404,14 +548,20 @@ export function ConversationTranscript({
           // TODO: add day separators here once the backend sends a sent time per message (#3746; UI work in 432c174).
           const drawn: ReactNode[] = group.messages.map((message) => {
             const taskId = message.taskId;
+            const lastInTask = taskId ? lastMessageByTask.get(taskId) : undefined;
+            const isLabelled = labelledBy.get(message.id) === message.id;
             return (
               <ConversationMessageItem
                 key={message.id}
                 message={message}
                 conversationId={conversationId}
                 isCheckpointed={Boolean(group.checkpointId)}
+                isContinuation={!isLabelled}
+                toolPairing={toolPairing}
+                approvals={approvals}
+                // On the label of the turn's last run of messages.
                 onManagePush={
-                  taskId && lastMessageByTask.get(taskId) === message.id && onManageTaskPush
+                  taskId && isLabelled && lastInTask && labelledBy.get(lastInTask) === message.id && onManageTaskPush
                     ? () => onManageTaskPush(taskId)
                     : undefined
                 }
@@ -447,17 +597,6 @@ export function ConversationTranscript({
         })
       )}
 
-      {statusLabel ? (
-        <Tag
-          data-testid="conversation-status"
-          data-state={conversation.turnState}
-          data-phase={conversation.turnPhase}
-          css={{ justifySelf: "start" }}
-        >
-          {statusLabel}
-        </Tag>
-      ) : null}
-
       {conversation.pendingQuestion && readOnly ? (
         <Alert
           type="info"
@@ -476,15 +615,29 @@ export function ConversationTranscript({
          * its turn parked in `input_required`, a state the controller keeps
          * non-terminal on purpose. Colouring it red would be a visible lie.
          */
-        <AskUserPrompt
-          request={conversation.pendingQuestion}
-          isBusy={conversation.phase === "streaming"}
-          onAnswer={(answers) => void conversation.answerQuestion(answers)}
-          onToolApproval={(decisions) => void conversation.answerToolApproval(decisions)}
-          onUrlElicitation={(action) => void conversation.answerUrlElicitation(action)}
-          onDismiss={() => void conversation.dismissQuestion()}
-          onAnswered={onAnswered}
-        />
+        <PendingFrame request={conversation.pendingQuestion}>
+          <AskUserPrompt
+            request={conversation.pendingQuestion}
+            isBusy={conversation.phase === "streaming"}
+            onAnswer={act(conversation.answerQuestion)}
+            onToolApproval={act(conversation.answerToolApproval)}
+            onUrlElicitation={act(conversation.answerUrlElicitation)}
+            onDismiss={() => void conversation.dismissQuestion()}
+            onAnswered={onAnswered}
+          />
+        </PendingFrame>
+      ) : null}
+
+      {/* Below the prompt, so the record that replaces the prompt lands in its place. */}
+      {statusLabel ? (
+        <Tag
+          data-testid="conversation-status"
+          data-state={conversation.turnState}
+          data-phase={conversation.turnPhase}
+          css={{ justifySelf: "start" }}
+        >
+          {statusLabel}
+        </Tag>
       ) : null}
 
       {conversation.turnError && !conversation.pendingQuestion ? (
@@ -502,7 +655,7 @@ export function ConversationTranscript({
                 <Button size="small" type="primary" loading={isRecovering} onClick={onRecover}>
                   Recover
                 </Button>
-                <Button size="small" disabled={isRecovering} onClick={() => void conversation.retry()}>
+                <Button size="small" disabled={isRecovering} onClick={act(conversation.retry)}>
                   {retryLabel}
                 </Button>
               </span>
@@ -516,7 +669,7 @@ export function ConversationTranscript({
             title="The agent could not finish this turn"
             description={conversation.turnError.message}
             action={!readOnly && (
-              <Button size="small" onClick={() => void conversation.retry()}>
+              <Button size="small" onClick={act(conversation.retry)}>
                 {retryLabel}
               </Button>
             )}
@@ -551,9 +704,14 @@ export function ConversationTranscript({
         keeps it over the conversation on every surface, including a shared one whose
         page is a different shape.
       */}
-      {isAtBottom ? null : (
         <div
+          // Stays mounted so it can fade; hidden, it takes no clicks or focus.
+          aria-hidden={isAtBottom || undefined}
           css={{
+            opacity: isAtBottom ? 0 : 1,
+            visibility: isAtBottom ? "hidden" : "visible",
+            pointerEvents: isAtBottom ? "none" : undefined,
+            transition: "opacity 100ms linear, visibility 100ms linear",
             position: "sticky",
             bottom: `calc(${theme.space(3)} + ${footInset}px)`,
             display: "flex",
@@ -564,38 +722,18 @@ export function ConversationTranscript({
             zIndex: 5,
           }}
         >
-          <Tooltip title="Scroll to bottom">
+          {/* Closed when hidden: the button stays mounted, so no mouseleave would close it. */}
+          <Tooltip title={withKeys("Scroll to bottom", bindings.latest)} open={isAtBottom ? false : undefined}>
             <Button
               shape="circle"
               data-testid="conversation-scroll-bottom"
               aria-label="Scroll to bottom"
               icon={<ChevronDown size={15} />}
-              onClick={() => {
-                const box = scrollRef.current;
-                if (!box) return;
-                /*
-                 * Said before it is done, because the reader has already said it.
-                 *
-                 * Waiting for the scroll listener to notice leaves the button on screen
-                 * for the length of a smooth scroll, over a conversation that is
-                 * visibly travelling to where the button would take it — and if the
-                 * animation lands a fraction short, it stays. The listener still has
-                 * the last word: scroll away again and it comes straight back.
-                 */
-                returningRef.current = true;
-                pinnedRef.current = true;
-                setAtBottom(true);
-                /*
-                 * The foot is a moving target, so the pin is what actually arrives.
-                 *
-                 * `scrollHeight` is read once, here, and a message that lands while the
-                 * animation is running puts the real foot further down than the target
-                 * — measured at 45px short on both engines, which is more than the
-                 * tolerance, so the button came back. The pin above is what closes that:
-                 * the resize observer re-pins on every growth, so the journey ends at
-                 * whatever the foot has become rather than where it was when asked.
-                 */
-                box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+              onClick={(event) => {
+                scrollToLatest();
+                // The button hides, so focus leaves it for the caller's target or nowhere.
+                event.currentTarget.blur();
+                onScrolledToLatest?.();
               }}
               css={{
                 transform: "translateY(-100%)",
@@ -616,7 +754,10 @@ export function ConversationTranscript({
                  */
                 "&.ant-btn": {
                   color: theme.color.primaryText,
-                  borderColor: `color-mix(in srgb, ${theme.color.primaryText} 45%, transparent)`,
+                  borderWidth: 2,
+                  // A soft purple halo outside the ring makes it stand out without crowding the chevron.
+                  boxShadow: `0 0 0 4px color-mix(in srgb, ${theme.color.primaryText} 22%, transparent), 0 6px 18px -6px ${theme.color.bg}`,
+                  borderColor: `color-mix(in srgb, ${theme.color.primaryText} 60%, transparent)`,
                   transition: "none",
                 },
                 // A purple wash, with hover at half the press. The variant class outranks antd's own hover rule.
@@ -635,7 +776,6 @@ export function ConversationTranscript({
             />
           </Tooltip>
         </div>
-      )}
     </div>
   );
 }

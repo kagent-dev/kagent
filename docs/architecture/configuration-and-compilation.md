@@ -4,7 +4,8 @@
 
 `Harness` describes how to run a class of agents. It selects exactly one runtime
 variant—kagent, Codex, Claude, or BYO—and contains workload image/command/args,
-literal environment values, WorkerPool configuration, and snapshot location.
+literal environment values, Linux capabilities, WorkerPool configuration, and
+snapshot location.
 Harness has no status subresource; compilation and runtime readiness are reported
 on each Agent that selects it.
 
@@ -294,6 +295,39 @@ adapter validates their quantities and emits ActorTemplate limits in CPU
 millicores and memory bytes for every harness, rounding positive fractions up
 to the next unit. Standalone sandbox limits remain under `sandboxes` configuration.
 
+`Harness.spec.securityContext.capabilities` adds and drops Linux capabilities
+for the runtime container, with the fields of a Kubernetes container's
+`securityContext.capabilities`:
+
+```yaml
+spec:
+  securityContext:
+    capabilities:
+      add: [SETUID, SETGID]
+```
+
+Admission accepts in `add` only the names Substrate allows a container to add,
+and refuses a repeated name or more than 64 names in either list, so a Harness
+with such a list is rejected when it is applied.
+
+The central compiler copies both lists into the revision, sorted and without
+repeats, so they participate in the digest and their order does not. A Harness
+without the field compiles to the revision it had before. Substrate applies
+`drop` first, then `add`, to the container's default set; `drop: [ALL]` with an
+`add` list gives exactly that list.
+
+What the runtime's process holds depends on the user its image runs as.
+Substrate writes the resulting capabilities into the container's bounding,
+effective and permitted sets. A process that runs as root, as a BYO image or a
+`workload.image` override may, therefore holds them itself: adding
+`DAC_OVERRIDE` or `SYS_CHROOT` gives that process the capability directly.
+
+The built-in runtimes run as a non-root user, so their process holds none of
+them. For it the capabilities are the bounding set: what a setuid-root program
+it starts can gain. Adding `SETUID` and `SETGID` is what lets `newuidmap` and
+`newgidmap` work, which a rootless container engine needs. This non-root
+behaviour was verified on the gVisor sandbox class only.
+
 Harness and SandboxTemplate snapshot locations require Substrate's
 `PerTemplateSnapshotLocation` preview gate; configuration bootstrap requires
 `GoldenEgressPolicy`. The CLI installer enables both. Direct Substrate
@@ -342,7 +376,13 @@ against Substrate's 32,768-character limit. Configuration and Agent Card
 payloads use the separate [bootstrap bundle](#configuration-delivery) budget.
 The environment-value check counts Unicode code points after JSON encoding,
 including its escaping.
-Oversized values produce `Compatible=False` with reason
+ActorTemplate construction checks capabilities again at the Substrate boundary,
+and its error names the capability. An added capability must be one Substrate
+allows, which admission already enforces for a Harness applied with the current
+CRD. A dropped capability is checked for its spelling: upper case, without the
+`CAP_` prefix, and at most 64 of them. Whether it is a Linux capability is left
+to Substrate.
+Oversized values and refused capabilities produce `Compatible=False` with reason
 `ActorTemplateInvalid` before any Substrate call. A subsequent `InvalidArgument`
 from `CreateActorTemplate` is recorded as a terminal `ActorTemplateRejected`
 preparation failure. Its backend message is not copied into status because it

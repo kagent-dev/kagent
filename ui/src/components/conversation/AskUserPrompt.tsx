@@ -21,8 +21,11 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Radio, Space } from "antd";
 import { useTheme } from "@emotion/react";
-import { Check, ExternalLink, ShieldAlert, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, CircleX, ExternalLink, Send, X } from "lucide-react";
 import type { HitlTool, PendingRequest, ToolApprovalDecision, URLElicitationAction } from "@/api";
+import { ApprovalButton } from "./ApprovalButton";
+import { APPROVAL_NESTED_PADDING, ToolApprovalCard } from "./ToolApprovalCard";
+import { denyReasonId } from "./toolRuns";
 
 /** The server's message and its link. The URL was validated when the request was read. */
 function URLElicitationLink({ elicitation }: { elicitation: NonNullable<HitlTool["urlElicitation"]> }) {
@@ -126,6 +129,17 @@ export function AskUserPrompt({
     setToolDecisions((current) => new Map(current).set(id, approved));
   }
 
+  function clearToolDecision(id: string) {
+    if (isSent || isBusy) return;
+    const drop = <T,>(current: Map<string, T>) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    };
+    setToolDecisions(drop);
+    setRejectionReasons(drop);
+  }
+
   function setRejectionReason(id: string, reason: string) {
     setRejectionReasons((current) => new Map(current).set(id, reason));
   }
@@ -202,162 +216,108 @@ export function AskUserPrompt({
   }
 
   if (request.kind === "tool_approval") {
-    const title = request.askedBy
-      ? `${request.askedBy} is asking permission to run ${request.tools.length === 1 ? "a tool" : "tools"}`
-      : `The agent is asking permission to run ${request.tools.length === 1 ? "a tool" : "tools"}`;
+    const isSingle = request.tools.length === 1;
+    const isLocked = isSent || isBusy;
+    const rows = request.tools.map((tool) => {
+      const approved = toolDecisions.get(tool.id);
+      return { tool, decision: approved === undefined ? undefined : { id: tool.id, approved } };
+    });
+    const single = request.tools[0];
+    const actions = isSingle ? (
+      toolDecisions.get(single.id) === false ? (
+        <>
+          <ApprovalButton
+            kind="neutral"
+            icon={<ArrowLeft size={14} aria-hidden />}
+            disabled={isLocked}
+            onClick={() => {
+              setToolDecisions(new Map());
+              setRejectionReasons(new Map());
+            }}
+          >
+            Back
+          </ApprovalButton>
+          <ApprovalButton kind="danger" data-testid="conversation-approval-submit" icon={<Send size={14} aria-hidden />} disabled={isLocked} onClick={submitToolDecisions}>
+            Send rejection
+          </ApprovalButton>
+        </>
+      ) : (
+        <>
+          <ApprovalButton
+            data-testid="conversation-approval-reject"
+            icon={<X size={14} aria-hidden />}
+            disabled={isLocked}
+            onClick={() => setToolDecision(single.id, false)}
+          >
+            Reject
+          </ApprovalButton>
+          <ApprovalButton
+            kind="primary"
+            data-testid="conversation-approval-approve"
+            icon={<Check size={14} aria-hidden />}
+            disabled={isLocked}
+            onClick={approveTools}
+          >
+            {single.urlElicitation ? "I've finished" : "Approve"}
+          </ApprovalButton>
+        </>
+      )
+    ) : (
+      <ApprovalButton
+        kind="primary"
+        data-testid="conversation-approval-submit"
+        disabled={isLocked || !request.tools.every((tool) => toolDecisions.has(tool.id))}
+        icon={<CheckCheck size={14} aria-hidden />}
+        onClick={submitToolDecisions}
+      >
+        Submit decisions
+      </ApprovalButton>
+    );
     return (
-      <Alert
-        type="warning"
-        icon={<ShieldAlert size={18} />}
-        showIcon
-        data-testid="conversation-awaiting-reply"
-        data-kind="tool_approval"
-        title={title}
-        description={
-          <div css={[fitsColumn, { gap: theme.space(3), marginBlockStart: theme.space(2) }]}>
-            {request.hint ? <div>{request.hint}</div> : null}
-            {request.tools.map((tool) => {
-              const decision = toolDecisions.get(tool.id);
-              return (
-                <div
-                  key={tool.id}
-                  css={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr)",
-                    gap: theme.space(1),
-                    padding: theme.space(3),
-                    border: `1px solid ${theme.color.border}`,
-                    borderRadius: theme.radius.md,
-                  }}
-                >
-                  <div
-                    css={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: theme.space(2),
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <strong
-                      data-testid="conversation-approval-tool"
-                      css={{ fontFamily: theme.font.mono }}
-                    >
-                      {tool.name}
-                    </strong>
-                    {request.tools.length > 1 ? (
-                      <Space size={4} css={{ marginInlineStart: "auto" }}>
-                        <Button
-                          size="small"
-                          type={decision === true ? "primary" : "default"}
-                          icon={<Check size={13} />}
-                          disabled={isSent || isBusy}
-                          onClick={() => setToolDecision(tool.id, true)}
-                        >
-                          {tool.urlElicitation ? "Done" : "Allow"}
-                        </Button>
-                        <Button
-                          size="small"
-                          danger={decision === false}
-                          type={decision === false ? "primary" : "default"}
-                          icon={<X size={13} />}
-                          disabled={isSent || isBusy}
-                          onClick={() => setToolDecision(tool.id, false)}
-                        >
-                          Deny
-                        </Button>
-                      </Space>
-                    ) : null}
-                  </div>
-                  {tool.urlElicitation ? (
-                    <>
-                      <div>{tool.urlElicitation.server || "An MCP server"} asks you to open a link; approve once you have finished there.</div>
-                      <URLElicitationLink elicitation={tool.urlElicitation} />
-                    </>
-                  ) : null}
-                  {decision === false ? (
-                    <Input.TextArea
-                      data-testid={`conversation-approval-reason-${tool.id}`}
-                      aria-label={`Reason for rejecting ${tool.name}`}
-                      autoFocus={request.tools.length === 1}
-                      autoSize={{ minRows: 1, maxRows: 4 }}
-                      maxLength={1000}
-                      disabled={isSent || isBusy}
-                      placeholder="Reason for rejection (optional)"
-                      value={rejectionReasons.get(tool.id) ?? ""}
-                      onChange={(event) => setRejectionReason(tool.id, event.target.value)}
-                    />
-                  ) : null}
-                </div>
-              );
-            })}
-            <Space size={8} wrap>
-              {request.tools.length === 1 ? (
-                <>
-                  {toolDecisions.get(request.tools[0].id) === false ? (
-                    <>
-                      <Button
-                        danger
-                        type="primary"
-                        size="small"
-                        data-testid="conversation-approval-submit"
-                        disabled={isSent || isBusy}
-                        onClick={submitToolDecisions}
-                      >
-                        Send rejection
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={isSent || isBusy}
-                        onClick={() => {
-                          setToolDecisions(new Map());
-                          setRejectionReasons(new Map());
-                        }}
-                      >
-                        Back
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        type="primary"
-                        size="small"
-                        data-testid="conversation-approval-approve"
-                        disabled={isSent || isBusy}
-                        onClick={approveTools}
-                      >
-                        {request.tools[0].urlElicitation ? "I've finished" : "Approve"}
-                      </Button>
-                      <Button
-                        danger
-                        size="small"
-                        data-testid="conversation-approval-reject"
-                        disabled={isSent || isBusy}
-                        onClick={() => setToolDecision(request.tools[0].id, false)}
-                      >
-                        Reject
-                      </Button>
-                    </>
-                  )}
-                </>
-              ) : (
-                <Button
-                  type="primary"
-                  size="small"
-                  data-testid="conversation-approval-submit"
-                  disabled={
-                    isSent ||
-                    isBusy ||
-                    !request.tools.every((tool) => toolDecisions.has(tool.id))
-                  }
-                  onClick={submitToolDecisions}
-                >
-                  Submit decisions
-                </Button>
-              )}
-              {discard}
-            </Space>
-          </div>
-        }
+      <ToolApprovalCard
+        testId="conversation-awaiting-reply"
+        dataKind="tool_approval"
+        rows={rows}
+        askedBy={request.askedBy}
+        controls={{
+          decide: setToolDecision,
+          isLocked,
+          clear: clearToolDecision,
+          reset: () => {
+            setToolDecisions(new Map());
+            setRejectionReasons(new Map());
+          },
+          rowExtra: (tool) =>
+            tool.urlElicitation ? (
+              <div css={{ display: "grid", gap: theme.space(1), padding: APPROVAL_NESTED_PADDING, fontSize: 13 }}>
+                <div>{tool.urlElicitation.server || "An MCP server"} asks you to open a link; approve once you have finished there.</div>
+                <URLElicitationLink elicitation={tool.urlElicitation} />
+              </div>
+            ) : null,
+          reasonField: (tool) => (
+            <Input.TextArea
+              allowClear
+              // A softer edge at rest than a main field; hover and focus keep theirs.
+              css={{ "&&&:not(:hover):not(:focus-within)": { borderColor: theme.color.border } }}
+              data-testid={`conversation-approval-reason-${tool.id}`}
+              id={denyReasonId(tool.id)}
+              aria-label={`Deny reason for ${tool.name || "tool"}`}
+              autoFocus={isSingle}
+              autoSize={{ minRows: 1, maxRows: 4 }}
+              maxLength={1000}
+              disabled={isLocked}
+              placeholder="Optional"
+              value={rejectionReasons.get(tool.id) ?? ""}
+              onChange={(event) => setRejectionReason(tool.id, event.target.value)}
+            />
+          ),
+          secondary: (
+            <ApprovalButton kind="neutral" data-testid="conversation-dismiss-question" icon={<CircleX size={14} aria-hidden />} onClick={onDismiss}>
+              Cancel request
+            </ApprovalButton>
+          ),
+          actions,
+        }}
       />
     );
   }

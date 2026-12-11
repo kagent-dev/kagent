@@ -557,7 +557,7 @@ export function AgentTemplateForm({
         <Field readOnly={readOnly}
           label="Agent templates as tools"
           required={false}
-          help={readOnly ? undefined : "Each row lets this agent call another agent template. The description tells it when."}
+          help={readOnly ? undefined : "Each row lets this agent call another agent template. The description tells it when. Select Return result to parent to let the specialist return its answer and the parent continue the conversation. When cleared, the parent can hand the conversation over to the specialist."}
         >
           <FormRowList
             data-testid="template-form-sub-agents"
@@ -633,6 +633,16 @@ export function AgentTemplateForm({
                     {...readOnlyInput}
                   />
                 </Field>
+                {readOnly ? (
+                  tool.returnResultToParent ? <DataPill>Return result to parent</DataPill> : null
+                ) : (
+                  <Checkbox
+                    checked={Boolean(tool.returnResultToParent)}
+                    onChange={(event) => updateSubAgent(index, { returnResultToParent: event.target.checked })}
+                  >
+                    Return result to parent
+                  </Checkbox>
+                )}
               </FormRow>
             ))}
           </FormRowList>
