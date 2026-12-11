@@ -53,12 +53,13 @@ from kagent.core.a2a import (
     extract_hitl_info_from_task,
 )
 
+from ._request_headers import HEADERS_STATE_KEY
+
 logger = logging.getLogger("kagent_adk." + __name__)
 
 _USER_ID_CONTEXT_KEY = "x-user-id"
 _SOURCE_HEADER = "x-kagent-source"
 _SOURCE_SUBAGENT = "agent"
-_HEADERS_STATE_KEY = "headers"
 _EXTRA_HEADERS_CONTEXT_KEY = "_a2a_extra_headers"
 
 # Conversation-lineage headers propagated on outbound A2A calls so a remote
@@ -279,7 +280,7 @@ class KAgentRemoteA2ATool(BaseTool):
             parent_context_id = getattr(session, "id", None)
             state = getattr(session, "state", None)
             if isinstance(state, dict):
-                hdrs = state.get(_HEADERS_STATE_KEY)
+                hdrs = state.get(HEADERS_STATE_KEY)
                 if isinstance(hdrs, dict):
                     inbound_headers = hdrs
 

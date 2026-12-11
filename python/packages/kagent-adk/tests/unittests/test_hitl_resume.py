@@ -9,6 +9,7 @@ from a2a.server.agent_execution.context import RequestContext
 from a2a.server.context import ServerCallContext
 from a2a.server.events.event_queue import EventQueue
 from a2a.types import DataPart, Message, MessageSendParams, Part, Role, TaskState, TaskStatusUpdateEvent, TextPart
+from agentsts.adk import ADKTokenPropagationPlugin
 from google.adk.agents import Agent
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.models.base_llm import BaseLlm
@@ -28,8 +29,12 @@ from pydantic import Field
 
 from kagent.adk._agent_executor import A2aAgentExecutor
 from kagent.adk._approval import make_approval_callback
+from kagent.adk._bearer_token import bearer_token
+from kagent.adk._llm_passthrough_plugin import LLMPassthroughPlugin
+from kagent.adk._request_headers import HEADERS_STATE_KEY
 from kagent.adk._session_service import KAgentSessionService
 from kagent.adk.tools.ask_user_tool import AskUserTool
+from kagent.adk.types import create_header_provider
 
 
 class ToolCallingModel(BaseLlm):
@@ -182,3 +187,137 @@ async def test_confirmation_survives_pause_and_session_reload(case, stream):
             assert {response.response["result"] for response in responses} >= {
                 "Deleted " + call.args["path"] for call in calls
             }
+
+
+class PassthroughModel(ToolCallingModel):
+    api_key_passthrough: bool = True
+    passthrough_keys: list[str] = Field(default_factory=list)
+
+    def set_passthrough_key(self, token: str) -> None:
+        self.passthrough_keys.append(token)
+
+
+@pytest.mark.asyncio
+async def test_request_headers_are_read_for_one_turn_and_never_stored():
+    """Each turn, HITL resume included, reads the headers of its own request,
+    and no header reaches the controller.
+
+    The controller stores posted events as is and get_session replays them, so
+    a stored header would hand one caller's credentials to the next caller on
+    the same session.
+    """
+    saved_events: list[dict] = []
+    session_data = {"id": "session", "user_id": "user"}
+
+    def controller(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/events"):
+            saved_events.append(json.loads(request.content))
+            return httpx.Response(200, json={"data": {}})
+        assert request.method == "GET"
+        return httpx.Response(200, json={"data": {"session": session_data, "events": saved_events}})
+
+    def delete_file(path: str) -> str:
+        """Delete a file after user approval."""
+        return "Deleted " + path
+
+    model = PassthroughModel(calls=[types.FunctionCall(id="delete-1", name="delete_file", args={"path": "one"})])
+    mcp_header_provider = create_header_provider(allowed_headers=["authorization"])
+    seen: list[dict] = []
+    sts_plugins: list[ADKTokenPropagationPlugin] = []
+
+    def record_headers(callback_context, llm_request):
+        seen.append(
+            {
+                "state": callback_context.state.get(HEADERS_STATE_KEY),
+                "mcp": mcp_header_provider(callback_context),
+                "bearer_token": bearer_token.get(),
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(controller), base_url="http://controller") as client:
+
+        def make_runner():
+            # A new plugin per turn: the plugin keeps its own per-session token
+            # cache, which is not what this test is about.
+            sts_plugins.append(ADKTokenPropagationPlugin())
+            return Runner(
+                app_name="test-app",
+                agent=Agent(
+                    name="agent",
+                    model=model,
+                    tools=[FunctionTool(delete_file)],
+                    before_tool_callback=make_approval_callback({"delete_file"}),
+                    before_model_callback=record_headers,
+                ),
+                plugins=[LLMPassthroughPlugin(), sts_plugins[-1]],
+                session_service=KAgentSessionService(client),
+            )
+
+        executor = A2aAgentExecutor(runner=make_runner)
+
+        async def invoke(part: Part, headers: dict[str, str]) -> TaskState:
+            message = Message(role=Role.user, message_id="message", parts=[part])
+            context = RequestContext(
+                request=MessageSendParams(message=message),
+                task_id="task",
+                context_id="session",
+                call_context=ServerCallContext(state={"headers": headers}),
+            )
+            queue = EventQueue()
+            runner = make_runner()
+            try:
+                await executor._handle_request(
+                    context,
+                    queue,
+                    runner,
+                    {
+                        "user_id": "user",
+                        "session_id": "session",
+                        "new_message": types.Content(role="user", parts=[types.Part(text="Run the tool")]),
+                        "run_config": RunConfig(streaming_mode=StreamingMode.NONE),
+                    },
+                )
+            finally:
+                await runner.close()
+            last = None
+            while not queue.queue.empty():
+                last = await queue.dequeue_event()
+            assert isinstance(last, TaskStatusUpdateEvent)
+            return last.status.state
+
+        first_caller = {"authorization": "Bearer first-caller-token", "x-user-id": "first"}
+        second_caller = {"authorization": "Bearer second-caller-token", "x-user-id": "second"}
+
+        # Turn 1 pauses for approval.
+        assert await invoke(Part(TextPart(text="Run the tool")), first_caller) == TaskState.input_required
+        # Turn 2 resumes it with another caller's headers.
+        approve = {KAGENT_HITL_DECISION_TYPE_KEY: KAGENT_HITL_DECISION_TYPE_APPROVE}
+        assert await invoke(Part(DataPart(data=approve)), second_caller) == TaskState.completed
+        # Turn 3 is a normal request that carries no headers.
+        assert await invoke(Part(TextPart(text="Again")), {}) == TaskState.completed
+
+    assert seen == [
+        {
+            "state": first_caller,
+            "mcp": {"authorization": "Bearer first-caller-token"},
+            "bearer_token": "first-caller-token",
+        },
+        {
+            "state": second_caller,
+            "mcp": {"authorization": "Bearer second-caller-token"},
+            "bearer_token": "second-caller-token",
+        },
+        {"state": {}, "mcp": {}, "bearer_token": None},
+    ]
+    assert model.passthrough_keys == ["first-caller-token", "second-caller-token"]
+    assert [plugin.token_cache["session"].token if plugin.token_cache else None for plugin in sts_plugins] == [
+        "first-caller-token",
+        "second-caller-token",
+        None,
+    ]
+
+    stored = json.dumps(saved_events)
+    assert saved_events, "the turns must have stored their events"
+    assert "caller-token" not in stored
+    assert HEADERS_STATE_KEY not in stored
+    assert "header_update" not in stored

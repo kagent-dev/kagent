@@ -1,13 +1,16 @@
 """Tests for KAgentSessionService."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from google.adk.events.event import Event, EventActions
+from google.adk.sessions import Session
 from google.adk.sessions.base_session_service import GetSessionConfig
 
-from kagent.adk._session_service import KAgentSessionService
+from kagent.adk._request_headers import HEADERS_STATE_KEY
+from kagent.adk._session_service import KAgentSessionService, split_temp_state_delta
 
 
 @pytest.fixture
@@ -328,3 +331,52 @@ async def test_get_session_multiple_state_deltas_applied_once(make_event, sessio
     assert session is not None
     assert session.state.get("key_a") == "value_a"
     assert session.state.get("key_b") == "value_b"
+
+
+@pytest.mark.parametrize(
+    ("state_delta", "want_temp", "want_stored"),
+    [
+        ({}, {}, {}),
+        ({"key": "value"}, {}, {"key": "value"}),
+        ({"temp:key": "value"}, {"temp:key": "value"}, {}),
+        (
+            {HEADERS_STATE_KEY: {"authorization": "Bearer t"}, "key": "value", "app:key": 1, "user:key": None},
+            {HEADERS_STATE_KEY: {"authorization": "Bearer t"}},
+            {"key": "value", "app:key": 1, "user:key": None},
+        ),
+        # Only a leading temp: prefix marks a turn-only key.
+        ({"not_temp:key": "value"}, {}, {"not_temp:key": "value"}),
+    ],
+)
+def test_split_temp_state_delta(state_delta, want_temp, want_stored):
+    original = dict(state_delta)
+
+    temp, stored = split_temp_state_delta(state_delta)
+
+    assert temp == want_temp
+    assert stored == want_stored
+    assert state_delta == original, "the input delta must not be changed"
+
+
+@pytest.mark.asyncio
+async def test_append_event_keeps_temp_state_for_the_turn_and_never_posts_it(make_event):
+    """temp: keys (request headers with credentials) must be readable for the
+    rest of the turn but must not reach the controller, which stores the posted
+    event as is and replays it into every later turn.
+    """
+    response = MagicMock(spec=httpx.Response)
+    response.raise_for_status = MagicMock()
+    client = MagicMock(spec=httpx.AsyncClient)
+    client.post = AsyncMock(return_value=response)
+    session = Session(id="s1", user_id="u1", app_name="app", state={})
+    headers = {"authorization": "Bearer secret-token"}
+    event = make_event("user", state_delta={HEADERS_STATE_KEY: headers, "kept": "value"})
+
+    await KAgentSessionService(client).append_event(session, event)
+
+    posted = client.post.call_args.kwargs["json"]["data"]
+    assert "secret-token" not in posted
+    assert json.loads(posted)["actions"]["state_delta"] == {"kept": "value"}
+    assert session.state[HEADERS_STATE_KEY] == headers
+    assert session.state["kept"] == "value"
+    assert session.events[-1].actions.state_delta == {"kept": "value"}

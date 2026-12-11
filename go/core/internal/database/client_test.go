@@ -2,15 +2,19 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
 
 	a2a "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgxpool"
 	dbpkg "github.com/kagent-dev/kagent/go/api/database"
 	"github.com/kagent-dev/kagent/go/api/v1alpha2"
+	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
 	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1123,4 +1127,120 @@ func TestSingleRowReadsMapMissingToErrNotFound(t *testing.T) {
 			require.ErrorIs(t, err, dbpkg.ErrNotFound)
 		})
 	}
+}
+
+// headerUpdateMatch is the text that marks a header_update event in event.data.
+const headerUpdateMatch = `"invocation_id":"header_update"`
+
+// headerUpdateEventData is a header_update event as a Python agent built
+// before the fix serializes it (shortened): it carries the caller's request
+// headers, credentials included.
+const headerUpdateEventData = `{"content":null,` + headerUpdateMatch + `,"author":"system",` +
+	`"actions":{"state_delta":{"headers":{"authorization":"Bearer secret-token"}}},"id":"e","timestamp":1.0}`
+
+// TestStoreEventsSkipsHeaderUpdateEvents covers migrations
+// 000008_event_skip_header_update and 000009_event_delete_header_updates:
+// together they remove the stored header_update events, and afterwards the
+// database accepts such an event without storing it, so agents built before
+// the fix can no longer store request credentials.
+func TestStoreEventsSkipsHeaderUpdateEvents(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping database test in short mode")
+	}
+	ctx := context.Background()
+
+	const (
+		versionBefore = 7
+		versionAfter  = 9
+		userID        = "alice"
+		sessionID     = "session-1"
+	)
+
+	// The migration has to be applied over existing rows, so this test cannot
+	// use the shared, fully migrated database. It gets its own database in the
+	// shared container instead.
+	const dbName = "header_update_events"
+	_, err := sharedDB.Exec(ctx, "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)")
+	require.NoError(t, err)
+	_, err = sharedDB.Exec(ctx, "CREATE DATABASE "+dbName)
+	require.NoError(t, err)
+	connURL, err := url.Parse(sharedConnStr)
+	require.NoError(t, err)
+	connURL.Path = "/" + dbName
+	connStr := connURL.String()
+
+	migrateCoreTo := func(version uint) {
+		t.Helper()
+		core := migrations.BuiltinSources(false)[0]
+		require.NoError(t, migrations.WithMigrator(ctx, connStr, core, func(mg *migrate.Migrate) error {
+			return mg.Migrate(version)
+		}))
+	}
+	migrateCoreTo(versionBefore)
+
+	db, err := pgxpool.New(ctx, connStr)
+	require.NoError(t, err)
+	t.Cleanup(db.Close)
+	client := NewClient(db)
+
+	storedEventIDs := func() []string {
+		t.Helper()
+		// Read the table directly so that soft-deleted rows are counted too.
+		rows, err := db.Query(ctx, "SELECT id FROM event ORDER BY id")
+		require.NoError(t, err)
+		defer rows.Close()
+		ids := []string{}
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			ids = append(ids, id)
+		}
+		require.NoError(t, rows.Err())
+		return ids
+	}
+
+	// A user message that quotes the match text: JSON escapes the quotes, so it
+	// must not be taken for a header_update event.
+	quotingMessage, err := json.Marshal(map[string]string{"author": "user", "text": "what is " + headerUpdateMatch + "?"})
+	require.NoError(t, err)
+
+	// Given a database from before the migration that holds header_update
+	// events next to other events.
+	require.NoError(t, client.StoreSession(ctx, &dbpkg.Session{ID: sessionID, UserID: userID}))
+	require.NoError(t, client.StoreEvents(ctx,
+		&dbpkg.Event{ID: "header-update", UserID: userID, SessionID: sessionID, Data: headerUpdateEventData},
+		&dbpkg.Event{ID: "header-update-deleted", UserID: userID, SessionID: sessionID, Data: headerUpdateEventData},
+		&dbpkg.Event{ID: "header-update-no-session", UserID: userID, Data: headerUpdateEventData},
+		&dbpkg.Event{ID: "keep-user-message", UserID: userID, SessionID: sessionID, Data: `{"invocation_id":"e-1","author":"user"}`},
+		&dbpkg.Event{ID: "keep-quoting-message", UserID: userID, SessionID: sessionID, Data: string(quotingMessage)},
+		&dbpkg.Event{ID: "keep-not-json", UserID: userID, SessionID: sessionID, Data: "not json"},
+	))
+	_, err = db.Exec(ctx, "UPDATE event SET deleted_at = NOW() WHERE id = 'header-update-deleted'")
+	require.NoError(t, err)
+
+	// When the migrations run.
+	migrateCoreTo(versionAfter)
+
+	// Then every header_update event is gone and every other event is kept.
+	kept := []string{"keep-not-json", "keep-quoting-message", "keep-user-message"}
+	assert.Equal(t, kept, storedEventIDs())
+
+	// And a header_update event stored afterwards is accepted but not stored,
+	// while other events are stored as before.
+	require.NoError(t, client.StoreEvents(ctx,
+		&dbpkg.Event{ID: "late-header-update", UserID: userID, SessionID: sessionID, Data: headerUpdateEventData},
+		&dbpkg.Event{ID: "late-user-message", UserID: userID, SessionID: sessionID, Data: `{"invocation_id":"e-2","author":"user"}`},
+	))
+	kept = []string{"keep-not-json", "keep-quoting-message", "keep-user-message", "late-user-message"}
+	assert.Equal(t, kept, storedEventIDs())
+
+	// The down migrations lift the block, and applying the migrations again
+	// removes what was stored in the meantime.
+	migrateCoreTo(versionBefore)
+	require.NoError(t, client.StoreEvents(ctx,
+		&dbpkg.Event{ID: "header-update-after-down", UserID: userID, SessionID: sessionID, Data: headerUpdateEventData},
+	))
+	assert.Contains(t, storedEventIDs(), "header-update-after-down")
+	migrateCoreTo(versionAfter)
+	assert.Equal(t, kept, storedEventIDs())
 }
