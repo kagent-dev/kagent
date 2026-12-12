@@ -50,9 +50,9 @@ func (p AgentRuntimeObservation) ResourceName() string {
 }
 
 // NewCollections creates the complete read-only input graph. An empty
-// watchNamespaces list watches all namespaces. WorkerPools are always watched
-// in all namespaces because a workerPoolRef may name any namespace.
-func NewCollections(client kube.Client, watchNamespaces []string, opts krt.OptionsBuilder, settings *configv1.RuntimeDefaultsConfig, images *configv1.HarnessImagesConfig) Collections {
+// watchNamespaces list watches all namespaces. With a namespaced watch,
+// WorkerPools are also watched in workerPoolNamespaces.
+func NewCollections(client kube.Client, watchNamespaces, workerPoolNamespaces []string, opts krt.OptionsBuilder, settings *configv1.RuntimeDefaultsConfig, images *configv1.HarnessImagesConfig) Collections {
 	egressPolicies := typedCollection[*kagentv1alpha3.EgressPolicy](client, watchNamespaces, "EgressPolicies", opts)
 	sandboxTemplates := typedCollection[*kagentv1alpha3.SandboxTemplate](client, watchNamespaces, "SandboxTemplates", opts)
 	agents := typedCollection[*kagentv1alpha3.Agent](client, watchNamespaces, "Agents", opts)
@@ -62,7 +62,7 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 	remoteMCPServers := typedCollection[*kagentv1alpha3.RemoteMCPServer](client, watchNamespaces, "RemoteMCPServers", opts)
 	configMaps := typedCollection[*corev1.ConfigMap](client, watchNamespaces, "ConfigMaps", opts)
 	secrets := typedCollection[*corev1.Secret](client, watchNamespaces, "Secrets", opts)
-	workerPools := typedCollection[*atev1.WorkerPool](client, nil, "WorkerPools", opts)
+	workerPools := typedCollection[*atev1.WorkerPool](client, workerPoolWatchNamespaces(watchNamespaces, workerPoolNamespaces), "WorkerPools", opts)
 	agentRuntimeObservations := krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...)
 	modelConfigStatuses, resolvedModelConfigs := newModelConfigReconciliations(modelConfigs, configMaps, secrets, opts)
 	compilerCollections := translator.Collections{
@@ -92,6 +92,17 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 		ResolvedModelConfigs:     resolvedModelConfigs,
 		AgentStatuses:            statuses,
 	}
+}
+
+// workerPoolWatchNamespaces adds the pool namespaces to a namespaced watch.
+// An empty watch already covers them.
+func workerPoolWatchNamespaces(watchNamespaces, workerPoolNamespaces []string) []string {
+	if len(watchNamespaces) == 0 {
+		return nil
+	}
+	namespaces := slices.Concat(watchNamespaces, workerPoolNamespaces)
+	slices.Sort(namespaces)
+	return slices.Compact(namespaces)
 }
 
 func typedCollection[T controllers.ComparableObject](client kube.Client, namespaces []string, name string, opts krt.OptionsBuilder) krt.Collection[T] {

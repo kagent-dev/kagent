@@ -387,10 +387,22 @@ Only placement moves: Actors, Sessions and sandboxes stay in the Atespace of the
 Agent or SandboxTemplate namespace, and credential-provider policies remain keyed
 on that namespace. The pool's namespace participates in the revision digest, so
 moving to another pool prepares a new revision, while references without a
-namespace keep their digests. The controller watches WorkerPools in all
-namespaces, also when `kubernetes.watchNamespaces` is set, so a shared worker
-namespace need not be added to it. With namespaced RBAC, the Helm chart grants
-cluster-wide read-only access to `workerpools`.
+namespace keep their digests.
+
+A controller that watches all namespaces finds a pool in any namespace. With
+`kubernetes.watchNamespaces` set, it watches WorkerPools only there and in
+`substrate.workerPoolNamespaces` (Helm `config.substrate.workerPoolNamespaces`),
+and the Helm chart grants read-only access to `workerpools` through a Role in
+each listed namespace outside `rbac.namespaces`. A pool outside that scope
+reports `WorkerPoolNotFound`.
+
+```yaml
+# Controller configuration for a namespaced installation
+kubernetes:
+  watchNamespaces: [team-a]
+substrate:
+  workerPoolNamespaces: [kagent-workers]
+```
 
 Substrate and persistence failures during preparation report
 `Ready=False` with reason `RuntimePreparationFailed`, rather than remaining
