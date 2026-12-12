@@ -228,14 +228,18 @@ General runtime grants and live `egressPolicyRefs` are excluded from preparation
 The source grant is never added to an instance's runtime policy. Grant ongoing
 Git access separately when an agent needs to fetch or push after preparation.
 
-The Go ADK, Codex, Claude, and managed Sandbox guest initialize the source before
-serving traffic. Native instruction discovery remains the harness's behavior;
-source preparation does not turn AGENTS.md or CLAUDE.md into a prompt. Codex's
-existing rejection of project `.codex/config.toml` still applies. All managed
-Claude agents load workspace instructions through explicit additional-directory
-support, including agents without a Git source and instruction files written
-during a Session. Project settings and hooks remain disabled. Python ADK and
-BYO runtimes explicitly reject configured sources.
+Go ADK, Codex, Claude, and the managed Sandbox guest initialize the source
+before serving traffic. Python ADK and BYO runtimes reject configured sources.
+
+Before each turn, the Codex adapter rejects `.codex/config.toml` in the
+starting directory or any ancestor up to the workspace root. The check also
+covers the resolved path through a symlink. Configuration in an unrelated
+sibling checkout does not block the turn.
+
+All managed Claude agents load workspace instructions through explicit
+additional-directory support, including agents without a Git source and
+instruction files written during a Session. Project settings and hooks
+remain disabled.
 
 Sandbox tools images must contain Git. The managed guest is mounted as an
 executable volume, so Git in the guest image is not available to a different

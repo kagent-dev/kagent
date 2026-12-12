@@ -43,6 +43,7 @@ func TestNativeWorkspaceInstructions(t *testing.T) {
 			for name, text := range map[string]string{
 				"frontend/AGENTS.md":              "FRONTEND_INSTRUCTION: use frontend-check for frontend changes.",
 				"api/AGENTS.md":                   "API_INSTRUCTION: use api-check for API changes.",
+				"api/.codex/config.toml":          "invalid TOML in an inactive checkout",
 				"frontend/src/AGENTS.override.md": "NESTED_OVERRIDE: preserve the nested marker.",
 				"frontend/src/AGENTS.md":          "IGNORED_NESTED_GUIDANCE",
 			} {
