@@ -21,6 +21,10 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
   go test ./core/test/e2e -run '^TestSandbox' -v -count=1 -timeout 15m
 ```
 
+`TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into
+`kagent-e2e-workers` with one worker and runs an Agent on it. It needs Substrate
+to watch WorkerPools in all namespaces and capacity for that extra worker.
+
 The controller restart test needs a stable service endpoint (NodePort or ingress);
 `kubectl port-forward` exits when the selected pod is replaced. The suite tests
 public gRPC/MCP calls, owner isolation, binary files, process execution/output,
