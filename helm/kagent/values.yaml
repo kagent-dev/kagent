@@ -207,6 +207,11 @@ config:
     routerUrl: https://atenet-router.ate-system.svc:443
     # Must match Substrate's ateApi.actorJWTIssuer; discovery uses substrate.caFile.
     actorJwtIssuer: https://idp.ate-system.svc
+    # With watchNamespaces set, the controller also watches WorkerPools in
+    # these namespaces, so workerPoolRef.namespace can name them. Empty by
+    # default and not rendered, so the default config stays readable by
+    # releases that predate the setting.
+    # workerPoolNamespaces: []
   logging:
     level: info
   metrics:
