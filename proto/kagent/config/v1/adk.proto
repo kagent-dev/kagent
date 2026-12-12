@@ -471,6 +471,11 @@ message GitWorkspaceConfig {
     message: "repository names must be unique"
     expression: "this.repositories.all(r, this.repositories.filter(x, x.name == r.name).size() == 1)"
   };
+  option (buf.validate.message).cel = {
+    id: "workspace.working_dir"
+    message: "a non-root workingDir must start with an exact checkout name for named repositories"
+    expression: "this.repositories.size() == 0 || this.working_dir == '' || this.working_dir == '.' || this.repositories.exists(r, this.working_dir == r.name || this.working_dir.startsWith(r.name + '/'))"
+  };
   // Legacy single-checkout fields retain the existing compiled representation.
   string url = 1 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE

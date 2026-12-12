@@ -44,9 +44,12 @@ workspace:
       ref: 89abcdef0123456789abcdef0123456789abcdef
 ```
 
-`workingDir` is relative to `/data/workspace`; omission or `.` selects that
-common parent. It can select a checkout or a directory within it. Preparation
-fails if the directory is absent, is a file, or resolves outside the workspace.
+`workingDir` is relative to `/data/workspace`. Omit it or use `.` to start at
+the workspace root. For named checkouts, admission requires the first segment
+of any other path to match a checkout name exactly. For example, `api/src`
+selects a directory in `api`, while `api-v2/src` requires a checkout named
+`api-v2`. A single unnamed checkout can use a path such as `src` directly.
+Preparation still checks that the directory exists and resolves inside the workspace.
 Repository order does not select a default. Every repository must finish before
 the workspace is published. The existing three-minute checkout budget covers
 the complete set. Each entry retains its own ref and credential reference;

@@ -283,7 +283,8 @@ spec:
                   workingDir:
                     description: |-
                       WorkingDir selects the starting directory relative to /data/workspace.
-                      Omitted or '.' selects the workspace root. It must exist after preparation.
+                      Omitted or '.' selects the workspace root. For named repositories, any
+                      other path must start with a checkout name. The directory must exist after preparation.
                     maxLength: 1024
                     pattern: ^(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$
                     type: string
@@ -296,9 +297,11 @@ spec:
                   rule: '!has(self.repositories) || self.repositories.all(r, !has(r.name)
                     || self.repositories.filter(x, has(x.name) && x.name == r.name).size()
                     == 1)'
-                - message: workingDir requires a repository or must be '.'
+                - message: a non-root workingDir requires a repository and must start
+                    with an exact checkout name for named repositories
                   rule: '!has(self.workingDir) || self.workingDir == ''.'' || (has(self.repositories)
-                    && size(self.repositories) > 0)'
+                    && self.repositories.exists(r, !has(r.name) || self.workingDir
+                    == r.name || self.workingDir.startsWith(r.name + ''/'')))'
             required:
             - substrate
             - workload

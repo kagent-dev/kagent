@@ -112,7 +112,7 @@ func TestPairFailureDoesNotPublish(t *testing.T) {
 func TestWorkingDirectoryPreparation(t *testing.T) {
 	for _, scenario := range []struct{ path, want string }{
 		{".", ""}, {"frontend", ""}, {"api/src", ""},
-		{"missing", "workingDir \"missing\" is unavailable"}, {"api/README.md", "not a directory"},
+		{"api/missing", "workingDir \"api/missing\" is unavailable"}, {"api/README.md", "not a directory"},
 		{"api/escape", "leaves the workspace"},
 	} {
 		t.Run("Given named repositories, when selecting "+strings.ReplaceAll(scenario.path, "/", "_")+", assert that preparation validates the directory", func(t *testing.T) {
@@ -141,6 +141,7 @@ func TestNamedWorkspaceValidation(t *testing.T) {
 		{"duplicate names", func(c *configv1.GitWorkspaceConfig) { c.Repositories[1].Name = "api" }},
 		{"unnamed checkout", func(c *configv1.GitWorkspaceConfig) { c.Repositories[0].Name = "" }},
 		{"escaping name", func(c *configv1.GitWorkspaceConfig) { c.Repositories[0].Name = "../api" }},
+		{"unknown checkout", func(c *configv1.GitWorkspaceConfig) { c.WorkingDir = "api-v2/src" }},
 		{"escaping directory", func(c *configv1.GitWorkspaceConfig) { c.WorkingDir = "frontend/../api" }},
 		{"absolute directory", func(c *configv1.GitWorkspaceConfig) { c.WorkingDir = "/tmp" }},
 		{"mixed source forms", func(c *configv1.GitWorkspaceConfig) { c.Url, c.Ref = "https://example.com/repo", "main" }},
