@@ -19,6 +19,8 @@ describe("harness draft", () => {
   it("keeps the worker pool namespace only while the pool is unchanged", () => {
     const shared: HarnessSpec = { ...spec, substrate: { ...spec.substrate, workerPoolRef: { name: "pool", namespace: "ate-workers" } } };
     const draft = harnessDraftFromSpec(shared);
+    expect(draft.workerPoolNamespace).toBe("ate-workers");
+    expect(harnessDraftFromSpec(spec)).not.toHaveProperty("workerPoolNamespace");
     expect(harnessSpecFromDraft(draft, shared).substrate.workerPoolRef).toEqual({ name: "pool", namespace: "ate-workers" });
     expect(harnessSpecFromDraft({ ...draft, workerPool: "local" }, shared).substrate.workerPoolRef).toEqual({ name: "local" });
   });

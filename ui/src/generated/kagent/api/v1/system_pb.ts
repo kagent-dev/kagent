@@ -505,9 +505,9 @@ export const SystemService: GenService<{
     output: typeof ListSubstrateWorkersResponseSchema;
   },
   /**
-   * ListWorkerPools reads WorkerPool resources from Kubernetes only. A Harness
-   * names a pool in its own namespace, so forms use this rather than the summary,
-   * which walks every ate-api actor and worker.
+   * ListWorkerPools reads WorkerPool resources from Kubernetes only. Forms list
+   * the pools in a Harness's namespace with this rather than the summary, which
+   * walks every ate-api actor and worker.
    *
    * @generated from rpc kagent.api.v1.SystemService.ListWorkerPools
    */
