@@ -68,17 +68,22 @@ every checkout by its name, even when commands start in a nested directory.
 `kagent sandbox exec` uses the guest's starting directory unless you pass
 `--cwd`. A process override affects only that command.
 
-## Instructions
+## Repository instructions
 
-The starting directory also controls native instruction discovery. Codex loads
-the instruction chain leading to that directory, not its siblings. For named
-checkouts kagent supplies a short directory map and asks Codex to read applicable
-`AGENTS.override.md` or `AGENTS.md` before working in a repository, including
-nested guidance. It does not merge the contents into a global instruction file.
-Instructions retain their directory scope. This guidance is model behavior,
-not enforced access control. Claude retains its native instruction loading.
-Go ADK prepares the files and uses the chosen directory for its tools; it does
-not acquire Codex's instruction loader.
+For named checkouts, Go ADK, Codex, and Claude append the same layout note to
+the Agent's instructions. It gives the starting directory, each checkout's name
+and absolute path, and a reminder that startup does not automatically load
+instruction files from sibling checkouts. An Agent starting in `frontend` can
+therefore discover `api` without assuming a particular checkout order.
+Empty workspaces and unnamed checkouts leave the prompt unchanged. The
+Sandbox guest has no model prompt.
+
+The Agent author decides how to apply repository guidance and report results.
+Kagent leaves the instruction files in place. Codex loads the instruction chain
+leading to its starting directory, including applicable nested overrides.
+Starting at the common parent loads neither checkout's instructions. Claude
+keeps its native discovery rules. Go ADK provides file tools for reading
+repository guidance.
 
 Repository selection belongs to the concrete Agent. AgentTemplates contain reusable
 behavior and have no workspace field, including when used inline. Several Agents

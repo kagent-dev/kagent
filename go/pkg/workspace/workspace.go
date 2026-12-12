@@ -97,6 +97,24 @@ func WorkingDirectory(dataDir string, config *configv1.GitWorkspaceConfig) strin
 	return filepath.Join(Path(dataDir), config.GetWorkingDir())
 }
 
+// WithLayout appends the named checkout locations to the Agent's instructions.
+func WithLayout(instructions, dataDir string, config *configv1.GitWorkspaceConfig) string {
+	if len(config.GetRepositories()) == 0 {
+		return instructions
+	}
+	var note strings.Builder
+	if instructions != "" {
+		note.WriteString(instructions)
+		note.WriteString("\n\n")
+	}
+	fmt.Fprintf(&note, "Starting directory %s\n", WorkingDirectory(dataDir, config))
+	for _, repo := range config.Repositories {
+		fmt.Fprintf(&note, "- %s at %s\n", repo.Name, filepath.Join(Path(dataDir), repo.Name))
+	}
+	note.WriteString("\nInstruction files in sibling checkouts are not loaded automatically at startup.")
+	return note.String()
+}
+
 // ResolveWorkingDirectory verifies an explicitly selected directory on startup.
 // Default workspaces keep their existing restore behavior when files are removed.
 func ResolveWorkingDirectory(dataDir string, config *configv1.GitWorkspaceConfig) (string, error) {

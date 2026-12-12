@@ -318,11 +318,14 @@ func TestNamedSessionWorkspaceSources(t *testing.T) {
 				_, _, task := fixture.send(t, "Check workspace named.")
 				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
 				require.Contains(t, taskText(task), "WORKSPACE_named_DONE")
+				requests := slices.DeleteFunc(model.Requests("", ""), func(r recordedModelRequest) bool { return len(r.Body) == 0 })
+				require.NotEmpty(t, requests)
+				initial := string(requests[0].Body)
+				require.Contains(t, initial, template.Spec.SystemPrompt)
+				require.Contains(t, initial, "Starting directory "+cwd+`\n- api at /data/workspace/api\n- frontend at /data/workspace/frontend`)
+				require.Equal(t, 1, strings.Count(initial, "Instruction files in sibling checkouts are not loaded automatically at startup."))
 				found := false
-				for _, request := range model.Requests("", "") {
-					if len(request.Body) == 0 {
-						continue
-					}
+				for _, request := range requests {
 					last, err := lastEgressModelInput(request.Body)
 					require.NoError(t, err)
 					found = found || strings.Contains(string(last), "WORKSPACE_named_OK")
