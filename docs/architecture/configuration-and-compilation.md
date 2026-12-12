@@ -281,7 +281,8 @@ expect configuration in environment variables cannot consume the descriptor.
 ### WorkerPool sandbox selection
 
 For every harness type, the controller resolves `spec.substrate.workerPoolRef`
-in the Agent namespace. Substrate v1.0.0 chooses the sandbox runtime from
+in the Agent namespace unless the reference names another namespace (see
+below). Substrate v1.0.0 chooses the sandbox runtime from
 the selected WorkerPool's `spec.sandboxClasses[]` and `configRef`; ActorTemplates
 no longer specify a SandboxConfig. Operators must install the referenced
 cluster-scoped SandboxConfig and provision compatible workers and runtime assets.
@@ -354,6 +355,57 @@ name and namespace. The Helm chart sets both labels on the pool it creates, and
 externally managed pools must carry both. Substrate matches worker labels without
 checking them against the pool's namespace. Placement therefore stays within a
 namespace only while every pool's labels name the pool's own namespace.
+
+#### WorkerPools in another namespace
+
+Workers run with more privileges than Pod Security `baseline` allows, so an
+operator may keep them in a separate `privileged` namespace while Agents stay in
+`baseline` namespaces. `workerPoolRef.namespace` on a Harness or SandboxTemplate
+names such a pool. The controller does not restrict the reference. Unlike
+[shared models and MCP servers](cross-namespace-references.md#target-controlled-access),
+WorkerPools belong to Substrate and have no `spec.allowedNamespaces`. A Harness or
+SandboxTemplate is platform configuration at the same level as the WorkerPool, so
+RBAC on those resources decides who can choose a pool. Where tenants write their
+own, pin the allowed pools with an admission policy, for example a
+ValidatingAdmissionPolicy on `spec.substrate.workerPoolRef`. A pool that does
+not exist reports `WorkerPoolNotFound` for Agents and SandboxTemplates.
+
+```yaml
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: runner
+  namespace: team-a
+spec:
+  kagent: {}
+  substrate:
+    workerPoolRef:
+      name: shared
+      namespace: kagent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/kagent/
+```
+
+Only placement moves: Actors, Sessions and sandboxes stay in the Atespace of the
+Agent or SandboxTemplate namespace, and credential-provider policies remain keyed
+on that namespace. The pool's namespace participates in the revision digest, so
+moving to another pool prepares a new revision, while references without a
+namespace keep their digests.
+
+A controller that watches all namespaces finds a pool in any namespace. With
+`kubernetes.watchNamespaces` set, it watches WorkerPools only there and in
+`substrate.workerPoolNamespaces` (Helm `config.substrate.workerPoolNamespaces`),
+and the Helm chart grants read-only access to `workerpools` through a Role in
+each listed namespace outside `rbac.namespaces`. A pool outside that scope
+reports `WorkerPoolNotFound`.
+
+```yaml
+# Controller configuration for a namespaced installation
+kubernetes:
+  watchNamespaces: [team-a]
+substrate:
+  workerPoolNamespaces: [kagent-workers]
+```
 
 Substrate and persistence failures during preparation report
 `Ready=False` with reason `RuntimePreparationFailed`, rather than remaining

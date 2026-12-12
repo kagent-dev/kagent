@@ -13,6 +13,8 @@ export interface HarnessDraft {
   command: string[];
   args: string[];
   workerPool: string;
+  /** Set only while the draft keeps a pool in another namespace; the form shows it but cannot pick one. */
+  workerPoolNamespace?: string;
   snapshotLocation: string;
 }
 
@@ -51,6 +53,7 @@ export function harnessDraftFromSpec(spec: HarnessSpec): HarnessDraft {
     command: [...(spec.workload?.command ?? [])],
     args: [...(spec.workload?.args ?? [])],
     workerPool: spec.substrate?.workerPoolRef?.name ?? "",
+    ...(spec.substrate?.workerPoolRef?.namespace ? { workerPoolNamespace: spec.substrate.workerPoolRef.namespace } : {}),
     snapshotLocation: spec.substrate?.snapshotPolicy?.location ?? "",
   };
 }
@@ -67,6 +70,8 @@ export function harnessSpecFromDraft(draft: HarnessDraft, existing?: HarnessSpec
   }
   delete spec.workload;
   const image = draft.image.trim();
+  const workerPool = draft.workerPool.trim();
+  const existingPoolRef = existing?.substrate?.workerPoolRef;
   const workload = {
     ...(image ? { image } : {}),
     ...(overrides && draft.command.length > 0 ? { command: draft.command } : {}),
@@ -79,7 +84,8 @@ export function harnessSpecFromDraft(draft: HarnessDraft, existing?: HarnessSpec
     ...(Object.keys(workload).length > 0 ? { workload } : {}),
     substrate: {
       ...existing?.substrate,
-      workerPoolRef: { name: draft.workerPool.trim() },
+      // The form picks pools in the harness's namespace, so only an unchanged pool keeps its namespace.
+      workerPoolRef: existingPoolRef?.name === workerPool ? { ...existingPoolRef } : { name: workerPool },
       snapshotPolicy: { location: draft.snapshotLocation.trim() },
     },
   };

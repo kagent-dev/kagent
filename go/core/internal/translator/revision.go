@@ -72,10 +72,12 @@ type Revision struct {
 	AgentCard   *a2apb.AgentCard
 	SkillImages []SkillImage
 
-	// WorkerPoolName, SandboxClass and SnapshotLocation control Substrate placement and state.
-	WorkerPoolName   string
-	SandboxClass     atev1.SandboxClass
-	SnapshotLocation string
+	// WorkerPoolName, WorkerPoolNamespace, SandboxClass and SnapshotLocation
+	// control Substrate placement and state.
+	WorkerPoolName      string
+	WorkerPoolNamespace string
+	SandboxClass        atev1.SandboxClass
+	SnapshotLocation    string
 
 	// Provenance records non-secret source configuration for diagnostics. Revision
 	// identity comes from compiled runtime inputs, not this source snapshot.
@@ -148,7 +150,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		SkillImages:    r.SkillImages,
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
-		SandboxClass: sandboxClass, WorkerPoolNamespace: r.Namespace,
+		SandboxClass: sandboxClass, WorkerPoolNamespace: r.WorkerPoolNamespace,
 		GoldenAccess: r.GoldenAccess,
 	})
 	if err != nil {

@@ -238,6 +238,9 @@ message SubstrateConfig {
     uri: true
     pattern: "^https://[^/?#]+"
   }];
+  // Namespaces outside kubernetes.watch_namespaces whose WorkerPools the
+  // controller also watches. Unused when all namespaces are watched.
+  repeated string worker_pool_namespaces = 6 [(buf.validate.field).repeated.items.string.min_len = 1];
 }
 
 message SessionsConfig {

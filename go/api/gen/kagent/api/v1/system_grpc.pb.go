@@ -38,9 +38,9 @@ type SystemServiceClient interface {
 	GetSubstrateSummary(ctx context.Context, in *GetSubstrateSummaryRequest, opts ...grpc.CallOption) (*GetSubstrateSummaryResponse, error)
 	ListSubstrateActors(ctx context.Context, in *ListSubstrateActorsRequest, opts ...grpc.CallOption) (*ListSubstrateActorsResponse, error)
 	ListSubstrateWorkers(ctx context.Context, in *ListSubstrateWorkersRequest, opts ...grpc.CallOption) (*ListSubstrateWorkersResponse, error)
-	// ListWorkerPools reads WorkerPool resources from Kubernetes only. A Harness
-	// names a pool in its own namespace, so forms use this rather than the summary,
-	// which walks every ate-api actor and worker.
+	// ListWorkerPools reads WorkerPool resources from Kubernetes only. Forms list
+	// the pools in a Harness's namespace with this rather than the summary, which
+	// walks every ate-api actor and worker.
 	ListWorkerPools(ctx context.Context, in *ListWorkerPoolsRequest, opts ...grpc.CallOption) (*ListWorkerPoolsResponse, error)
 }
 
@@ -132,9 +132,9 @@ type SystemServiceServer interface {
 	GetSubstrateSummary(context.Context, *GetSubstrateSummaryRequest) (*GetSubstrateSummaryResponse, error)
 	ListSubstrateActors(context.Context, *ListSubstrateActorsRequest) (*ListSubstrateActorsResponse, error)
 	ListSubstrateWorkers(context.Context, *ListSubstrateWorkersRequest) (*ListSubstrateWorkersResponse, error)
-	// ListWorkerPools reads WorkerPool resources from Kubernetes only. A Harness
-	// names a pool in its own namespace, so forms use this rather than the summary,
-	// which walks every ate-api actor and worker.
+	// ListWorkerPools reads WorkerPool resources from Kubernetes only. Forms list
+	// the pools in a Harness's namespace with this rather than the summary, which
+	// walks every ate-api actor and worker.
 	ListWorkerPools(context.Context, *ListWorkerPoolsRequest) (*ListWorkerPoolsResponse, error)
 	mustEmbedUnimplementedSystemServiceServer()
 }
