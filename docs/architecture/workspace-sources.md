@@ -141,10 +141,16 @@ bundle under `/data/kagent/bootstrap`, then initializes the workspace before
 readiness. Restores reuse both the bundle and the checkout. Standalone Sandbox
 uses its managed guest's compiled startup configuration and has no Agent bundle.
 
-The shared Go runtime initializer stages a checkout on the durable filesystem and publishes
-it before readiness. A receipt in `/data/.kagent-workspace/complete.json` records
-the source fingerprint and original commit for each checkout. Interrupted publication can resume;
-unexpected nonempty files without a receipt cause initialization to fail.
+The shared Go runtime stages all checkouts on the durable filesystem and
+publishes them together before readiness. The receipt at
+`/data/.kagent-workspace/complete.json` records a SHA-256 digest of the
+deterministically encoded workspace configuration. A single unnamed checkout
+keeps the flat `url` and `ref` fields and its version 1 receipt with one commit.
+Converting that configuration to a list would change the digest and cause
+restored workspaces to reject their existing receipts. Named checkouts use a
+list sorted by name and a version 2 receipt mapping each name to its original
+commit. Both formats fit within 4 KiB. Interrupted publication can resume.
+Unexpected nonempty files without a receipt cause initialization to fail.
 
 The receipt sits outside the checkout. Restarts preserve changed HEAD, edited and
 untracked files, and deliberate removal of `.git` or the checkout. Runtime tools
