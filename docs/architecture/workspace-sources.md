@@ -4,7 +4,12 @@
 them out under `/data/workspace` during golden preparation, before runtime
 readiness. Substrate captures the checkouts in its VOLUMES snapshot;
 new instances receive independent writable copies before their first turn or
-guest operation. Repository setup is independent of the agent's prompt.
+guest operation.
+
+Repository selection belongs to the concrete Agent. AgentTemplates contain
+reusable behavior and have no workspace field, including when used inline.
+Several Agents can reuse the same template with different repositories.
+Shared subagents use the root Agent's disk.
 
 Use a full commit SHA for reproducible source contents. A branch or tag is resolved
 when the runtime is prepared; newly created Sessions and Sandboxes can therefore
@@ -28,9 +33,8 @@ spec:
 
 The same `spec.workspace.repositories` list applies to SandboxTemplates. A single
 unnamed repository keeps the existing checkout at `/data/workspace`.
-An omitted or empty list selects an empty initial workspace. Up to 16 named
-repositories can be prepared together. Names are unique lowercase DNS labels,
-and each checkout occupies `/data/workspace/<name>`.
+An omitted or empty list selects an empty initial workspace. Names are unique
+lowercase DNS labels, and each named checkout occupies `/data/workspace/<name>`.
 
 ```yaml
 workspace:
@@ -49,10 +53,15 @@ the workspace root. For named checkouts, admission requires the first segment
 of any other path to match a checkout name exactly. For example, `api/src`
 selects a directory in `api`, while `api-v2/src` requires a checkout named
 `api-v2`. A single unnamed checkout can use a path such as `src` directly.
-Preparation still checks that the directory exists and resolves inside the workspace.
-Repository order does not select a default. Every repository must finish before
-the workspace is published. The existing three-minute checkout budget covers
-the complete set. Each entry retains its own ref and credential reference.
+Preparation checks that the directory exists and resolves inside the workspace.
+Repository order never selects the starting directory. Each entry retains its
+own ref and credential reference.
+
+The **16-repository limit** keeps the name uniqueness rule within Kubernetes'
+CEL admission cost budget. Preparation checks out repositories sequentially
+under **one three-minute deadline**. Large repositories or slow transfers can
+exhaust that budget with fewer than 16 entries. Kagent publishes the workspace
+only after every checkout and the directory check succeed.
 
 ## Relative paths
 
@@ -84,11 +93,6 @@ leading to its starting directory, including applicable nested overrides.
 Starting at the common parent loads neither checkout's instructions. Claude
 keeps its native discovery rules. Go ADK provides file tools for reading
 repository guidance.
-
-Repository selection belongs to the concrete Agent. AgentTemplates contain reusable
-behavior and have no workspace field, including when used inline. Several Agents
-can reuse the same template with different repositories. Shared subagents use the
-root Agent's disk.
 
 ## Commit selection
 
@@ -243,8 +247,7 @@ remain disabled.
 
 Sandbox tools images must contain Git. The managed guest is mounted as an
 executable volume, so Git in the guest image is not available to a different
-tools image. Missing Git fails preparation. Checkout has a three-minute timeout
-within a four-minute platform wakeup probe. Submodules, LFS downloads, dependency
+tools image. Missing Git fails preparation. Submodules, LFS downloads, dependency
 installation, setup scripts, and SSH are not implemented.
 
 The kagent installer enables the `GoldenEgressPolicy` and
