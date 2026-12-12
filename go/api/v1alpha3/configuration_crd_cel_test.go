@@ -620,7 +620,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name:       "SandboxTemplate requires a worker pool",
 			object:     sandboxTemplateForValidation(namespace, "sandbox-empty-pool", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "" }),
-			wantReject: "workerPoolRef name must not be empty",
+			wantReject: "spec.substrate.workerPoolRef.name",
 		},
 		{
 			name:   "SandboxTemplate accepts a WorkerPool in another namespace",

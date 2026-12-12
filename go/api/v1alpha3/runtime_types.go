@@ -28,8 +28,6 @@ type RuntimeSnapshotPolicy struct {
 }
 
 // RuntimeSubstratePolicy contains the Substrate policy shared by all runtime variants.
-//
-// +kubebuilder:validation:XValidation:rule="self.workerPoolRef.name.size() > 0",message="workerPoolRef name must not be empty"
 type RuntimeSubstratePolicy struct {
 	// WorkerPoolRef references a WorkerPool. An omitted namespace means the
 	// resource's namespace.

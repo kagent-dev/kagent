@@ -151,9 +151,6 @@ spec:
                 - snapshotPolicy
                 - workerPoolRef
                 type: object
-                x-kubernetes-validations:
-                - message: workerPoolRef name must not be empty
-                  rule: self.workerPoolRef.name.size() > 0
               workload:
                 description: Workload selects the immutable runtime image.
                 properties:

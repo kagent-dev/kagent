@@ -320,9 +320,6 @@ spec:
                 - snapshotPolicy
                 - workerPoolRef
                 type: object
-                x-kubernetes-validations:
-                - message: workerPoolRef name must not be empty
-                  rule: self.workerPoolRef.name.size() > 0
               workload:
                 description: Workload overrides the built-in runtime image and its
                   command. BYO requires it.
