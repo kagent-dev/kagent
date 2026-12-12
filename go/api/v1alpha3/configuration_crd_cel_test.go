@@ -623,6 +623,20 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			wantReject: "workerPoolRef name must not be empty",
 		},
 		{
+			name:   "SandboxTemplate accepts a WorkerPool in another namespace",
+			object: sandboxTemplateForValidation(namespace, "sandbox-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "kagent-workers" }),
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool namespace",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "Team_A" }),
+			wantReject: "spec.substrate.workerPoolRef.namespace",
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool name",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-name", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "Bad_Name" }),
+			wantReject: "spec.substrate.workerPoolRef.name",
+		},
+		{
 			name:       "SandboxTemplate rejects whitespace in snapshot location",
 			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-location", func(spec *SandboxTemplateSpec) { spec.Substrate.SnapshotPolicy.Location = "bad location" }),
 			wantReject: "spec.substrate.snapshotPolicy.location",
