@@ -364,8 +364,7 @@ SandboxTemplate is platform configuration at the same level as the WorkerPool, s
 RBAC on those resources decides who can choose a pool. Where tenants write their
 own, pin the allowed pools with an admission policy, for example a
 ValidatingAdmissionPolicy on `spec.substrate.workerPoolRef`. A pool that does
-not exist fails with `ReferenceResolutionFailed` for Agents and
-`WorkerPoolNotFound` for SandboxTemplates.
+not exist reports `WorkerPoolNotFound` for Agents and SandboxTemplates.
 
 ```yaml
 apiVersion: api.kagent.dev/v1alpha3
