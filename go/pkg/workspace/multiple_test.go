@@ -5,6 +5,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,26 @@ func TestNamedRepositories(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNamedReceiptSize(t *testing.T) {
+	saved := receipt{Version: 2, Input: strings.Repeat("a", 64), Commits: make(map[string]string)}
+	for i := range 16 {
+		saved.Commits[fmt.Sprintf("%063d", i)] = strings.Repeat("b", 64)
+	}
+	data, err := json.Marshal(saved)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "complete.json")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	got, err := readReceipt(path, saved.Input)
+	require.NoError(t, err)
+	require.Equal(t, saved, got)
+
+	// Trailing spaces keep the JSON valid so only the size check can reject it.
+	data = append(data, strings.Repeat(" ", 4*1024+1-len(data))...)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	_, err = readReceipt(path, saved.Input)
+	require.ErrorContains(t, err, "small regular file")
 }
 
 func TestNamedRepositoryPublicationRecovery(t *testing.T) {

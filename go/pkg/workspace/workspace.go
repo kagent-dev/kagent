@@ -33,6 +33,9 @@ const StartupTimeout = 3 * time.Minute
 
 const stateDirectory = ".kagent-workspace"
 
+// Sixteen 63-byte names and SHA-256 commits fit in less than 3 KiB of JSON.
+const maxReceiptBytes = 4 * 1024
+
 var repositoryNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 var commitPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -282,7 +285,7 @@ func readReceipt(path, input string) (receipt, error) {
 	if err != nil {
 		return receipt{}, fmt.Errorf("inspect workspace receipt: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > 1024*1024 {
+	if !info.Mode().IsRegular() || info.Size() > maxReceiptBytes {
 		return receipt{}, fmt.Errorf("workspace receipt must be a small regular file")
 	}
 	data, err := os.ReadFile(path)
