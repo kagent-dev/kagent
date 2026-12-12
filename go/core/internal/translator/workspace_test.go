@@ -288,8 +288,35 @@ func TestNamedWorkspaceCompilation(t *testing.T) {
 	changedID, err := changed.Digest()
 	require.NoError(t, err)
 	require.NotEqual(t, firstID, changedID)
-	agent.Spec.Workspace.Repositories[1].CredentialRef = nil
-	agent.Spec.Workspace.Repositories[1].CredentialProvider = &v1alpha3.EgressCredentialProvider{Name: "github.example.com", Path: "different"}
-	_, err = c.CompileAgent(t.Context(), agent)
-	require.ErrorContains(t, err, "conflict")
+}
+
+func TestWorkspaceCredentialConflict(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		secret   *corev1.SecretKeySelector
+		provider *v1alpha3.EgressCredentialProvider
+	}{
+		{name: "another Secret key", secret: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "git"}, Key: "other"}},
+		{name: "a provider", provider: &v1alpha3.EgressCredentialProvider{Name: "github.example.com", Path: "different"}},
+	} {
+		t.Run("Given a private checkout, when a sibling uses "+scenario.name+" on the same origin, assert that compilation names both conflicting checkouts", func(t *testing.T) {
+			agent, template, harness, secret := workspaceInputs()
+			secret.Data["other"] = []byte("Bearer other-private-token")
+			agent.Spec.Workspace.Repositories[0].Name = new("frontend")
+			agent.Spec.Workspace.Repositories = append(agent.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{
+				Name: new("api"), URL: "https://GITHUB.com:443/org/api.git", Ref: "main",
+				CredentialRef: scenario.secret, CredentialProvider: scenario.provider,
+			})
+
+			result, err := compiler(t, modelConfig(), template, harness, secret).CompileAgent(t.Context(), agent)
+			require.Nil(t, result)
+			var validation *translator.ValidationError
+			require.ErrorAs(t, err, &validation)
+			require.ErrorContains(t, err, "conflicting credentials for https://github.com:443")
+			require.ErrorContains(t, err, "frontend")
+			require.ErrorContains(t, err, "api")
+			require.NotContains(t, err.Error(), "private-token")
+			require.NotContains(t, err.Error(), "ate-secret://")
+		})
+	}
 }

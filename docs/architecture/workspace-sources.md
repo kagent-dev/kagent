@@ -52,8 +52,7 @@ selects a directory in `api`, while `api-v2/src` requires a checkout named
 Preparation still checks that the directory exists and resolves inside the workspace.
 Repository order does not select a default. Every repository must finish before
 the workspace is published. The existing three-minute checkout budget covers
-the complete set. Each entry retains its own ref and credential reference;
-conflicting credentials for the same origin remain invalid.
+the complete set. Each entry retains its own ref and credential reference.
 
 The starting directory also controls native instruction discovery. Codex loads
 the instruction chain leading to that directory, not its siblings. For named
@@ -169,10 +168,15 @@ later instance, and must authorize that identity.
 
 The immutable Agent golden policy combines source access with controller
 bootstrap access using the dedicated `kagent-bootstrap` Actor JWT audience.
-Conflicting credentials for the same origin and header are rejected. General
-runtime grants and live `egressPolicyRefs` are excluded. The source grant is
-never added to an instance's runtime policy. Grant ongoing Git access separately
-when an agent needs to fetch or push after preparation.
+The gateway selects the Git Authorization header by HTTPS origin (host and
+port). Two private repositories on `github.com` must therefore use the same
+Secret key or the same provider and path. Different repository paths cannot
+select different credentials. The compiler names the affected checkouts if
+their references conflict.
+
+General runtime grants and live `egressPolicyRefs` are excluded from preparation.
+The source grant is never added to an instance's runtime policy. Grant ongoing
+Git access separately when an agent needs to fetch or push after preparation.
 
 The Go ADK, Codex, Claude, and managed Sandbox guest initialize the source before
 serving traffic. Native instruction discovery remains the harness's behavior;

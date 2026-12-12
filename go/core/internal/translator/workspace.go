@@ -5,9 +5,11 @@ package translator
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
@@ -36,6 +38,7 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 	}
 	var destinations []string
 	var credentials []egress.Credential
+	checkoutsByOrigin := make(map[string][]string)
 	for _, source := range selected.Repositories {
 		compiled, access, err := compileWorkspaceSource(ctx, secrets, namespace, source)
 		if err != nil {
@@ -48,6 +51,9 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 				return nil, egress.Access{}, NewValidationError("multiple repositories require a name for every checkout")
 			}
 			config.Repositories = append(config.Repositories, &configv1.GitRepositoryConfig{Name: *source.Name, Url: compiled.Url, Ref: compiled.Ref, Authorization: compiled.Authorization})
+			for _, credential := range access.Credentials {
+				checkoutsByOrigin[credential.Origin] = append(checkoutsByOrigin[credential.Origin], *source.Name)
+			}
 		}
 		destinations = append(destinations, access.Destinations...)
 		credentials = append(credentials, access.Credentials...)
@@ -58,7 +64,12 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 	}
 	access, err := egress.CanonicalAccess(destinations, credentials, nil)
 	if err != nil {
-		return nil, egress.Access{}, NewValidationError("invalid workspace access: %v", err)
+		if conflict, ok := errors.AsType[*egress.CredentialConflictError](err); ok {
+			names := checkoutsByOrigin[conflict.Origin]
+			slices.Sort(names)
+			return nil, egress.Access{}, NewValidationError("workspace repositories %s: %w", strings.Join(names, ", "), err)
+		}
+		return nil, egress.Access{}, NewValidationError("invalid workspace access: %w", err)
 	}
 	return config, access, nil
 }
