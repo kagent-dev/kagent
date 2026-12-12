@@ -72,12 +72,12 @@ type Revision struct {
 	AgentCard   *a2apb.AgentCard
 	SkillImages []SkillImage
 
-	// WorkerPoolName, SandboxClass and SnapshotLocation control Substrate placement and state.
-	WorkerPoolName   string
-	SandboxClass     atev1.SandboxClass
-	SnapshotLocation string
-	// WorkerPoolNamespace is the pool's namespace; empty means Namespace.
+	// WorkerPoolName, WorkerPoolNamespace, SandboxClass and SnapshotLocation
+	// control Substrate placement and state.
+	WorkerPoolName      string
 	WorkerPoolNamespace string
+	SandboxClass        atev1.SandboxClass
+	SnapshotLocation    string
 
 	// Provenance records non-secret source configuration for diagnostics. Revision
 	// identity comes from compiled runtime inputs, not this source snapshot.
@@ -91,14 +91,6 @@ type Revision struct {
 	// GoldenAccess grants repository access only during preparation. It is
 	// immutable and never contributes to an instance's live egress policy.
 	GoldenAccess *egress.Access
-}
-
-// PoolNamespace returns the namespace of the WorkerPool that places this revision.
-func (r Revision) PoolNamespace() string {
-	if r.WorkerPoolNamespace != "" {
-		return r.WorkerPoolNamespace
-	}
-	return r.Namespace
 }
 
 // Equals compares the Agent Card's contents without inspecting protobuf caches.
@@ -158,7 +150,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		SkillImages:    r.SkillImages,
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
-		SandboxClass: sandboxClass, WorkerPoolNamespace: r.PoolNamespace(),
+		SandboxClass: sandboxClass, WorkerPoolNamespace: r.WorkerPoolNamespace,
 		GoldenAccess: r.GoldenAccess,
 	})
 	if err != nil {
