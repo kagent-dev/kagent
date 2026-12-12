@@ -11,7 +11,6 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/agentplugins"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
@@ -55,9 +54,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		if err != nil {
 			return nil, err
 		}
-	}
-	if len(cfg.Workspace.GetRepositories()) > 0 {
-		cfg.DeveloperInstruction += "\n\n" + workspaceGuidance(input.DurableDir, cfg.Workspace)
+		cfg.DeveloperInstruction = workspace.WithLayout(cfg.DeveloperInstruction, input.DurableDir, cfg.Workspace)
 	}
 	configRoots := []string{workspaceRoot}
 	for _, repository := range cfg.Workspace.GetRepositories() {
@@ -381,15 +378,4 @@ func effectiveTelemetry(defaults *config.Telemetry, environment []string) *confi
 		}
 	}
 	return result
-}
-
-// workspaceGuidance describes locations without turning repository files into global instructions.
-func workspaceGuidance(dataDir string, selected *configv1.GitWorkspaceConfig) string {
-	var note strings.Builder
-	fmt.Fprintf(&note, "Prepared workspace. Starting directory: %s.\nRepositories:\n", workspace.WorkingDirectory(dataDir, selected))
-	for _, repository := range selected.Repositories {
-		fmt.Fprintf(&note, "- %s: %s\n", repository.Name, filepath.Join(workspace.Path(dataDir), repository.Name))
-	}
-	note.WriteString("Before working in a repository, read its applicable AGENTS.override.md or AGENTS.md and any guidance along the path to the files you change. Repository guidance applies only within that repository; nested guidance applies within its directory. Starting in one checkout does not load its siblings' instructions. Use explicit repository paths for commands and report commits and checks per repository.")
-	return note.String()
 }

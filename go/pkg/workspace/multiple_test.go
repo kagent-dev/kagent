@@ -16,6 +16,22 @@ import (
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 )
 
+func TestWorkspaceLayout(t *testing.T) {
+	const prompt = "Review the change."
+	require.Equal(t, prompt, WithLayout(prompt, "/data", nil))
+	require.Equal(t, prompt, WithLayout(prompt, "/data", &configv1.GitWorkspaceConfig{Url: "https://example.com/repo", Ref: "main"}))
+
+	config := &configv1.GitWorkspaceConfig{Repositories: []*configv1.GitRepositoryConfig{
+		{Name: "api", Url: "https://example.com/api", Ref: "main"},
+		{Name: "frontend", Url: "https://example.com/frontend", Ref: "release"},
+	}}
+	const checkouts = "\n- api at /data/workspace/api\n- frontend at /data/workspace/frontend\n\n" +
+		"Instruction files in sibling checkouts are not loaded automatically at startup."
+	require.Equal(t, "Starting directory /data/workspace"+checkouts, WithLayout("", "/data", config))
+	config.WorkingDir = "frontend/src"
+	require.Equal(t, prompt+"\n\nStarting directory /data/workspace/frontend/src"+checkouts, WithLayout(prompt, "/data", config))
+}
+
 func TestNamedRepositories(t *testing.T) {
 	for _, order := range []string{"api-first", "frontend-first"} {
 		t.Run("Given two repositories in "+order+" order, when prepared, assert that frontend is the selected directory", func(t *testing.T) {

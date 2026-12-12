@@ -75,6 +75,7 @@ func run(logLevel, host, port, configDir string) error {
 	if _, err := workspace.ResolveWorkingDirectory("/data", compiled.Workspace); err != nil {
 		return err
 	}
+	agentConfig.Instruction = workspace.WithLayout(agentConfig.Instruction, "/data", compiled.Workspace)
 	host = cmp.Or(host, runtime.Host)
 	if port == "" && runtime.Port != nil {
 		port = fmt.Sprint(runtime.GetPort())
