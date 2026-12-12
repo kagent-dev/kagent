@@ -289,6 +289,23 @@ func TestSandboxCollectionsTrackDependenciesAndRejectStaleReadiness(t *testing.T
 	require.False(t, sandboxPrepared(s.collections.states.GetKey(key)))
 }
 
+func TestSandboxCollectionsResolvePoolInAnotherNamespace(t *testing.T) {
+	s, templates, pools := newSandboxTestReconciler(t, "guest@sha256:"+strings.Repeat("b", 64))
+	const key = "team-a/scratch"
+	pools.UpdateObject(&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "shared"}})
+	template := (*templates.GetKey(key)).DeepCopy()
+	template.Spec.Substrate.WorkerPoolRef = kagentv1alpha3.WorkerPoolReference{Name: "shared", Namespace: "kagent-workers"}
+	templates.UpdateObject(template)
+	waitFor(t, func() bool { return s.collections.states.GetKey(key).Failure != nil })
+	require.Equal(t, "WorkerPoolNotFound", s.collections.states.GetKey(key).Failure.Reason, "the same-named pool in the template namespace must not match")
+
+	pools.UpdateObject(&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "kagent-workers", Name: "shared"}})
+	waitFor(t, func() bool { return s.collections.states.GetKey(key).RevisionID != "" })
+	desired := s.collections.states.GetKey(key).DesiredActorTemplate
+	require.Equal(t, "team-a", desired.Metadata.Atespace, "the sandbox stays in the template's Atespace")
+	require.Equal(t, map[string]string{"kagent.dev/worker-pool-name": "shared", "kagent.dev/worker-pool-namespace": "kagent-workers"}, desired.WorkerSelector.MatchLabels)
+}
+
 func TestSandboxPreparationRetriesUnprefixedGoldenError(t *testing.T) {
 	s, templates, _ := newSandboxTestReconciler(t, "guest@sha256:"+strings.Repeat("b", 64))
 	const key = "team-a/scratch"
