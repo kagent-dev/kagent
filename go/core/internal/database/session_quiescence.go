@@ -22,11 +22,12 @@ const SessionQuiescenceLease = 2 * time.Minute
 // follow the suspension. Both are empty when the session has no such boundary,
 // for example a session that woke without ever receiving a turn.
 type SessionQuiescence struct {
-	Session    *apiv1.Session
-	TaskID     string
-	State      a2a.TaskState
-	Version    int64
-	ExecutorID uuid.UUID
+	Session           *apiv1.Session
+	TaskID            string
+	State             a2a.TaskState
+	Version           int64
+	ExecutorID        uuid.UUID
+	ReconcileAttempts int
 	// UpgradeTarget is the revision of a pending upgrade with no attempt in
 	// flight. Its Actor may be on either the Session's revision or this one.
 	UpgradeTarget string
@@ -239,14 +240,21 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 			if err := latestSettledBoundary(ctx, tx, session, work); err != nil {
 				return err
 			}
-			if err := execSQL(ctx, tx, `
+			attempts, err := queryOne(ctx, tx, `
 				UPDATE session SET quiescence_requested_at = COALESCE(quiescence_requested_at, clock_timestamp()),
 				    quiescence_executor_id = $2,
-				    quiescence_executor_expires_at = clock_timestamp() + $3 * INTERVAL '1 millisecond'
+				    quiescence_executor_expires_at = clock_timestamp() + $3 * INTERVAL '1 millisecond',
+				    quiescence_reconcile_attempts = CASE
+				        WHEN quiescence_executor_id IS NOT NULL THEN quiescence_reconcile_attempts + 1
+				        ELSE 0
+				    END
 				WHERE id = $1
-			`, session.ID, work.ExecutorID, SessionQuiescenceLease.Milliseconds()); err != nil {
+				RETURNING quiescence_reconcile_attempts
+			`, pgx.RowTo[int], session.ID, work.ExecutorID, SessionQuiescenceLease.Milliseconds())
+			if err != nil {
 				return err
 			}
+			work.ReconcileAttempts = attempts
 			if err := mirrorQuiescenceClaim(ctx, tx, session, work); err != nil {
 				return err
 			}
@@ -384,12 +392,41 @@ func recordQuiescenceSnapshot(ctx context.Context, tx pgx.Tx, session sessionRow
 	`, work.Version, snapshot.Atespace, snapshot.URI, snapshot.Fidelity)
 }
 
+// RetireSessionQuiescence gives up a claim and clears the pending suspension
+// without recording a snapshot, for an Actor that no longer exists or a
+// suspension that failed across repeated lease takeovers. A late retire of a
+// claim that was taken over or already cleared returns ErrNotFound.
+func (c *Client) RetireSessionQuiescence(ctx context.Context, work *SessionQuiescence) error {
+	if work == nil || work.ExecutorID == uuid.Nil {
+		return fmt.Errorf("claimed session quiescence is required")
+	}
+	return c.withTx(ctx, func(tx pgx.Tx) error {
+		session, err := lockSession(ctx, tx, work.Session.Id)
+		if err != nil {
+			return notFoundOr(err)
+		}
+		if session.State == apiv1.RuntimeState_RUNTIME_STATE_DELETED.String() {
+			return ErrNotFound
+		}
+		claimed, err := queryOne(ctx, tx, `
+			SELECT COALESCE(quiescence_executor_id = $2, FALSE) FROM session WHERE id = $1
+		`, pgx.RowTo[bool], session.ID, work.ExecutorID)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			return ErrNotFound
+		}
+		return clearSessionQuiescence(ctx, tx, session)
+	})
+}
+
 // clearSessionQuiescence drops the session request, its lease, and legacy
 // task-boundary markers. Callers hold the session lock.
 func clearSessionQuiescence(ctx context.Context, tx pgx.Tx, session sessionRow) error {
 	if err := execSQL(ctx, tx, `
 		UPDATE session SET quiescence_requested_at = NULL, quiescence_executor_id = NULL,
-		    quiescence_executor_expires_at = NULL
+		    quiescence_executor_expires_at = NULL, quiescence_reconcile_attempts = 0
 		WHERE id = $1
 	`, session.ID); err != nil {
 		return err
