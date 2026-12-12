@@ -47,6 +47,7 @@ export function HarnessFields({
 }) {
   const set = <K extends keyof HarnessDraft>(field: K, value: HarnessDraft[K]) =>
     onChange({ ...draft, [field]: value });
+  const setWorkerPool = (workerPool: string) => onChange({ ...draft, workerPool, workerPoolNamespace: undefined });
   const byo = draft.adapter === "byo";
 
   return (
@@ -132,7 +133,9 @@ export function HarnessFields({
         extra={
           pools.error
             ? `Could not list worker pools (${pools.error}). Type the name of one in this namespace.`
-            : "The Substrate worker pool, in the harness's namespace, whose machines run this harness's agents."
+            : draft.workerPoolNamespace
+              ? `The Substrate worker pool in namespace ${draft.workerPoolNamespace} whose machines run this harness's agents. Picking another pool picks one in the harness's namespace.`
+              : "The Substrate worker pool, in the harness's namespace, whose machines run this harness's agents."
         }
       >
         {pools.error ? (
@@ -140,7 +143,7 @@ export function HarnessFields({
             id="harness-worker-pool"
             data-testid="harness-worker-pool"
             value={draft.workerPool}
-            onChange={(event) => set("workerPool", event.target.value)}
+            onChange={(event) => setWorkerPool(event.target.value)}
             placeholder={DEFAULT_HARNESS_WORKER_POOL}
           />
         ) : (
@@ -152,7 +155,7 @@ export function HarnessFields({
             loading={pools.loading}
             allowTyped
             value={draft.workerPool || undefined}
-            onChange={(value) => set("workerPool", value)}
+            onChange={setWorkerPool}
             empty="No worker pools in this namespace"
           />
         )}

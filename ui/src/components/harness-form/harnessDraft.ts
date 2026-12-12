@@ -13,6 +13,8 @@ export interface HarnessDraft {
   command: string[];
   args: string[];
   workerPool: string;
+  /** Set only while the draft keeps a pool in another namespace; the form shows it but cannot pick one. */
+  workerPoolNamespace?: string;
   snapshotLocation: string;
 }
 
@@ -51,6 +53,7 @@ export function harnessDraftFromSpec(spec: HarnessSpec): HarnessDraft {
     command: [...(spec.workload?.command ?? [])],
     args: [...(spec.workload?.args ?? [])],
     workerPool: spec.substrate?.workerPoolRef?.name ?? "",
+    ...(spec.substrate?.workerPoolRef?.namespace ? { workerPoolNamespace: spec.substrate.workerPoolRef.namespace } : {}),
     snapshotLocation: spec.substrate?.snapshotPolicy?.location ?? "",
   };
 }
