@@ -42,19 +42,14 @@ func TestResolveWorkerPoolAcrossNamespaces(t *testing.T) {
 }
 
 func TestRevisionPoolNamespaceIdentity(t *testing.T) {
-	local := translator.Revision{Namespace: "team-a", AgentName: "helper", WorkerPoolName: "shared", CPU: "1", Memory: "1Gi"}
-	explicitLocal := local
-	explicitLocal.WorkerPoolNamespace = "team-a"
+	local := translator.Revision{Namespace: "team-a", AgentName: "helper", WorkerPoolName: "shared", WorkerPoolNamespace: "team-a", CPU: "1", Memory: "1Gi"}
 	shared := local
 	shared.WorkerPoolNamespace = "ate-workers"
 
 	localID, err := local.Digest()
 	require.NoError(t, err)
-	explicitID, err := explicitLocal.Digest()
-	require.NoError(t, err)
 	sharedID, err := shared.Digest()
 	require.NoError(t, err)
-	require.Equal(t, localID, explicitID, "an unset pool namespace must keep existing revision identities")
 	require.NotEqual(t, localID, sharedID, "moving to another pool namespace must prepare a new revision")
 }
 

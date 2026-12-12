@@ -183,7 +183,7 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 	if err != nil {
 		return nil, err
 	}
-	result.WorkerPoolNamespace = workerPool.Namespace
+	result.WorkerPoolName, result.WorkerPoolNamespace = workerPool.Name, workerPool.Namespace
 	result.AgentName = agent.Name
 	result.HarnessType = harnessType(harness)
 	if workspace != nil {

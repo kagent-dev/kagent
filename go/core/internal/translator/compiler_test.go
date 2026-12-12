@@ -408,6 +408,7 @@ func TestCompileAgentResolvesWorkerPoolSandboxClass(t *testing.T) {
 					require.Equal(t, "1Gi", result.Memory)
 					require.Equal(t, tt.class, result.SandboxClass)
 					require.Equal(t, "selected", result.WorkerPoolName)
+					require.Equal(t, "test", result.WorkerPoolNamespace, "a reference without a namespace keeps hashing the Agent's namespace")
 					require.Equal(t, "test", result.Namespace)
 					require.Equal(t, harnessType, result.HarnessType)
 					digest, err := result.Digest()
