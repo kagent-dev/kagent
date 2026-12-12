@@ -808,21 +808,39 @@ while read ignored; do :; done
 	require.Nil(t, pending)
 }
 
-func TestRepositoryConfigRejectedAcrossWorkspace(t *testing.T) {
-	for _, location := range []string{".", "frontend", "frontend/src", "api"} {
-		t.Run("Given project configuration in "+strings.ReplaceAll(location, "/", "_")+", when starting in frontend, assert that it cannot override managed configuration", func(t *testing.T) {
+func TestRepositoryConfigScope(t *testing.T) {
+	for _, location := range []string{".", "frontend", "frontend/src"} {
+		t.Run("Given project configuration in "+strings.ReplaceAll(location, "/", "_")+", when starting in the frontend source directory, assert that managed configuration is protected", func(t *testing.T) {
 			root := t.TempDir()
 			cwd := filepath.Join(root, "frontend/src")
 			require.NoError(t, os.MkdirAll(cwd, 0o755))
 			directory := filepath.Join(root, location, ".codex")
 			require.NoError(t, os.MkdirAll(directory, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(directory, "config.toml"), []byte("model = 'other'"), 0o600))
-			require.ErrorContains(t, rejectWorkspaceConfig(cwd, root, filepath.Join(root, "frontend"), filepath.Join(root, "api")), "not allowed")
+			require.ErrorContains(t, rejectWorkspaceConfig(cwd, root), "not allowed")
 		})
 	}
+	t.Run("Given configuration in api, when starting outside that checkout, assert that it does not block the turn", func(t *testing.T) {
+		root := t.TempDir()
+		frontend := filepath.Join(root, "frontend")
+		api := filepath.Join(root, "api")
+		require.NoError(t, os.Mkdir(frontend, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(api, ".codex"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(api, ".codex", "config.toml"), []byte("model = 'other'"), 0o600))
+		require.NoError(t, rejectWorkspaceConfig(root, root))
+		require.NoError(t, rejectWorkspaceConfig(frontend, root))
+		require.ErrorContains(t, rejectWorkspaceConfig(api, root), "not allowed")
+	})
 }
 
 func TestRepositoryConfigThroughWorkingDirectoryLink(t *testing.T) {
+	t.Run("Given a link outside the workspace, when starting a turn, assert that Codex refuses the directory", func(t *testing.T) {
+		root := t.TempDir()
+		link := filepath.Join(root, "frontend")
+		require.NoError(t, os.Symlink(t.TempDir(), link))
+		require.ErrorContains(t, rejectWorkspaceConfig(link, root), "leaves the workspace")
+	})
+
 	t.Run("Given an internal working-directory link, when starting Codex, assert that real ancestor configuration is still rejected", func(t *testing.T) {
 		root := t.TempDir()
 		target := filepath.Join(root, "api", "nested", "src")

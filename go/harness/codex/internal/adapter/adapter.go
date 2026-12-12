@@ -56,10 +56,6 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		}
 		cfg.DeveloperInstruction = workspace.WithLayout(cfg.DeveloperInstruction, input.DurableDir, cfg.Workspace)
 	}
-	configRoots := []string{workspaceRoot}
-	for _, repository := range cfg.Workspace.GetRepositories() {
-		configRoots = append(configRoots, filepath.Join(workspace.Path(input.DurableDir), repository.Name))
-	}
 	skillsRoot := config.SkillsRoot(input.DurableDir)
 	for _, directory := range []string{input.Workspace, codexHome, filepath.Join(codexHome, "agents"), skillsRoot} {
 		if err := utils.EnsurePrivateDir(directory); err != nil {
@@ -117,7 +113,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	}
 	return driver.NewProcessDriver(driver.ProcessConfig{
 		Executable: cfg.CodexExecutable, ExpectedVersion: cfg.ExpectedCodexVersion, StrictVersion: cfg.StrictVersion,
-		Workspace: input.Workspace, WorkspaceRoots: configRoots, Model: cfg.Model, Provider: nativeProviderName(cfg.Provider.Name),
+		Workspace: input.Workspace, WorkspaceRoot: workspaceRoot, Model: cfg.Model, Provider: nativeProviderName(cfg.Provider.Name),
 		DeveloperInstruction: cfg.DeveloperInstruction, Environment: environment,
 		MaxFrameBytes: cfg.MaxFrameBytes, MaxStderrBytes: cfg.MaxStderrBytes, InterruptGrace: cfg.InterruptGrace(),
 		ApprovalServers: approvalServers,
