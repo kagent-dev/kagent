@@ -12,7 +12,8 @@ import (
 )
 
 const sandboxInstructions = `Use standalone Sandboxes for commands and files; their lifetime is independent of Sessions.
-Discover a prepared SandboxTemplate with the programs needed for the task. Sandboxes currently have no allowed network egress; upload inputs and use dependencies already in the image. Work in /data/workspace.
+Discover a prepared SandboxTemplate with the programs needed for the task. Sandboxes currently have no allowed network egress; upload inputs and use dependencies already in the image.
+Commands start in the template's workingDir or /data/workspace by default. File paths are always relative to /data/workspace unless absolute.
 Create with a unique request_id retained for retries, or reuse a sandbox belonging to the task. Check state, operation, and expires_at before work. Activity does not extend expiration.
 Start a process once, retain its process_id, and use get_sandbox_process to check terminal status and exit_code. A lost start response may mean the process is running: never blindly retry a start.
 Read output with read_sandbox_outputs, decode base64, and continue with both returned byte offsets. Empty output does not mean completion. read_sandbox_file pages text and returns images you can see. File writes and output reads are limited to 1 MiB; file writes replace the destination.

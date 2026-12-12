@@ -256,10 +256,19 @@ func TestSandboxCLIExecAndExitStatus(t *testing.T) {
 			defer s.mu.Unlock()
 			require.Equal(t, 1, s.starts)
 			require.Equal(t, []string{"python3", "-c", "print('hello')"}, s.command.Command)
-			require.Equal(t, "/data/workspace", s.command.Cwd)
+			require.Empty(t, s.command.Cwd, "the guest chooses the template's starting directory")
 			require.Equal(t, map[string]string{"MODE": "test"}, s.command.Env)
 		})
 	}
+}
+
+func TestSandboxCLIExecExplicitDirectory(t *testing.T) {
+	s, endpoint := newSandboxTestServer(t)
+	_, _, err := runSandboxCLI(t, endpoint, "exec", sandboxTestID, "--cwd", "/data/workspace/api", "--", "pwd")
+	require.NoError(t, err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	require.Equal(t, "/data/workspace/api", s.command.Cwd)
 }
 
 func TestSandboxCLIUncertainStartIsNotRetried(t *testing.T) {
@@ -387,7 +396,7 @@ func TestSandboxCLIWithGuest(t *testing.T) {
 	require.NoError(t, os.WriteFile(input, []byte("hello"), 0600))
 	_, _, err = runSandboxCLI(t, endpoint, "upload", sandboxTestID, input, "input.txt")
 	require.NoError(t, err)
-	out, stderr, err := runSandboxCLI(t, endpoint, "exec", sandboxTestID, "--cwd", cfg.Workspace, "--", "sh", "-c", "tr a-z A-Z < input.txt > output.txt; printf done; printf warning >&2; exit 7")
+	out, stderr, err := runSandboxCLI(t, endpoint, "exec", sandboxTestID, "--", "sh", "-c", "tr a-z A-Z < input.txt > output.txt; printf done; printf warning >&2; exit 7")
 	var exitError interface{ ExitCode() int }
 	require.ErrorAs(t, err, &exitError)
 	require.Equal(t, 7, exitError.ExitCode())

@@ -54,6 +54,22 @@ Repository order does not select a default. Every repository must finish before
 the workspace is published. The existing three-minute checkout budget covers
 the complete set. Each entry retains its own ref and credential reference.
 
+## Relative paths
+
+With `workingDir: frontend`, commands start in `/data/workspace/frontend`.
+Sandbox file transfers always use the workspace root so callers can address
+every checkout by its name, even when commands start in a nested directory.
+
+| Operation | Frontend README | API README |
+| --- | --- | --- |
+| Command or Go ADK file tool | `README.md` | `../api/README.md` |
+| Sandbox file API, CLI upload/download or MCP file tool | `frontend/README.md` | `api/README.md` |
+
+`kagent sandbox exec` uses the guest's starting directory unless you pass
+`--cwd`. A process override affects only that command.
+
+## Instructions
+
 The starting directory also controls native instruction discovery. Codex loads
 the instruction chain leading to that directory, not its siblings. For named
 checkouts kagent supplies a short directory map and asks Codex to read applicable
@@ -62,8 +78,7 @@ nested guidance. It does not merge the contents into a global instruction file.
 Instructions retain their directory scope. This guidance is model behavior,
 not enforced access control. Claude retains its native instruction loading.
 Go ADK prepares the files and uses the chosen directory for its tools; it does
-not acquire Codex's instruction loader. The Sandbox guest starts commands in
-the selected directory while its file API retains the complete workspace root.
+not acquire Codex's instruction loader.
 
 Repository selection belongs to the concrete Agent. AgentTemplates contain reusable
 behavior and have no workspace field, including when used inline. Several Agents
