@@ -45,6 +45,12 @@ def test_shared_go_agent_contract():
         {"agent": {"model": {"openai": {}, "anthropic": {}}}},
         {"runtime": {"max_content_length": -1}},
         {"future_setting": True, "runtime": {"max_content_length": -1}},
+        {
+            "workspace": {
+                "repositories": [{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}],
+                "working_dir": "api-v2/src",
+            }
+        },
     ],
 )
 def test_invalid_contract(value):

@@ -20,6 +20,8 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 		return map[string]any{"repositories": items}
 	}
 	publicRepo := map[string]any{"url": "https://github.com/org/repo.git", "ref": "main"}
+	frontend := map[string]any{"name": "frontend", "url": "https://github.com/org/frontend.git", "ref": "main"}
+	api := map[string]any{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}
 	for _, resource := range []struct {
 		kind   string
 		object ctrlclient.Object
@@ -36,8 +38,13 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 			{"empty", map[string]any{}, ""},
 			{"empty-list", map[string]any{"repositories": []any{}}, ""},
 			{"two-repositories", repositories(publicRepo, map[string]any{"url": "https://github.com/org/other.git", "ref": "main"}), "multiple repositories require a name"},
-			{"named-pair", map[string]any{"workingDir": "frontend", "repositories": []any{map[string]any{"name": "frontend", "url": "https://github.com/org/frontend.git", "ref": "main"}, map[string]any{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}}}, ""},
-			{"named-single", repositories(map[string]any{"name": "frontend", "url": "https://github.com/org/frontend.git", "ref": "main"}), ""},
+			{"named-pair", map[string]any{"workingDir": "frontend", "repositories": []any{frontend, api}}, ""},
+			{"named-single", repositories(frontend), ""},
+			{"named-root", map[string]any{"workingDir": ".", "repositories": []any{frontend, api}}, ""},
+			{"named-nested", map[string]any{"workingDir": "api/src", "repositories": []any{frontend, api}}, ""},
+			{"unnamed-nested", map[string]any{"workingDir": "src/app", "repositories": []any{publicRepo}}, ""},
+			{"unknown-checkout", map[string]any{"workingDir": "backend", "repositories": []any{frontend, api}}, "checkout name"},
+			{"partial-match", map[string]any{"workingDir": "api-v2/src", "repositories": []any{api}}, "checkout name"},
 			{"duplicate-name", repositories(map[string]any{"name": "api", "url": "https://github.com/org/frontend.git", "ref": "main"}, map[string]any{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}), "repository names must be unique"},
 			{"invalid-name", repositories(map[string]any{"name": "../api", "url": "https://github.com/org/api.git", "ref": "main"}), "name"},
 			{"traversal", map[string]any{"repositories": []any{publicRepo}, "workingDir": "frontend/../api"}, "workingDir"},

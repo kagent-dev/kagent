@@ -9,7 +9,7 @@ import corev1 "k8s.io/api/core/v1"
 // An empty object selects an empty workspace.
 // +kubebuilder:validation:XValidation:rule="!has(self.repositories) || size(self.repositories) <= 1 || self.repositories.all(r, has(r.name))",message="multiple repositories require a name for every checkout"
 // +kubebuilder:validation:XValidation:rule="!has(self.repositories) || self.repositories.all(r, !has(r.name) || self.repositories.filter(x, has(x.name) && x.name == r.name).size() == 1)",message="repository names must be unique"
-// +kubebuilder:validation:XValidation:rule="!has(self.workingDir) || self.workingDir == '.' || (has(self.repositories) && size(self.repositories) > 0)",message="workingDir requires a repository or must be '.'"
+// +kubebuilder:validation:XValidation:rule="!has(self.workingDir) || self.workingDir == '.' || (has(self.repositories) && self.repositories.exists(r, !has(r.name) || self.workingDir == r.name || self.workingDir.startsWith(r.name + '/')))",message="a non-root workingDir requires a repository and must start with an exact checkout name for named repositories"
 type WorkspaceSpec struct {
 	// Repositories selects the Git repositories to check out during preparation.
 	// Named repositories occupy /data/workspace/<name>. A single unnamed
@@ -19,7 +19,8 @@ type WorkspaceSpec struct {
 	// +optional
 	Repositories []GitWorkspaceSource `json:"repositories,omitempty"`
 	// WorkingDir selects the starting directory relative to /data/workspace.
-	// Omitted or '.' selects the workspace root. It must exist after preparation.
+	// Omitted or '.' selects the workspace root. For named repositories, any
+	// other path must start with a checkout name. The directory must exist after preparation.
 	// +kubebuilder:validation:Pattern=`^(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$`
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional

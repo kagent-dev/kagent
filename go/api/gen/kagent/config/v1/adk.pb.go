@@ -3488,16 +3488,17 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"runtime.telemetry.service_identity\x12bruntime telemetry resource_attributes must not override compiled service.name or service.namespace\x1ac!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)R\ttelemetry\x12I\n" +
 	"\rbuiltin_tools\x18\v \x01(\v2$.kagent.config.v1.BuiltinToolsConfigR\fbuiltinToolsB\a\n" +
 	"\x05_portB\x15\n" +
-	"\x13_max_content_length\"\xd7\x05\n" +
+	"\x13_max_content_length\"\x83\b\n" +
 	"\x12GitWorkspaceConfig\x12'\n" +
 	"\x03url\x18\x01 \x01(\tB\x15\xbaH\x12\xd8\x01\x01r\r\x18\x80\x10:\bhttps://R\x03url\x12<\n" +
 	"\x03ref\x18\x02 \x01(\tB*\xbaH'\xd8\x01\x01r\"\x18\x80\x022\x1d^[A-Za-z0-9][A-Za-z0-9._/-]*$R\x03ref\x12$\n" +
 	"\rauthorization\x18\x03 \x01(\bR\rauthorization\x12S\n" +
 	"\frepositories\x18\x04 \x03(\v2%.kagent.config.v1.GitRepositoryConfigB\b\xbaH\x05\x92\x01\x02\x10\x10R\frepositories\x12q\n" +
 	"\vworking_dir\x18\x05 \x01(\tBP\xbaHM\xd8\x01\x01rH\x18\x80\b2C^(\\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$R\n" +
-	"workingDir:\xeb\x02\xbaH\xe7\x02\x1a\xd3\x01\n" +
+	"workingDir:\x97\x05\xbaH\x93\x05\x1a\xd3\x01\n" +
 	"\x15workspace.source_form\x12?workspace requires either a legacy source or named repositories\x1aythis.repositories.size() > 0 ? this.url == '' && this.ref == '' && !this.authorization : this.url != '' && this.ref != ''\x1a\x8e\x01\n" +
-	"\x16workspace.unique_names\x12\x1frepository names must be unique\x1aSthis.repositories.all(r, this.repositories.filter(x, x.name == r.name).size() == 1)\"\xe0\x01\n" +
+	"\x16workspace.unique_names\x12\x1frepository names must be unique\x1aSthis.repositories.all(r, this.repositories.filter(x, x.name == r.name).size() == 1)\x1a\xa9\x02\n" +
+	"\x15workspace.working_dir\x12Sa non-root workingDir must start with an exact checkout name for named repositories\x1a\xba\x01this.repositories.size() == 0 || this.working_dir == '' || this.working_dir == '.' || this.repositories.exists(r, this.working_dir == r.name || this.working_dir.startsWith(r.name + '/'))\"\xe0\x01\n" +
 	"\x13GitRepositoryConfig\x12>\n" +
 	"\x04name\x18\x01 \x01(\tB*\xbaH'r%\x10\x01\x18?2\x1f^[a-z0-9]([-a-z0-9]*[a-z0-9])?$R\x04name\x12&\n" +
 	"\x03url\x18\x02 \x01(\tB\x14\xbaH\x11r\x0f\x10\x01\x18\x80\x10:\bhttps://R\x03url\x12;\n" +
