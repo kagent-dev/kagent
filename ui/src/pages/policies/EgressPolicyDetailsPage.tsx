@@ -22,6 +22,8 @@ import {
   useInvalidateEgressPolicies,
   useSandboxTemplates,
   type EgressAppliedState,
+  destinationRules,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicyUser,
 } from "@/api";
@@ -30,6 +32,24 @@ import { buildPath, egressPoliciesTab, paths } from "@/router/routes";
 const { Text } = Typography;
 
 // region Helpers
+
+/** One table row per rule, or one for a destination without rules. The first row of each destination spans the rest. */
+interface RuleRow {
+  key: string;
+  origin: string;
+  rule?: EgressRule;
+  /** Rows the origin cell covers: the rule count on a destination's first row, 0 on the others. */
+  span: number;
+}
+
+function ruleRows(destinations: readonly EgressDestination[]): RuleRow[] {
+  return destinations.flatMap((destination) => {
+    const { origin } = destination;
+    const rules = destinationRules(destination);
+    if (rules.length === 0) return [{ key: origin, origin, span: 1 }];
+    return rules.map((rule, index) => ({ key: `${origin}#${index}`, origin, rule, span: index === 0 ? rules.length : 0 }));
+  });
+}
 
 function AppliedStatus({ user }: { user: EgressPolicyUser }) {
   const theme = useTheme();
@@ -71,57 +91,59 @@ export function EgressPolicyDetailsPage() {
   const usersError = agents.error ?? sandboxTemplates.error;
   const mono = { fontFamily: theme.font.mono };
 
-  const destinationColumns: ColumnsType<EgressDestination> = [
+  const destinationColumns: ColumnsType<RuleRow> = [
     {
       title: egressCopy.destinationColumns.origin,
       key: "origin",
+      // The origin spans its destination's rules.
+      onCell: (row) => ({ rowSpan: row.span }),
       render: (_, row) => <Text css={mono}>{row.origin}</Text>,
     },
     {
       title: egressCopy.destinationColumns.header,
       key: "header",
-      render: (_, row) => (row.authentication ? <Text css={mono}>{row.authentication.header}</Text> : "—"),
+      render: (_, row) => (row.rule ? <Text css={mono}>{row.rule.header}</Text> : "—"),
     },
     {
       title: egressCopy.destinationColumns.prefix,
       key: "prefix",
       // Quoted, so a trailing space stays visible.
-      render: (_, row) => (row.authentication?.prefix ? <Text css={mono}>"{row.authentication.prefix}"</Text> : "—"),
+      render: (_, row) => (row.rule?.prefix ? <Text css={mono}>"{row.rule.prefix}"</Text> : "—"),
     },
     {
       title: egressCopy.destinationColumns.credential,
       key: "credential",
       render: (_, row) => {
-        const auth = row.authentication;
-        if (auth?.secretKeyRef) {
+        const rule = row.rule;
+        if (rule?.secretKeyRef) {
           return (
             <Space size={4} wrap>
               <Tag>{egressCopy.auth.secret}</Tag>
               <Text css={mono}>
-                {auth.secretKeyRef.name}/{auth.secretKeyRef.key}
+                {rule.secretKeyRef.name}/{rule.secretKeyRef.key}
               </Text>
             </Space>
           );
         }
-        if (auth?.actorJwt) {
+        if (rule?.actorJwt) {
           return (
             <Space size={4} wrap>
               <Tag>{egressCopy.auth.actorJwt}</Tag>
-              <Text css={mono}>{auth.actorJwt.audiences.join(", ")}</Text>
+              <Text css={mono}>{rule.actorJwt.audiences.join(", ")}</Text>
             </Space>
           );
         }
-        if (auth?.credentialProvider) {
+        if (rule?.credentialProvider) {
           return (
             <Space size={4} wrap>
               <Tag>{egressCopy.auth.credentialProvider}</Tag>
               <Text css={mono}>
-                {auth.credentialProvider.name}/{auth.credentialProvider.path}
+                {rule.credentialProvider.name}/{rule.credentialProvider.path}
               </Text>
             </Space>
           );
         }
-        return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noAuth}</Text>;
+        return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noRules}</Text>;
       },
     },
   ];
@@ -211,11 +233,11 @@ export function EgressPolicyDetailsPage() {
         {!missing && !policy.error ? (
           <Card title={egressCopy.details.destinations} data-testid="egress-policy-destinations">
             {policy.data ? (
-              <Table<EgressDestination>
-                rowKey="origin"
+              <Table<RuleRow>
+                rowKey="key"
                 size="small"
                 columns={destinationColumns}
-                dataSource={policy.data.resource.spec.destinations}
+                dataSource={ruleRows(policy.data.resource.spec.destinations)}
                 pagination={false}
                 scroll={{ x: "max-content" }}
               />

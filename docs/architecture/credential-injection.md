@@ -131,8 +131,8 @@ An EgressPolicy destination, or the Git repository of an Agent or SandboxTemplat
 credential from a provider other than the built-in Kubernetes Secret provider:
 
 ```yaml
-authentication:
-  header: Authorization
+rules:
+- header: Authorization
   prefix: "token "
   credentialProvider:
     name: github-app.example.com
@@ -214,13 +214,18 @@ EgressPolicy uses the same token settings as an alternative to `secretKeyRef`:
 spec:
   destinations:
     - origin: https://my-service.example.com
-      authentication:
-        header: Authorization
+      rules:
+      - header: Authorization
         prefix: "Bearer "
         actorJwt:
           audiences: [my-service]
           expirationSeconds: 900
 ```
+
+An Actor JWT rule can sit beside Secret or provider rules on the same
+destination, one rule per header; see
+[Call an API with a credential](egress-policies.md#call-an-api-with-a-credential).
+The single-rule `authentication` field is deprecated in favour of `rules`.
 
 EgressPolicy retains its explicit header and prefix. A client must send that
 header for the gateway to replace it; arbitrary tools and BYO clients supply

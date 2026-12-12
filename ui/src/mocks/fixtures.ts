@@ -1127,7 +1127,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://api.github.com",
-        authentication: { header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } },
+        rules: [{ header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } }],
       },
       { origin: "https://*.githubusercontent.com" },
     ],
@@ -1136,11 +1136,15 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://tools.internal.example.com",
-        authentication: {
-          header: "Authorization",
-          prefix: "Bearer ",
-          actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
-        },
+        // Two rules, one header each: the caller's identity and the service's own key.
+        rules: [
+          {
+            header: "Authorization",
+            prefix: "Bearer ",
+            actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
+          },
+          { header: "X-API-Key", secretKeyRef: { name: "tools-api-key", key: "key" } },
+        ],
       },
     ],
   }),
@@ -1151,6 +1155,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://warehouse.example.com:8443",
+        // The deprecated single-credential field, which the CRD still accepts.
         authentication: { header: "X-API-Key", secretKeyRef: { name: "warehouse-credentials", key: "api-key" } },
       },
     ],

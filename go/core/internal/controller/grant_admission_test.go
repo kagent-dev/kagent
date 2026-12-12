@@ -141,7 +141,7 @@ func TestAgentGrantAdmissionReservesTokenPassthroughOrigins(t *testing.T) {
 		// Any Secret header on a passthrough origin conflicts, not just the target's.
 		for _, header := range []string{"Authorization", "X-API-Key"} {
 			policies.UpdateObject(&v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "keys"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{
-				Origin: origin, Authentication: &v1alpha3.EgressAuthentication{Header: header, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}},
+				Origin: origin, Authentication: &v1alpha3.EgressRule{Header: header, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}},
 			}}}})
 			synctest.Wait()
 			require.NotEmpty(t, collections.Reconciliations.GetKey(initial.ResourceName()).EgressConflict, header)

@@ -61,7 +61,7 @@ func TestCompileActorJWTCredentials(t *testing.T) {
 		require.Equal(t, []string{"service"}, binding.ActorJWT.Audiences)
 		require.Equal(t, int64(900), binding.ActorJWT.ExpirationSeconds)
 	}
-	policy := &v1alpha3.EgressPolicy{Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: "https://api.example.com", Authentication: &v1alpha3.EgressAuthentication{Header: "X-Actor", ActorJWT: token}}}}}
+	policy := &v1alpha3.EgressPolicy{Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: "https://api.example.com", Authentication: &v1alpha3.EgressRule{Header: "X-Actor", ActorJWT: token}}}}}
 	access, err := compileEgressPolicy("team", policy, func(string) (*corev1.Secret, error) { t.Fatal("Actor JWT must not resolve a Secret"); return nil, nil })
 	require.NoError(t, err)
 	require.Equal(t, "x-actor", access.Credentials[0].Header)

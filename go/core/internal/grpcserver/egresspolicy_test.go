@@ -117,14 +117,14 @@ func TestEgressPolicyCatalog(t *testing.T) {
 		{name: "a conflicting name", mutate: func(t *testing.T, r *apiv1.CreateEgressPolicyRequest) {
 			r.Resource.Value.Fields["metadata"] = structpb.NewStructValue(&structpb.Struct{Fields: map[string]*structpb.Value{"name": structpb.NewStringValue("other")}})
 		}},
-		{name: "authentication on a wildcard origin", message: "authentication requires an exact HTTP(S) origin", mutate: func(t *testing.T, r *apiv1.CreateEgressPolicyRequest) {
+		{name: "a rule on a wildcard origin", message: "rules require an exact HTTP(S) origin", mutate: func(t *testing.T, r *apiv1.CreateEgressPolicyRequest) {
 			policy := testEgressPolicy("https://*.example.com")
-			policy.Spec.Destinations[0].Authentication = testSecretAuthentication("Authorization")
+			policy.Spec.Destinations[0].Rules = []v1alpha3.EgressRule{testSecretRule("Authorization")}
 			r.Resource = structured(t, policy, v1alpha3.EgressPolicyKind)
 		}},
 		{name: "a blocked credential header", message: "this header cannot carry an egress credential", mutate: func(t *testing.T, r *apiv1.CreateEgressPolicyRequest) {
 			policy := testEgressPolicy("https://api.example.com")
-			policy.Spec.Destinations[0].Authentication = testSecretAuthentication("Cookie")
+			policy.Spec.Destinations[0].Rules = []v1alpha3.EgressRule{testSecretRule("Cookie")}
 			r.Resource = structured(t, policy, v1alpha3.EgressPolicyKind)
 		}},
 		{name: "more than 64 destinations", message: "must have at most 64 items", mutate: func(t *testing.T, r *apiv1.CreateEgressPolicyRequest) {
@@ -152,7 +152,7 @@ func TestEgressPolicyCatalog(t *testing.T) {
 		_, err := fixture.client.CreateEgressPolicy(fixture.ctx, &apiv1.CreateEgressPolicyRequest{Ref: ref, Resource: structured(t, testEgressPolicy("https://api.example.com"), v1alpha3.EgressPolicyKind)})
 		require.NoError(t, err)
 		invalid := testEgressPolicy("https://api.example.com")
-		invalid.Spec.Destinations[0].Authentication = testSecretAuthentication("Host")
+		invalid.Spec.Destinations[0].Rules = []v1alpha3.EgressRule{testSecretRule("Host")}
 		_, err = fixture.client.UpdateEgressPolicy(fixture.ctx, &apiv1.UpdateEgressPolicyRequest{Ref: ref, Resource: structured(t, invalid, v1alpha3.EgressPolicyKind)})
 		require.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
 		require.Contains(t, status.Convert(err).Message(), "this header cannot carry an egress credential")
@@ -216,8 +216,8 @@ func testEgressPolicy(origins ...string) *v1alpha3.EgressPolicy {
 	return &v1alpha3.EgressPolicy{Spec: v1alpha3.EgressPolicySpec{Destinations: destinations}}
 }
 
-func testSecretAuthentication(header string) *v1alpha3.EgressAuthentication {
-	return &v1alpha3.EgressAuthentication{
+func testSecretRule(header string) v1alpha3.EgressRule {
+	return v1alpha3.EgressRule{
 		Header:       header,
 		SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "credentials"}, Key: "token"},
 	}

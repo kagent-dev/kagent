@@ -9,8 +9,12 @@ import {
   draftIssues,
   emptyDestination,
   emptyPolicyDraft,
+  emptyRule,
   policyNameProblem,
   resourceFromDraft,
+  ruleFieldKey,
+  type DestinationDraft,
+  type RuleDraft,
 } from "./egressPolicyDraft";
 import { egressCopy } from "./egressPolicyCopy";
 
@@ -24,14 +28,27 @@ const policy: EgressPolicy = {
     metadata: { name: "github", namespace: "kagent", resourceVersion: "7", labels: { team: "infra" } },
     spec: {
       destinations: [
-        { origin: "https://api.github.com", authentication: { header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "gh", key: "token" } } },
-        { origin: "https://tools.example.com", authentication: { header: "Authorization", actorJwt: { audiences: ["tools"], expirationSeconds: 600 } } },
-        { origin: "https://git.example.com", authentication: { header: "Authorization", prefix: "token ", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } },
+        { origin: "https://api.github.com", rules: [{ header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "gh", key: "token" } }] },
+        {
+          origin: "https://tools.example.com",
+          rules: [
+            { header: "Authorization", actorJwt: { audiences: ["tools"], expirationSeconds: 600 } },
+            { header: "X-API-Key", secretKeyRef: { name: "tools", key: "key" } },
+          ],
+        },
         { origin: "https://*.example.org" },
+        { origin: "https://git.example.com", rules: [{ header: "Authorization", prefix: "token ", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } }] },
       ],
     },
   },
 };
+
+const rule = (patch: Partial<RuleDraft>): RuleDraft => ({ ...emptyRule(), ...patch });
+const destination = (origin: string, ...rules: RuleDraft[]): DestinationDraft => ({
+  ...emptyDestination(),
+  origin,
+  ...(rules.length ? { rules } : {}),
+});
 
 describe("egress policy draft", () => {
   it("round-trips a policy and keeps the metadata an update needs", () => {
@@ -45,20 +62,73 @@ describe("egress policy draft", () => {
     const draft = emptyPolicyDraft("kagent");
     draft.name = "new";
     draft.destinations = [
-      { ...emptyDestination(), origin: " https://api.example.com ", auth: "secret", header: "X-API-Key", secretName: "s", secretKey: "k", audiences: ["left-over"] },
+      destination(" https://api.example.com ", rule({ auth: "secret", header: "X-API-Key", secretName: "s", secretKey: "k", audiences: ["left-over"] })),
     ];
     expect(resourceFromDraft(draft).spec.destinations).toEqual([
-      { origin: "https://api.example.com", authentication: { header: "X-API-Key", secretKeyRef: { name: "s", key: "k" } } },
+      { origin: "https://api.example.com", rules: [{ header: "X-API-Key", secretKeyRef: { name: "s", key: "k" } }] },
     ]);
+  });
+
+  it("writes rules in card order and leaves out cards set to None", () => {
+    const draft = draftFromPolicy(policy);
+    draft.destinations[0].rules.push(rule({ auth: "none", header: "ignored" }));
+    draft.destinations[2].rules = [rule({ auth: "none" })];
+    const [github, tools, wildcard] = resourceFromDraft(draft, policy.resource).spec.destinations;
+    expect(github.rules).toHaveLength(1);
+    expect(tools.rules?.map((entry) => entry.header)).toEqual(["Authorization", "X-API-Key"]);
+    expect(wildcard).toEqual({ origin: "https://*.example.org" });
+  });
+
+  it("loads the deprecated authentication as the first rule and saves it as rules", () => {
+    const legacy: EgressPolicy = {
+      ...policy,
+      resource: {
+        ...policy.resource,
+        spec: { destinations: [{ origin: "https://api.github.com", authentication: { header: "Authorization", secretKeyRef: { name: "gh", key: "token" } } }] },
+      },
+    };
+    const draft = draftFromPolicy(legacy);
+    expect(draft.destinations[0].rules.map((entry) => entry.auth)).toEqual(["secret"]);
+    expect(resourceFromDraft(draft, legacy.resource).spec.destinations).toEqual([
+      { origin: "https://api.github.com", rules: [{ header: "Authorization", secretKeyRef: { name: "gh", key: "token" } }] },
+    ]);
+  });
+
+  it("keeps a credential provider set through the deprecated authentication", () => {
+    const authentication = { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } };
+    const legacy: EgressPolicy = {
+      ...policy,
+      resource: { ...policy.resource, spec: { destinations: [{ origin: "https://git.example.com", authentication }] } },
+    };
+    const draft = draftFromPolicy(legacy);
+    expect(draft.destinations[0].rules.map((entry) => entry.auth)).toEqual(["credentialProvider"]);
+    expect(resourceFromDraft(draft, legacy.resource).spec.destinations).toEqual([{ origin: "https://git.example.com", rules: [authentication] }]);
+  });
+
+  it("files credential provider problems under the rule's own fields", () => {
+    const draft = emptyPolicyDraft("kagent");
+    const bad = rule({ auth: "credentialProvider", header: "Authorization", providerName: "k8s.io", providerPath: "../other" });
+    const row = destination("https://git.example.com", bad);
+    draft.name = "new";
+    draft.destinations = [row];
+    expect(draftFieldIssues(draft).map((issue) => issue.field)).toEqual([
+      ruleFieldKey(row.id, bad.id, "providerName"),
+      ruleFieldKey(row.id, bad.id, "providerPath"),
+    ]);
+  });
+
+  it("opens a destination without rules on one empty card", () => {
+    const draft = draftFromPolicy(policy);
+    expect(draft.destinations[2].rules.map((entry) => entry.auth)).toEqual(["none"]);
   });
 
   it("reports problems per destination and for the policy", () => {
     const draft = emptyPolicyDraft("kagent");
-    draft.destinations = [{ ...emptyDestination(), origin: "https://*.example.com", auth: "secret", header: "Cookie", secretName: "s", secretKey: "k" }];
+    draft.destinations = [destination("https://*.example.com", rule({ auth: "secret", header: "Cookie", secretName: "s", secretKey: "k" }))];
     const issues = draftIssues(draft);
     expect(issues.policy).toEqual(["Enter a name."]);
     expect(issues.destinations[draft.destinations[0].id]).toEqual([
-      "A wildcard origin can't use authentication.",
+      "A wildcard origin can't have rules.",
       "The Cookie header can't carry a credential.",
     ]);
   });
@@ -78,7 +148,7 @@ describe("egress policy draft", () => {
   it("refuses a namespace that is not a single DNS label", () => {
     const draft = emptyPolicyDraft("team.a");
     draft.name = "github";
-    draft.destinations = [{ ...emptyDestination(), origin: "https://api.github.com" }];
+    draft.destinations = [destination("https://api.github.com")];
     expect(draftIssues(draft).policy).toEqual([egressCopy.form.namespaceInvalid]);
   });
 });
@@ -116,18 +186,56 @@ describe("policyNameProblem", () => {
   it("files each problem under the field that shows it", () => {
     const draft = emptyPolicyDraft("kagent");
     draft.name = "x";
-    const row = { ...emptyDestination(), origin: "https://a.example.com", auth: "secret" as const, prefix: "a\u0001" };
+    const card = rule({ auth: "secret", prefix: "a\u0001" });
+    const row = destination("https://a.example.com", card);
     draft.destinations = [row];
     const fields = draftFieldIssues(draft).map((issue) => issue.field);
     expect(fields).toEqual([
-      destinationFieldKey(row.id, "header"),
-      destinationFieldKey(row.id, "prefix"),
-      destinationFieldKey(row.id, "secretName"),
-      destinationFieldKey(row.id, "secretKey"),
+      ruleFieldKey(row.id, card.id, "header"),
+      ruleFieldKey(row.id, card.id, "prefix"),
+      ruleFieldKey(row.id, card.id, "secretName"),
+      ruleFieldKey(row.id, card.id, "secretKey"),
     ]);
     expect(draftFieldIssues({ ...draft, name: "", namespace: "" }).map((issue) => issue.field).slice(0, 2)).toEqual([
       "name",
       "namespace",
+    ]);
+  });
+});
+
+describe("rule issues", () => {
+  const draftWith = (row: DestinationDraft) => ({ ...emptyPolicyDraft("kagent"), name: "x", destinations: [row] });
+  const secret = (header: string) => rule({ auth: "secret", header, secretName: "s", secretKey: "k" });
+
+  it("files a repeated header, ignoring case, under the later rule only", () => {
+    const first = secret("Authorization");
+    const second = secret("authorization");
+    const row = destination("https://a.example.com", first, second);
+    expect(draftFieldIssues(draftWith(row))).toEqual([
+      { field: ruleFieldKey(row.id, second.id, "header"), message: "Another rule already sets the authorization header." },
+    ]);
+  });
+
+  it("files a wildcard origin's rules under the rule list, not a card", () => {
+    const row = destination("https://*.example.com", secret("Authorization"));
+    expect(draftFieldIssues(draftWith(row))).toEqual([
+      { field: destinationFieldKey(row.id, "rules"), message: "A wildcard origin can't have rules." },
+    ]);
+  });
+
+  it("files each card's own problems under that card", () => {
+    const good = secret("Authorization");
+    const bad = rule({ auth: "actorJwt", header: "X-Token", audiences: [] });
+    const row = destination("https://a.example.com", good, bad);
+    expect(draftFieldIssues(draftWith(row))).toEqual([
+      { field: ruleFieldKey(row.id, bad.id, "audiences"), message: "Add at least one audience." },
+    ]);
+  });
+
+  it("refuses more rules than the CRD allows", () => {
+    const row = destination("https://a.example.com", ...Array.from({ length: 17 }, (_, n) => secret(`X-Key-${n}`)));
+    expect(draftFieldIssues(draftWith(row))).toEqual([
+      { field: destinationFieldKey(row.id, "rules"), message: "Use at most 16 rules." },
     ]);
   });
 });
