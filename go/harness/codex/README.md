@@ -57,6 +57,48 @@ zero retry budgets through an internal test switch while upstream denial
 handling still triggers long backoffs. The built-in Bedrock provider rejects
 retry-budget overrides and retains its bounded native retries.
 
+## Shared reviewer results
+
+When the parent waits for a named Shared child in the same native turn,
+the `Agent` wait result can include `response.result.delegations`. This
+works with the existing Shared binding and `mode` omitted.
+
+```json
+{
+  "status": "completed",
+  "delegations": [
+    {
+      "spawnCallId": "call_123",
+      "binding": "reviewer",
+      "status": "completed",
+      "result": "The patch passes review."
+    }
+  ]
+}
+```
+
+Match each entry to the earlier `spawnAgent` call by `spawnCallId`.
+The outer status describes the wait operation. A wait can time out with no
+outcomes, return a subset of its targets or repeat an earlier outcome.
+The link covers the initial request. Resuming the child or giving it a
+follow-up task ends that association.
+Only count a review once. Verify its binding, child status and returned
+content separately. A completed child can still return an invalid review.
+
+The driver checks the receiver, parent and configured role using
+`thread/read` with `includeTurns: false`. If identity cannot be verified,
+the caller has no attributed result for that child. A parent can also
+finish without waiting. Clients that require reviews should treat missing
+evidence as incomplete.
+
+Successful final text becomes part of the streamed tool artifact and the
+stored A2A task. Anyone authorized to read the task, including read-only
+session viewers, can see it. The driver keeps native thread identifiers,
+child transcript events and provider error details out of these entries.
+The encoded array has a 16 KiB budget. Oversized findings get an `omitted`
+marker in place of the text. If even the metadata cannot fit, the wait
+keeps its original operation result.
+
 ## Human-in-the-loop flow
 
 An MCP binding with `requireApproval: true` is emitted with Codex's default

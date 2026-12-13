@@ -35,6 +35,7 @@ type ProcessConfig struct {
 	MaxStderrBytes       int
 	InterruptGrace       time.Duration
 	ApprovalServers      map[string]struct{}
+	SharedAgents         []string
 	PendingDir           string
 	Tools                ToolCaller
 }
@@ -228,6 +229,11 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, tool *toolCo
 		}
 	}
 	session.translator = newEventTranslator(threadID, turnID)
+	if len(d.config.SharedAgents) > 0 {
+		session.translator.lookupBinding = func(child string) bindingLookup {
+			return client.sharedBinding(ctx, threadID, child, d.config.SharedAgents)
+		}
+	}
 	return d.consume(ctx, session, sink)
 }
 
