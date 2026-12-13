@@ -1,4 +1,4 @@
-ARG UV_VERSION=0.12.3
+ARG UV_VERSION=0.13.15
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
 
 # Match the BYO images' glibc version for Substrate checkpoint/restore.
