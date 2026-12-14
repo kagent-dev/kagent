@@ -48,14 +48,10 @@ function VersionRow({ collapsed }: { collapsed: boolean }) {
   };
   const hideTooltip = () => setTooltipOpen(false);
 
-  const line = { whiteSpace: "nowrap" as const };
-  const tooltip = version.localBuild ? (
-    <div css={line}>{`Commit: ${version.commit} (local)`}</div>
-  ) : (
-    <>
-      <div css={line}>{`Version: ${version.tag}`}</div>
-      {version.commit ? <div css={line}>{`Commit: ${version.commit}`}</div> : null}
-    </>
+  const tooltip = (
+    <div data-testid="sidebar-version-tooltip" css={{ whiteSpace: "nowrap" }}>
+      {version.localBuild ? `Commit: ${version.commit} (local)` : `Version: ${version.tag}`}
+    </div>
   );
 
   // Hover is the pressed overlay at half strength, laid over the chip's own fill.

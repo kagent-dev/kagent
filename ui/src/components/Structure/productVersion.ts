@@ -12,10 +12,8 @@ export interface ProductVersion {
   release: boolean;
   /** The release version, without a `v`; empty on a local build. */
   tag: string;
-  /** The full commit hash; empty when unknown. */
+  /** The full commit hash of a local build; empty on a release or when unknown. */
   commit: string;
-  /** The commit on GitHub; empty unless a release names its commit. */
-  commitUrl: string;
   /** The GitHub release page for `tag`; empty on a local build. */
   releaseNotesUrl: string;
   /** The line logged to the console when the UI loads. */
@@ -44,13 +42,13 @@ const DESCRIBE_SUFFIX = /-g([0-9a-f]{7,40})$/i;
 export function productVersion(version: string, commit: string): ProductVersion | null {
   const release = withoutPrefix(known(version));
   const commitHash = known(commit);
-  const withCommit = (line: string) => (commitHash ? `${line}, commit ${commitHash}` : line);
 
   const describeSha = DESCRIBE_SUFFIX.exec(release)?.[1] ?? "";
   const looksLocal = PLACEHOLDER_VERSION.test(release) || describeSha !== "";
   const hash = commitHash || (release ? describeSha : "");
 
   // A release, or a local-looking version with no hash anywhere, shows the version as given.
+  // A release's tag already names its commit, so the commit is dropped.
   if (release && (!looksLocal || !hash)) {
     return {
       value: release,
@@ -59,13 +57,11 @@ export function productVersion(version: string, commit: string): ProductVersion 
       localBuild: false,
       release: !looksLocal,
       tag: release,
-      commit: commitHash,
-      commitUrl:
-        looksLocal || !commitHash ? "" : `https://github.com/${REPOSITORY}/commit/${commitHash}`,
+      commit: "",
       releaseNotesUrl: looksLocal
         ? ""
         : `https://github.com/${REPOSITORY}/releases/tag/v${release}`,
-      logLine: withCommit(`Version ${release}`),
+      logLine: `Version ${release}`,
     };
   }
   if (hash) {
@@ -78,9 +74,8 @@ export function productVersion(version: string, commit: string): ProductVersion 
       release: false,
       tag: "",
       commit: hash,
-      commitUrl: "",
       releaseNotesUrl: "",
-      logLine: withCommit(`Version ${short} (local build)`),
+      logLine: `Version ${short} (local build), commit ${hash}`,
     };
   }
   return null;

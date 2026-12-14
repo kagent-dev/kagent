@@ -365,22 +365,48 @@ test("app shell: the sidebar footer shows the running version", async ({ page })
     await firstLog;
     // Events and replies share one ordered channel, so a duplicate would arrive before this reply.
     await page.evaluate(() => null);
-    expect(logged.filter((text) => text.startsWith("Version"))).toHaveLength(1);
+    // A release logs its tag alone, once.
+    expect(logged.filter((text) => text.startsWith("Version"))).toEqual([
+      "Version 2026.11.1-patch.0",
+    ]);
     await expect(page.getByTestId("sidebar-footer").locator("> *").last()).toHaveAttribute(
       "data-testid",
       "sidebar-version",
     );
   });
 
-  await test.step("2. a local build shows the short commit hash", async () => {
+  await test.step("2. collapsed, a cut-off release names its full tag in the tooltip", async () => {
+    await page.getByTestId("sidebar-collapse").click();
+    await expect(page.getByTestId("sidebar-collapse")).toHaveAttribute("aria-expanded", "false");
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-testid="app-sidebar"]')!
+        .getAnimations({ subtree: true })
+        .every((animation) => animation.playState !== "running"),
+    );
+    await chip.hover();
+    // The whole tooltip is the one line: no Commit line follows it.
+    const tooltip = page
+      .getByRole("tooltip")
+      .filter({ has: page.getByTestId("sidebar-version-tooltip") });
+    await expect(tooltip).toHaveText("Version: 2026.11.1-patch.0");
+    await expect(tooltip).not.toContainText("Commit");
+    await page.mouse.move(0, 0);
+    await page.getByTestId("sidebar-collapse").click();
+    await expect(page.getByTestId("sidebar-collapse")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  await test.step("3. a local build shows the short commit hash and logs the full one", async () => {
     await page.unrouteAll();
     await serveConfig({ VERSION: "dev", COMMIT: commit });
+    const localLog = page.waitForEvent("console", (message) => message.text().startsWith("Version"));
     await page.reload();
     await expect(chip).toHaveText("a1b2c3d");
     await expect(chip).toHaveAccessibleName(`Version ${commit} (local build)`);
+    expect((await localLog).text()).toBe(`Version a1b2c3d (local build), commit ${commit}`);
   });
 
-  await test.step("3. collapsed, the chip alone shows the whole short hash", async () => {
+  await test.step("4. collapsed, the chip alone shows the whole short hash", async () => {
     await page.getByTestId("sidebar-collapse").click();
     await expect(page.getByTestId("sidebar-collapse")).toHaveAttribute("aria-expanded", "false");
     await expect(version).toHaveText("a1b2c3d");
@@ -396,7 +422,7 @@ test("app shell: the sidebar footer shows the running version", async ({ page })
     await page.getByTestId("sidebar-collapse").click();
   });
 
-  await test.step("4. with neither known, there is no row", async () => {
+  await test.step("5. with neither known, there is no row", async () => {
     await page.unrouteAll();
     await serveConfig({});
     await page.reload();

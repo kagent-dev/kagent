@@ -43,17 +43,11 @@ test("settings: the version chip opens About, which shows and copies the release
     await expect(page.getByTestId("sidebar-settings")).toHaveAttribute("aria-current", "page");
   });
 
-  await test.step("2. About shows the version, the linked commit and release notes", async () => {
+  await test.step("2. About shows the version and release notes, and no commit", async () => {
     await expect(page.getByTestId("about-build")).toHaveText("Version Information");
     await expect(page.getByTestId("about-version-value")).toHaveText("2026.11.1");
-    await expect(page.getByTestId("about-commit-value")).toHaveText(COMMIT);
-    const commitLink = page.getByTestId("about-commit-value").getByRole("link");
-    await expect(commitLink).toHaveAttribute(
-      "href",
-      `https://github.com/kagent-dev/kagent/commit/${COMMIT}`,
-    );
-    await expect(commitLink).toHaveAttribute("target", "_blank");
-    await expect(commitLink).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(page.getByTestId("about-commit")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Copy commit" })).toHaveCount(0);
 
     const notes = page.getByRole("link", { name: "View release notes (opens in a new tab)" });
     await expect(notes).toHaveAttribute("data-testid", "about-release-notes-link");
@@ -70,16 +64,30 @@ test("settings: the version chip opens About, which shows and copies the release
     expect(button!.y).toBeGreaterThanOrEqual(card!.y + card!.height);
   });
 
-  await test.step("3. the copy buttons put the exact values on the clipboard", async () => {
-    await page.getByRole("button", { name: "Copy commit" }).click();
-    await expect.poll(() => clipboard(page)).toBe(COMMIT);
-
+  await test.step("3. the copy button puts the exact tag on the clipboard", async () => {
     await page.getByRole("button", { name: "Copy version" }).click();
     await expect.poll(() => clipboard(page)).toBe("2026.11.1");
   });
 });
 
-test("settings: a local build shows the commit and no release notes", async ({ page }) => {
+// The Commit row is a local build's only identifier: plain text, copyable, no Version row.
+const expectCommitOnly = async (page: Page) => {
+  await expect(page.getByTestId("about-build")).toHaveText("Version Information");
+  await expect(page.getByTestId("about-commit-value")).toHaveText(COMMIT);
+  await expect(page.getByTestId("about-commit-value").locator("a")).toHaveCount(0);
+  await expect(page.getByTestId("about-version")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy version" })).toHaveCount(0);
+  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
+};
+
+test("settings: a local build shows only its commit, and copies it", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  if (browserName === "chromium") {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
   await serveConfig(page, { VERSION: "dev", COMMIT });
   await loadPage(page, routes.agents, { title: "Agents" });
 
@@ -92,47 +100,28 @@ test("settings: a local build shows the commit and no release notes", async ({ p
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/settings\?tab=about$/);
 
-  await expect(page.getByTestId("about-build")).toHaveText("Version Information");
-  await expect(page.getByTestId("about-version-value")).toHaveText("-");
-  await expect(page.getByRole("button", { name: "Copy version" })).toHaveCount(0);
-  await expect(page.getByTestId("about-commit-value")).toHaveText(COMMIT);
-  await expect(page.getByTestId("about-commit-value").locator("a")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Copy commit" })).toBeVisible();
-  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
-});
-
-test("settings: a placeholder version shows a dash and keeps its commit, unlinked", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  if (browserName === "chromium") {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  }
-  await serveConfig(page, { VERSION: "0.0.0", COMMIT });
-  await loadPage(page, "/settings?tab=about", { title: "Settings" });
-
-  await expect(page.getByTestId("about-build")).toHaveText("Version Information");
-  await expect(page.getByTestId("about-version-value")).toHaveText("-");
-  await expect(page.getByRole("button", { name: "Copy version" })).toHaveCount(0);
-  await expect(page.getByTestId("about-commit-value")).toHaveText(COMMIT);
-  await expect(page.getByTestId("about-commit-value").locator("a")).toHaveCount(0);
-  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
-
+  await expectCommitOnly(page);
   await page.getByRole("button", { name: "Copy commit" }).click();
   await expect.poll(() => clipboard(page)).toBe(COMMIT);
 });
 
-test("settings: a placeholder version with no commit still shows the Version row", async ({
+test("settings: a placeholder version with a commit shows only the commit", async ({ page }) => {
+  await serveConfig(page, { VERSION: "0.0.0", COMMIT });
+  await loadPage(page, "/settings?tab=about", { title: "Settings" });
+
+  await expectCommitOnly(page);
+  await expect(page.getByRole("button", { name: "Copy commit" })).toBeVisible();
+});
+
+test("settings: a placeholder version with no commit says the version is unknown", async ({
   page,
 }) => {
   await serveConfig(page, { VERSION: "0.0.0" });
   await loadPage(page, "/settings?tab=about", { title: "Settings" });
 
-  await expect(page.getByTestId("about-version-value")).toHaveText("-");
-  await expect(page.getByTestId("about-commit")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Copy version" })).toHaveCount(0);
-  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
+  await expect(page.getByTestId("about-empty")).toHaveText("Version unknown.");
+  await expect(page.getByTestId("about")).toHaveCount(0);
+  await expect(page.getByTestId("about-build")).toHaveCount(0);
 });
 
 test("settings: a failed copy says so on the button", async ({ page }) => {
@@ -143,7 +132,7 @@ test("settings: a failed copy says so on the button", async ({ page }) => {
   await serveConfig(page, { VERSION: "v2026.11.1", COMMIT });
   await loadPage(page, "/settings?tab=about", { title: "Settings" });
 
-  const button = page.getByRole("button", { name: "Copy commit" });
+  const button = page.getByRole("button", { name: "Copy version" });
   await button.click();
   await expect(button).toHaveText("Copy failed");
   await expect(button).toHaveAttribute("data-copy-failed", "true");

@@ -4,7 +4,7 @@ import { productVersion } from "./productVersion";
 const COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
 describe("productVersion", () => {
-  it("shows the release version, and logs it with the commit", () => {
+  it("shows only the release version, dropping a configured commit", () => {
     expect(productVersion("2026.11.1-patch.0", COMMIT)).toEqual({
       value: "2026.11.1-patch.0",
       full: "2026.11.1-patch.0",
@@ -12,10 +12,9 @@ describe("productVersion", () => {
       localBuild: false,
       release: true,
       tag: "2026.11.1-patch.0",
-      commit: COMMIT,
-      commitUrl: `https://github.com/kagent-dev/kagent/commit/${COMMIT}`,
+      commit: "",
       releaseNotesUrl: "https://github.com/kagent-dev/kagent/releases/tag/v2026.11.1-patch.0",
-      logLine: `Version 2026.11.1-patch.0, commit ${COMMIT}`,
+      logLine: "Version 2026.11.1-patch.0",
     });
   });
 
@@ -28,7 +27,6 @@ describe("productVersion", () => {
       release: true,
       tag: "2026.11.1",
       commit: "",
-      commitUrl: "",
       releaseNotesUrl: "https://github.com/kagent-dev/kagent/releases/tag/v2026.11.1",
       logLine: "Version 2026.11.1",
     });
@@ -49,20 +47,18 @@ describe("productVersion", () => {
       release: false,
       tag: "",
       commit: COMMIT,
-      commitUrl: "",
       releaseNotesUrl: "",
       logLine: `Version a1b2c3d (local build), commit ${COMMIT}`,
     });
   });
 
   it.each(["dev", "0.0.0", "v0.0.0", "2026.11.1-5-ga1b2c3d"])(
-    "keeps the commit of the local build %j but never links it",
+    "keeps the commit of the local build %j and no tag",
     (version) => {
       expect(productVersion(version, COMMIT)).toMatchObject({
         release: false,
         tag: "",
         commit: COMMIT,
-        commitUrl: "",
         releaseNotesUrl: "",
       });
     },
@@ -109,9 +105,8 @@ describe("productVersion", () => {
       release: false,
       tag: "",
       commit: "671688ea5",
-      commitUrl: "",
       releaseNotesUrl: "",
-      logLine: "Version 671688e (local build)",
+      logLine: "Version 671688e (local build), commit 671688ea5",
     });
   });
 
@@ -120,6 +115,7 @@ describe("productVersion", () => {
       value: "0.0.0",
       localBuild: false,
       release: false,
+      commit: "",
       releaseNotesUrl: "",
     });
     expect(productVersion("0.0.0-abc1234", "unknown")).toMatchObject({

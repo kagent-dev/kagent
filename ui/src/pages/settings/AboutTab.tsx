@@ -83,12 +83,12 @@ function Row({ label, testId, children }: { label: string; testId: string; child
 
 // region Component
 
-/** The running build: its version, commit and release notes. */
+/** The running build's one identifier: a release's version, or a local build's commit. */
 export function AboutTab() {
   const theme = useTheme();
   const version = productVersion(env("VERSION"), env("COMMIT"));
 
-  if (!version) {
+  if (!version || (!version.release && !version.commit)) {
     return (
       <p data-testid="about-empty" css={{ margin: 0, color: theme.color.textMuted }}>
         Version unknown.
@@ -115,44 +115,24 @@ export function AboutTab() {
           background: theme.color.surfaceCard,
         }}
       >
-        <Row label="Version" testId="about-version">
-          <span data-testid="about-version-value" css={value}>
-            {version.release ? version.tag : "-"}
-          </span>
-          {version.release ? <CopyButton value={version.tag} name="version" /> : null}
-        </Row>
-        {version.commit ? (
+        {version.release ? (
+          <Row label="Version" testId="about-version">
+            <span data-testid="about-version-value" css={value}>
+              {version.tag}
+            </span>
+            <CopyButton value={version.tag} name="version" />
+          </Row>
+        ) : (
           <Row label="Commit" testId="about-commit">
             <span
               data-testid="about-commit-value"
               css={{ ...value, fontFamily: theme.font.mono, fontSize: 13 }}
             >
-              {/* A local build's commit is often not upstream, so only a release links it. */}
-              {version.commitUrl ? (
-                <a
-                  href={version.commitUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="about-commit-link"
-                  css={{
-                    color: theme.color.primaryText,
-                    textDecoration: "underline",
-                    textUnderlineOffset: 2,
-                    borderRadius: 4,
-                    "&:hover": { color: theme.color.primaryText, textDecorationThickness: 2 },
-                    "&:active": { color: theme.color.text, textDecorationThickness: 2 },
-                    "&:focus-visible": { outline: `2px solid ${theme.color.navFocus}`, outlineOffset: 2 },
-                  }}
-                >
-                  {version.commit}
-                </a>
-              ) : (
-                version.commit
-              )}
+              {version.commit}
             </span>
             <CopyButton value={version.commit} name="commit" />
           </Row>
-        ) : null}
+        )}
       </div>
       {version.releaseNotesUrl ? (
         <Button
