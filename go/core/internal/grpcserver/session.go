@@ -76,7 +76,7 @@ func (s *sessionServer) DeleteSession(ctx context.Context, request *apiv1.Delete
 }
 
 func (s *sessionServer) CreateSessionShare(ctx context.Context, request *apiv1.CreateSessionShareRequest) (*apiv1.CreateSessionShareResponse, error) {
-	share, token, err := s.service.CreateShare(ctx, request.GetSessionId(), request.GetTtl().AsDuration())
+	share, token, err := s.service.CreateShare(ctx, request.GetSessionId(), request.GetTtl().AsDuration(), request.GetForkCheckpointId())
 	if err != nil {
 		return nil, err
 	}

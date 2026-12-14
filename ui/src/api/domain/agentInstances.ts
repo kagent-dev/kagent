@@ -112,6 +112,25 @@ export interface AgentInstance {
   createdAt: string;
   /** RFC3339, or empty when the record carried no timestamp. */
   updatedAt: string;
+  /**
+   * What the share link this record was read through grants. Absent on an
+   * ordinary read, so its presence also says "this is somebody else's".
+   */
+  share?: AgentInstanceShareGrant;
+}
+
+/**
+ * What a share link lets its reader do beyond reading.
+ *
+ * The controller reports it on the conversation because a reader cannot list
+ * the owner's snapshots: this is the only way to learn where a fork may start.
+ */
+export interface AgentInstanceShareGrant {
+  /** The snapshot the reader may fork from. Absent on a read-only link. */
+  forkCheckpointId?: string;
+  /** The turn that snapshot was taken at, which places it in the transcript. */
+  forkHeadTaskId?: string;
+  forkCheckpointName?: string;
 }
 
 /**
@@ -161,10 +180,15 @@ export function conversationNameProblem(name: string): string | undefined {
   return undefined;
 }
 
-/** One read-only share link over one instance. The token is returned only on create. */
+/** One share link over one instance. The token is returned only on create. */
 export interface AgentInstanceShare {
   id: string;
   agentInstanceId: string;
+  /**
+   * The snapshot a reader may fork from. Absent on a read-only link, and on one
+   * whose snapshot has since been deleted, which the controller reports the same way.
+   */
+  forkCheckpointId?: string;
   /** RFC3339, or empty when the record carried no timestamp. */
   createdAt: string;
 }

@@ -89,7 +89,7 @@ KAGENT_CAPTURE_OUTPUT_TRUNCATED: Final = "kagent.capture.output_truncated"
 """Whether the captured output messages or tool result were shortened to the capture budget."""
 
 KAGENT_GC_STAGE: Final = "kagent.gc.stage"
-"""The stage of a runtime revision garbage collection attempt."""
+"""The stage of a garbage collection attempt."""
 
 KAGENT_GENAI_PRODUCER: Final = "kagent.genai.producer"
 """The component that writes the GenAI model and tool spans of an agent."""
@@ -183,6 +183,16 @@ GEN_AI_INVOKE_AGENT_INFERENCE_CALLS_DESCRIPTION: Final = "The model calls of one
 GEN_AI_INVOKE_AGENT_TOOL_CALLS: Final = "gen_ai.invoke_agent.tool_calls"
 GEN_AI_INVOKE_AGENT_TOOL_CALLS_UNIT: Final = "{tool_call}"
 GEN_AI_INVOKE_AGENT_TOOL_CALLS_DESCRIPTION: Final = "The tool calls of one execution segment of a harness agent."
+
+KAGENT_CHECKPOINT_GC_DURATION: Final = "kagent.checkpoint.gc.duration"
+KAGENT_CHECKPOINT_GC_DURATION_UNIT: Final = "s"
+KAGENT_CHECKPOINT_GC_DURATION_DESCRIPTION: Final = "Duration of a deleted checkpoint cleanup attempt."
+
+KAGENT_CHECKPOINT_GC_PENDING: Final = "kagent.checkpoint.gc.pending"
+KAGENT_CHECKPOINT_GC_PENDING_UNIT: Final = "{checkpoint}"
+KAGENT_CHECKPOINT_GC_PENDING_DESCRIPTION: Final = (
+    "Number of deleted checkpoints still awaiting cleanup after the last completed pass."
+)
 
 KAGENT_PUSH_DELIVERY_CLAIMED: Final = "kagent.push.delivery.claimed"
 KAGENT_PUSH_DELIVERY_CLAIMED_UNIT: Final = "{attempt}"
@@ -325,9 +335,9 @@ class KagentGcStageValues(StrEnum):
     """Values of KAGENT_GC_STAGE."""
 
     DISCOVERY = "discovery"
-    """Discovering cleanup-eligible persisted revisions."""
+    """Discovering cleanup-eligible persisted records."""
     COLLECTION = "collection"
-    """Claiming, deleting compute for, or finalizing a revision."""
+    """Claiming, deleting external resources for, or finalizing a record."""
 
 
 class KagentGenaiProducerValues(StrEnum):

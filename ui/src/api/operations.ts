@@ -253,7 +253,14 @@ export interface OperationMap {
    * comes back unnamed; pass `name` to title it in the same operation.
    */
   "agentInstances.checkpoints.fork": {
-    input: { checkpointId: string; requestId: string; name?: string };
+    input: {
+      checkpointId: string;
+      /** The same id on a retry continues the fork already begun instead of making another. */
+      requestId: string;
+      name?: string;
+      /** Forks somebody else's snapshot through the share link that names it. */
+      shareToken?: string;
+    };
     output: AgentInstance;
   };
 
@@ -280,8 +287,9 @@ export interface OperationMap {
     input: AgentInstanceRef;
     output: AgentInstanceShare[];
   };
+  /** With `forkCheckpointId`, whoever holds the link may also fork from that snapshot. */
   "agentInstances.shares.create": {
-    input: AgentInstanceRef;
+    input: AgentInstanceRef & { forkCheckpointId?: string };
     output: CreatedAgentInstanceShare;
   };
 

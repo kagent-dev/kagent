@@ -22,7 +22,13 @@ import type { OperationId, OperationInput } from "@/api/operations";
 import { setApiTransport } from "@/api/transport";
 import { mockTransport } from "./transport";
 import { MOCK_INSTANCE_CREATOR } from "./fixtures";
-import { DISPOSABLE_CHECKPOINT, SEEDED_CHECKPOINT } from "./state";
+import {
+  DISPOSABLE_CHECKPOINT,
+  SEEDED_CHECKPOINT,
+  SEEDED_FORK_SHARE,
+  SEEDED_FORK_SHARE_TOKEN,
+  SEEDED_INSTANCE_SHARE_TOKEN,
+} from "./state";
 
 beforeAll(() => setApiTransport(mockTransport));
 afterAll(() => setApiTransport(undefined));
@@ -462,5 +468,55 @@ describe("harness writes follow the CRD", () => {
   it("lists the worker pools in one namespace", async () => {
     const pools = await invoke("substrate.workerPools", { namespace: "kagent" });
     expect(pools.map((pool) => pool.name)).toEqual(["kagent-default"]);
+  });
+});
+
+describe("share links that allow forking follow the controller", () => {
+  const conversation = SEEDED_CHECKPOINT.agentInstanceId;
+  const fork = (requestId: string, shareToken?: string, checkpointId = SEEDED_CHECKPOINT.id) =>
+    invoke("agentInstances.checkpoints.fork", { checkpointId, requestId, shareToken });
+
+  it("lists which snapshot a link forks from", async () => {
+    const shares = await invoke("agentInstances.shares.list", { id: conversation });
+    expect(shares.find((share) => share.id === SEEDED_FORK_SHARE.id)?.forkCheckpointId).toBe(SEEDED_CHECKPOINT.id);
+  });
+
+  it("refuses a link naming a snapshot of another conversation", async () => {
+    await expect(
+      invoke("agentInstances.shares.create", { id: conversation, forkCheckpointId: DISPOSABLE_CHECKPOINT.id }),
+    ).rejects.toMatchObject({ code: "FailedPrecondition" });
+  });
+
+  it("forks through a link that names the snapshot, and through no other link", async () => {
+    await expect(fork("read-only-link", SEEDED_INSTANCE_SHARE_TOKEN)).rejects.toMatchObject({ code: "PermissionDenied" });
+    await expect(fork("unknown-link", "not-a-real-token")).rejects.toMatchObject({ code: "PermissionDenied" });
+
+    const forked = await fork("fork-link", SEEDED_FORK_SHARE_TOKEN);
+    expect(forked.id).not.toBe(conversation);
+  });
+
+  it("answers a repeated request with the fork it began, whatever became of the link", async () => {
+    const first = await fork("repeated", SEEDED_FORK_SHARE_TOKEN);
+    expect((await fork("repeated")).id).toBe(first.id);
+    // A token that names no share any more: refused for a new fork above, and no
+    // obstacle to finishing one already begun.
+    expect((await fork("repeated", "not-a-real-token")).id).toBe(first.id);
+    await expect(fork("repeated", undefined, "another-checkpoint")).rejects.toMatchObject({ code: "AlreadyExists" });
+  });
+
+  it("turns a link read-only once its snapshot is deleted", async () => {
+    const snapshot = await invoke("agentInstances.checkpoints.create", {
+      id: conversation,
+      requestId: "to-be-deleted",
+      expectedHeadTaskId: SEEDED_CHECKPOINT.headTaskId,
+    });
+    const { share, token } = await invoke("agentInstances.shares.create", { id: conversation, forkCheckpointId: snapshot.id });
+    expect(share.forkCheckpointId).toBe(snapshot.id);
+
+    await invoke("agentInstances.checkpoints.delete", { checkpointId: snapshot.id });
+
+    const listed = await invoke("agentInstances.shares.list", { id: conversation });
+    expect(listed.find((row) => row.id === share.id)).toMatchObject({ forkCheckpointId: undefined });
+    await expect(fork("after-delete", token, snapshot.id)).rejects.toMatchObject({ code: "PermissionDenied" });
   });
 });

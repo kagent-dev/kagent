@@ -160,6 +160,7 @@ import {
   saveAgentInstance,
   saveAgentTemplate,
   createInstanceShare,
+  instanceShareForToken,
   readInstanceShares,
   revokeInstanceShare,
   saveModel,
@@ -857,14 +858,50 @@ on(SessionService.method.listSessions, (input, call) => {
   };
 });
 
-on(SessionService.method.getSession, (input, call) => ({
-  session: agentInstanceMessage(
-    instanceFor(
-      requireInstanceId(input.sessionId),
-      call,
-    ),
-  ),
-}));
+/**
+ * The share a call's `X-Share-Token` names, or `undefined` when it carries none.
+ *
+ * A token that resolves to nothing is refused rather than ignored, as the
+ * controller's interceptor refuses it before any handler runs.
+ */
+function shareFor(call: MockCall): AgentInstanceShare | undefined {
+  const token = call.headers["x-share-token"];
+  if (!token) return undefined;
+  const share = instanceShareForToken(token);
+  if (!share) throw new ConnectError("invalid or expired share token", Code.PermissionDenied);
+  return share;
+}
+
+/**
+ * The snapshot a share lets its reader fork from, while that snapshot exists.
+ *
+ * Read through the snapshot rather than off the share, as the controller joins
+ * them: a link whose snapshot was deleted is read-only from then on.
+ */
+function forkCheckpointFor(share: AgentInstanceShare) {
+  const checkpoint = share.forkCheckpointId ? checkpointById(share.forkCheckpointId) : undefined;
+  return checkpoint?.agentInstanceId === share.agentInstanceId ? checkpoint : undefined;
+}
+
+on(SessionService.method.getSession, (input, call) => {
+  const id = requireInstanceId(input.sessionId);
+  const share = shareFor(call);
+  if (share && share.agentInstanceId !== id) {
+    throw new ConnectError("share link does not grant access to this conversation", Code.PermissionDenied);
+  }
+  const session = agentInstanceMessage(instanceFor(id, call));
+  if (share) {
+    const checkpoint = forkCheckpointFor(share);
+    // Present even when it grants only reading, which is what tells a page the
+    // record was read through a link.
+    session.share = {
+      forkCheckpointId: checkpoint?.id ?? "",
+      forkHeadTaskId: checkpoint?.headTaskId ?? "",
+      forkCheckpointName: checkpoint?.name ?? "",
+    };
+  }
+  return { session };
+});
 
 // Fixture runtimes never crash, so a revert returns the Session unchanged.
 on(SessionService.method.revertSession, (input, call) => ({
@@ -989,7 +1026,24 @@ on(CheckpointService.method.listCheckpoints, (input, call) => {
  * transcript up to the checkpoint's turn, which is what makes forking an earlier
  * boundary mean anything.
  */
+/** Forks by request id, so a retry answers with the fork it began, as the controller does. */
+const forkRequests = new Map<string, { checkpointId: string; instanceId: string }>();
+
 on(CheckpointService.method.forkSession, (input, call) => {
+  // Before the link or the snapshot is looked at: neither undoes a fork that
+  // exists, and a link revoked since does not stop the caller finishing theirs.
+  const begun = forkRequests.get(input.requestId);
+  if (begun) {
+    if (begun.checkpointId !== input.checkpointId) {
+      throw new ConnectError("request_id was already used for a different Session", Code.AlreadyExists);
+    }
+    return { session: agentInstanceMessage(instanceFor(begun.instanceId, call)) };
+  }
+  // A token that names no share is refused here, as everywhere else.
+  const share = shareFor(call);
+  if (share && forkCheckpointFor(share)?.id !== input.checkpointId) {
+    throw new ConnectError("This share link does not allow forking this checkpoint", Code.PermissionDenied);
+  }
   const checkpoint = checkpointById(input.checkpointId);
   if (!checkpoint) throw notFound(`Checkpoint ${input.checkpointId}`);
   const source = instanceFor(checkpoint.agentInstanceId, call);
@@ -1004,6 +1058,7 @@ on(CheckpointService.method.forkSession, (input, call) => {
     updatedAt: now,
   });
   mockForkTranscript(source.id, forked.id, checkpoint.headTaskId);
+  forkRequests.set(input.requestId, { checkpointId: checkpoint.id, instanceId: forked.id });
   return { session: agentInstanceMessage(forked) };
 });
 
@@ -1036,7 +1091,11 @@ on(SessionService.method.createSessionShare, (input, call) => {
     requireInstanceId(input.sessionId),
     call,
   );
-  const { share, token } = createInstanceShare(instance.id);
+  // The controller accepts only a ready snapshot of this conversation.
+  if (input.forkCheckpointId && checkpointById(input.forkCheckpointId)?.agentInstanceId !== instance.id) {
+    throw new ConnectError("Checkpoint is not available for sharing", Code.FailedPrecondition);
+  }
+  const { share, token } = createInstanceShare(instance.id, input.forkCheckpointId || undefined);
   return { share: instanceShareMessage(share), token };
 });
 
@@ -1050,6 +1109,8 @@ on(SessionService.method.revokeSessionShare, (input) => {
 const instanceShareMessage = (share: AgentInstanceShare) => ({
   id: share.id,
   sessionId: share.agentInstanceId,
+  // Empty once the snapshot is gone, which is how the controller lists it.
+  forkCheckpointId: forkCheckpointFor(share)?.id ?? "",
   createdAt: timestampFromDate(new Date(share.createdAt)),
 });
 

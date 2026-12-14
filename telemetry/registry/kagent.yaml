@@ -41,17 +41,17 @@ attributes:
           stability: development
 
   - key: kagent.gc.stage
-    brief: The stage of a runtime revision garbage collection attempt.
+    brief: The stage of a garbage collection attempt.
     stability: development
     type:
       members:
         - id: discovery
           value: discovery
-          brief: Discovering cleanup-eligible persisted revisions.
+          brief: Discovering cleanup-eligible persisted records.
           stability: development
         - id: collection
           value: collection
-          brief: Claiming, deleting compute for, or finalizing a revision.
+          brief: Claiming, deleting external resources for, or finalizing a record.
           stability: development
 
   - key: kagent.runtime

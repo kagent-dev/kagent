@@ -159,7 +159,7 @@ func (s *Service) getAuthorized(ctx context.Context, id string, verb auth.Verb) 
 	}
 	var session *apiv1.Session
 	authSession, _ := auth.AuthSessionFrom(ctx)
-	_, shared := auth.ShareContextFrom(ctx)
+	share, shared := auth.ShareContextFrom(ctx)
 	// Internal controllers may access Sessions independently of ownership,
 	// after authorization. A share never grants that broader authority.
 	if _, controlPlane := authSession.(auth.ControlPlaneSession); controlPlane && !shared {
@@ -172,6 +172,14 @@ func (s *Service) getAuthorized(ctx context.Context, id string, verb auth.Verb) 
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to get Session", err)
+	}
+	if shared {
+		// Tells the reader what the token grants, so a client can offer the fork
+		// without reading checkpoints, which a share does not open.
+		session.Share = &apiv1.SessionShareGrant{
+			ForkCheckpointId: share.ForkCheckpointID, ForkHeadTaskId: share.ForkHeadTaskID,
+			ForkCheckpointName: share.ForkCheckpointName,
+		}
 	}
 	return session, nil
 }
@@ -320,13 +328,20 @@ func (s *Service) Upgrade(ctx context.Context, id string) (*apiv1.Session, error
 	return session, nil
 }
 
-// CreateShare mints a read-only share of the caller's session. A positive ttl bounds how long its
+// CreateShare mints a share of the caller's session. A positive ttl bounds how long its
 // token grants access and must not exceed the configured maximum; zero takes the maximum,
 // or leaves the share valid until it is revoked or the session deleted when none is set.
-func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Duration) (*apiv1.SessionShare, string, error) {
+// The share is read-only unless forkCheckpointID names a ready volume checkpoint of
+// the session, which its readers may then fork from.
+func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Duration, forkCheckpointID string) (*apiv1.SessionShare, string, error) {
 	sessionID, err := validateIdentity(sessionID)
 	if err != nil {
 		return nil, "", err
+	}
+	if forkCheckpointID != "" {
+		if forkCheckpointID, err = validateIdentity(forkCheckpointID); err != nil {
+			return nil, "", err
+		}
 	}
 	if ttl < 0 {
 		return nil, "", serviceerrors.NewInvalidArgument("share ttl must be positive", nil)
@@ -343,6 +358,13 @@ func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Du
 	if err != nil {
 		return nil, "", err
 	}
+	if forkCheckpointID != "" {
+		// Sharing a fork hands out the checkpoint, so it needs the access the
+		// owner's own fork does.
+		if _, err := s.authorizeResource(ctx, auth.VerbGet, auth.Resource{Type: "Checkpoint", Name: forkCheckpointID}); err != nil {
+			return nil, "", err
+		}
+	}
 	token, tokenHash, err := generateShareToken()
 	if err != nil {
 		return nil, "", serviceerrors.NewInternal("Failed to create share token", err)
@@ -351,13 +373,16 @@ func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Du
 	if err != nil {
 		return nil, "", serviceerrors.NewInternal("Failed to generate share identifier", err)
 	}
-	value := &apiv1.SessionShare{Id: id.String(), SessionId: sessionID}
+	value := &apiv1.SessionShare{Id: id.String(), SessionId: sessionID, ForkCheckpointId: forkCheckpointID}
 	if ttl > 0 {
 		value.ExpiresAt = timestamppb.New(time.Now().Add(ttl))
 	}
 	share, err := s.store.CreateSessionShare(ctx, value, tokenHash, userID)
 	if errors.Is(err, database.ErrNotFound) {
 		return nil, "", serviceerrors.NewNotFound("Session not found", err)
+	}
+	if errors.Is(err, database.ErrFailedPrecondition) {
+		return nil, "", serviceerrors.NewFailedPrecondition("Checkpoint is not available for sharing", err)
 	}
 	if err != nil {
 		return nil, "", serviceerrors.NewInternal("Failed to create Session share", err)

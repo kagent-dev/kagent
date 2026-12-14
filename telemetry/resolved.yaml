@@ -244,6 +244,67 @@ refinements:
     type: gen_ai.main_agent
   events: []
   metrics:
+  - attributes:
+    - brief: |
+        Describes a class of error the operation ended with.
+      examples:
+      - timeout
+      - java.net.UnknownHostException
+      - server_certificate_invalid
+      - \u0027500\u0027
+      key: error.type
+      note: |
+        The gRPC status code name of the failure, or `_OTHER` when it has none. Absent on success. Never raw error text or checkpoint, tag, UID, or namespace identity.
+      provenance:
+        source: https://opentelemetry.io/schemas/1.44.0
+      requirement_level:
+        conditionally_required: The attempt failed.
+      stability: stable
+      type:
+        members:
+        - brief: |
+            A fallback error value to be used when the instrumentation doesn\u0027t define a custom value.
+          id: other
+          stability: stable
+          value: _OTHER
+    - brief: The stage of a garbage collection attempt.
+      key: kagent.gc.stage
+      provenance:
+        path: telemetry/registry/kagent.yaml
+      requirement_level: required
+      stability: development
+      type:
+        members:
+        - brief: Discovering cleanup-eligible persisted records.
+          id: discovery
+          stability: development
+          value: discovery
+        - brief: Claiming, deleting external resources for, or finalizing a record.
+          id: collection
+          stability: development
+          value: collection
+    brief: Duration of a deleted checkpoint cleanup attempt.
+    id: kagent.checkpoint.gc.duration
+    instrument: histogram
+    name: kagent.checkpoint.gc.duration
+    note: |
+      Records each discovery page and each collection attempt, including the Substrate tag read and deletion and the database deletion. Parent cancellation is excluded; an operation deadline while the parent remains active is recorded as a failure. Explicit bucket boundaries in seconds are 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, and 60.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: s
+  - brief: Number of deleted checkpoints still awaiting cleanup after the last completed pass.
+    id: kagent.checkpoint.gc.pending
+    instrument: gauge
+    name: kagent.checkpoint.gc.pending
+    note: |
+      An observable integer gauge over a cached count, without collection-time database or network access. Counts checkpoints no fork starts from whose snapshot tag or record a pass failed to remove; a checkpoint a fork still starts from is not counted. Absent before the first completed pass and while inactive; zero means the pass removed everything it found. A pass whose discovery fails retains the previous count.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: \u0027{checkpoint}\u0027
   - annotations:
       code_generation:
         metric_value_type: double
@@ -2594,7 +2655,7 @@ refinements:
           id: other
           stability: stable
           value: _OTHER
-    - brief: The stage of a runtime revision garbage collection attempt.
+    - brief: The stage of a garbage collection attempt.
       key: kagent.gc.stage
       provenance:
         path: telemetry/registry/kagent.yaml
@@ -2602,11 +2663,11 @@ refinements:
       stability: development
       type:
         members:
-        - brief: Discovering cleanup-eligible persisted revisions.
+        - brief: Discovering cleanup-eligible persisted records.
           id: discovery
           stability: development
           value: discovery
-        - brief: Claiming, deleting compute for, or finalizing a revision.
+        - brief: Claiming, deleting external resources for, or finalizing a record.
           id: collection
           stability: development
           value: collection
@@ -5719,18 +5780,18 @@ registry:
       path: telemetry/registry/kagent.yaml
     stability: development
     type: boolean
-  - brief: The stage of a runtime revision garbage collection attempt.
+  - brief: The stage of a garbage collection attempt.
     key: kagent.gc.stage
     provenance:
       path: telemetry/registry/kagent.yaml
     stability: development
     type:
       members:
-      - brief: Discovering cleanup-eligible persisted revisions.
+      - brief: Discovering cleanup-eligible persisted records.
         id: discovery
         stability: development
         value: discovery
-      - brief: Claiming, deleting compute for, or finalizing a revision.
+      - brief: Claiming, deleting external resources for, or finalizing a record.
         id: collection
         stability: development
         value: collection
@@ -5919,6 +5980,65 @@ registry:
   events: []
   metrics:
   - attributes:
+    - brief: |
+        Describes a class of error the operation ended with.
+      examples:
+      - timeout
+      - java.net.UnknownHostException
+      - server_certificate_invalid
+      - \u0027500\u0027
+      key: error.type
+      note: |
+        The gRPC status code name of the failure, or `_OTHER` when it has none. Absent on success. Never raw error text or checkpoint, tag, UID, or namespace identity.
+      provenance:
+        source: https://opentelemetry.io/schemas/1.44.0
+      requirement_level:
+        conditionally_required: The attempt failed.
+      stability: stable
+      type:
+        members:
+        - brief: |
+            A fallback error value to be used when the instrumentation doesn\u0027t define a custom value.
+          id: other
+          stability: stable
+          value: _OTHER
+    - brief: The stage of a garbage collection attempt.
+      key: kagent.gc.stage
+      provenance:
+        path: telemetry/registry/kagent.yaml
+      requirement_level: required
+      stability: development
+      type:
+        members:
+        - brief: Discovering cleanup-eligible persisted records.
+          id: discovery
+          stability: development
+          value: discovery
+        - brief: Claiming, deleting external resources for, or finalizing a record.
+          id: collection
+          stability: development
+          value: collection
+    brief: Duration of a deleted checkpoint cleanup attempt.
+    instrument: histogram
+    name: kagent.checkpoint.gc.duration
+    note: |
+      Records each discovery page and each collection attempt, including the Substrate tag read and deletion and the database deletion. Parent cancellation is excluded; an operation deadline while the parent remains active is recorded as a failure. Explicit bucket boundaries in seconds are 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, and 60.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: s
+  - brief: Number of deleted checkpoints still awaiting cleanup after the last completed pass.
+    instrument: gauge
+    name: kagent.checkpoint.gc.pending
+    note: |
+      An observable integer gauge over a cached count, without collection-time database or network access. Counts checkpoints no fork starts from whose snapshot tag or record a pass failed to remove; a checkpoint a fork still starts from is not counted. Absent before the first completed pass and while inactive; zero means the pass removed everything it found. A pass whose discovery fails retains the previous count.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: \u0027{checkpoint}\u0027
+  - attributes:
     - brief: What prompted a work claim, either initial discovery or continued backlog processing.
       key: kagent.worker.trigger
       provenance:
@@ -5980,7 +6100,7 @@ registry:
           id: other
           stability: stable
           value: _OTHER
-    - brief: The stage of a runtime revision garbage collection attempt.
+    - brief: The stage of a garbage collection attempt.
       key: kagent.gc.stage
       provenance:
         path: telemetry/registry/kagent.yaml
@@ -5988,11 +6108,11 @@ registry:
       stability: development
       type:
         members:
-        - brief: Discovering cleanup-eligible persisted revisions.
+        - brief: Discovering cleanup-eligible persisted records.
           id: discovery
           stability: development
           value: discovery
-        - brief: Claiming, deleting compute for, or finalizing a revision.
+        - brief: Claiming, deleting external resources for, or finalizing a record.
           id: collection
           stability: development
           value: collection

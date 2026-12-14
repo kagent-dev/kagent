@@ -323,3 +323,9 @@ amendment to the convention rather than a reshuffle, and belongs in its own chan
 ## Agent structure: gaps in `agents/agent-page.spec.ts`
 
 - **A sub-agent whose template cannot be read.** The fixtures have no dangling `templateRef`, so the inline warning is untested.
+
+## Forking through a share link: gaps in `conversation/sharing.spec.ts`
+
+- **A second user.** The fixture backend has one identity, so the reader of a link is also the conversation's owner. The spec proves the page offers the fork, spends the token and opens the copy. That the copy belongs to the reader, and that the owner cannot open it, is covered by the controller's end-to-end test `TestSessionShareFork`.
+- **A fork that failed halfway.** That the page repeats the same request, which the controller finishes even after the link is revoked, is covered by `SharedAgentPage.test.tsx` and the controller's tests; the fixture's forks never fail halfway, so the spec cannot reach it.
+- **Snapshot cleanup.** Deleting a snapshot a fork starts from keeps its data until the fork is deleted. The fixture deletes the record at once; the controller's store and service tests cover the real behavior.

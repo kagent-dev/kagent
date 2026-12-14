@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 
-	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
@@ -13,8 +12,12 @@ import (
 
 // ShareStore resolves the digest of a Session share token.
 type ShareStore interface {
-	GetSessionShareByTokenHash(context.Context, []byte) (*apiv1.SessionShare, string, error)
+	GetSessionShareByTokenHash(context.Context, []byte) (*database.ResolvedSessionShare, error)
 }
+
+// ErrInvalidShareToken marks a token that names no usable share, as distinct
+// from a caller who may not use shares at all.
+var ErrInvalidShareToken = errors.New("share token names no share")
 
 // ResolveShare validates an optional share token after the caller authenticates.
 // The returned authority supplements the caller's identity; it never replaces it.
@@ -29,14 +32,21 @@ func ResolveShare(ctx context.Context, store ShareStore, token string) (*auth.Sh
 		return nil, serviceerrors.NewInternal("share-token validation is unavailable", nil)
 	}
 	digest := sha256.Sum256([]byte(token))
-	share, owner, err := store.GetSessionShareByTokenHash(ctx, digest[:])
+	resolved, err := store.GetSessionShareByTokenHash(ctx, digest[:])
 	if errors.Is(err, database.ErrNotFound) {
-		return nil, serviceerrors.NewPermissionDenied("invalid or expired share token", nil)
+		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, ErrInvalidShareToken)
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("failed to validate share token", err)
 	}
-	return &auth.ShareContext{
-		Token: token, UserID: owner, SessionID: share.GetSessionId(),
-	}, nil
+	share := &auth.ShareContext{
+		Token: token, UserID: resolved.OwnerUserID, SessionID: resolved.Share.GetSessionId(),
+		ShareID: resolved.Share.GetId(),
+	}
+	if checkpoint := resolved.ForkCheckpoint; checkpoint != nil {
+		share.ForkCheckpointID = checkpoint.GetId()
+		share.ForkHeadTaskID = checkpoint.GetHeadTaskId()
+		share.ForkCheckpointName = checkpoint.GetName()
+	}
+	return share, nil
 }

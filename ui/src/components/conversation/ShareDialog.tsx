@@ -1,32 +1,133 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Modal, Space, Table, Tooltip, Typography } from "antd";
+import { Alert, Button, Modal, Space, Switch, Table, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { Copy, Trash2 } from "lucide-react";
-import { apiClient, type AgentInstanceShare } from "@/api";
+import { apiClient, type AgentInstanceShare, type Checkpoint } from "@/api";
+import { useAgentHarness } from "@/api/hooks/useAgentBuildingBlocks";
 import { withBasePath } from "@/env";
 import { buildPath, paths } from "@/router/routes";
 import { copyText } from "@/components/common/copyText";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { snapshotLabel } from "./snapshotLabel";
 
 const { Text } = Typography;
 
-/** Build an absolute link for read-only access to a conversation. */
+/** Build an absolute link to a shared conversation. */
 function shareLink(id: string, token: string): string {
   const path = buildPath(paths.sharedAgent, { id, token });
   return `${window.location.origin}${withBasePath(path)}`;
 }
 
+/**
+ * Links with the one just made at the top.
+ *
+ * The controller lists them oldest first. The link a reader came here to make, or
+ * to revoke, is nearly always a recent one, and it should not sit under every link
+ * made before it. A link with no timestamp keeps the controller's order, last.
+ */
+function newestFirst(shares: readonly AgentInstanceShare[]): AgentInstanceShare[] {
+  const madeAt = (share: AgentInstanceShare) => Date.parse(share.createdAt) || 0;
+  return shares
+    .map((share, index) => ({ share, index }))
+    .sort((a, b) => madeAt(b.share) - madeAt(a.share) || a.index - b.index)
+    .map(({ share }) => share);
+}
+
+/** What a link lets its reader do, naming the snapshot when this page knows it. */
+function accessLabel(
+  share: AgentInstanceShare,
+  checkpoints: readonly Checkpoint[] | undefined,
+): string {
+  if (!share.forkCheckpointId) return "Read-only";
+  const checkpoint = checkpoints?.find((row) => row.id === share.forkCheckpointId);
+  return checkpoint ? `Fork from “${snapshotLabel(checkpoint)}”` : "Fork from a snapshot";
+}
+
+/**
+ * Where a link that allows forking would fork from.
+ *
+ * Only the conversation's own page can supply one: it is what knows the turns, the
+ * snapshots and whether the agent is mid-reply.
+ */
+/** The snapshot of the latest finished turn. */
+export interface LatestSnapshot {
+  checkpoint: Checkpoint;
+  /**
+   * Removes the snapshot again. Present only when it was saved for this link, so
+   * a link that could not be made does not leave it behind; a snapshot that was
+   * already there is the owner's and is never removed here.
+   */
+  discard?: () => Promise<void>;
+}
+
+export interface ShareForkSource {
+  /** The snapshot to fork from, when the dialog was opened from that snapshot. */
+  checkpoint?: Checkpoint;
+  /**
+   * The snapshot of the latest finished turn, saved now if that turn has none.
+   * Used when `checkpoint` is absent.
+   */
+  snapshotLatest?: () => Promise<LatestSnapshot>;
+  /** Why a fork cannot be offered right now, in words for the reader. */
+  unavailable?: string;
+  /** The conversation's snapshots, so the list can name the one each link forks from. */
+  checkpoints?: readonly Checkpoint[];
+}
+
+export const FORK_CONSENT =
+  "Anyone with this link can fork a copy to continue on their own. The copy includes the agent's files and full history, not only what is visible here. That can include logins and keys that tools saved in the agent's home directory or workspace. Copies already made are not removed when you revoke the link or delete the snapshot.";
+
+export const CUSTOM_IMAGE_WARNING =
+  "This agent runs a custom image. If it uses the kagent Python runtime older than v1.0.2, earlier callers' credentials may be stored in the conversation and would be copied into forks. Rebuild the image with v1.0.2 or later before sharing.";
+
+/** Shown where the dialog has no conversation state to fork from. */
+const OPEN_TO_FORK = "Open the conversation to let people fork a copy.";
+
+/**
+ * Warns when the agent may run a Python runtime that stored callers' credentials.
+ *
+ * Its own component so the Harness is read only once somebody asks for a fork
+ * link. An unreadable Harness warns too: not knowing is not the same as safe.
+ */
+function CustomImageWarning({ agent }: { agent?: string }) {
+  const harness = useAgentHarness(agent);
+  if (harness === undefined && agent) return null;
+  const custom =
+    !harness ||
+    harness.runtime === "byo" ||
+    (harness.runtime === "kagent" && Boolean(harness.workloadImage));
+  if (!custom) return null;
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      data-testid="share-custom-image-warning"
+      description={CUSTOM_IMAGE_WARNING}
+    />
+  );
+}
+
 export function ShareDialog({
   conversation,
+  fork,
   open,
   onClose,
 }: {
   /** The conversation being shared, which is an `AgentInstance`. */
-    conversation: { id: string };
+  conversation: { id: string; agent?: string };
+  /** Absent where links can only be read-only, such as the conversation list. */
+  fork?: ShareForkSource;
   open: boolean;
   onClose: () => void;
 }) {
   const theme = useTheme();
+  const [allowFork, setAllowFork] = useState(Boolean(fork?.checkpoint));
+  const forkUnavailable = !fork
+    ? OPEN_TO_FORK
+    : fork.checkpoint || fork.snapshotLatest
+      ? undefined
+      : (fork.unavailable ?? "There is no finished turn to fork from yet.");
+  const forking = allowFork && !forkUnavailable;
 
   /**
    * `undefined` until the list has been read once.
@@ -65,7 +166,7 @@ export function ShareDialog({
       .list(conversation.id)
       .then((next) => {
         if (!active) return;
-        setShares(next);
+        setShares(newestFirst(next));
         setError(undefined);
       })
       .catch((cause: unknown) => {
@@ -86,11 +187,25 @@ export function ShareDialog({
   async function create() {
     setCreating(true);
     setError(undefined);
+    let latest: LatestSnapshot | undefined;
     try {
-      const created = await apiClient.agentInstances.shares.create(conversation.id);
+      // Before the link exists: a link naming a snapshot that failed to save would
+      // be a link that forks nothing.
+      if (forking && !fork?.checkpoint) latest = await fork?.snapshotLatest?.();
+      const snapshot = forking ? (fork?.checkpoint ?? latest?.checkpoint) : undefined;
+      const created = await apiClient.agentInstances.shares.create(
+        conversation.id,
+        snapshot ? { forkCheckpointId: snapshot.id } : undefined,
+      );
       setFreshLink(shareLink(conversation.id, created.token));
       reload();
     } catch (cause: unknown) {
+      // The snapshot was saved for a link that does not exist. Left behind, it
+      // would be one the owner never asked for. Failing to remove it changes
+      // nothing about why the link was not made, so that error is the one shown.
+      await latest?.discard?.().catch((discardError: unknown) => {
+        console.error("Could not remove the snapshot saved for the link:", discardError);
+      });
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setCreating(false);
@@ -113,10 +228,19 @@ export function ShareDialog({
   return (
     <Modal
       open={open}
+      // Not while a link is being made: its token is shown once, here, and a
+      // dialog closed under it would make a link nobody ever sees.
+      closable={!isCreating}
+      keyboard={!isCreating}
+      mask={{ closable: !isCreating }}
       onCancel={() => {
+        if (isCreating) return;
         // The token is gone when the dialog closes, because it is gone everywhere:
         // keeping it on screen across an open would imply it could be recovered.
         setFreshLink(undefined);
+        // Forking is asked for each time. Left on, the next link made here would
+        // hand out a copy when its owner meant only to let somebody read.
+        setAllowFork(Boolean(fork?.checkpoint));
         onClose();
       }}
       footer={null}
@@ -133,8 +257,53 @@ export function ShareDialog({
       >
         <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>
           Whoever opens the link can read this conversation after signing in.
-          Shared links are read-only and do not allow replies.
+          They cannot reply in it.
         </Text>
+
+        <Space orientation="vertical" size={4} css={{ display: "flex" }}>
+          <Space size="small" align="center">
+            <Switch
+              size="small"
+              checked={forking}
+              disabled={Boolean(forkUnavailable)}
+              onChange={setAllowFork}
+              data-testid="share-allow-fork"
+              aria-label="Let people fork a copy"
+            />
+            <Text>Let people fork a copy</Text>
+          </Space>
+          {forkUnavailable ? (
+            <Text
+              data-testid="share-fork-unavailable"
+              css={{ color: theme.color.textMuted, fontSize: 12 }}
+            >
+              {forkUnavailable}
+            </Text>
+          ) : null}
+          {fork?.checkpoint && forking ? (
+            <Text
+              data-testid="share-fork-source"
+              css={{ color: theme.color.textMuted, fontSize: 12 }}
+            >
+              Forks start from snapshot &ldquo;{snapshotLabel(fork.checkpoint)}&rdquo;.
+            </Text>
+          ) : null}
+          {!fork?.checkpoint && forking ? (
+            <Text
+              data-testid="share-fork-source"
+              css={{ color: theme.color.textMuted, fontSize: 12 }}
+            >
+              Forks start from a snapshot of the latest finished turn.
+            </Text>
+          ) : null}
+        </Space>
+
+        {forking ? (
+          <>
+            <Alert type="warning" showIcon data-testid="share-fork-consent" description={FORK_CONSENT} />
+            <CustomImageWarning agent={conversation.agent} />
+          </>
+        ) : null}
 
         <Button
           type="primary"
@@ -218,6 +387,15 @@ export function ShareDialog({
                   }}
                 >
                   {share.id}
+                </Text>
+              ),
+            },
+            {
+              title: "Access",
+              key: "access",
+              render: (_, share) => (
+                <Text data-testid={`share-access-${share.id}`} css={{ fontSize: 12 }}>
+                  {accessLabel(share, fork?.checkpoints)}
                 </Text>
               ),
             },

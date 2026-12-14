@@ -109,6 +109,44 @@ metrics:
           failures. Absent on success. Never raw error text or revision, template,
           UID, or namespace identity.
 
+  - name: kagent.checkpoint.gc.pending
+    requirement_level: recommended
+    instrument: gauge
+    unit: "{checkpoint}"
+    brief: Number of deleted checkpoints still awaiting cleanup after the last completed pass.
+    note: >
+      An observable integer gauge over a cached count, without collection-time
+      database or network access. Counts checkpoints no fork starts from whose
+      snapshot tag or record a pass failed to remove; a checkpoint a fork still
+      starts from is not counted. Absent before the first completed pass and
+      while inactive; zero means the pass removed everything it found. A pass
+      whose discovery fails retains the previous count.
+    stability: development
+    attributes: []
+
+  - name: kagent.checkpoint.gc.duration
+    requirement_level: recommended
+    instrument: histogram
+    unit: s
+    brief: Duration of a deleted checkpoint cleanup attempt.
+    note: >
+      Records each discovery page and each collection attempt, including the
+      Substrate tag read and deletion and the database deletion. Parent
+      cancellation is excluded; an operation deadline while the parent remains
+      active is recorded as a failure. Explicit bucket boundaries in seconds are
+      0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, and 60.
+    stability: development
+    attributes:
+      - ref: kagent.gc.stage
+        requirement_level: required
+      - ref: error.type
+        requirement_level:
+          conditionally_required: The attempt failed.
+        note: >
+          The gRPC status code name of the failure, or `_OTHER` when it has none.
+          Absent on success. Never raw error text or checkpoint, tag, UID, or
+          namespace identity.
+
 attribute_groups:
   - id: kagent.identity
     visibility: public

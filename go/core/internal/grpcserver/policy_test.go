@@ -1,6 +1,7 @@
 package grpcserver
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
+	"github.com/kagent-dev/kagent/go/core/internal/database"
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/internal/jwttest"
 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
@@ -89,6 +91,103 @@ func TestReadOnlyShareCannotRenameAConversation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShareReachesForkAndNoOtherMutation(t *testing.T) {
+	const checkpointID = "22222222-2222-4222-8222-222222222222"
+	// givenShare authenticates a visitor's call to method under a share of the
+	// owner's session that names the fork checkpoint.
+	givenShare := func(t *testing.T, method string) (context.Context, error) {
+		t.Helper()
+		shareStore := &testShareStore{
+			sessionShare: &apiv1.SessionShare{Id: "33333333-3333-4333-8333-333333333333", SessionId: testSessionID.String(), ForkCheckpointId: checkpointID},
+			ownerUserID:  "owner",
+			forkCheckpoint: &apiv1.Checkpoint{
+				Id: checkpointID, SessionId: testSessionID.String(), HeadTaskId: "task-1", Name: "Before deploy",
+				State: apiv1.CheckpointState_CHECKPOINT_STATE_READY,
+			},
+		}
+		session := &testSession{principal: pkgauth.Principal{ID: "visitor"}}
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-share-token", "token"))
+		return authenticate(ctx, method, &testAuthenticator{session: session}, shareStore, DefaultMethodPolicies(), nil, nil)
+	}
+
+	t.Run("Given a share that names a fork checkpoint, when its reader calls ForkSession, assert that the call proceeds with the fork grant", func(t *testing.T) {
+		ctx, err := givenShare(t, apiv1.CheckpointService_ForkSession_FullMethodName)
+
+		require.NoError(t, err)
+		share, ok := pkgauth.ShareContextFrom(ctx)
+		require.True(t, ok)
+		require.Equal(t, "owner", share.UserID)
+		require.Equal(t, "33333333-3333-4333-8333-333333333333", share.ShareID)
+		require.True(t, share.AllowsFork(checkpointID))
+		require.False(t, share.AllowsFork("44444444-4444-4444-8444-444444444444"))
+		require.Equal(t, "task-1", share.ForkHeadTaskID)
+		require.Equal(t, "Before deploy", share.ForkCheckpointName)
+	})
+
+	for _, method := range []string{
+		apiv1.CheckpointService_CreateCheckpoint_FullMethodName,
+		apiv1.CheckpointService_DeleteCheckpoint_FullMethodName,
+		apiv1.CheckpointService_UpdateCheckpointName_FullMethodName,
+		apiv1.SessionService_CreateSession_FullMethodName,
+		apiv1.SessionService_DeleteSession_FullMethodName,
+		apiv1.SessionService_CreateSessionShare_FullMethodName,
+		apiv1.SessionService_RevokeSessionShare_FullMethodName,
+	} {
+		t.Run("Given a share that names a fork checkpoint, when its reader calls "+strings.ReplaceAll(method, "/", " ")+", assert that the call is denied", func(t *testing.T) {
+			_, err := givenShare(t, method)
+
+			require.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+		})
+	}
+}
+
+func TestDeadShareTokenReachesOnlyForkRetry(t *testing.T) {
+	// givenDeadToken authenticates a visitor's call to method with a share token
+	// that names no share: revoked, expired, or never issued.
+	givenDeadToken := func(t *testing.T, method string) (context.Context, error) {
+		t.Helper()
+		session := &testSession{principal: pkgauth.Principal{ID: "visitor"}}
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-share-token", "revoked"))
+		return authenticate(ctx, method, &testAuthenticator{session: session},
+			&testShareStore{sessionShareErr: database.ErrNotFound}, DefaultMethodPolicies(), nil, nil)
+	}
+
+	t.Run("Given a share token that names no share, when its holder calls ForkSession, assert that the call proceeds with no share access and the rejection recorded", func(t *testing.T) {
+		ctx, err := givenDeadToken(t, apiv1.CheckpointService_ForkSession_FullMethodName)
+
+		require.NoError(t, err)
+		_, shared := pkgauth.ShareContextFrom(ctx)
+		require.False(t, shared, "a dead token grants nothing")
+		require.True(t, pkgauth.ShareTokenRejected(ctx))
+		caller, ok := pkgauth.AuthSessionFrom(ctx)
+		require.True(t, ok)
+		require.Equal(t, "visitor", caller.Principal().ID)
+	})
+
+	for _, method := range []string{
+		apiv1.SessionService_GetSession_FullMethodName,
+		apiv1.CheckpointService_GetCheckpoint_FullMethodName,
+		apiv1.CheckpointService_CreateCheckpoint_FullMethodName,
+		apiv1.CheckpointService_DeleteCheckpoint_FullMethodName,
+	} {
+		t.Run("Given a share token that names no share, when its holder calls "+strings.ReplaceAll(method, "/", " ")+", assert that the call is denied", func(t *testing.T) {
+			_, err := givenDeadToken(t, method)
+
+			require.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+		})
+	}
+
+	t.Run("Given an Actor, when it calls ForkSession with a share token, assert that the call is denied", func(t *testing.T) {
+		session := &testSession{principal: pkgauth.Principal{ID: "actor", RuntimeBinding: &pkgauth.RuntimeBinding{}}}
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-share-token", "revoked"))
+
+		_, err := authenticate(ctx, apiv1.CheckpointService_ForkSession_FullMethodName, &testAuthenticator{session: session},
+			&testShareStore{sessionShareErr: database.ErrNotFound}, DefaultMethodPolicies(), nil, nil)
+
+		require.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+	})
 }
 
 func TestAgentIdentityRequiresItsOwnAuthenticator(t *testing.T) {
