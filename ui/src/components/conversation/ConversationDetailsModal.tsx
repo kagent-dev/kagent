@@ -212,7 +212,7 @@ export function ConversationDetailsModal({
       title="Conversation details"
       data-testid="conversation-details-modal"
     >
-      {instance.error && isNotFound(instance.error) ? (
+      {instance.error && !data && isNotFound(instance.error) ? (
         // Not retried: the controller said this instance does not exist — or is not
         // ours, which the API reports in the same words.
         <Alert

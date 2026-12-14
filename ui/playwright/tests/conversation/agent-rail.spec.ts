@@ -197,6 +197,12 @@ test("conversation agent rail: the switcher shows a visible loading skeleton, no
   });
 });
 
+/** Both surfaces that mount the rail: with no conversation open, and with one. */
+const RAIL_SURFACES = [
+  ["the agent page", AGENT_PAGE],
+  ["a conversation", AGENT_CONVERSATION],
+] as const;
+
 /**
  * The rail is sticky and so is the header, and the header draws on top.
  *
@@ -205,37 +211,31 @@ test("conversation agent rail: the switcher shows a visible loading skeleton, no
  * that was itself half-hidden. Asserted as geometry rather than as a screenshot,
  * because the failure is an overlap of two rectangles and that is what to measure.
  */
-/** Both surfaces that mount the rail: with no conversation open, and with one. */
-const RAIL_SURFACES = [
-  ["the agent page", AGENT_PAGE],
-  ["a conversation", AGENT_CONVERSATION],
-] as const;
-
 for (const [where, url] of RAIL_SURFACES) {
-test(`conversation agent rail: stays clear of the header when the page scrolls, on ${where}`, async ({ page }) => {
-  // A short viewport on a tall page, so there is something to scroll.
-  await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(url);
-  await expect(page.getByTestId("agent-rail-identity")).toBeVisible();
+  test(`conversation agent rail: stays clear of the header when the page scrolls, on ${where}`, async ({ page }) => {
+    // A short viewport on a tall page, so there is something to scroll.
+    await page.setViewportSize({ width: 1400, height: 700 });
+    await page.goto(url);
+    await expect(page.getByTestId("agent-rail-identity")).toBeVisible();
 
-  await page.evaluate(() => window.scrollTo(0, 900));
-  await page.getByTestId("agent-rail-identity").click();
-  await expect(page.getByTestId("agent-switcher")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 900));
+    await page.getByTestId("agent-rail-identity").click();
+    await expect(page.getByTestId("agent-switcher")).toBeVisible();
 
-  const edges = await page.evaluate(() => {
-    const rect = (id: string) =>
-      document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
-    return {
-      headerBottom: rect("app-header")?.bottom ?? 0,
-      cardTop: rect("agent-rail-identity")?.top ?? 0,
-      switcherTop: rect("agent-switcher")?.top ?? 0,
-    };
+    const edges = await page.evaluate(() => {
+      const rect = (id: string) =>
+        document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+      return {
+        headerBottom: rect("app-header")?.bottom ?? 0,
+        cardTop: rect("agent-rail-identity")?.top ?? 0,
+        switcherTop: rect("agent-switcher")?.top ?? 0,
+      };
+    });
+
+    expect(edges.headerBottom).toBeGreaterThan(0);
+    expect(edges.cardTop).toBeGreaterThanOrEqual(edges.headerBottom);
+    expect(edges.switcherTop).toBeGreaterThanOrEqual(edges.headerBottom);
   });
-
-  expect(edges.headerBottom).toBeGreaterThan(0);
-  expect(edges.cardTop).toBeGreaterThanOrEqual(edges.headerBottom);
-  expect(edges.switcherTop).toBeGreaterThanOrEqual(edges.headerBottom);
-});
 }
 
 /**
@@ -250,40 +250,40 @@ test(`conversation agent rail: stays clear of the header when the page scrolls, 
  * one, and that holds at any length.
  */
 for (const [where, url] of RAIL_SURFACES) {
-test(`conversation agent rail: the conversation list scrolls without taking the rest with it, on ${where}`, async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(url);
-  await expect(page.getByTestId("rail-conversations-list")).toBeVisible();
+  test(`conversation agent rail: the conversation list scrolls without taking the rest with it, on ${where}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1400, height: 700 });
+    await page.goto(url);
+    await expect(page.getByTestId("rail-conversations-list")).toBeVisible();
 
-  const shape = await page.evaluate(() => {
-    const at = (id: string) => document.querySelector(`[data-testid="${id}"]`);
-    const rail = at("agent-rail");
-    const list = at("rail-conversations-list");
-    const search = at("conversation-search");
-    return {
-      railOverflow: rail ? getComputedStyle(rail).overflowY : null,
-      listOverflow: list ? getComputedStyle(list).overflowY : null,
-      railHeight: rail?.getBoundingClientRect().height ?? 0,
-      searchBottom: search?.getBoundingClientRect().bottom ?? 0,
-      listTop: list?.getBoundingClientRect().top ?? 0,
-      searchIsInsideList: list && search ? list.contains(search) : true,
-    };
+    const shape = await page.evaluate(() => {
+      const at = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+      const rail = at("agent-rail");
+      const list = at("rail-conversations-list");
+      const search = at("conversation-search");
+      return {
+        railOverflow: rail ? getComputedStyle(rail).overflowY : null,
+        listOverflow: list ? getComputedStyle(list).overflowY : null,
+        railHeight: rail?.getBoundingClientRect().height ?? 0,
+        searchBottom: search?.getBoundingClientRect().bottom ?? 0,
+        listTop: list?.getBoundingClientRect().top ?? 0,
+        searchIsInsideList: list && search ? list.contains(search) : true,
+      };
+    });
+
+    // The rail cannot scroll; the list can.
+    expect(shape.railOverflow).toBe("hidden");
+    expect(shape.listOverflow).toBe("auto");
+
+    // The rail is bounded by the window, which is what gives the list something to
+    // scroll inside rather than growing the page.
+    expect(shape.railHeight).toBeLessThanOrEqual(700);
+
+    // And the search field is above the scrolling part, not inside it.
+    expect(shape.searchIsInsideList).toBe(false);
+    expect(shape.searchBottom).toBeLessThanOrEqual(shape.listTop);
   });
-
-  // The rail cannot scroll; the list can.
-  expect(shape.railOverflow).toBe("hidden");
-  expect(shape.listOverflow).toBe("auto");
-
-  // The rail is bounded by the window, which is what gives the list something to
-  // scroll inside rather than growing the page.
-  expect(shape.railHeight).toBeLessThanOrEqual(700);
-
-  // And the search field is above the scrolling part, not inside it.
-  expect(shape.searchIsInsideList).toBe(false);
-  expect(shape.searchBottom).toBeLessThanOrEqual(shape.listTop);
-});
 }
 
 test("conversation agent rail: it can be got out of the way, and stays that way", async ({ page }) => {
@@ -673,7 +673,9 @@ test("conversation agent rail: only the page you are on is marked as current", a
     // The count is the assertion. Any single row being right is not enough when the
     // defect was two of them being right at the same time.
     // Agent Details is the page you are on, so it is the one.
-    await expect(page.locator('[data-testid="rail-conversations-nav"] [aria-current="page"]')).toHaveCount(1);
+    const current = page.locator('[data-testid="rail-conversations-nav"] [aria-current="page"]');
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveAttribute("data-testid", "agent-nav-agent-conversations");
     await expect(page.locator('[data-testid="rail-conversations"] [aria-current="page"]')).toHaveCount(0);
   });
 
