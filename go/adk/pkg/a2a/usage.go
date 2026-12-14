@@ -9,6 +9,7 @@ import (
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/plugin"
 	adksession "google.golang.org/adk/v2/session"
 
@@ -104,8 +105,17 @@ func turnUsageFrom(ctx context.Context) *turnUsage {
 func newTurnUsagePlugin() (*plugin.Plugin, error) {
 	return plugin.New(plugin.Config{
 		Name: turnUsagePluginName,
+		// AgentTool inherits model callbacks. Its nested runner consumes its own
+		// events. The owning runner uses the public A2A context ID as its
+		// session ID and its events are counted below.
+		AfterModelCallback: func(ctx adkagent.Context, response *model.LLMResponse, _ error) (*model.LLMResponse, error) {
+			if ctx.SessionID() != ContextIDFromContext(ctx) {
+				turnUsageFrom(ctx).add(response)
+			}
+			return nil, nil
+		},
 		OnEventCallback: func(ictx adkagent.InvocationContext, event *adksession.Event) (*adksession.Event, error) {
-			turnUsageFrom(ictx).add(event)
+			turnUsageFrom(ictx).add(&event.LLMResponse)
 			return nil, nil
 		},
 	})
@@ -115,8 +125,8 @@ func newTurnUsagePlugin() (*plugin.Plugin, error) {
 // reports no total contributes a derived one, so a task mixing providers that
 // report a total with providers that do not keeps a total consistent with its
 // parts.
-func callTokenCounts(event *adksession.Event) apia2a.TokenCounts {
-	usage := event.UsageMetadata
+func callTokenCounts(response *model.LLMResponse) apia2a.TokenCounts {
+	usage := response.UsageMetadata
 	counts := apia2a.TokenCounts{
 		InputTokens:       int64(usage.PromptTokenCount),
 		OutputTokens:      int64(usage.CandidatesTokenCount),
@@ -130,16 +140,16 @@ func callTokenCounts(event *adksession.Event) apia2a.TokenCounts {
 	return counts
 }
 
-func (u *turnUsage) add(event *adksession.Event) {
-	if u == nil || event == nil || event.Partial || event.UsageMetadata == nil {
+func (u *turnUsage) add(response *model.LLMResponse) {
+	if u == nil || response == nil || response.Partial || response.UsageMetadata == nil {
 		return
 	}
-	counts := callTokenCounts(event)
+	counts := callTokenCounts(response)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.total = u.total.Add(counts)
-	if event.ModelVersion != "" {
-		u.addModel(event.ModelVersion, counts)
+	if response.ModelVersion != "" {
+		u.addModel(response.ModelVersion, counts)
 	}
 }
 

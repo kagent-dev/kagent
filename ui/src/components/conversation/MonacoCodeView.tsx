@@ -75,7 +75,7 @@ function defineTheme(mode: ThemeMode, palette: MarkdownPalette): string {
     { token: "operators", foreground: hex(syntax.punctuation) },
   ];
   const colors: Record<string, string> = {
-    // Transparent, so the frame's `codeBg` shows through whatever form that colour takes.
+    // Transparent, so the frame's `codeBlockBg` shows through whatever form that colour takes.
     "editor.background": "#00000000",
     "editor.foreground": palette.body,
     "editorLineNumber.foreground": palette.muted,

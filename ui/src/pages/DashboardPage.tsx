@@ -96,8 +96,7 @@ export function DashboardPage() {
   const anyFailed = deciders.some((resource) => resource.error);
   const isEmptyInstall = !anyFailed && decided &&
     definitions.data?.length === 0 && !templates.data?.length;
-  // Until that is known the widgets stay in their loading state, so neither zeros nor
-  // the getting-started view flash past.
+  // Until that is known the page shows neither view, so neither flashes past.
   const deciding = !anyFailed && !decided;
 
   async function refreshAll(): Promise<void> {
@@ -129,19 +128,19 @@ export function DashboardPage() {
     {
       key: "agents",
       testId: "stat-agents",
-      stat: { value: agentList?.length, isLoading: namespaces.isLoading || definitions.isLoading || deciding, hint: agentsHint },
+      stat: { value: agentList?.length, isLoading: namespaces.isLoading || definitions.isLoading, hint: agentsHint },
     },
     {
       key: "models",
       testId: "stat-models",
-      stat: { value: models.error ? undefined : models.data?.length, isLoading: models.isLoading || deciding, hint: models.error ? UNREADABLE : undefined },
+      stat: { value: models.error ? undefined : models.data?.length, isLoading: models.isLoading, hint: models.error ? UNREADABLE : undefined },
     },
     {
       key: "mcpServers",
       testId: "stat-mcp-servers",
       stat: {
         value: servers.error ? undefined : servers.data?.length,
-        isLoading: servers.isLoading || deciding,
+        isLoading: servers.isLoading,
         hint: servers.error ? UNREADABLE : toolCount === undefined || servers.data?.length === 0 ? undefined : (
           <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount} tools`} discovered</span>
         ),
@@ -195,7 +194,8 @@ export function DashboardPage() {
           />
         ) : null}
 
-        {isEmptyInstall ? (
+        {/* Neither view until the install is known, so one never flashes before the other. */}
+        {deciding ? null : isEmptyInstall ? (
           <GettingStarted />
         ) : (
           <>
@@ -234,7 +234,7 @@ export function DashboardPage() {
                 <ToolsPerServerChart
                   servers={servers.error ? [] : (servers.data ?? [])}
                   hasError={servers.error !== undefined}
-                  isLoading={servers.isLoading || deciding}
+                  isLoading={servers.isLoading}
                 />
               </Card>
 
@@ -248,7 +248,7 @@ export function DashboardPage() {
                       Recent activity is unavailable while conversations cannot be read.
                     </Text>
                   ) : recent.length === 0 ? (
-                    agents.isLoading || deciding ? null : (
+                    agents.isLoading ? null : (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         data-testid="recent-agents-empty"

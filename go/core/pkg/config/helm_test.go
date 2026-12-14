@@ -152,6 +152,12 @@ func TestHelmControllerConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recaps.GetRuntimeDefaults().GetDisableRecaps())
 	require.NotEqual(t, checksum, recapsChecksum)
+	bridged, _, err := render("config:\n  telemetry: {bridgeLogs: true}\n  runtimeDefaults:\n    telemetry: {bridgeLogs: true}\n")
+	require.NoError(t, err)
+	require.True(t, bridged.GetTelemetry().GetBridgeLogs())
+	require.True(t, bridged.GetRuntimeDefaults().GetTelemetry().GetBridgeLogs())
+	require.False(t, base.GetTelemetry().GetBridgeLogs())
+	require.False(t, base.GetRuntimeDefaults().GetTelemetry().GetBridgeLogs())
 	_, _, err = render("config:\n  loging: {level: debug}\n")
 	require.ErrorContains(t, err, "unknown field")
 }

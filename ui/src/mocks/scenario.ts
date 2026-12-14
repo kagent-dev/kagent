@@ -101,8 +101,10 @@ function isScenario(value: string | null): value is MockScenario {
  *
  * `names` is a turn that ends like `ok`, after the runtime has named the session from
  * it, as the Go runtime does during the first turn. Only a session with no name gets one.
+ *
+ * `approves` parks on a tool approval for two tools, so the prompt and its record can be driven.
  */
-export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "names"] as const;
+export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "names", "approves"] as const;
 
 export type ConversationScenario = (typeof CONVERSATION_SCENARIOS)[number];
 

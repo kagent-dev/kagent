@@ -25,6 +25,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 // FlushTimeout bounds one ForceFlush.
@@ -45,9 +46,10 @@ type Options struct {
 
 // Providers holds the SDK providers Init installed, nil for a disabled signal.
 type Providers struct {
-	tracer *sdktrace.TracerProvider
-	meter  atomic.Pointer[sdkmetric.MeterProvider]
-	logger *sdklog.LoggerProvider
+	tracer     *sdktrace.TracerProvider
+	meter      atomic.Pointer[sdkmetric.MeterProvider]
+	logger     *sdklog.LoggerProvider
+	bridgeLogs bool
 
 	startMetrics   sync.Once
 	metricResource *resource.Resource
@@ -57,9 +59,10 @@ type Providers struct {
 // Init applies configuration defaults, then installs the global propagator and one provider
 // per enabled signal.
 // A signal that fails to configure stays off and is reported in the error.
+// SDK errors are logged locally only, so a failed log export is never exported again.
 func Init(ctx context.Context, opts Options) (*Providers, error) {
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		slog.Default().ErrorContext(context.Background(), "opentelemetry", "error", err)
+		slog.Default().ErrorContext(logging.LocalOnly(context.Background()), "opentelemetry", "error", err)
 	}))
 	providers := &Providers{}
 	if err := opts.Config.Validate(); err != nil {
@@ -120,6 +123,7 @@ func Init(ctx context.Context, opts Options) (*Providers, error) {
 		errs = append(errs, fmt.Errorf("logs: %w", err))
 	} else if !autoexport.IsNoneLogExporter(exporter) {
 		providers.logger = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)))
+		providers.bridgeLogs = opts.Config.BridgeLogs
 		otel.SetLoggerProvider(providers.logger)
 	}
 	return providers, errors.Join(errs...)
@@ -185,6 +189,13 @@ func (p *Providers) StartMetrics() {
 // TracesEnabled reports whether spans are exported.
 func (p *Providers) TracesEnabled() bool {
 	return p != nil && p.tracer != nil
+}
+
+// LogsBridged reports whether the process's own logs are exported over OTLP:
+// BridgeLogs is set and a logs exporter is configured. Other loggers in the
+// process can use it to decide whether to bridge their records too.
+func (p *Providers) LogsBridged() bool {
+	return p != nil && p.bridgeLogs
 }
 
 type flushRecordKey struct{}

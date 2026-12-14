@@ -92,16 +92,6 @@ securityContext:
 # runAsUser: 1000
 
 # ==============================================================================
-# CORE KAGENT COMPONENTS
-# ==============================================================================
-
-# -- Node taints which will be tolerated for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-tolerations: []
-
-# -- Node labels to match for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-nodeSelector: {}
-
-# ==============================================================================
 # DATABASE CONFIGURATION
 # ==============================================================================
 
@@ -224,7 +214,8 @@ config:
     secure: true
   telemetry: {}
   runtimeDefaults:
-    # Limits for each agent runtime; Substrate requires both.
+    # Default limits for each agent runtime; a Harness overrides them with
+    # spec.resources. Substrate requires both.
     cpu: "1"
     memory: 1Gi
     # Set idleTimeout to suspend a session runtime that wakes without receiving
@@ -750,7 +741,7 @@ providers:
   annotations: {}
   openAI:
     provider: OpenAI
-    model: "gpt-5-mini"
+    model: "gpt-6.1-terra"
     apiKeySecretRef: kagent-openai
     apiKeySecretKey: OPENAI_API_KEY
     # Provider options rendered into spec.openAI of the generated ModelConfig.

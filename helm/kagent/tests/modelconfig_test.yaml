@@ -14,7 +14,7 @@ tests:
           value: "OpenAI"
       - equal:
           path: spec.model
-          value: "gpt-5-mini"
+          value: "gpt-6.1-terra"
 
   - it: should use openai configuration by default
     asserts:
@@ -23,7 +23,7 @@ tests:
           value: "OpenAI"
       - equal:
           path: spec.model
-          value: "gpt-5-mini"
+          value: "gpt-6.1-terra"
       - equal:
           path: spec.apiKeySecret
           value: kagent-openai

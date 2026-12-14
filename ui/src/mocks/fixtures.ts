@@ -209,6 +209,13 @@ export const mockMcpServers: ToolServerResponse[] = [
       { name: "k8s_get_pods", description: "List pods in a namespace." },
       { name: "k8s_describe_resource", description: "Describe any cluster resource." },
       { name: "k8s_get_events", description: "Read recent events for a resource." },
+      // The approval conversation asks about these; one is long enough to need "See more".
+      {
+        name: "k8s_rollout_restart",
+        description:
+          "Restart a deployment, daemonset or statefulset by patching its pod template, so every pod is replaced one at a time. Pods are drained under the workload's rollout strategy and disruption budget, and the command returns once the rollout starts, not when it finishes.",
+      },
+      { name: "k8s_scale", description: "Set the replica count of a deployment or statefulset." },
     ],
   },
   {
@@ -1156,7 +1163,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://api.github.com",
-        authentication: { header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } },
+        rules: [{ header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } }],
       },
       { origin: "https://*.githubusercontent.com" },
     ],
@@ -1165,11 +1172,15 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://tools.internal.example.com",
-        authentication: {
-          header: "Authorization",
-          prefix: "Bearer ",
-          actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
-        },
+        // Two rules, one header each: the caller's identity and the service's own key.
+        rules: [
+          {
+            header: "Authorization",
+            prefix: "Bearer ",
+            actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
+          },
+          { header: "X-API-Key", secretKeyRef: { name: "tools-api-key", key: "key" } },
+        ],
       },
     ],
   }),
@@ -1180,6 +1191,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://warehouse.example.com:8443",
+        // The deprecated single-credential field, which the CRD still accepts.
         authentication: { header: "X-API-Key", secretKeyRef: { name: "warehouse-credentials", key: "api-key" } },
       },
     ],

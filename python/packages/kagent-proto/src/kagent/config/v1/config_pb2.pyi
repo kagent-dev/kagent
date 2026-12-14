@@ -11,7 +11,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class TelemetryConfig(_message.Message):
-    __slots__ = ("traces", "metrics", "logs", "resource_attributes", "capture_content", "capture_raw_api_bodies", "max_capture_bytes", "openai_native_tracing")
+    __slots__ = ("traces", "metrics", "logs", "resource_attributes", "capture_content", "capture_raw_api_bodies", "max_capture_bytes", "openai_native_tracing", "bridge_logs")
     class ResourceAttributesEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -27,6 +27,7 @@ class TelemetryConfig(_message.Message):
     CAPTURE_RAW_API_BODIES_FIELD_NUMBER: _ClassVar[int]
     MAX_CAPTURE_BYTES_FIELD_NUMBER: _ClassVar[int]
     OPENAI_NATIVE_TRACING_FIELD_NUMBER: _ClassVar[int]
+    BRIDGE_LOGS_FIELD_NUMBER: _ClassVar[int]
     traces: OTLPConfig
     metrics: OTLPConfig
     logs: OTLPConfig
@@ -35,7 +36,8 @@ class TelemetryConfig(_message.Message):
     capture_raw_api_bodies: bool
     max_capture_bytes: int
     openai_native_tracing: bool
-    def __init__(self, traces: _Optional[_Union[OTLPConfig, _Mapping]] = ..., metrics: _Optional[_Union[OTLPConfig, _Mapping]] = ..., logs: _Optional[_Union[OTLPConfig, _Mapping]] = ..., resource_attributes: _Optional[_Mapping[str, str]] = ..., capture_content: _Optional[bool] = ..., capture_raw_api_bodies: _Optional[bool] = ..., max_capture_bytes: _Optional[int] = ..., openai_native_tracing: _Optional[bool] = ...) -> None: ...
+    bridge_logs: bool
+    def __init__(self, traces: _Optional[_Union[OTLPConfig, _Mapping]] = ..., metrics: _Optional[_Union[OTLPConfig, _Mapping]] = ..., logs: _Optional[_Union[OTLPConfig, _Mapping]] = ..., resource_attributes: _Optional[_Mapping[str, str]] = ..., capture_content: _Optional[bool] = ..., capture_raw_api_bodies: _Optional[bool] = ..., max_capture_bytes: _Optional[int] = ..., openai_native_tracing: _Optional[bool] = ..., bridge_logs: _Optional[bool] = ...) -> None: ...
 
 class OTLPConfig(_message.Message):
     __slots__ = ("endpoint", "protocol", "timeout")

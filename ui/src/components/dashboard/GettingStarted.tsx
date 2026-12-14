@@ -3,6 +3,7 @@ import { KagentLogo } from "@/components/branding/KagentLogo";
 import { inlineLink } from "@/components/common/linkStyles";
 import { DashboardCard } from "@/components/dashboard/DashboardCard";
 import { coreNavItems, DOCS_URL } from "@/components/Structure/navItems";
+import { env } from "@/env";
 import { QuickstartButton } from "@/pages/agents/QuickstartEmptyState";
 import { useTheme } from "@emotion/react";
 import { ExternalLink } from "lucide-react";
@@ -18,10 +19,13 @@ const CARD_LINES = {
   prompts: "Keep prompts in one place",
 } as const;
 
-const LINKS = [
-  { label: "Docs", href: DOCS_URL, testId: "dashboard-docs" },
+const COMMUNITY_LINKS = [
   { label: "GitHub", href: "https://github.com/kagent-dev/kagent", testId: "dashboard-github" },
   { label: "Community", href: "https://kagent.dev/community", testId: "dashboard-community" },
+];
+const LINKS = [
+  { label: "Docs", href: DOCS_URL, testId: "dashboard-docs" },
+  ...(env("SHOW_COMMUNITY_LINKS").trim().toLowerCase() === "false" ? [] : COMMUNITY_LINKS),
 ];
 
 /** The narrowest a card may get before the grid drops to fewer columns, and the widest on a wide screen. */

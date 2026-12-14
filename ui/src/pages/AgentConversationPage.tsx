@@ -26,7 +26,7 @@ import {
   bareName,
   canForkFrom,
   useAgentInstance,
-  useAgentTakesFiles,
+  useAgentRuntime,
   useSiblingConversations,
   useConversation,
 } from "@/api";
@@ -38,6 +38,7 @@ import { useCheckpoints } from "@/api/hooks/useCheckpoints";
 import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
 import { checkpointsByMessage } from "@/components/conversation/messageCheckpoints";
 import { messageSummary } from "@/components/conversation/messageText";
+import { DiscoveredToolsProvider, useAgentDiscoveredTools } from "@/components/conversation/toolRuns";
 import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/conversation/attachments";
 import { useExtensionAgentLinks } from "@/appExtensions/hooks";
 import { agentUrl } from "@/components/agent/agentUrl";
@@ -158,7 +159,9 @@ export function AgentConversationPage() {
   // Already in the list when arriving from a new conversation, so the agent panel stays up while this loads.
   const listedAgent = instances.data?.find((row) => row.id === id)?.agent;
   const agent = instance.data?.agent;
-  const canAttach = useAgentTakesFiles(agent);
+  const runtime = useAgentRuntime(agent);
+  const discoveredTools = useAgentDiscoveredTools(agent ?? listedAgent);
+  const canAttach = runtime === undefined ? undefined : runtime === "kagent";
   const contextId = instance.data?.contextId;
   const conversationRef = useMemo(
     () => (id && agent ? { id, agent, contextId } : undefined),
@@ -388,6 +391,8 @@ export function AgentConversationPage() {
   /** The message box, so the caret can be handed back to it after a question. */
   const composerRef = useRef<ConversationComposerHandle>(null);
   const conversationPaneRef = useRef<HTMLElement>(null);
+  // Counts composer sends, so the transcript jumps to its foot on each one.
+  const [sentCount, setSentCount] = useState(0);
   const queuedByConversation = useSyncExternalStore(queuedMessageStore.subscribe, () => queuedMessageStore.queues);
   const activeConversationIdRef = useRef(id);
   const mountedRef = useRef(false);
@@ -540,6 +545,7 @@ export function AgentConversationPage() {
       enqueueMessage(text, files);
       return;
     }
+    setSentCount((count) => count + 1);
     await conversationSend(text, files);
   }, [conversationSend, enqueueMessage, queueForConversation, refusedHead]);
 
@@ -707,6 +713,8 @@ export function AgentConversationPage() {
   }, [isBusy]);
 
   return (
+    // One tool lookup for the whole conversation, so tool cards stay cheap however many there are.
+    <DiscoveredToolsProvider value={discoveredTools}>
     <div data-testid="agent-surface">
       <div css={{
           display: "flex",
@@ -881,6 +889,8 @@ export function AgentConversationPage() {
             onDeleteCheckpoint={deleteCheckpoint}
             // A conversation that is not ready has its own alert with Recover.
             onRecover={canSend ? () => void recover() : undefined}
+            // At the bottom, the next thing to do is reply.
+            onScrolledToLatest={() => composerRef.current?.focus()}
             isRecovering={isRecovering}
             // The mock conversation client has no A2A push store; hide the control rather
             // than showing a backend error over an otherwise scripted transcript.
@@ -892,6 +902,7 @@ export function AgentConversationPage() {
             recap={instance.data?.recap}
             startedAt={instance.data?.createdAt}
             recapTarget={conversationPaneRef}
+            sentCount={sentCount}
             // The question is answered in a field inside the transcript, and once it
             // has been, the next thing typed is an ordinary message. The transcript
             // has no business knowing the composer exists, so the page it belongs to
@@ -937,6 +948,8 @@ export function AgentConversationPage() {
               onRestoreQueuedMessages={restoreQueuedMessages}
               history={sentMessages}
               canAttach={canAttach}
+              runtime={runtime}
+              loading={canAttach === undefined && !instance.error}
               key={id}
               onCheckpoint={checkpointConversation}
               canCheckpoint={canCheckpoint}
@@ -1029,5 +1042,6 @@ export function AgentConversationPage() {
         />
       ) : null}
     </div>
+    </DiscoveredToolsProvider>
   );
 }
