@@ -781,15 +781,42 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 		admittedTimeout          bool
 		reverts                  int
 	}{
-		{name: "crashed", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1},
-		{name: "revert times out after admission", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1, admittedTimeout: true},
-		{name: "healthy", initial: a2a.TaskStateSubmitted, after: a2a.TaskStateSubmitted, want: a2a.TaskStateSubmitted, reverts: 1},
-		{name: "create only", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, denied: true},
-		{name: "immediate replay", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, optOut: true},
-		{name: "disabled", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, disabled: true},
-		{name: "terminal", initial: a2a.TaskStateCompleted, after: a2a.TaskStateFailed, want: a2a.TaskStateCompleted},
-		{name: "awaiting authorization", initial: a2a.TaskStateAuthRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateAuthRequired},
-		{name: "awaiting input", initial: a2a.TaskStateInputRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateInputRequired},
+		{
+			name:    "Given a crashed Actor, when the caller replays the opening, assert that the replay returns the failed task",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1,
+		},
+		{
+			name:    "Given a revert that times out after crash admission, when the caller replays the opening, assert that the replay returns the stored failure",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1, admittedTimeout: true,
+		},
+		{
+			name:    "Given a healthy Actor, when the caller replays the opening, assert that the task remains submitted",
+			initial: a2a.TaskStateSubmitted, after: a2a.TaskStateSubmitted, want: a2a.TaskStateSubmitted, reverts: 1,
+		},
+		{
+			name:    "Given a caller without update permission, when they replay the opening, assert that the working task is returned without reverting",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, denied: true,
+		},
+		{
+			name:    "Given a working task, when the caller replays the opening with returnImmediately, assert that the snapshot is returned without a recovery check",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, optOut: true,
+		},
+		{
+			name:    "Given automatic recovery is disabled, when the caller replays the opening, assert that the working task is returned without a recovery check",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, disabled: true,
+		},
+		{
+			name:    "Given a completed task, when the caller replays the opening, assert that the completed task is returned without a recovery check",
+			initial: a2a.TaskStateCompleted, after: a2a.TaskStateFailed, want: a2a.TaskStateCompleted,
+		},
+		{
+			name:    "Given a task awaiting authorization, when the caller replays the opening, assert that the task still requires authorization without a recovery check",
+			initial: a2a.TaskStateAuthRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateAuthRequired,
+		},
+		{
+			name:    "Given a task awaiting input, when the caller replays the opening, assert that the task still requires input without a recovery check",
+			initial: a2a.TaskStateInputRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateInputRequired,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := uuid.NewString()

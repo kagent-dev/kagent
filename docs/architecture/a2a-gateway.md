@@ -199,6 +199,8 @@ progress; keep the same message ID to retry it. A new message ID starts a new
 conversation. Replaying an accepted task-opening message in an existing context
 also reuses its task. Messages that specify a task ID continue that task and do
 not gain this guarantee; use GetTask or SubscribeToTask after an ambiguous response.
+Storage RPC retries remain internal to the runtime adapter and have a separate
+guarantee.
 
 For an accepted opening, blocking unary SendMessage waits up to 10 seconds for a
 published terminal, input-required, or auth-required result. If the task is still
@@ -219,8 +221,6 @@ precedes the completion wait; an admitted recovery can outlive the caller.
 Immediate unary replays skip the check and return the saved snapshot. Streaming
 replays never inherit the unary completion deadline.
 
-Storage RPC
-retries remain internal to the runtime adapter and have a separate guarantee.
 
 The scheduler records its single dispatch attempt before sending, using a message
 ID prefixed with `scheduled-run/`. After an uncertain send it only looks for the

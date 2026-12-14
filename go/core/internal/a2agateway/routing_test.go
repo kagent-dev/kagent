@@ -263,8 +263,8 @@ func TestBlockingReplayPreservesErrors(t *testing.T) {
 		name          string
 		readErr, want error
 	}{
-		{"caller deadline", database.ErrConflict, context.DeadlineExceeded},
-		{"missing task", database.ErrNotFound, a2a.ErrTaskNotFound},
+		{"Given a shorter caller deadline, when the caller replays the opening, assert that the replay returns the caller deadline error", database.ErrConflict, context.DeadlineExceeded},
+		{"Given a missing task at settlement, when the caller replays the opening, assert that the replay returns task not found", database.ErrNotFound, a2a.ErrTaskNotFound},
 	} {
 		t.Run(sc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -286,7 +286,10 @@ func TestBlockingReplayBudget(t *testing.T) {
 	for _, sc := range []struct {
 		name    string
 		readErr error
-	}{{"working task", nil}, {"unpublished boundary", database.ErrConflict}} {
+	}{
+		{"Given a task that stays working, when the caller replays the opening, assert that the replay wait expires before the caller deadline", nil},
+		{"Given an unpublished task event, when the caller replays the opening, assert that the replay wait expires before the caller deadline", database.ErrConflict},
+	} {
 		t.Run(sc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
