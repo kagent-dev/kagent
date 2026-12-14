@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { productVersion } from "./productVersion";
+import { productVersion, writtenDate } from "./productVersion";
 
 const COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
@@ -165,4 +165,16 @@ describe("productVersion", () => {
       expect(productVersion("", COMMIT, builtAt)?.buildDate).toBe("");
     },
   );
+});
+
+describe("writtenDate", () => {
+  it("spells the month out in full", () => {
+    expect(writtenDate("2026-12-10")).toBe("December 10, 2026");
+    expect(writtenDate("2026-01-02")).toBe("January 2, 2026");
+  });
+
+  it("returns nothing for an empty or invalid date", () => {
+    expect(writtenDate("")).toBe("");
+    expect(writtenDate("not-a-date")).toBe("");
+  });
 });

@@ -99,3 +99,10 @@ export function productVersion(version: string, commit: string, builtAt = ""): P
   }
   return null;
 }
+
+/** `2026-12-10` as "December 10, 2026": every month is spelled out, so day and month order never confuse. */
+export function writtenDate(isoDate: string): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  if (!isoDate || Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(date);
+}

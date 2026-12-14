@@ -124,7 +124,7 @@ test("settings: a release shows its UTC build date, with no copy button, and the
 
   const row = page.getByTestId("about").getByTestId("about-build-date");
   await expect(row).toContainText("Build Date");
-  await expect(page.getByTestId("about-build-date-value")).toHaveText("2026-12-10");
+  await expect(page.getByTestId("about-build-date-value")).toHaveText("December 10, 2026");
   await expect(row.getByRole("button")).toHaveCount(0);
   await expectRepositoryLink(page);
 });

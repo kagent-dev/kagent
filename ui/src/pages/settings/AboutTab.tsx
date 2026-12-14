@@ -4,7 +4,7 @@ import { Button } from "antd";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { copyText } from "@/components/common/copyText";
 import { inlineLink } from "@/components/common/linkStyles";
-import { productVersion, REPOSITORY } from "@/components/Structure/productVersion";
+import { productVersion, REPOSITORY, writtenDate } from "@/components/Structure/productVersion";
 import { env } from "@/env";
 import { halfway } from "@/theme/theme";
 
@@ -137,7 +137,7 @@ export function AboutTab() {
         {version.buildDate ? (
           <Row label="Build Date" testId="about-build-date">
             <span data-testid="about-build-date-value" css={value}>
-              {version.buildDate}
+              {writtenDate(version.buildDate)}
             </span>
           </Row>
         ) : null}
