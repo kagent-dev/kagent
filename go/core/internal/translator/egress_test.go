@@ -16,9 +16,9 @@ import (
 
 func egressPolicy() (*v1alpha3.EgressPolicy, *corev1.Secret) {
 	return &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "tickets"}, Spec: v1alpha3.EgressPolicySpec{
-		Destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com", Authentication: &v1alpha3.EgressAuthentication{
+		Destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com", Rules: []v1alpha3.EgressRule{{
 			Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ticket-auth"}, Key: "token"},
-		}}},
+		}}}},
 	}}, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "ticket-auth"}, Data: map[string][]byte{"token": []byte("private-ticket-token")}}
 }
 
@@ -37,7 +37,7 @@ func TestEgressPolicyCredentialPrefixes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy, secret := egressPolicy()
-			auth := policy.Spec.Destinations[0].Authentication
+			auth := &policy.Spec.Destinations[0].Rules[0]
 			auth.Header, auth.Prefix = tc.header, tc.prefix
 			resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
 			require.Empty(t, resolution.Issues)
@@ -59,6 +59,53 @@ func TestEgressPolicyHTTPCredentials(t *testing.T) {
 	access := resolution.Access
 	require.Equal(t, []string{"http://tickets.example.com:8080"}, access.Destinations)
 	require.Equal(t, []egress.Credential{{Origin: "http://tickets.example.com:8080", Header: "authorization", Prefix: "Bearer ", URI: "ate-secret://k8s.io/default/test/ticket-auth/token"}}, access.Credentials)
+}
+
+func TestEgressPolicyDeprecatedAuthentication(t *testing.T) {
+	t.Run("Given a destination using the deprecated authentication field, when its policy is compiled, assert that it grants the same credential as a one-item rules list", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		rules := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+		rule := policy.Spec.Destinations[0].Rules[0]
+		policy.Spec.Destinations[0] = v1alpha3.EgressDestination{Origin: policy.Spec.Destinations[0].Origin, Authentication: &rule} //nolint:staticcheck // SA1019: exercises the deprecated field
+		legacy := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+		require.Empty(t, legacy.Issues)
+		require.Equal(t, rules.Access, legacy.Access)
+		require.Len(t, legacy.Access.Credentials, 1)
+	})
+}
+
+func TestEgressPolicyMultipleCredentials(t *testing.T) {
+	t.Run("Given a destination with two rules, when its policy is compiled, assert that each header gets its own credential", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		destination := &policy.Spec.Destinations[0]
+		bearer := destination.Rules[0]
+		destination.Rules = []v1alpha3.EgressRule{
+			bearer,
+			{Header: "X-API-Key", SecretKeyRef: bearer.SecretKeyRef},
+		}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []string{"https://tickets.example.com:443"}, resolution.Access.Destinations)
+		require.Equal(t, []egress.Credential{
+			{Origin: "https://tickets.example.com:443", Header: "authorization", Prefix: "Bearer ", URI: "ate-secret://k8s.io/default/test/ticket-auth/token"},
+			{Origin: "https://tickets.example.com:443", Header: "x-api-key", URI: "ate-secret://k8s.io/default/test/ticket-auth/token"},
+		}, resolution.Access.Credentials)
+	})
+	t.Run("Given a destination with a Secret rule and a credential provider rule, when its policy is compiled, assert that each header gets its own credential", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		destination := &policy.Spec.Destinations[0]
+		bearer := destination.Rules[0]
+		destination.Rules = []v1alpha3.EgressRule{
+			bearer,
+			{Header: "X-API-Key", CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}},
+		}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []egress.Credential{
+			{Origin: "https://tickets.example.com:443", Header: "authorization", Prefix: "Bearer ", URI: "ate-secret://k8s.io/default/test/ticket-auth/token"},
+			{Origin: "https://tickets.example.com:443", Header: "x-api-key", URI: "ate-secret://github-app.example.com/test/my-org/token"},
+		}, resolution.Access.Credentials)
+	})
 }
 
 func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
@@ -127,7 +174,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 			require.NotContains(t, result.EgressDestinations, "https://registry.npmjs.org:443", "previous revision remains pinned")
 			// Conflicting and missing policies are independent of runtime compilation.
 			policy.Spec.Destinations[0].Origin = "https://api.openai.com"
-			auth := policy.Spec.Destinations[0].Authentication
+			auth := &policy.Spec.Destinations[0].Rules[0]
 			if kind == "claude" {
 				policy.Spec.Destinations[0].Origin = "https://api.anthropic.com"
 				auth.Header, auth.Prefix = "x-api-key", nil
@@ -156,7 +203,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 }
 
 func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
-	for _, name := range []string{"missing policy", "other namespace", "missing secret", "missing key", "optional secret", "wildcard auth", "empty auth", "missing header", "protected header", "invalid prefix", "conflicting auth", "conflicting prefix"} {
+	for _, name := range []string{"missing policy", "other namespace", "missing secret", "missing key", "optional secret", "wildcard auth", "empty auth", "missing header", "protected header", "invalid prefix", "conflicting auth", "conflicting prefix", "wildcard rules", "invalid entry in rules", "missing key in rules", "duplicate header in rules", "both auth fields"} {
 		t.Run(name, func(t *testing.T) {
 			policy, secret := egressPolicy()
 			objects := []any{policy, secret}
@@ -171,24 +218,44 @@ func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
 			case "missing key":
 				secret.Data = nil
 			case "optional secret":
-				policy.Spec.Destinations[0].Authentication.SecretKeyRef.Optional = new(true)
+				policy.Spec.Destinations[0].Rules[0].SecretKeyRef.Optional = new(true)
 			case "wildcard auth":
 				policy.Spec.Destinations[0].Origin = "https://*.example.com"
 			case "empty auth":
-				policy.Spec.Destinations[0].Authentication = &v1alpha3.EgressAuthentication{}
+				policy.Spec.Destinations[0].Rules[0] = v1alpha3.EgressRule{}
 			case "missing header":
-				policy.Spec.Destinations[0].Authentication.Header = ""
+				policy.Spec.Destinations[0].Rules[0].Header = ""
 			case "protected header":
-				policy.Spec.Destinations[0].Authentication.Header = "Host"
+				policy.Spec.Destinations[0].Rules[0].Header = "Host"
 			case "invalid prefix":
-				policy.Spec.Destinations[0].Authentication.Prefix = new("Bearer\r\nInjected: ")
+				policy.Spec.Destinations[0].Rules[0].Prefix = new("Bearer\r\nInjected: ")
+			case "wildcard rules", "invalid entry in rules", "missing key in rules", "duplicate header in rules":
+				auth := policy.Spec.Destinations[0].Rules[0]
+				second := v1alpha3.EgressRule{Header: "X-API-Key", SecretKeyRef: auth.SecretKeyRef.DeepCopy()}
+				switch name {
+				case "wildcard rules":
+					policy.Spec.Destinations[0].Origin = "https://*.example.com"
+				case "invalid entry in rules":
+					second.Header = "Host"
+				case "missing key in rules":
+					second.SecretKeyRef.Key = "absent"
+				case "duplicate header in rules":
+					second.Header, second.Prefix = "authorization", new("Token ")
+				}
+				policy.Spec.Destinations[0].Rules = []v1alpha3.EgressRule{auth, second}
+			case "both auth fields":
+				auth := policy.Spec.Destinations[0].Rules[0]
+				policy.Spec.Destinations[0] = v1alpha3.EgressDestination{
+					Origin: policy.Spec.Destinations[0].Origin, Authentication: &auth, //nolint:staticcheck // SA1019: exercises the deprecated field
+					Rules: []v1alpha3.EgressRule{{Header: "X-API-Key", SecretKeyRef: auth.SecretKeyRef.DeepCopy()}},
+				}
 			case "conflicting auth", "conflicting prefix":
 				other := policy.DeepCopy()
 				other.Name = "other"
 				if name == "conflicting prefix" {
-					other.Spec.Destinations[0].Authentication.Prefix = new("Token ")
+					other.Spec.Destinations[0].Rules[0].Prefix = new("Token ")
 				} else {
-					other.Spec.Destinations[0].Authentication.SecretKeyRef.Key = "other"
+					other.Spec.Destinations[0].Rules[0].SecretKeyRef.Key = "other"
 					secret.Data["other"] = []byte("different")
 				}
 				objects = append(objects, other)
@@ -202,6 +269,9 @@ func TestEgressPolicyResolutionFailsClosed(t *testing.T) {
 			} else {
 				require.Len(t, resolution.Issues, 1)
 				require.Empty(t, resolution.Access.Destinations)
+				if name == "both auth fields" {
+					require.Contains(t, resolution.Issues[0].Message, "not both")
+				}
 			}
 		})
 	}
@@ -212,7 +282,7 @@ func TestEgressPoliciesMergeCredentialsAndOrigins(t *testing.T) {
 	other := policy.DeepCopy()
 	other.Name = "registries"
 	other.Spec.Destinations = append(other.Spec.Destinations, v1alpha3.EgressDestination{Origin: "https://*.npmjs.org"}, v1alpha3.EgressDestination{
-		Origin: "https://tickets.example.com:8443", Authentication: &v1alpha3.EgressAuthentication{Header: "X-API-Key", SecretKeyRef: policy.Spec.Destinations[0].Authentication.SecretKeyRef},
+		Origin: "https://tickets.example.com:8443", Rules: []v1alpha3.EgressRule{{Header: "X-API-Key", SecretKeyRef: policy.Spec.Destinations[0].Rules[0].SecretKeyRef}},
 	})
 	collections := mockCollections(t, policy, other, secret)
 	refs := []v1alpha3.EgressPolicyReference{{Name: policy.Name}, {Name: other.Name}}
@@ -268,9 +338,9 @@ func TestInvalidEgressReferencesRevokeAll(t *testing.T) {
 
 func providerEgressPolicy(namespace, provider, path string) *v1alpha3.EgressPolicy {
 	return &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "github"}, Spec: v1alpha3.EgressPolicySpec{
-		Destinations: []v1alpha3.EgressDestination{{Origin: "https://api.github.com", Authentication: &v1alpha3.EgressAuthentication{
+		Destinations: []v1alpha3.EgressDestination{{Origin: "https://api.github.com", Rules: []v1alpha3.EgressRule{{
 			Header: "Authorization", Prefix: new("token "), CredentialProvider: &v1alpha3.EgressCredentialProvider{Name: provider, Path: path},
-		}}},
+		}}}},
 	}}
 }
 
@@ -320,7 +390,7 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 
 	t.Run("Given a policy in team-a, when it sets a provider and a Secret on one destination, assert that the policy grants nothing", func(t *testing.T) {
 		policy := providerEgressPolicy("team-a", provider, "token")
-		policy.Spec.Destinations[0].Authentication.SecretKeyRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
+		policy.Spec.Destinations[0].Rules[0].SecretKeyRef = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}
 		resolution := compileProviderPolicy(t, policy)
 		require.Empty(t, resolution.Access.Credentials)
 		require.Len(t, resolution.Issues, 1)

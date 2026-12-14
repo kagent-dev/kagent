@@ -67,10 +67,10 @@ describe("new egress policy page", () => {
   it("marks every field required or optional and links back to the list", () => {
     renderAt("/policies/egress/new");
     expect(screen.getByTestId("form-back-link")).toHaveTextContent("Policies");
-    fireEvent.click(screen.getByTestId("egress-destination-0-auth").querySelectorAll("input")[2]);
+    fireEvent.click(screen.getByTestId("egress-destination-0-rule-0-auth").querySelectorAll("input")[2]);
     const required = screen.getAllByTestId("field-required").length;
     const optional = screen.getAllByTestId("field-optional").length;
-    // Name, namespace, origin, header, audiences are required; auth, prefix, lifetime are optional.
+    // Name, namespace, origin, header, audiences are required; rules, prefix, lifetime are optional.
     expect([required, optional]).toEqual([5, 3]);
   });
 
@@ -94,7 +94,7 @@ describe("new egress policy page", () => {
     renderAt("/policies/egress/new");
     type("egress-form-name", "github");
     type("egress-destination-0-origin", "https://api.example.com");
-    fireEvent.click(screen.getByTestId("egress-destination-0-auth").querySelectorAll("input")[1]);
+    fireEvent.click(screen.getByTestId("egress-destination-0-rule-0-auth").querySelectorAll("input")[1]);
     expect(screen.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
     for (const label of [/^Header/, /^Secret name/, /^Key in secret/]) fireEvent.blur(screen.getByLabelText(label));
     expect(screen.getByText("Enter a header name.")).toBeInTheDocument();
@@ -179,15 +179,89 @@ describe("new egress policy page", () => {
     expect(screen.queryByTestId("egress-destination-1")).not.toBeInTheDocument();
     expect(screen.getByTestId("egress-destinations-add")).toHaveFocus();
 
-    fireEvent.click(screen.getByTestId("egress-destination-0-auth").querySelectorAll("input")[2]);
-    const audiences = screen.getByTestId("egress-destination-0-audiences-input");
+    fireEvent.click(screen.getByTestId("egress-destination-0-rule-0-auth").querySelectorAll("input")[2]);
+    const audiences = screen.getByTestId("egress-destination-0-rule-0-audiences-input");
     fireEvent.change(audiences, { target: { value: "tools, billing" } });
     fireEvent.keyDown(audiences, { key: "Enter", code: "Enter", keyCode: 13, charCode: 13 });
-    const pills = screen.getByTestId("egress-destination-0-audiences-list");
+    const pills = screen.getByTestId("egress-destination-0-rule-0-audiences-list");
     expect(within(pills).getByText("tools")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove tools" }));
     expect(within(pills).queryByText("tools")).not.toBeInTheDocument();
     expect(within(pills).getByText("billing")).toBeInTheDocument();
+  });
+});
+
+describe("egress policy rules", () => {
+  const credential = (rule: number, option: "None" | "Secret key" | "Actor JWT") =>
+    fireEvent.click(within(screen.getByTestId(`egress-destination-0-rule-${rule}-auth`)).getByLabelText(option));
+  const secretRule = (rule: number, header: string, name: string) => {
+    credential(rule, "Secret key");
+    type(`egress-destination-0-rule-${rule}-header`, header);
+    type(`egress-destination-0-rule-${rule}-secret-name`, name);
+    type(`egress-destination-0-rule-${rule}-secret-key`, "token");
+  };
+
+  it("offers another rule only once every card has a credential", () => {
+    renderAt("/policies/egress/new");
+    expect(screen.queryByTestId("egress-destination-0-rules-add")).not.toBeInTheDocument();
+    credential(0, "Secret key");
+    fireEvent.click(screen.getByTestId("egress-destination-0-rules-add"));
+    expect(screen.getByTestId("egress-destination-0-rule-1")).toHaveTextContent("Rule 2");
+    // The new card starts on None, so the button waits for it.
+    expect(screen.queryByTestId("egress-destination-0-rules-add")).not.toBeInTheDocument();
+  });
+
+  it("offers no rules on a wildcard origin", () => {
+    renderAt("/policies/egress/new");
+    credential(0, "Secret key");
+    type("egress-destination-0-origin", "https://*.example.com");
+    expect(screen.queryByTestId("egress-destination-0-rules-add")).not.toBeInTheDocument();
+    expect(screen.getByText("A wildcard origin can't have rules.")).toBeInTheDocument();
+  });
+
+  it("creates a policy with two rules on one destination, in card order", async () => {
+    renderAt("/policies/egress/new");
+    type("egress-form-name", "github");
+    type("egress-destination-0-origin", "https://api.github.com");
+    secretRule(0, "Authorization", "first");
+    fireEvent.click(screen.getByTestId("egress-destination-0-rules-add"));
+    secretRule(1, "X-API-Key", "second");
+    fireEvent.click(screen.getByTestId("egress-form-submit"));
+    expect(await screen.findByText("Policy detail")).toBeInTheDocument();
+    expect(mocks.create.mock.calls[0][0].resource.spec.destinations).toEqual([
+      {
+        origin: "https://api.github.com",
+        rules: [
+          { header: "Authorization", secretKeyRef: { name: "first", key: "token" } },
+          { header: "X-API-Key", secretKeyRef: { name: "second", key: "token" } },
+        ],
+      },
+    ]);
+  });
+
+  it("holds Create back while two rules set the same header", () => {
+    renderAt("/policies/egress/new");
+    type("egress-form-name", "github");
+    type("egress-destination-0-origin", "https://api.github.com");
+    secretRule(0, "Authorization", "first");
+    fireEvent.click(screen.getByTestId("egress-destination-0-rules-add"));
+    secretRule(1, "authorization", "second");
+    // Leaving the field shows its message at once; while typing it waits for a pause.
+    fireEvent.blur(screen.getByTestId("egress-destination-0-rule-1-header"));
+    expect(screen.getByText("Another rule already sets the authorization header.")).toBeInTheDocument();
+    expect(screen.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("removes a rule, and keeps the last one", () => {
+    renderAt("/policies/egress/new");
+    expect(screen.queryByRole("button", { name: "Remove rule 1" })).not.toBeInTheDocument();
+    secretRule(0, "Authorization", "first");
+    fireEvent.click(screen.getByTestId("egress-destination-0-rules-add"));
+    secretRule(1, "X-API-Key", "second");
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    expect(screen.queryByTestId("egress-destination-0-rule-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("egress-destination-0-rule-0-header")).toHaveValue("X-API-Key");
+    expect(screen.queryByRole("button", { name: "Remove rule 1" })).not.toBeInTheDocument();
   });
 });
 
@@ -214,6 +288,23 @@ describe("edit egress policy page", () => {
       }),
     );
     expect(mocks.toastSaved).toHaveBeenCalledWith("saved", "egress policy", "github");
+  });
+
+  it("saves a policy that used the deprecated authentication as rules", async () => {
+    mocks.policy = {
+      ...existing,
+      resource: {
+        ...existing.resource,
+        spec: { destinations: [{ origin: "https://api.github.com", authentication: { header: "Authorization", secretKeyRef: { name: "gh", key: "token" } } }] },
+      },
+    };
+    renderAt("/policies/egress/kagent/github/edit");
+    expect(screen.getByTestId("egress-destination-0-rule-0-secret-name")).toHaveValue("gh");
+    fireEvent.click(screen.getByTestId("egress-form-submit"));
+    expect(await screen.findByText("Policy detail")).toBeInTheDocument();
+    expect(mocks.update.mock.calls[0][0].resource.spec).toEqual({
+      destinations: [{ origin: "https://api.github.com", rules: [{ header: "Authorization", secretKeyRef: { name: "gh", key: "token" } }] }],
+    });
   });
 
   it("guards unsaved edits", async () => {
