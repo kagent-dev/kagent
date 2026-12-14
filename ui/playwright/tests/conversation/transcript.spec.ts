@@ -490,3 +490,26 @@ test("conversation: opening a conversation puts the caret in its box", async ({ 
     await expect(page.getByTestId("conversation-input")).toBeFocused();
   });
 });
+
+test("conversation: messages show when they were sent, grouped by day", async ({ page }) => {
+  await loadPage(page, AGENT_CONVERSATION);
+  const separators = page.getByTestId("conversation-day-separator");
+  const userMessages = page.locator('[data-testid="conversation-message"][data-role="user"]');
+  const agentMessages = page.locator('[data-testid="conversation-message"][data-role="agent"]');
+
+  await test.step("1. the seeded history opens under yesterday, its time beside the sender", async () => {
+    await expect(separators).toHaveText(["Yesterday"], { timeout: 30_000 });
+    await expect(userMessages.first().getByTestId("conversation-message-time")).toHaveText(/^\d{1,2}:\d{2}/);
+  });
+
+  await test.step("2. a reply continuing under the agent's label shows no time of its own", async () => {
+    await expect(agentMessages.first().getByTestId("conversation-message-time")).toHaveCount(1);
+    await expect(agentMessages.last().getByTestId("conversation-message-time")).toHaveCount(0);
+  });
+
+  await test.step("3. a new turn opens today, and the question sent shows its time", async () => {
+    await sendAndAwaitTurn(page, FIRST_QUESTION);
+    await expect(separators).toHaveText(["Yesterday", "Today"]);
+    await expect(userMessages.last().getByTestId("conversation-message-time")).toHaveText(/^\d{1,2}:\d{2}/);
+  });
+});

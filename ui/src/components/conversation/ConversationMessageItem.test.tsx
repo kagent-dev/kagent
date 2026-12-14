@@ -155,3 +155,32 @@ describe("ConversationMessageItem part renderers", () => {
     expect(screen.getByTestId("conversation-message-pending")).toBeInTheDocument();
   });
 });
+
+describe("ConversationMessageItem sent time", () => {
+  const message: ConversationMessage = {
+    id: "question-1",
+    role: "user",
+    createdAt: "2026-11-20T14:41:00.000Z",
+    parts: [{ kind: "text", text: "Why is checkout crashlooping?" }],
+  };
+  const sentAt = new Date(message.createdAt!);
+
+  function renderMessage(ui: React.ReactNode) {
+    return render(<ThemeProvider theme={themeFor("dark")}>{ui}</ThemeProvider>);
+  }
+
+  it("shows when it was sent beside the sender's label", () => {
+    renderMessage(<ConversationMessageItem message={message} sentAt={sentAt} />);
+
+    const time = screen.getByTestId("conversation-message-time");
+    expect(time).toHaveAttribute("dateTime", "2026-11-20T14:41:00.000Z");
+    expect(time.textContent).toMatch(/\d{1,2}[:.]\d{2}/);
+    expect(time.parentElement).toHaveTextContent("You");
+  });
+
+  it("shows no time for a continuation, which has no label to sit beside", () => {
+    renderMessage(<ConversationMessageItem message={message} sentAt={sentAt} isContinuation />);
+
+    expect(screen.queryByTestId("conversation-message-time")).not.toBeInTheDocument();
+  });
+});
