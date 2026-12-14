@@ -32,6 +32,8 @@ export interface EnvironmentVariables {
   VERSION: string;
   /** Full commit hash the image was built from. */
   COMMIT: string;
+  /** ISO 8601 time the image was built, shown in About as a UTC date. */
+  BUILD_DATE: string;
 }
 
 /**
@@ -55,6 +57,7 @@ export const CORE_ENV_VARS = {
   BUILTIN_SKILLS: "KAGENT_UI_BUILTIN_SKILLS",
   VERSION: "KAGENT_UI_VERSION",
   COMMIT: "KAGENT_UI_COMMIT",
+  BUILD_DATE: "KAGENT_UI_BUILD_DATE",
 } as const satisfies Record<keyof EnvironmentVariables, string>;
 
 /**
@@ -71,6 +74,7 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   BUILTIN_SKILLS: "",
   VERSION: "",
   COMMIT: "",
+  BUILD_DATE: "",
 };
 
 declare global {

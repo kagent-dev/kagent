@@ -384,7 +384,7 @@ build-controller: buildx-create
 .PHONY: build-ui
 build-ui: ## Build and push the UI image
 build-ui: buildx-create
-	$(DOCKER_BUILDER) $(DOCKER_BUILD_ARGS) $(TOOLS_IMAGE_BUILD_ARGS) --build-arg GIT_COMMIT=$(GIT_COMMIT_FULL) -t $(UI_IMG) -f ui/Dockerfile ./ui
+	$(DOCKER_BUILDER) $(DOCKER_BUILD_ARGS) $(TOOLS_IMAGE_BUILD_ARGS) --build-arg GIT_COMMIT=$(GIT_COMMIT_FULL) --build-arg BUILD_DATE=$(BUILD_DATE) -t $(UI_IMG) -f ui/Dockerfile ./ui
 	$(DOCKER_PUSH) $(UI_IMG)
 
 .PHONY: build-golang-adk

@@ -20,6 +20,15 @@ const serveConfig = (page: Page, settings: Record<string, string>) =>
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
+const expectRepositoryLink = async (page: Page) => {
+  const link = page.getByTestId("about-repository-link");
+  await expect(page.getByTestId("about").getByTestId("about-repository")).toContainText("Repository");
+  await expect(link).toHaveText("kagent-dev/kagent");
+  await expect(link).toHaveAttribute("href", "https://github.com/kagent-dev/kagent");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+};
+
 test("settings: the version chip opens About, which shows and copies the release", async ({
   page,
   context,
@@ -101,8 +110,31 @@ test("settings: a local build shows only its commit, and copies it", async ({
   await expect(page).toHaveURL(/\/settings\?tab=about$/);
 
   await expectCommitOnly(page);
+  await expect(page.getByTestId("about-build-date")).toHaveCount(0);
+  await expectRepositoryLink(page);
   await page.getByRole("button", { name: "Copy commit" }).click();
   await expect.poll(() => clipboard(page)).toBe(COMMIT);
+});
+
+test("settings: a release shows its UTC build date, with no copy button, and the repository", async ({
+  page,
+}) => {
+  await serveConfig(page, { VERSION: "v2026.11.1", COMMIT, BUILD_DATE: "2026-12-10T08:30:00Z" });
+  await loadPage(page, "/settings?tab=about", { title: "Settings" });
+
+  const row = page.getByTestId("about").getByTestId("about-build-date");
+  await expect(row).toContainText("Build Date");
+  await expect(page.getByTestId("about-build-date-value")).toHaveText("2026-12-10");
+  await expect(row.getByRole("button")).toHaveCount(0);
+  await expectRepositoryLink(page);
+});
+
+test("settings: an unparseable build date leaves the row out", async ({ page }) => {
+  await serveConfig(page, { VERSION: "dev", COMMIT, BUILD_DATE: "not-a-date" });
+  await loadPage(page, "/settings?tab=about", { title: "Settings" });
+
+  await expectCommitOnly(page);
+  await expect(page.getByTestId("about-build-date")).toHaveCount(0);
 });
 
 test("settings: a placeholder version with a commit shows only the commit", async ({ page }) => {
@@ -116,7 +148,7 @@ test("settings: a placeholder version with a commit shows only the commit", asyn
 test("settings: a placeholder version with no commit says the version is unknown", async ({
   page,
 }) => {
-  await serveConfig(page, { VERSION: "0.0.0" });
+  await serveConfig(page, { VERSION: "0.0.0", BUILD_DATE: "2026-12-10T08:30:00Z" });
   await loadPage(page, "/settings?tab=about", { title: "Settings" });
 
   await expect(page.getByTestId("about-empty")).toHaveText("Version unknown.");

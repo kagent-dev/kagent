@@ -90,6 +90,9 @@ func render(environ []string) (string, string) {
 	if commit := env["KAGENT_UI_COMMIT"]; commit != "" {
 		fmt.Fprintf(&b, "  \"COMMIT\": \"%s\",\n", jsonEscape(commit))
 	}
+	if buildDate := env["KAGENT_UI_BUILD_DATE"]; buildDate != "" {
+		fmt.Fprintf(&b, "  \"BUILD_DATE\": \"%s\",\n", jsonEscape(buildDate))
+	}
 	for _, kv := range extensions {
 		name, value, _ := strings.Cut(kv, "=")
 		fmt.Fprintf(&b, "  \"%s\": \"%s\",\n", jsonEscape(name), jsonEscape(value))

@@ -126,7 +126,7 @@ func TestBuiltinSkills(t *testing.T) {
 	}
 }
 
-func TestVersionAndCommit(t *testing.T) {
+func TestVersionCommitAndBuildDate(t *testing.T) {
 	scenarios := []struct {
 		name    string
 		environ []string
@@ -143,7 +143,17 @@ func TestVersionAndCommit(t *testing.T) {
 			want:    map[string]string{"COMMIT": "a1b2c3d4e5f6"},
 		},
 		{
-			name: "Given neither, when rendered, assert that both are absent",
+			name:    "Given an image build date, when rendered, assert that it arrives",
+			environ: []string{"KAGENT_UI_COMMIT=a1b2c3d4e5f6", "KAGENT_UI_BUILD_DATE=2026-12-10T08:30:00Z"},
+			want:    map[string]string{"COMMIT": "a1b2c3d4e5f6", "BUILD_DATE": "2026-12-10T08:30:00Z"},
+		},
+		{
+			name:    "Given an empty build date, when rendered, assert that it is absent",
+			environ: []string{"KAGENT_UI_VERSION=2026.11.1-patch.0", "KAGENT_UI_BUILD_DATE="},
+			want:    map[string]string{"VERSION": "2026.11.1-patch.0"},
+		},
+		{
+			name: "Given none of them, when rendered, assert that all are absent",
 			want: map[string]string{},
 		},
 	}
@@ -155,7 +165,7 @@ func TestVersionAndCommit(t *testing.T) {
 			if err := json.Unmarshal([]byte(body), &got); err != nil {
 				t.Fatalf("env-config.js is not a JSON object: %v\n%s", err, config)
 			}
-			for _, key := range []string{"VERSION", "COMMIT"} {
+			for _, key := range []string{"VERSION", "COMMIT", "BUILD_DATE"} {
 				want, wantOK := s.want[key]
 				if value, ok := got[key]; ok != wantOK || value != want {
 					t.Errorf("%s = %q (present %v), want %q (present %v)", key, value, ok, want, wantOK)

@@ -3,7 +3,8 @@ import { useTheme } from "@emotion/react";
 import { Button } from "antd";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { copyText } from "@/components/common/copyText";
-import { productVersion } from "@/components/Structure/productVersion";
+import { inlineLink } from "@/components/common/linkStyles";
+import { productVersion, REPOSITORY } from "@/components/Structure/productVersion";
 import { env } from "@/env";
 import { halfway } from "@/theme/theme";
 
@@ -83,10 +84,10 @@ function Row({ label, testId, children }: { label: string; testId: string; child
 
 // region Component
 
-/** The running build's one identifier: a release's version, or a local build's commit. */
+/** The running build's one identifier (a release's version, or a local build's commit), build date and repository. */
 export function AboutTab() {
   const theme = useTheme();
-  const version = productVersion(env("VERSION"), env("COMMIT"));
+  const version = productVersion(env("VERSION"), env("COMMIT"), env("BUILD_DATE"));
 
   if (!version || (!version.release && !version.commit)) {
     return (
@@ -133,6 +134,28 @@ export function AboutTab() {
             <CopyButton value={version.commit} name="commit" />
           </Row>
         )}
+        {version.buildDate ? (
+          <Row label="Build Date" testId="about-build-date">
+            <span data-testid="about-build-date-value" css={value}>
+              {version.buildDate}
+            </span>
+          </Row>
+        ) : null}
+        <Row label="Repository" testId="about-repository">
+          <span css={value}>
+            <a
+              href={`https://github.com/${REPOSITORY}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="about-repository-link"
+              aria-label={`${REPOSITORY} (opens in a new tab)`}
+              css={inlineLink(theme)}
+            >
+              {REPOSITORY}
+              <ExternalLink size={12} aria-hidden css={{ marginLeft: 4, verticalAlign: "-1px" }} />
+            </a>
+          </span>
+        </Row>
       </div>
       {version.releaseNotesUrl ? (
         <Button

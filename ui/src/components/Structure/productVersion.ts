@@ -18,6 +18,8 @@ export interface ProductVersion {
   releaseNotesUrl: string;
   /** The line logged to the console when the UI loads. */
   logLine: string;
+  /** The UTC date the image was built, as `YYYY-MM-DD`; empty when unknown or unparseable. */
+  buildDate: string;
 }
 
 /** The GitHub repository releases are tagged in. */
@@ -38,10 +40,25 @@ const withoutPrefix = (version: string) => version.replace(/^v(?=\d)/i, "");
 const PLACEHOLDER_VERSION = /^0\.0\.0(-|$)/;
 const DESCRIBE_SUFFIX = /-g([0-9a-f]{7,40})$/i;
 
+// An ISO 8601 date, or a date and time with a `Z` or `±hh:mm` offset; anything else is unknown.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/i;
+
+/** The UTC `YYYY-MM-DD` date of an ISO 8601 value, or `""` when it is missing or unparseable. */
+function utcDate(value: string): string {
+  const trimmed = value.trim();
+  if (!ISO_DATE.test(trimmed)) return "";
+  // Date.parse rolls an impossible day like 02-30 over into the next month, so reject it first.
+  const [year, month, day] = trimmed.slice(0, 10).split("-").map(Number);
+  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return "";
+  const time = Date.parse(trimmed);
+  return Number.isNaN(time) ? "" : new Date(time).toISOString().slice(0, 10);
+}
+
 /** The version row for a build, or `null` when neither its version nor its commit is known. */
-export function productVersion(version: string, commit: string): ProductVersion | null {
+export function productVersion(version: string, commit: string, builtAt = ""): ProductVersion | null {
   const release = withoutPrefix(known(version));
   const commitHash = known(commit);
+  const buildDate = utcDate(builtAt);
 
   const describeSha = DESCRIBE_SUFFIX.exec(release)?.[1] ?? "";
   const looksLocal = PLACEHOLDER_VERSION.test(release) || describeSha !== "";
@@ -62,6 +79,7 @@ export function productVersion(version: string, commit: string): ProductVersion 
         ? ""
         : `https://github.com/${REPOSITORY}/releases/tag/v${release}`,
       logLine: `Version ${release}`,
+      buildDate,
     };
   }
   if (hash) {
@@ -76,6 +94,7 @@ export function productVersion(version: string, commit: string): ProductVersion 
       commit: hash,
       releaseNotesUrl: "",
       logLine: `Version ${short} (local build), commit ${hash}`,
+      buildDate,
     };
   }
   return null;

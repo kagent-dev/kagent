@@ -15,6 +15,7 @@ describe("productVersion", () => {
       commit: "",
       releaseNotesUrl: "https://github.com/kagent-dev/kagent/releases/tag/v2026.11.1-patch.0",
       logLine: "Version 2026.11.1-patch.0",
+      buildDate: "",
     });
   });
 
@@ -29,6 +30,7 @@ describe("productVersion", () => {
       commit: "",
       releaseNotesUrl: "https://github.com/kagent-dev/kagent/releases/tag/v2026.11.1",
       logLine: "Version 2026.11.1",
+      buildDate: "",
     });
   });
 
@@ -49,6 +51,7 @@ describe("productVersion", () => {
       commit: COMMIT,
       releaseNotesUrl: "",
       logLine: `Version a1b2c3d (local build), commit ${COMMIT}`,
+      buildDate: "",
     });
   });
 
@@ -107,6 +110,7 @@ describe("productVersion", () => {
       commit: "671688ea5",
       releaseNotesUrl: "",
       logLine: "Version 671688e (local build), commit 671688ea5",
+      buildDate: "",
     });
   });
 
@@ -139,5 +143,26 @@ describe("productVersion", () => {
   it("renders nothing when neither the version nor the commit is known", () => {
     expect(productVersion("", "")).toBeNull();
     expect(productVersion("dev", "unknown")).toBeNull();
+    expect(productVersion("", "", "2026-12-10T08:30:00Z")).toBeNull();
   });
+
+  it.each([
+    ["2026-12-10T08:30:00Z", "2026-12-10"],
+    ["2026-12-10T08:30:00.123Z", "2026-12-10"],
+    ["2026-12-10T23:30:00-02:00", "2026-12-11"],
+    ["2026-12-10T03:00:00+05:30", "2026-12-09"],
+    ["2026-12-10", "2026-12-10"],
+    [" 2026-12-10 ", "2026-12-10"],
+  ])("shows the build time %j as the UTC date %j", (builtAt, date) => {
+    expect(productVersion("2026.11.1", "", builtAt)?.buildDate).toBe(date);
+    expect(productVersion("", COMMIT, builtAt)?.buildDate).toBe(date);
+  });
+
+  it.each(["", "unknown", "garbage", "2026-02-30", "2026-13-01", "2026-12-10T08:30:00", "Dec 10 2026", "1796891400"])(
+    "leaves the build date empty for %j",
+    (builtAt) => {
+      expect(productVersion("2026.11.1", "", builtAt)?.buildDate).toBe("");
+      expect(productVersion("", COMMIT, builtAt)?.buildDate).toBe("");
+    },
+  );
 });
