@@ -22,7 +22,7 @@ import (
 // its request telemetry before the gateway closes the observation connection.
 const runtimeDrainTimeout = 2 * time.Second
 
-const blockingReplayWait = 10 * time.Second
+const blockingReplayWait = 30 * time.Second
 
 func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
 	if req == nil {
