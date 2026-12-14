@@ -190,8 +190,7 @@ export interface ExtensionAgentPageTabContribution {
  * than a path template so a product builds its own URLs however it already does.
  *
  * Every one is optional, and an omitted link falls back to the application's own
- * route — a product that redirects the conversation but not the details page gets
- * exactly that.
+ * route: the conversation page for `conversation`, the Agent's page for `details`.
  */
 export interface ExtensionAgentLinks {
   /**
@@ -200,7 +199,12 @@ export interface ExtensionAgentLinks {
   fromInstancesList?: (instance: AgentInstance) => string;
   /** Where the rail's conversation rows and the list's agent names point. */
   conversation?: (ref: ExtensionAgentInstanceRef) => string;
-  /** Where the rail's "Agent Details" entry points. */
+  /**
+   * Where the rail's "Agent Details" entry points while a conversation is open.
+   *
+   * Otherwise it is the Agent's own page. A conversation's record is not a page: it is
+   * the Conversation details dialog, opened from the conversation.
+   */
   details?: (ref: ExtensionAgentInstanceRef) => string;
 }
 

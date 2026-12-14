@@ -84,8 +84,8 @@ func render(environ []string) (string, string) {
 	if skills := env["KAGENT_UI_BUILTIN_SKILLS"]; skills != "" {
 		fmt.Fprintf(&b, "  \"BUILTIN_SKILLS\": \"%s\",\n", jsonEscape(skills))
 	}
-	for _, key := range []string{"INSTALL_NAMESPACE", "TOOL_SERVER", "HARNESS_WORKER_POOL", "HARNESS_SNAPSHOT_LOCATION", "RELEASE_NAME", "RELEASE_NAMESPACE", "CHART_VERSION"} {
-		if v := env["KAGENT_UI_"+key]; v != "" {
+	for _, key := range []string{"INSTALL_NAMESPACE", "TOOL_SERVER", "HARNESS_WORKER_POOL", "HARNESS_SNAPSHOT_LOCATION", "RELEASE_NAME", "RELEASE_NAMESPACE", "CHART_VERSION", "CHART_REF", "ENABLE_TOOLS_HINT", "DOCS_URL", "SHOW_COMMUNITY_LINKS"} {
+		if v := env["KAGENT_UI_"+key]; strings.TrimSpace(v) != "" {
 			fmt.Fprintf(&b, "  \"%s\": \"%s\",\n", key, jsonEscape(v))
 		}
 	}

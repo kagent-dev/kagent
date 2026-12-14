@@ -19,6 +19,7 @@ type WorkspaceSpec struct {
 
 // GitWorkspaceSource prepares one repository. New instances reuse the prepared
 // commit; resumes and forks preserve their saved files without fetching again.
+// +kubebuilder:validation:AtMostOneOf=credentialRef;credentialProvider
 type GitWorkspaceSource struct {
 	// URL is an HTTPS repository URL without embedded credentials or a query.
 	// +kubebuilder:validation:Pattern=`^https://[^[:space:]@?#]+$`
@@ -38,11 +39,14 @@ type GitWorkspaceSource struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != '' && self.key != '' && (!has(self.optional) || !self.optional)",message="credentialRef requires a Secret name and key and cannot be optional"
 	// +optional
 	CredentialRef *corev1.SecretKeySelector `json:"credentialRef,omitempty"`
-	// Depth is the number of commits, ending at Ref, that preparation fetches.
-	// Omit it to fetch Ref alone. Raise it when the runtime needs history
-	// without network access to the repository, for example to diff a change
-	// against an ancestor such as its merge base. A depth beyond the
-	// repository's history fetches the whole history.
+	// CredentialProvider selects a credential of an external credential provider
+	// that returns the complete Git HTTPS Authorization value. The provider
+	// must be registered with the egress gateway. Only golden preparation receives this grant.
+	// +optional
+	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
+	// Depth sets the Git fetch depth from Ref. Omit it to fetch only Ref.
+	// A depth of 2 includes all immediate parents, so a merge can yield
+	// more commits than the requested depth.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Depth int32 `json:"depth,omitempty"`

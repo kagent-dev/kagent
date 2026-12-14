@@ -43,10 +43,13 @@ func restoreGlobals(t *testing.T) {
 		}
 	})
 	tracer, meter, propagator := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
+	logger, errorHandler := otel.GetLoggerProvider(), otel.GetErrorHandler()
 	t.Cleanup(func() {
 		otel.SetTracerProvider(tracer)
 		otel.SetMeterProvider(meter)
 		otel.SetTextMapPropagator(propagator)
+		otel.SetLoggerProvider(logger)
+		otel.SetErrorHandler(errorHandler)
 	})
 }
 

@@ -36,7 +36,7 @@ func testActorJWTValidation(t *testing.T, cl ctrlclient.Client, namespace string
 				case "RemoteMCPServer":
 					object = &RemoteMCPServer{ObjectMeta: metadata, Spec: RemoteMCPServerSpec{URL: "https://mcp.example.com", ActorJWT: &tc.token}}
 				case "EgressPolicy":
-					object = &EgressPolicy{ObjectMeta: metadata, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", Prefix: new("Bearer "), ActorJWT: &tc.token}}}}}
+					object = &EgressPolicy{ObjectMeta: metadata, Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", Prefix: new("Bearer "), ActorJWT: &tc.token}}}}}
 				}
 				err := cl.Create(t.Context(), object)
 				if tc.reject {
@@ -85,7 +85,7 @@ func testActorJWTValidation(t *testing.T, cl ctrlclient.Client, namespace string
 		&ModelConfig{Spec: ModelConfigSpec{Provider: ModelProviderGeminiVertexAI, Model: "test", ActorJWT: token}},
 		&RemoteMCPServer{Spec: RemoteMCPServerSpec{URL: "https://mcp.example.com", ActorJWT: token, TokenPassthrough: new(true)}},
 		&RemoteMCPServer{Spec: RemoteMCPServerSpec{URL: "https://mcp.example.com", ActorJWT: token, HeadersFrom: []ValueRef{{Name: "aUTHORIZATION", Value: "conflict"}}}},
-		&EgressPolicy{Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", ActorJWT: token, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "key"}}}}}},
+		&EgressPolicy{Spec: EgressPolicySpec{Destinations: []EgressDestination{{Origin: "https://api.example.com", Authentication: &EgressRule{Header: "Authorization", ActorJWT: token, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "key"}}}}}},
 	} {
 		object.SetNamespace(namespace)
 		object.SetGenerateName("actor-jwt-conflict-")

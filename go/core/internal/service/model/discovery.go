@@ -94,6 +94,8 @@ func (s *Service) ListSupportedModels(context.Context) ProviderModels {
 	//   SAP      -> SAP Note 3437766 (live model/version table)
 	return ProviderModels{
 		v1alpha3.ModelProviderOpenAI: {
+			// GPT-6.1 family
+			{Name: "gpt-6.1-terra", FunctionCalling: true},
 			// GPT-5.6 family
 			{Name: "gpt-5.6-terra", FunctionCalling: true},
 			{Name: "gpt-5.6-luna", FunctionCalling: true},
@@ -109,7 +111,6 @@ func (s *Service) ListSupportedModels(context.Context) ProviderModels {
 			{Name: "gpt-5.2-pro", FunctionCalling: true},
 			{Name: "gpt-5.1", FunctionCalling: true},
 			{Name: "gpt-5", FunctionCalling: true},
-			{Name: "gpt-5-mini", FunctionCalling: true},
 			{Name: "gpt-5-nano", FunctionCalling: true},
 			{Name: "gpt-5-pro", FunctionCalling: true},
 			// Reasoning (o-series)

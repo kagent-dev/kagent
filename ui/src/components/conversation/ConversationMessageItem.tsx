@@ -1,17 +1,19 @@
-import type { ComponentType } from "react";
+import { useMemo, type ComponentType } from "react";
 import { Button, Tooltip, Typography } from "antd";
 import { Bell } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { ExtensionSlot, useExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationPartRendererProps, ExtensionConversationPartRenderers } from "@/appExtensions";
-import type { ConversationMessage } from "@/api";
-import { ToolCallCard } from "./ToolCallCard";
+import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
+import { DataPartCard, ToolCallCard, ToolCallGroup } from "./ToolCallCard";
+import { isToolPart, type ToolApprovals, type ToolPairing } from "./toolRuns";
 import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
 import { AskUserRecord } from "./AskUserRecord";
 import { AttachmentChip } from "./AttachmentChip";
 import { isAwaitingContent, messageText } from "./messageText";
+import { MESSAGE_MAX_WIDTH, messageHeaderCss } from "./messageLayout";
 
 const { Text } = Typography;
 
@@ -29,24 +31,45 @@ export function ConversationMessageItem({
   message,
   conversationId,
   isCheckpointed = false,
+  isContinuation = false,
   onManagePush,
+  toolPairing,
+  approvals,
 }: {
   message: ConversationMessage;
   /** The conversation this message belongs to, for the per-message extension point. */
   conversationId?: string;
   /** Whether this message is above the nearest saved boundary, for the browser suite. */
   isCheckpointed?: boolean;
+  /** Continues the message above from the same sender and turn, so it has no label of its own. */
+  isContinuation?: boolean;
   /** Opens the callback settings for this message's task. */
   onManagePush?: () => void;
+  /** Tool calls paired with their results across the whole task. */
+  toolPairing?: ToolPairing;
+  approvals?: ToolApprovals;
 }) {
   const theme = useTheme();
   const isUser = message.role === "user";
-  // A completed question is a transcript summary and keeps the full notification
-  // lane. Tool approval decisions are direct user responses, so they deliberately
-  // retain the ordinary right-aligned, content-sized user lane.
-  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user");
+  // An answered question or approval takes the full lane, where its prompt stood.
+  const isQuestionRecord = message.parts.some((part) => part.kind === "ask_user" || part.kind === "tool_approval");
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
+  // Tool parts no extension replaces are drawn as groups, keyed by the index of each run's first part.
+  const isCoreToolPart = (part: ConversationPart) => isToolPart(part) && !partRenderers[part.dataKind];
+  const toolRuns = useMemo(() => {
+    const runs = new Map<number, ConversationDataPart[]>();
+    let run: ConversationDataPart[] | undefined;
+    for (const [index, part] of message.parts.entries()) {
+      if (!isToolPart(part) || partRenderers[part.dataKind]) {
+        run = undefined;
+        continue;
+      }
+      if (!run) runs.set(index, (run = []));
+      run.push(part);
+    }
+    return runs;
+  }, [message.parts, partRenderers]);
 
   return (
     <article
@@ -63,18 +86,11 @@ export function ConversationMessageItem({
         gridTemplateColumns: "minmax(0, 1fr)",
       }}
     >
-      <div
-        css={{
-          display: "flex",
-          alignItems: "center",
-          gap: theme.space(2),
-          color: theme.color.textMuted,
-          fontSize: 12,
-        }}
-      >
-        <Text css={{ color: "inherit", fontSize: "inherit" }}>
-          {isUser ? "You" : "Agent"}
-        </Text>
+      {/* A continuation keeps the header for extension actions; with none, it takes no space. */}
+      <div css={[messageHeaderCss(theme), { "&:empty": { display: "none" } }]}>
+        {isContinuation ? null : (
+          <Text css={{ color: "inherit", fontSize: "inherit" }}>{isUser ? "You" : "Agent"}</Text>
+        )}
         {/* TODO: show the message's sent time here once the backend sends one per message (#3746; UI work in 432c174). */}
         {onManagePush ? (
           <Tooltip title="Task notifications">
@@ -107,7 +123,7 @@ export function ConversationMessageItem({
       <div
         data-testid="conversation-message-content"
         css={{
-          maxWidth: "min(80ch, 100%)",
+          maxWidth: MESSAGE_MAX_WIDTH,
           // A reply holding a table or code block grows to 1120px; past that, wide tables scroll in their frame.
           "&:has([data-md-table-frame], [data-md-code])": { maxWidth: "min(1120px, 100%)" },
           display: "grid",
@@ -120,6 +136,8 @@ export function ConversationMessageItem({
           // Empty text is a reply still streaming in, so nothing renders it yet.
           if (part.kind === "text" && !part.text) return null;
           const key = part.kind === "data" ? part.dataKind : part.kind;
+          if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} pairing={toolPairing} approvals={approvals} />;
+          if (isCoreToolPart(part)) return null;
           // The key picks a renderer typed for this part; TS cannot correlate the two.
           const Renderer = (partRenderers[key] ?? CORE_PART_RENDERERS[key]) as ComponentType<
             ConversationPartRendererProps
@@ -152,7 +170,7 @@ export function ConversationMessageItem({
   );
 }
 
-/** The prose bubble: the user's words verbatim, the agent's reply as markdown. */
+/** The user's words verbatim in a bubble; the agent's reply as markdown, straight on the page. */
 function TextPart({ part, role }: ConversationPartRendererProps<"text">) {
   const theme = useTheme();
   const isUser = role === "user";
@@ -161,13 +179,9 @@ function TextPart({ part, role }: ConversationPartRendererProps<"text">) {
       data-testid="conversation-message-text"
       css={{
         minWidth: 0,
-        // A rendered reply gets more room than a one-line user bubble.
-        padding: isUser ? `${theme.space(2)} ${theme.space(3)}` : "12px 14px",
-        // More room around a reply once the screen is wide enough to spare it.
-        ...(isUser ? {} : { "@media (min-width: 1280px)": { padding: "20px 24px" } }),
-        borderRadius: theme.radius.md,
-        background: isUser ? theme.color.primary : theme.color.bgElevated,
-        border: isUser ? "none" : `1px solid ${theme.color.border}`,
+        padding: isUser ? `${theme.space(2)} ${theme.space(3)}` : 0,
+        borderRadius: isUser ? theme.radius.md : undefined,
+        background: isUser ? theme.color.primary : undefined,
         // A primary surface takes the primary foreground; the page's text was unreadable on it.
         color: isUser ? theme.color.textOnPrimary : theme.color.text,
         // Only the user's words need pre-wrap; the agent's markdown brings its own breaks.
@@ -196,7 +210,7 @@ const CORE_PART_RENDERERS: Required<ExtensionConversationPartRenderers> = {
   tool_call: ToolCallCard,
   tool_result: ToolCallCard,
   tool_not_run: ToolCallCard,
-  unknown: ToolCallCard,
+  unknown: DataPartCard,
   structured_output: StructuredOutputCard,
   tool_approval: ToolApprovalRecord,
   ask_user: AskUserRecord,

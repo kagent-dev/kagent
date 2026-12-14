@@ -191,19 +191,19 @@ test("extension points: configured components mount where the point promises", a
     const point = "app_agents_agentConversation_agentConversationMessage_additionalActionsButton";
 
     const messages = page.getByTestId("conversation-message");
-    await expect(messages).toHaveCount(4);
-    await expect(slot(page, point)).toHaveCount(4);
+    await expect(messages).toHaveCount(3);
+    await expect(slot(page, point)).toHaveCount(3);
 
     // Same trap as the per-row badge: every contribution renders the same label,
     // so only distinctness proves each one received its own message.
     const rendered = await slot(page, point).evaluateAll((nodes) =>
       nodes.map((node) => node.firstElementChild?.getAttribute("data-testid") ?? ""),
     );
-    expect(rendered.filter(Boolean)).toHaveLength(4);
+    expect(rendered.filter(Boolean)).toHaveLength(3);
     expect(
       new Set(rendered).size,
       `contributions were indistinguishable, so context is not per-message: ${rendered.join(", ")}`,
-    ).toBe(4);
+    ).toBe(3);
   });
 
   await test.step("9. a point on another page mounts there and only there", async () => {

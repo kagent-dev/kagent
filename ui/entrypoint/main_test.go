@@ -135,6 +135,10 @@ func TestInstallSettings(t *testing.T) {
 		"KAGENT_UI_RELEASE_NAME=my-rel",
 		"KAGENT_UI_RELEASE_NAMESPACE=other-ns",
 		"KAGENT_UI_CHART_VERSION=1.2.3",
+		"KAGENT_UI_CHART_REF=oci://registry.example.com/charts/kagent",
+		"KAGENT_UI_ENABLE_TOOLS_HINT=false",
+		"KAGENT_UI_DOCS_URL=https://docs.example.com/kagent",
+		"KAGENT_UI_SHOW_COMMUNITY_LINKS=false",
 	})
 	body := strings.TrimSuffix(strings.TrimPrefix(config, "window.environmentVariables = "), ";\n")
 	var got map[string]string
@@ -149,6 +153,10 @@ func TestInstallSettings(t *testing.T) {
 		"RELEASE_NAME":              "my-rel",
 		"RELEASE_NAMESPACE":         "other-ns",
 		"CHART_VERSION":             "1.2.3",
+		"CHART_REF":                 "oci://registry.example.com/charts/kagent",
+		"ENABLE_TOOLS_HINT":         "false",
+		"DOCS_URL":                  "https://docs.example.com/kagent",
+		"SHOW_COMMUNITY_LINKS":      "false",
 	}
 	for key, value := range want {
 		if got[key] != value {
@@ -156,8 +164,15 @@ func TestInstallSettings(t *testing.T) {
 		}
 	}
 
+	config, _ = render([]string{"KAGENT_UI_CHART_REF=   ", "KAGENT_UI_DOCS_URL=\t"})
+	if strings.Contains(config, "CHART_REF") || strings.Contains(config, "DOCS_URL") {
+		t.Errorf("env-config.js names settings that hold only whitespace:\n%s", config)
+	}
+
 	config, _ = render(nil)
-	if strings.Contains(config, "RELEASE_NAME") || strings.Contains(config, "CHART_VERSION") || strings.Contains(config, "HARNESS_WORKER_POOL") {
+	if strings.Contains(config, "RELEASE_NAME") || strings.Contains(config, "CHART_VERSION") || strings.Contains(config, "HARNESS_WORKER_POOL") ||
+		strings.Contains(config, "CHART_REF") || strings.Contains(config, "ENABLE_TOOLS_HINT") ||
+		strings.Contains(config, "DOCS_URL") || strings.Contains(config, "SHOW_COMMUNITY_LINKS") {
 		t.Errorf("env-config.js names install settings that were not set:\n%s", config)
 	}
 }
