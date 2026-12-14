@@ -24,6 +24,9 @@ data:
     ssl_cert_file = '/run/servicedns.podcert.ate.dev/credential-bundle.pem'
     ssl_key_file = '/run/servicedns.podcert.ate.dev/credential-bundle.pem'
     ssl_ca_file = '/run/postgres.podcert.ate.dev/trust-bundle.pem'
+    # Prefer hybrid post-quantum key exchange, then P-384. Each '/' starts a
+    # lower preference tier. The PostgreSQL default is 'X25519:prime256v1'.
+    ssl_groups = 'X25519MLKEM768 / secp384r1 / X25519:prime256v1'
     hba_file = '/etc/postgresql/pg_hba.conf'
   pg_hba.conf: |
     local all all trust
@@ -167,7 +170,7 @@ spec:
           sources:
           - podCertificate:
               signerName: servicedns.podcert.ate.dev/identity
-              keyType: ECDSAP256
+              keyType: ECDSAP384
               credentialBundlePath: credential-bundle.pem
       - name: postgres-ca
         projected:

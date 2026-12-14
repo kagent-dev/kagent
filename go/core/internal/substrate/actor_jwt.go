@@ -167,7 +167,7 @@ func (v *ActorJWTVerifier) Verify(ctx context.Context, raw string) (ActorIdentit
 			return nil, fmt.Errorf("decode Actor JWT signing key: %w", err)
 		}
 		return publicKey, nil
-	}, jwt.WithValidMethods([]string{"ES256", "RS256", "RS384", "RS512"}),
+	}, jwt.WithValidMethods([]string{"ES256", "ES384", "RS256", "RS384", "RS512"}),
 		jwt.WithIssuer(v.issuer), jwt.WithAudience(v.audience), jwt.WithExpirationRequired(), jwt.WithIssuedAt(),
 		jwt.WithLeeway(runtimeJWTClockSkew))
 	if err != nil {

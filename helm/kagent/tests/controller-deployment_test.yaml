@@ -286,13 +286,13 @@ tests:
               sources:
                 - podCertificate:
                     signerName: postgres.podcert.ate.dev/identity
-                    keyType: ECDSAP256
+                    keyType: ECDSAP384
                     credentialBundlePath: kagent_owner_user.pem
                     userAnnotations:
                       postgres.podcert.ate.dev/username: kagent_owner_user
                 - podCertificate:
                     signerName: postgres.podcert.ate.dev/identity
-                    keyType: ECDSAP256
+                    keyType: ECDSAP384
                     credentialBundlePath: kagent_readwrite_user.pem
                     userAnnotations:
                       postgres.podcert.ate.dev/username: kagent_readwrite_user
@@ -323,7 +323,7 @@ tests:
               sources:
                 - podCertificate:
                     signerName: postgres.podcert.ate.dev/identity
-                    keyType: ECDSAP256
+                    keyType: ECDSAP384
                     credentialBundlePath: kagent_readwrite_user.pem
                     userAnnotations:
                       postgres.podcert.ate.dev/username: kagent_readwrite_user

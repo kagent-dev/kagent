@@ -76,14 +76,14 @@ spec:
           {{- if not $skipMigrations }}
           - podCertificate:
               signerName: postgres.podcert.ate.dev/identity
-              keyType: ECDSAP256
+              keyType: ECDSAP384
               credentialBundlePath: kagent_owner_user.pem
               userAnnotations:
                 postgres.podcert.ate.dev/username: kagent_owner_user
           {{- end }}
           - podCertificate:
               signerName: postgres.podcert.ate.dev/identity
-              keyType: ECDSAP256
+              keyType: ECDSAP384
               credentialBundlePath: kagent_readwrite_user.pem
               userAnnotations:
                 postgres.podcert.ate.dev/username: kagent_readwrite_user
@@ -109,7 +109,7 @@ spec:
           sources:
           - podCertificate:
               signerName: podidentity.podcert.ate.dev/identity
-              keyType: ECDSAP256
+              keyType: ECDSAP384
               credentialBundlePath: credential-bundle.pem
       {{- end }}
       {{- with .Values.controller.volumes }}
