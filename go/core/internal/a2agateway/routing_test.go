@@ -130,11 +130,13 @@ func TestShareCannotCreateConversation(t *testing.T) {
 }
 
 func TestInitialStreamingRetrySubscribesWithoutRedispatch(t *testing.T) {
-	task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+	opening := gatewayTestRequest().Message
+	task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, History: []*a2a.Message{opening}}
 	store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted}
 	runtime := &gatewayTestRuntime{subscribeEvent: task}
 	gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
 	req := gatewayTestRequest()
+	req.Message.ID = opening.ID
 	req.Message.ContextID = ""
 	events := gateway.SendStreamingMessage(gatewayTestContext(), req)
 	for event, err := range events {
