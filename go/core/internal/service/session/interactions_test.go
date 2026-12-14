@@ -194,6 +194,15 @@ func (s *interactionTestStore) GetSettledSessionTask(context.Context, string, st
 	return s.task, nil
 }
 
+func (s *interactionTestStore) GetAcceptedMessage(_ context.Context, _, messageID string) (string, *a2atype.Message, error) {
+	for _, message := range s.task.History {
+		if message.ID == messageID {
+			return string(s.task.ID), message, nil
+		}
+	}
+	return "", nil, database.ErrNotFound
+}
+
 func (s *interactionTestStore) GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error) {
 	s.taskReads++
 	return s.task, nil

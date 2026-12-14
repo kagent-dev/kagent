@@ -37,6 +37,7 @@ type interactionStore interface {
 	RevokeSessionDispatch(context.Context, string, uuid.UUID, string) (bool, error)
 	GetRuntimeRevision(context.Context, string) (*database.RuntimeRevision, error)
 	GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error)
+	GetAcceptedMessage(context.Context, string, string) (string, *a2atype.Message, error)
 	GetSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
 	GetSettledSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
 	ListAgentTasks(context.Context, []string, string, a2atype.TaskState, *time.Time, int, *int) ([]*a2atype.Task, int, error)
@@ -620,28 +621,27 @@ func interactionStoreError(ctx context.Context, err error) error {
 
 // acceptedTask recovers an admitted first message without dispatching it again.
 func (s *InteractionService) acceptedTask(ctx context.Context, sessionID string, message *a2atype.Message, historyLength *int) (*a2atype.Task, error) {
-	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", message.ID)
+	// A boundary on the first save accepts the input before public history includes it.
+	taskID, saved, err := s.store.GetAcceptedMessage(ctx, sessionID, message.ID)
 	if err != nil {
 		return nil, interactionStoreError(ctx, err)
 	}
-	for _, saved := range task.History {
-		if saved == nil || saved.ID != message.ID {
-			continue
-		}
-		original, err := openingContent(saved)
-		if err != nil {
-			return nil, interactionStoreError(ctx, err)
-		}
-		retry, err := openingContent(message)
-		if err != nil {
-			return nil, a2atype.ErrInvalidParams
-		}
-		if !proto.Equal(original, retry) {
-			return nil, interactionStoreError(ctx, database.ErrIdempotencyConflict)
-		}
-		return shapeTask(task, historyLength, true), nil
+	original, err := openingContent(saved)
+	if err != nil {
+		return nil, interactionStoreError(ctx, err)
 	}
-	return nil, interactionStoreError(ctx, errors.New("accepted message missing from task history"))
+	retry, err := openingContent(message)
+	if err != nil {
+		return nil, a2atype.ErrInvalidParams
+	}
+	if !proto.Equal(original, retry) {
+		return nil, interactionStoreError(ctx, database.ErrIdempotencyConflict)
+	}
+	task, err := s.store.GetSessionTask(ctx, sessionID, taskID, historyLength)
+	if err != nil {
+		return nil, interactionStoreError(ctx, err)
+	}
+	return shapeTask(task, historyLength, true), nil
 }
 
 // Routing IDs and the gateway timeline stamp can be assigned after the first send.

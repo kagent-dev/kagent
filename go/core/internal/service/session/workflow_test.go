@@ -101,7 +101,7 @@ func TestActorWorkflowLifecycle(t *testing.T) {
 	}
 }
 
-func TestPrepareSendRetriesSettledTask(t *testing.T) {
+func TestPrepareSendRetriesAcrossSettlement(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
 	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
@@ -125,6 +125,21 @@ func TestPrepareSendRetriesSettledTask(t *testing.T) {
 	digest := sha256.Sum256([]byte("completed"))
 	version, err := store.CreateRuntimeTask(ctx, session.Id, digest[:], task, first.DispatchID.String())
 	require.NoError(t, err)
+
+	t.Run("Given an unpublished opening, when the caller retries it, assert that the public task is returned without dispatch or pending history", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("hello"))
+		require.NoError(t, err)
+		require.Equal(t, uuid.Nil, replay.DispatchID)
+		require.NotNil(t, replay.AcceptedTask)
+		require.Equal(t, task.ID, replay.AcceptedTask.ID)
+		require.Empty(t, replay.AcceptedTask.History)
+	})
+	t.Run("Given an unpublished opening, when different text reuses its ID, assert that the send is rejected", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("changed"))
+		require.ErrorIs(t, err, a2a.ErrInvalidRequest)
+		require.Nil(t, replay)
+	})
+
 	require.NoError(t, store.SettleSessionTask(ctx, session.Id, string(task.ID), version))
 
 	t.Run("Given a settled task, when the opening is repeated, assert that the completed task is returned without dispatch", func(t *testing.T) {

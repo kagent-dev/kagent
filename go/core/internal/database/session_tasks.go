@@ -903,3 +903,37 @@ func (c *Client) GetSessionTaskByMessage(ctx context.Context, sessionID, taskID,
 	}
 	return c.GetSessionTask(ctx, sessionID, ids[0], nil)
 }
+
+// GetAcceptedMessage returns a Session's saved input and task ID for retry
+// validation, including before settlement. Missing inputs return ErrNotFound;
+// ambiguous IDs return ErrConflict. Callers must authorize the Session and
+// use GetSessionTask for public responses.
+func (c *Client) GetAcceptedMessage(ctx context.Context, sessionID, messageID string) (string, *a2a.Message, error) {
+	session, err := readSession(ctx, c.db, sessionID)
+	if err != nil {
+		return "", nil, notFoundOr(err)
+	}
+	rows, err := queryMany(ctx, c.db, `
+		SELECT task_id, data FROM session_task_event
+		WHERE history_id = $1 AND message_id = $2
+		LIMIT 2
+	`, pgx.RowToStructByName[taskHistoryRow], session.HistoryID, messageID)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(rows) == 0 {
+		return "", nil, ErrNotFound
+	}
+	if len(rows) != 1 {
+		return "", nil, ErrConflict
+	}
+	event, err := unmarshalSessionTaskEvent(rows[0].Data)
+	if err != nil {
+		return "", nil, err
+	}
+	message, ok := event.(*a2a.Message)
+	if !ok || message.ID != messageID {
+		return "", nil, errors.New("stored task event does not match message ID")
+	}
+	return rows[0].TaskID, message, nil
+}
