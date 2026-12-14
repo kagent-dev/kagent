@@ -19,6 +19,7 @@ import { useUrlState, useUrlStateWriter } from "@/router/useUrlState";
 import {
   ExtensionSlot,
   useExtensionAgentLinks,
+  useExtensionAgentPageTabs,
   useExtensionTableColumns,
   withExtensionColumns,
 } from "@/appExtensions";
@@ -59,6 +60,8 @@ import {
   sortOrderFor,
 } from "@/components/table/listTable";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { CORE_AGENT_PAGE_TABS, mergeAgentPageTabs, type CoreAgentPageTabKey } from "@/components/agent/agentPageTabs";
+import { SlotErrorBoundary } from "@/appExtensions/SlotErrorBoundary";
 
 const { Text, Title } = Typography;
 
@@ -74,8 +77,8 @@ function MetaField({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-const TAB_KEYS = ["overview", "conversations", "schedules"] as const;
-type TabKey = (typeof TAB_KEYS)[number];
+const coreTabOrder = (key: CoreAgentPageTabKey) =>
+  CORE_AGENT_PAGE_TABS.find((tab) => tab.key === key)!.order;
 const FILTER_IDS: readonly string[] = ["state"];
 const PAGE_SIZE = 25;
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -93,8 +96,12 @@ export function AgentPage() {
   const conversations = useAgentConversations(namespace, name);
   const agent = definition.data;
   const [tab, setTab] = useUrlState("tab", "overview");
+  const extensionTabs = useExtensionAgentPageTabs();
   // An unknown `?tab=` shows the default tab.
-  const activeTab: TabKey = TAB_KEYS.find((key) => key === tab) ?? "overview";
+  const activeTab =
+    CORE_AGENT_PAGE_TABS.some((core) => core.key === tab) || extensionTabs.some((ext) => ext.key === tab)
+      ? tab
+      : "overview";
   const schedules = useAgentSchedules({ namespace: namespace ?? "", name: name ?? "" });
   const agentMissing = definition.error !== undefined && isNotFound(definition.error);
 
@@ -624,8 +631,8 @@ export function AgentPage() {
           data-testid="agent-activity-tabs"
           activeKey={activeTab}
           onChange={setTab}
-          items={[
-            {
+          items={mergeAgentPageTabs([
+            { order: coreTabOrder("overview"), tab: {
               key: "overview",
               label: "Overview",
               icon: <LayoutDashboard size={14} aria-hidden />,
@@ -634,8 +641,8 @@ export function AgentPage() {
               ) : definition.isLoading ? (
                 <AgentStructureSkeleton />
               ) : null,
-            },
-            {
+            } },
+            { order: coreTabOrder("conversations"), tab: {
               key: "conversations",
               label: conversations.data ? `Conversations (${rows.length})` : "Conversations",
               icon: <MessagesSquare size={14} aria-hidden />,
@@ -806,15 +813,27 @@ export function AgentPage() {
                 ) : null}
                 </Space>
               ),
-            },
-            {
+            } },
+            { order: coreTabOrder("schedules"), tab: {
               key: "schedules",
               label: schedules.rows ? `Schedules (${schedules.rows.length})` : "Schedules",
               icon: <resourceIcons.schedule size={14} aria-hidden />,
               children:
                 namespace && name ? <AgentSchedules agent={{ namespace, name }} /> : null,
-            },
-          ]}
+            } },
+          ], extensionTabs.map(({ key, order, label, icon, Component }) => ({ order, tab: {
+            key,
+            label,
+            icon,
+            // A crashing contribution empties its own tab, not the whole page.
+            children: agent ? (
+              <SlotErrorBoundary key={`${agent.namespace}/${agent.name}`}>
+                <Component agent={agent} />
+              </SlotErrorBoundary>
+            ) : definition.isLoading ? (
+              <AgentStructureSkeleton />
+            ) : null,
+          } })))}
         />
       </Space>
       </div>

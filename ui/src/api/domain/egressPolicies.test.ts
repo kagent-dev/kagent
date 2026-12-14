@@ -29,6 +29,16 @@ describe("destinationProblems", () => {
     ["empty auth", { origin: "https://api.example.com", authentication: { header: "" } }, true],
     ["missing header", { origin: "https://api.example.com", authentication: { header: "", secretKeyRef: secret } }, true],
     ["both credentials", { origin: "https://api.example.com", authentication: { ...bearer, actorJwt: { audiences: ["api"] } } }, true],
+    ["credential provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, false],
+    ["credential provider and Secret", { origin: "https://api.example.com", authentication: { header: "Authorization", secretKeyRef: secret, credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
+    ["credential provider and actor JWT", { origin: "https://api.example.com", authentication: { header: "Authorization", actorJwt: { audiences: ["api"] }, credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
+    ["Kubernetes Secret provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "k8s.io", path: "default/other/secret/key" } } }, true],
+    ["kagent provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "caller-token.kagent.dev", path: "token" } } }, true],
+    ["provider with a port", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com:8443", path: "token" } } }, true],
+    ["provider without a path", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "" } } }, true],
+    ["provider path leaving the namespace", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "../other/token" } } }, true],
+    ["absolute provider path", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "/token" } } }, true],
+    ["wildcard credential provider", { origin: "https://*.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
     ["path", { origin: "https://api.example.com/v1" }, true],
     ["userinfo", { origin: "https://user@api.example.com" }, true],
     ["query", { origin: "https://api.example.com?" }, true],
@@ -124,6 +134,12 @@ describe("policyUsers", () => {
       { kind: "Agent", namespace: "kagent", name: "zeta", applied: "applied" },
       { kind: "SandboxTemplate", namespace: "kagent", name: "box", applied: "notReported" },
     ]);
+  });
+
+  it("ignores a reference to another kind with the policy's name", () => {
+    const owner = agent("kagent", "custom", []);
+    owner.resource.spec.egressPolicyRefs = [{ group: "example.com", kind: "Grant", name: "github" }];
+    expect(policyUsers({ namespace: "kagent", name: "github" }, [owner], [])).toEqual([]);
   });
 
   it("reports a missing condition as not reported rather than applied", () => {

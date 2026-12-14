@@ -16,7 +16,7 @@ import { currentConversationScenario } from "@/mocks/scenario";
 import { allAgentInstances, instanceShareForToken } from "@/mocks/state";
 import { ApiError } from "../ApiError";
 import { agentInstanceShareToken } from "../shareToken";
-import { HITL_EXTENSION_URI, type PendingRequest } from "./hitl";
+import { HITL_EXTENSION_URI, type PendingRequest, type ToolApprovalDecision } from "./hitl";
 import { conversationKey } from "./types";
 import type {
   ConversationClient,
@@ -37,6 +37,7 @@ const TIMING = {
   error: { step: 300, word: 45 },
   asks: { step: 300, word: 45 },
   "asks-text": { step: 300, word: 45 },
+  approves: { step: 300, word: 45 },
 } as const;
 
 /**
@@ -54,6 +55,11 @@ const SIZES = ["Small", "Medium", "Large"];
 const NOTE_QUESTION = "What should I put on the order note?";
 /** The correlation id, which a real answer echoes verbatim. */
 const REQUEST_ID = "adk-mock-ask-1";
+/** What the `approves` turn asks permission to run. */
+const APPROVAL_TOOLS = [
+  { id: "restart", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
+  { id: "scale", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+];
 
 /** Where the scripted turn gives up when the scenario asks it to fail. */
 const FAILURE_MESSAGE =
@@ -214,11 +220,13 @@ export class MockConversationClient implements ConversationClient {
       */
       const answered = this.transcriptFor(conversationId);
       const structured = readAnswer(input.hitl);
+      const decisions = parked.kind === "tool_approval" ? readDecisions(input.hitl) : undefined;
       const reply: ConversationMessage = {
         id: input.messageId ?? `${parked.taskId}-answer`,
         role: "user",
-        parts:
-          structured && parked.kind === "ask_user" && structured.id === parked.requestId
+        parts: decisions && parked.kind === "tool_approval"
+          ? [{ kind: "tool_approval", approval: { tools: parked.tools, decisions, askedBy: parked.askedBy } }]
+          : structured && parked.kind === "ask_user" && structured.id === parked.requestId
             ? [
                 {
                   kind: "ask_user",
@@ -234,6 +242,19 @@ export class MockConversationClient implements ConversationClient {
         taskId: parked.taskId,
       };
       answered.push(reply);
+      // An approved tool runs, as on the controller, so its call settles with a result.
+      if (decisions && parked.kind === "tool_approval") {
+        for (const tool of parked.tools) {
+          if (!decisions.some((decision) => decision.id === tool.id && decision.approved)) continue;
+          answered.push(
+            dataMessage(`${parked.taskId}-${tool.id}-result`, parked.taskId, "tool_result", {
+              id: tool.callId ?? tool.id,
+              name: tool.name,
+              response: { output: `${tool.name} finished.` },
+            }),
+          );
+        }
+      }
       /*
        * What the agent understood, which is not the same as what it received.
        *
@@ -246,9 +267,11 @@ export class MockConversationClient implements ConversationClient {
       const acknowledgement = message(
         `${parked.taskId}-ack`,
         "agent",
-        structured && parked.kind === "ask_user" && structured.id === parked.requestId
-          ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
-          : `I did not catch a choice in that.`,
+        decisions
+          ? `Noted: ${decisions.filter((decision) => decision.approved).length} of ${decisions.length} tools approved.`
+          : structured && parked.kind === "ask_user" && structured.id === parked.requestId
+            ? `Noted: **${structured.answers.map((a) => a.join(", ")).join("; ")}**.`
+            : `I did not catch a choice in that.`,
         parked.taskId,
       );
       answered.push(acknowledgement);
@@ -305,6 +328,29 @@ export class MockConversationClient implements ConversationClient {
       // rendering: the user has already seen it start.
       if (await stopped(signal, timing.step)) return;
       yield { type: "error", error: new Error(FAILURE_MESSAGE) };
+      return;
+    }
+
+    if (scenario === "approves") {
+      // The agent calls two tools that need permission, and the turn parks on the request.
+      const tools = APPROVAL_TOOLS.map((tool) => ({ ...tool, id: `adk-${taskId}-${tool.id}`, callId: `call-${taskId}-${tool.id}` }));
+      const calls: ConversationMessage = {
+        id: `${taskId}-calls`,
+        role: "agent",
+        taskId,
+        createdAt: new Date().toISOString(),
+        parts: tools.map((tool) => ({
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: tool.callId, name: tool.name, args: tool.args },
+        })),
+      };
+      transcript.push(calls);
+      this.persist(conversationId);
+      yield { type: "message", message: snapshot(calls) };
+      const request: PendingRequest = { kind: "tool_approval", taskId, tools };
+      saveParked(conversationId, request);
+      yield { type: "status", state: "input_required", taskId, awaiting: request };
       return;
     }
 
@@ -514,6 +560,17 @@ function readAnswer(
   return { id: body.id, answers };
 }
 
+/** A tool approval answer, as the runtime reads it. */
+function readDecisions(hitl: Record<string, unknown> | undefined): ToolApprovalDecision[] | undefined {
+  const payload = hitl?.[HITL_EXTENSION_URI] as Record<string, unknown> | undefined;
+  if (payload?.type !== "tool_approval_response" || !Array.isArray(payload.approvals)) return undefined;
+  return payload.approvals.map((entry: Record<string, unknown>) => ({
+    id: String(entry.id),
+    approved: entry.approved === true,
+    ...(typeof entry.rejection_reason === "string" ? { rejectionReason: entry.rejection_reason } : {}),
+  }));
+}
+
 function clearParked(conversationId: string): void {
   try {
     window.sessionStorage.removeItem(PARKED_PREFIX + conversationId);
@@ -657,6 +714,87 @@ const SEEDED_TRANSCRIPTS: Record<string, () => ConversationMessage[]> = {
       "Two services rolled at 23:40; both reached ready. Nothing rolled back.",
       "seed-task-2",
     ),
+    // One turn with a done, a failed and an unanswered tool, so every row state shows in one group.
+    message("seed-4-user", "user", "Check the checkout pods, logs and metrics", "seed-task-4"),
+    {
+      id: "seed-4-calls",
+      role: "agent",
+      taskId: "seed-task-4",
+      createdAt: new Date().toISOString(),
+      parts: [
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4a", name: "k8s_get_pods", args: { namespace: "shop" } } },
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4b", name: "k8s_get_logs", args: { namespace: "shop", pod: "checkout-7d9f" } } },
+        { kind: "data", dataKind: "tool_call", data: { id: "call-seed-4c", name: "prometheus_query", args: { query: "rate(http_requests_total{app=\"checkout\"}[5m])" } } },
+      ],
+    },
+    dataMessage("seed-4-result-a", "seed-task-4", "tool_result", {
+      id: "call-seed-4a",
+      name: "k8s_get_pods",
+      response: { output: "NAME            READY   STATUS             RESTARTS\ncheckout-7d9f   0/1     CrashLoopBackOff   12" },
+    }),
+    dataMessage("seed-4-result-b", "seed-task-4", "tool_result", {
+      id: "call-seed-4b",
+      name: "k8s_get_logs",
+      response: { isError: true, output: "pods \"checkout-7d9f\" is forbidden: cannot get logs in namespace \"shop\"" },
+    }),
+    message("seed-4-reply", "agent", "Checkout is crashlooping. I could not read its logs, and the metrics query never answered.", "seed-task-4"),
+    // An approval splits a call from its result, and a rejected call never gets one.
+    message("seed-3-user", "user", "Restart the checkout pods and scale the cart down to zero", "seed-task-3"),
+    {
+      id: "seed-3-calls",
+      role: "agent",
+      taskId: "seed-task-3",
+      createdAt: new Date().toISOString(),
+      parts: [
+        {
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: "call-seed-3a", name: "k8s_rollout_restart", args: { namespace: "shop", resource: "deployment/checkout" } },
+        },
+        {
+          kind: "data",
+          dataKind: "tool_call",
+          data: { id: "call-seed-3b", name: "k8s_scale", args: { namespace: "shop", resource: "deployment/cart", replicas: 0 } },
+        },
+      ],
+    },
+    {
+      id: "seed-3-approval",
+      role: "user",
+      taskId: "seed-task-3",
+      createdAt: new Date().toISOString(),
+      parts: [
+        {
+          kind: "tool_approval",
+          approval: {
+            tools: [
+              {
+                id: "adk-seed-3a",
+                callId: "call-seed-3a",
+                name: "k8s_rollout_restart",
+                args: { namespace: "shop", resource: "deployment/checkout" },
+              },
+              {
+                id: "adk-seed-3b",
+                callId: "call-seed-3b",
+                name: "k8s_scale",
+                args: { namespace: "shop", resource: "deployment/cart", replicas: 0 },
+              },
+            ],
+            decisions: [
+              { id: "adk-seed-3a", approved: true },
+              { id: "adk-seed-3b", approved: false, rejectionReason: "Cart must stay up" },
+            ],
+          },
+        },
+      ],
+    },
+    dataMessage("seed-3-result", "seed-task-3", "tool_result", {
+      id: "call-seed-3a",
+      name: "k8s_rollout_restart",
+      response: { output: "deployment.apps/checkout restarted" },
+    }),
+    message("seed-3-reply", "agent", "I restarted checkout. I left the cart running, as you asked.", "seed-task-3"),
   ],
 };
 

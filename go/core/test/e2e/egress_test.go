@@ -120,7 +120,7 @@ func TestSessionEgressPolicyUpdatesLiveActors(t *testing.T) {
 		run.expect(t, "initial", "DENIED")
 		require.Zero(t, requests("live_initial"), "ungranted requests reached the destination")
 		require.NoError(t, kube.Get(t.Context(), key, agent))
-		agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: grant.Name}}
+		agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: grant.Name}}
 		require.NoError(t, kube.Update(t.Context(), agent))
 		run.setPhase("allowed")
 		run.expect(t, "allowed", "ALLOWED")
@@ -526,7 +526,7 @@ func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	template := &v1alpha3.SandboxTemplate{}
 	key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
 	require.NoError(t, kube.Get(f.ctx, key, template))
-	template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: grant.Name}}
+	template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: grant.Name}}
 	require.NoError(t, kube.Update(f.ctx, template))
 	require.Eventually(t, func() bool { return strings.Contains(probe("allowed"), "ALLOWED") }, time.Minute, time.Second)
 	require.Positive(t, requests("allowed"))

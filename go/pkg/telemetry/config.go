@@ -13,6 +13,8 @@ type Config struct {
 	Metrics            *OTLPConfig       `json:"metrics,omitempty"`
 	Logs               *OTLPConfig       `json:"logs,omitempty"`
 	ResourceAttributes map[string]string `json:"resource_attributes,omitempty"`
+	// BridgeLogs also sends the process's own logs to the logs exporter.
+	BridgeLogs bool `json:"bridge_logs,omitempty"`
 }
 
 type OTLPConfig struct {

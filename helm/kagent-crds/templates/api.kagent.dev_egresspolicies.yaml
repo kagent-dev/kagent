@@ -87,6 +87,36 @@ spec:
                           required:
                           - audiences
                           type: object
+                        credentialProvider:
+                          description: |-
+                            CredentialProvider selects a credential served by an external credential
+                            provider registered with the egress gateway. Kagent does not check that the
+                            provider or the credential exists.
+                          properties:
+                            name:
+                              description: |-
+                                Name is the provider's name as registered with the egress gateway, a
+                                lowercase DNS name. k8s.io and kagent.dev names are reserved.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: this credential provider name is reserved
+                                rule: self != 'k8s.io' && self != 'kagent.dev' &&
+                                  !self.endsWith('.kagent.dev')
+                            path:
+                              description: |-
+                                Path identifies the credential within the provider, as one or more
+                                segments separated by "/". The provider defines its meaning. The
+                                namespace of the resource naming the provider always precedes it and
+                                cannot be overridden.
+                              maxLength: 512
+                              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
+                              type: string
+                          required:
+                          - name
+                          - path
+                          type: object
                         header:
                           description: |-
                             Header is the request header carrying the credential, for example
@@ -112,21 +142,21 @@ spec:
                             EgressPolicy's namespace.
                           properties:
                             key:
-                              description: The key of the secret to select from.  Must
-                                be a valid secret key.
+                              description: key is the key of the secret to select
+                                from.  Must be a valid secret key.
                               type: string
                             name:
                               default: ""
                               description: |-
-                                Name of the referent.
+                                name of the referent.
                                 This field is effectively required, but due to backwards compatibility is
                                 allowed to be empty. Instances of this type with an empty value here are
                                 almost certainly wrong.
                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                               type: string
                             optional:
-                              description: Specify whether the Secret or its key must
-                                be defined
+                              description: optional specifies whether the Secret or
+                                its key must be defined
                               type: boolean
                           required:
                           - key
@@ -142,9 +172,9 @@ spec:
                       - header
                       type: object
                       x-kubernetes-validations:
-                      - message: exactly one of the fields in [secretKeyRef actorJwt]
-                          must be set
-                        rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)
+                      - message: exactly one of the fields in [secretKeyRef actorJwt
+                          credentialProvider] must be set
+                        rule: (has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0)+(has(self.credentialProvider)?1:0)
                           == 1
                     origin:
                       description: |-

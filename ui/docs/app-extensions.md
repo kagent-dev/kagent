@@ -64,6 +64,7 @@ So list the extension whose opinion should prevail **last**.
 | `theme.supportedModes` | **Intersected**, not last-wins. It is a statement that an extension's own components cannot be read in the other palette, and a second install does not make the first one's components legible. A mode is offered only while every extension that has an opinion can honour it. |
 | `agentRailItems` | Concatenated, then re-sorted by `order`, exactly like `navItems` but for the agent rail. |
 | `agentRailOverrides` | Merged **two** levels, exactly like `navOverrides` but for the agent rail's own entries. |
+| `agentPageTabs` | Concatenated, then sorted by `order` among the agent page's own tabs. Two extensions claiming one `key` is a startup error. |
 | `navOverrides` | Merged **two** levels — per entry, then per field. One extension hiding an entry and another renaming it gives a hidden, renamed entry rather than whichever spoke last. |
 | `api.transforms` / `api.request` | **Compose.** They are a list applied in registration order, so both extensions' transforms run and the later one sees the earlier one's work. |
 | `api.operations` / `endpoints` / `baseUrl` | Single-valued, so the later extension wins. |
@@ -219,6 +220,28 @@ every surface mounting it already lists them. Pass `agentTitle` and `agentRef` t
 no conversation is open, or the identity card has nothing to name. The contributed entry
 stays lit while its own page is showing, as any core entry would.
 
+## Agent page tabs
+
+The agent page's own tabs are `overview` (100), `conversations` (200) and `schedules`
+(300). A contributed tab sits among them by `order`, and its `key` is its `?tab=` value,
+so `/agents/:namespace/:name?tab=notes` opens it directly.
+
+```tsx
+agentPageTabs: [
+  {
+    key: "notes",              // unique across core and contributed tabs
+    order: 150,                // between Overview and Conversations
+    label: "Notes",
+    icon: <StickyNote size={14} aria-hidden />,
+    Component: NotesTab,       // receives { agent }
+  },
+],
+```
+
+The tab's content renders once the Agent has been read, so `agent` is never undefined;
+until then the tab shows the page's loading skeleton. A tab that throws empties itself
+rather than the page. Reusing a core key is a startup error.
+
 ## Pages
 
 Contributed routes are merged into the router ahead of the catch-all, so `*`
@@ -257,6 +280,8 @@ point lives.
 | `app_agents_agentConversation_snapshotDetails_footer` | `{ snapshotId: string; instanceId: string; label: string }` |
 | `app_agents_agentConversation_snapshotDivider_actions` | `{ snapshotId: string; instanceId: string; label: string }` |
 | `app_dashboard_dashboardOverview_summaryGrid_leadingCard` | none |
+
+A run of back-to-back tool-only messages renders as one message, so the per-message point gets the run's first message id.
 
 Mount a component by naming the point:
 
@@ -574,6 +599,8 @@ conversationPartRenderers: {
 
 The replacement owns the part completely, bubble included. Empty text parts are
 not rendered at all, so a `text` renderer never sees a reply before it has words.
+The core draws back-to-back tool parts as one collapsible line; a tool key you
+replace is drawn part by part with your renderer instead.
 
 ## App-level providers
 
@@ -700,6 +727,7 @@ quietly. `AppExtensionConfigError` is raised for, within one extension:
 - a form field targeting an unknown form ID
 - a nav item key declared twice
 - an agent rail item key declared twice, or one that is the application's own (`agentDetails`, `newConversation`) rather than an `agentRailOverrides` entry
+- an agent page tab key declared twice, or one that is the application's own (`overview`, `conversations`, `schedules`)
 - a contributed route colliding with a core route, or declared twice
 
 and for the collisions only the install as a whole can see:
@@ -708,6 +736,7 @@ and for the collisions only the install as a whole can see:
 - two extensions contributing the same route path
 - two extensions contributing the same nav item key
 - two extensions contributing the same agent rail item key
+- two extensions contributing the same agent page tab key
 
 Two configs can each be perfectly valid and still be impossible to install
 together, and every one of those resolves silently and arbitrarily at runtime —

@@ -1,0 +1,78 @@
+# The suite renders every template, subcharts included, so a new Deployment,
+# DaemonSet, StatefulSet or Job fails it until the workload renders its
+# component's nodeSelector and the suite sets that value.
+suite: Node selectors
+templates:
+  - "*.yaml"
+  - "charts/*/templates/*.yaml"
+set:
+  oauth2-proxy.enabled: true
+  substrateWorkerPool.create: true
+  substrateWorkerPool.workerImage: example.com/worker:dev
+tests:
+  - it: renders no nodeSelector by default
+    documentSelector: &workloads
+      path: kind
+      value: Deployment
+      skipEmptyTemplates: true
+      matchMany: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: sets the nodeSelector of every Deployment
+    set: &selectors
+      controller.nodeSelector: {pool: system}
+      ui.nodeSelector: {pool: system}
+      kagent-tools.nodeSelector: {pool: system}
+      oauth2-proxy.nodeSelector: {pool: system}
+    documentSelector: *workloads
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {pool: system}
+
+  - it: sets the nodeSelector of every DaemonSet
+    set: *selectors
+    documentSelector:
+      path: kind
+      value: DaemonSet
+      skipEmptyTemplates: true
+      matchMany: true
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {pool: system}
+
+  - it: sets the nodeSelector of every StatefulSet
+    set: *selectors
+    documentSelector:
+      path: kind
+      value: StatefulSet
+      skipEmptyTemplates: true
+      matchMany: true
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {pool: system}
+
+  - it: sets the nodeSelector of every Job
+    set: *selectors
+    documentSelector:
+      path: kind
+      value: Job
+      skipEmptyTemplates: true
+      matchMany: true
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {pool: system}
+
+  - it: sets the nodeSelector of the worker pods
+    set:
+      substrateWorkerPool.template.nodeSelector: {pool: system}
+    template: substrate-workerpool.yaml
+    asserts:
+      - equal:
+          path: spec.template.nodeSelector
+          value: {pool: system}

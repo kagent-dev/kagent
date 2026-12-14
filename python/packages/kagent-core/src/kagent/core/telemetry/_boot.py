@@ -12,6 +12,7 @@ from opentelemetry.semconv.attributes.service_attributes import SERVICE_NAME
 from opentelemetry.util._importlib_metadata import entry_points
 from protovalidate import validate
 
+from .._logging import bridge_logs
 from .._runtime_config import RuntimeConfig, TelemetryConfig
 from . import _defaults
 from ._conv import GEN_AI_AGENT_ID, GEN_AI_AGENT_NAME, KAGENT_RUNTIME, KagentRuntimeValues
@@ -196,6 +197,8 @@ def bootstrap(
     _defaults.apply(config.telemetry)
     set_global_textmap(_environment_propagator())
     _install_providers(identity, exporters)
+    if exporters.bridge_logs and signal_enabled("LOGS"):
+        bridge_logs()
     _current = Providers(identity=identity, profile=profile)
     if signal_enabled("TRACES") or signal_enabled("METRICS") or signal_enabled("LOGS"):
         _instrument(COMMON_INSTRUMENTORS + profile.instrumentors, instrument_options or {})
