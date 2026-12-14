@@ -505,6 +505,7 @@ describe("useConversation and a question the conversation is holding", () => {
       await result.current.answerQuestion([["Large"]]);
     });
 
+    expect(result.current.messages.at(-1)?.taskId).toBe("parked-task");
     expect(result.current.messages.at(-1)?.parts).toEqual([
       {
         kind: "ask_user",

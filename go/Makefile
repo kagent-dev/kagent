@@ -159,7 +159,8 @@ ENVTEST ?= go tool setup-envtest
 
 ## Envtest Assets
 # ENVTEST_K8S_VERSION is the Kubernetes version used to set up envtest binaries (for example, 1.31).
-ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
+# Pinned to 1.37: no 1.38 envtest binaries are published yet. Restore the k8s.io/api lookup once they are.
+ENVTEST_K8S_VERSION ?= 1.37
 
 .PHONY: controller-gen
 controller-gen: ## Verify the controller-gen Go tool dependency.

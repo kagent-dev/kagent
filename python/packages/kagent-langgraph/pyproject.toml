@@ -11,7 +11,7 @@ dependencies = [
   "typing-extensions>=4.16.0",
   "a2a-sdk>=1.1.5",
   "kagent-core[langgraph]>=0.1.0",
-  "langsmith[otel]>=0.16.7",
+  "langsmith[otel]>=0.16.12",
 ]
 
 [project.optional-dependencies]
@@ -19,7 +19,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "black>=26.12.0",
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
 ]
 
 [tool.uv.sources]
