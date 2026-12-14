@@ -1,3 +1,5 @@
+import { DOCS_URL } from "@/components/Structure/navItems";
+
 /** Every user-facing string for the egress policy pages, in one place. */
 export const egressCopy = {
   page: {
@@ -13,7 +15,7 @@ export const egressCopy = {
     noPolicyNeeded: "Model and MCP server hosts work without a policy.",
     /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
     sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
-    sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
+    sandboxTemplateDocs: { label: "Set up sandbox templates", href: `${DOCS_URL}/main/sandboxes/templates` },
     diagramLabel: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
       agent: { kind: "Agent", detail: "Selects its policies." },
@@ -43,6 +45,7 @@ export const egressCopy = {
     none: "None",
     secret: "Secret key",
     actorJwt: "Actor JWT",
+    credentialProvider: "Credential provider",
   },
   details: {
     description: (namespace: string) => `Egress policy in ${namespace}.`,
@@ -111,6 +114,10 @@ export const egressCopy = {
     secretKeyHelp: "The key that holds the credential.",
     secretNameRequired: "Enter the Secret name.",
     secretKeyRequired: "Enter the key in the Secret.",
+    providerName: "Provider name",
+    providerNameHelp: "A provider registered with the egress gateway, like vault.example.com.",
+    providerPath: "Path",
+    providerPathHelp: "The credential to fetch. The provider sees the policy's namespace before it.",
     audiences: "Audiences",
     audiencesHelp: "Services that accept the token. Commas or spaces split them.",
     lifetime: "Token lifetime",

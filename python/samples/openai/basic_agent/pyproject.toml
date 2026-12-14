@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "kagent-openai",
-    "openai-agents>=0.26.0",
+    "openai-agents>=0.26.2",
 ]
 
 [tool.uv.sources]

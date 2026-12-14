@@ -11,7 +11,11 @@
  * the query string. `?mock=ok` clears it again.
  */
 
-export const MOCK_SCENARIOS = ["ok", "empty", "error", "slow", "denied"] as const;
+/**
+ * `empty` serves no fixtures and `fresh` only what the chart installs by default (its namespace,
+ * model and tool server). Under both, what the session creates is listed. `?skills=off` removes the skills catalog.
+ */
+export const MOCK_SCENARIOS = ["ok", "empty", "fresh", "error", "slow", "denied"] as const;
 
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
@@ -26,6 +30,7 @@ export const SCENARIO_DELAY_MS: Record<MockScenario, number> = {
   ok: 450,
   empty: 450,
   error: 450,
+  fresh: 450,
   denied: 450,
   slow: 2_500,
 };
@@ -93,8 +98,10 @@ function isScenario(value: string | null): value is MockScenario {
  * a scenario of its own because the shape decides the controls: `asks` offers choices,
  * `asks-text` offers one prose field — the only shape where the field can take the
  * caret on arrival and Enter can mean "send".
+ *
+ * `approves` parks on a tool approval for two tools, so the prompt and its record can be driven.
  */
-export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text"] as const;
+export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "approves"] as const;
 
 export type ConversationScenario = (typeof CONVERSATION_SCENARIOS)[number];
 

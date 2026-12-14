@@ -28,6 +28,13 @@ import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import type { EgressPolicy, EgressPolicySpec } from "@/api/domain/egressPolicies";
 import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
+import { DEFAULT_MODEL_CONFIG, SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
+
+/** What a default chart install has before anyone adds to it: `?mock=fresh` serves only these. No harnesses, since `harnesses.enabled` defaults to false. */
+export const CHART_REFS: ReadonlySet<string> = new Set([
+  "kagent/default-model-config",
+  "kagent/kagent-tool-server",
+]);
 
 export const mockModels: ModelConfig[] = [
   {
@@ -202,6 +209,13 @@ export const mockMcpServers: ToolServerResponse[] = [
       { name: "k8s_get_pods", description: "List pods in a namespace." },
       { name: "k8s_describe_resource", description: "Describe any cluster resource." },
       { name: "k8s_get_events", description: "Read recent events for a resource." },
+      // The approval conversation asks about these; one is long enough to need "See more".
+      {
+        name: "k8s_rollout_restart",
+        description:
+          "Restart a deployment, daemonset or statefulset by patching its pod template, so every pod is replaced one at a time. Pods are drained under the workload's rollout strategy and disruption budget, and the command returns once the rollout starts, not when it finishes.",
+      },
+      { name: "k8s_scale", description: "Set the replica count of a deployment or statefulset." },
     ],
   },
   {
@@ -775,7 +789,18 @@ export const mockBuiltinSkills: BuiltinSkillsCatalog = {
   ],
 };
 
+/** The chart's own example template, so the Quickstart has one to find already there. */
+const platformKubernetes = specialistTemplate(SPECIALISTS[0], mockBuiltinSkills, DEFAULT_MODEL_CONFIG)!;
+
 export const mockAgentTemplates: AgentTemplate[] = [
+  {
+    ref: "kagent/platform-kubernetes",
+    namespace: "kagent",
+    name: "platform-kubernetes",
+    modelConfigRef: "kagent/default-model-config",
+    description: platformKubernetes.spec.description ?? "",
+    resource: platformKubernetes,
+  },
   {
     ref: "kagent/k8s-agent-7f3a91c",
     namespace: "kagent",

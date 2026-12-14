@@ -62,7 +62,7 @@ func run(ctx context.Context, check bool, getenv func(string) string, environmen
 		return err
 	}
 	cfg.RuntimeTelemetry = cfg.RuntimeTelemetry.WithEnvironment(environment)
-	logger, err := logging.New(os.Stderr, cmp.Or(cfg.LogLevel, "info"))
+	logger, err := logging.New(os.Stderr, cmp.Or(cfg.LogLevel, "info"), logging.WithOTLP(cfg.RuntimeTelemetry.ExporterConfig().BridgeLogs))
 	if err != nil {
 		return err
 	}

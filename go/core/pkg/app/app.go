@@ -151,8 +151,8 @@ func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
 }
 
 // SetupLogger installs the explicitly configured controller logger.
-func SetupLogger(level string) error {
-	logger, err := logging.New(os.Stderr, level)
+func SetupLogger(level string, opts ...logging.Option) error {
+	logger, err := logging.New(os.Stderr, level, opts...)
 	if err != nil {
 		return fmt.Errorf("invalid logging level: %w", err)
 	}
@@ -190,7 +190,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 			return err
 		}
 	}
-	if err := SetupLogger(cfg.GetLogging().GetLevel()); err != nil {
+	if err := SetupLogger(cfg.GetLogging().GetLevel(), logging.WithOTLP(cfg.GetTelemetry().GetBridgeLogs())); err != nil {
 		return err
 	}
 	quiescenceInterval := cfg.GetSessions().GetQuiescenceRecoveryInterval().AsDuration()

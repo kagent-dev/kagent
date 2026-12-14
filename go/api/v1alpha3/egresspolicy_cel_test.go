@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -33,6 +34,16 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 		{"wildcard auth", EgressDestination{Origin: "https://*.example.com", Authentication: bearer}, true},
 		{"empty auth", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{}}, true},
 		{"missing header", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{SecretKeyRef: &secret}}, true},
+		{"credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", Prefix: new("token "), CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "my-org/token"}}}, false},
+		{"credential provider and Secret", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", SecretKeyRef: &secret, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
+		{"credential provider and Actor JWT", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", ActorJWT: &ActorJWT{Audiences: []string{"service"}}, CredentialProvider: &EgressCredentialProvider{Name: "github-app.example.com", Path: "token"}}}, true},
+		{"Kubernetes credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "k8s.io", Path: "default/other/auth/token"}}}, true},
+		{"kagent credential provider", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "caller-token.kagent.dev", Path: "token"}}}, true},
+		{"credential provider with a port", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com:443", Path: "token"}}}, true},
+		{"credential provider without a path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com"}}}, true},
+		{"credential provider parent path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "../other/token"}}}, true},
+		{"credential provider absolute path", EgressDestination{Origin: "https://api.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "/other/token"}}}, true},
+		{"wildcard credential provider", EgressDestination{Origin: "https://*.example.com", Authentication: &EgressAuthentication{Header: "Authorization", CredentialProvider: &EgressCredentialProvider{Name: "provider.example.com", Path: "token"}}}, true},
 		{"path", EgressDestination{Origin: "https://api.example.com/v1"}, true},
 		{"userinfo", EgressDestination{Origin: "https://user@api.example.com"}, true},
 		{"query", EgressDestination{Origin: "https://api.example.com?"}, true},
@@ -98,6 +109,43 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 			require.Equal(t, []any{map[string]any{"name": "tickets"}}, refs)
 			require.NoError(t, unstructured.SetNestedSlice(resource.Object, []any{map[string]any{"name": ""}}, "spec", "egressPolicyRefs"))
 			require.Error(t, cl.Update(t.Context(), resource))
+		})
+	}
+	for _, owner := range []string{"Agent", "SandboxTemplate"} {
+		withRefs := func(refs ...EgressPolicyReference) ctrlclient.Object {
+			if owner == "Agent" {
+				return &Agent{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, GenerateName: "typed-egress-"}, Spec: AgentSpec{
+					Template: AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: "behavior"}}, HarnessRef: corev1.LocalObjectReference{Name: "runner"}, EgressPolicyRefs: refs,
+				}}
+			}
+			template := sandboxTemplateForValidation(namespace, "", func(spec *SandboxTemplateSpec) { spec.EgressPolicyRefs = refs })
+			template.GenerateName = "typed-egress-"
+			return template
+		}
+		storedRefs := func(object ctrlclient.Object) []EgressPolicyReference {
+			if agent, ok := object.(*Agent); ok {
+				return agent.Spec.EgressPolicyRefs
+			}
+			return object.(*SandboxTemplate).Spec.EgressPolicyRefs
+		}
+		t.Run("Given egress policy references with a group and kind, when the "+owner+" is created, assert that they are stored unchanged", func(t *testing.T) {
+			refs := []EgressPolicyReference{{Name: "tickets"}, {Group: new("api.kagent.dev"), Kind: new("EgressPolicy"), Name: "registries"}, {Group: new("example.com"), Kind: new("Grant"), Name: "search"}}
+			object := withRefs(refs...)
+			require.NoError(t, cl.Create(t.Context(), object))
+			require.NoError(t, cl.Get(t.Context(), ctrlclient.ObjectKeyFromObject(object), object))
+			require.Equal(t, refs, storedRefs(object))
+		})
+		t.Run("Given an egress policy reference to another group, when the "+owner+" omits its kind or names EgressPolicy, assert that admission rejects it", func(t *testing.T) {
+			for _, ref := range []EgressPolicyReference{{Group: new("example.com"), Name: "tickets"}, {Group: new("example.com"), Kind: new("EgressPolicy"), Name: "tickets"}} {
+				err := cl.Create(t.Context(), withRefs(ref))
+				require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
+				require.ErrorContains(t, err, "a group other than api.kagent.dev requires its own kind")
+			}
+		})
+		t.Run("Given two egress policy references with one name, when the "+owner+" gives them different kinds, assert that admission rejects the duplicate", func(t *testing.T) {
+			err := cl.Create(t.Context(), withRefs(EgressPolicyReference{Name: "tickets"}, EgressPolicyReference{Group: new("example.com"), Kind: new("Grant"), Name: "tickets"}))
+			require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
+			require.ErrorContains(t, err, "Duplicate value")
 		})
 	}
 }
