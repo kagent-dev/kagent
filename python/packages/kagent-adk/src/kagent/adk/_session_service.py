@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 import httpx
 from google.adk.events.event import Event
-from google.adk.sessions import Session
+from google.adk.sessions import Session, State
 from google.adk.sessions.base_session_service import (
     BaseSessionService,
     GetSessionConfig,
@@ -13,6 +13,25 @@ from google.adk.sessions.base_session_service import (
 from typing_extensions import override
 
 logger = logging.getLogger("kagent." + __name__)
+
+
+def split_temp_state_delta(state_delta: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split a state delta into its turn-only part and its stored part.
+
+    Keys with the ADK ``temp:`` prefix hold values for the current turn only,
+    such as request headers with credentials. They must never be stored.
+
+    Returns:
+        ``(temp, stored)``: the ``temp:`` keys, and every other key.
+    """
+    temp: dict[str, Any] = {}
+    stored: dict[str, Any] = {}
+    for key, value in state_delta.items():
+        if key.startswith(State.TEMP_PREFIX):
+            temp[key] = value
+        else:
+            stored[key] = value
+    return temp, stored
 
 
 class KAgentSessionService(BaseSessionService):
@@ -162,6 +181,15 @@ class KAgentSessionService(BaseSessionService):
     async def append_event(self, session: Session, event: Event) -> Event:
         if event.partial:
             return event
+
+        # The controller stores the posted event as is and get_session replays
+        # it into the next turn's state. Keep temp: keys in memory for this
+        # turn and take them out of the event before it is serialized, so they
+        # are never posted. ADK trims them only after this method has posted.
+        if event.actions and event.actions.state_delta:
+            temp_state, stored_delta = split_temp_state_delta(event.actions.state_delta)
+            session.state.update(temp_state)
+            event.actions.state_delta = stored_delta
 
         # Convert ADK Event to JSON format
         event_data = {

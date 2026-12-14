@@ -18,7 +18,7 @@ from google.adk.apps.app import EventsCompactionConfig
 from google.adk.artifacts import InMemoryArtifactService
 from google.adk.plugins import BasePlugin
 from google.adk.runners import Runner
-from google.adk.sessions import DatabaseSessionService, InMemorySessionService
+from google.adk.sessions import InMemorySessionService
 from google.genai import types
 from kagent.core.a2a import (
     KAgentRequestContextBuilder,
@@ -28,6 +28,7 @@ from kagent.core.a2a import (
 
 from ._agent_executor import A2aAgentExecutor, A2aAgentExecutorConfig
 from ._lifespan import LifespanManager
+from ._local_session_service import LocalSessionService
 from ._memory_service import KagentMemoryService
 from ._session_service import KAgentSessionService
 from ._token import KAgentTokenService
@@ -103,7 +104,7 @@ class KAgentApp:
                 event_hooks=token_service.event_hooks(),
             )
             if session_db_url:
-                session_service = DatabaseSessionService(db_url=session_db_url)
+                session_service = LocalSessionService(db_url=session_db_url)
             else:
                 session_service = KAgentSessionService(http_client)
 

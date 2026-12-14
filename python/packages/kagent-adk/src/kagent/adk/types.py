@@ -17,6 +17,7 @@ from kagent.adk._approval import make_approval_callback, strip_confirmation_part
 from kagent.adk._mcp_apps import MCPAppToolNames, make_mcp_app_model_result_callback
 from kagent.adk._mcp_toolset import KAgentMcpToolset
 from kagent.adk._remote_a2a_tool import KAgentRemoteA2AToolset
+from kagent.adk._request_headers import HEADERS_STATE_KEY
 from kagent.adk.models._anthropic import KAgentAnthropicLlm
 from kagent.adk.models._bedrock import KAgentBedrockLlm
 from kagent.adk.models._gemini import KAgentGeminiLlm, KAgentGeminiVertexAILlm
@@ -33,8 +34,8 @@ logger = logging.getLogger(__name__)
 # Proxy host header used for Gateway API routing when using a proxy
 PROXY_HOST_HEADER = "x-kagent-host"
 
-# Key used to store headers in session state
-HEADERS_STATE_KEY = "headers"
+# HEADERS_STATE_KEY, the session state key that holds the request headers, is
+# defined in _request_headers.py and stays importable from this module.
 
 
 def create_header_provider(
