@@ -36,13 +36,14 @@ import (
 // Pin the source fixture independently of whichever revision is under test.
 const (
 	workspaceFixtureCommit          = "8d5ff4d3640f1d184cbfe39d2fce16be791ef901"
+	workspaceHistoryCheck           = `test "$(git rev-list --count HEAD)" = 2 && test "$(git diff --name-only HEAD~1 HEAD)" = ui/src/pages/agents/AgentConcepts.tsx`
 	invalidWorkspaceAuthorization   = "Basic aW52YWxpZDppbnZhbGlk"
 	anonymousWorkspaceAuthorization = "Basic Og=="
 )
 
 func workspaceFixture(credential *corev1.Secret) *v1alpha3.WorkspaceSpec {
 	return &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{
-		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit,
+		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit, Depth: 2,
 		CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: credential.Name}, Key: "authorization"},
 	}}}
 }
@@ -181,6 +182,7 @@ func startWorkspaceMock(t *testing.T) (*modelRecorder, func(string)) {
 	for _, phase := range []string{"initial", "restored", "forked"} {
 		command := "test \"$(pwd)\" = /data/workspace && test \"$(git rev-parse HEAD)\" = " + workspaceFixtureCommit + " && test -f AGENTS.md && "
 		if phase == "initial" {
+			command += workspaceHistoryCheck + " && "
 			command += "git diff --quiet && test ! -e workspace-untracked && printf edited > README.md && printf private > workspace-untracked"
 			// Restored native turns must load repository instructions without
 			// executing hooks from repository-owned project settings.
@@ -247,14 +249,14 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	first := f.create(t, 10*time.Minute)
 	// Keep source credentials valid while checking runtime isolation: a leaked
 	// source grant must not be hidden by GitHub rejecting invalid credentials.
-	command := "printf edited > README.md; printf private > workspace-untracked; if timeout 10 git ls-remote https://github.com/kagent-dev/kagent.git; then exit 1; fi"
+	command := workspaceHistoryCheck + " || exit 1; printf edited > README.md; printf private > workspace-untracked; if timeout 10 git ls-remote https://github.com/kagent-dev/kagent.git; then exit 1; fi"
 	started, err := f.processes.StartProcess(f.guestContext(first.Id), &guestpb.StartProcessRequest{Command: []string{"sh", "-c", command}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		process, err := f.processes.GetProcess(f.guestContext(first.Id), &guestpb.GetProcessRequest{ProcessId: started.ProcessId})
 		require.NoError(t, err)
 		return exitedCleanly(process)
-	}, 15*time.Second, 100*time.Millisecond, "runtime must not inherit the source's Git grant")
+	}, 15*time.Second, 100*time.Millisecond, "runtime must have the prepared history without inheriting the source's Git grant")
 	setWorkspaceCredential(t, kube, secret, invalidWorkspaceAuthorization)
 	second := f.create(t, 10*time.Minute)
 	require.Equal(t, first.PreparedRevision, second.PreparedRevision)
