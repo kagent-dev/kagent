@@ -233,7 +233,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		blockingReplay := req.Config == nil || !req.Config.ReturnImmediately
 		if blockingReplay && s.automaticRecovery && initialID != "" && !state.Terminal() && state != a2atype.TaskStateInputRequired && state != a2atype.TaskStateAuthRequired {
 			switch recoverErr := s.recoverForSend(ctx, session.Id); {
-			case recoverErr == nil:
+			case recoverErr == nil, errors.Is(recoverErr, ErrRuntimeRecovering):
 				task, err = s.store.GetSessionTask(ctx, session.Id, string(task.ID), historyLength)
 				if err != nil {
 					return nil, interactionStoreError(ctx, err)

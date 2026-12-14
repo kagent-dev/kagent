@@ -778,9 +778,11 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 		name                     string
 		initial, after, want     a2a.TaskState
 		optOut, disabled, denied bool
+		admittedTimeout          bool
 		reverts                  int
 	}{
 		{name: "crashed", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1},
+		{name: "revert times out after admission", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1, admittedTimeout: true},
 		{name: "healthy", initial: a2a.TaskStateSubmitted, after: a2a.TaskStateSubmitted, want: a2a.TaskStateSubmitted, reverts: 1},
 		{name: "create only", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, denied: true},
 		{name: "immediate replay", initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, optOut: true},
@@ -794,7 +796,7 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 			agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
 			stored := &apiv1.Session{Id: id, ContextId: id, State: apiv1.RuntimeState_RUNTIME_STATE_READY, Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
 			tasks := &acceptedOpeningStore{interactionTestStore: &interactionTestStore{task: &a2a.Task{ID: "task", ContextID: id, Status: a2a.TaskStatus{State: tc.initial}}, dispatchErr: database.ErrMessageAccepted}}
-			workflow := &acceptedOpeningWorkflow{tasks: tasks, after: tc.after}
+			workflow := &acceptedOpeningWorkflow{tasks: tasks, after: tc.after, admittedTimeout: tc.admittedTimeout}
 			policy := &verbAuthorizer{denied: auth.VerbUpdate}
 			if tc.denied {
 				policy.err = serviceerrors.NewPermissionDenied("denied", nil)
@@ -807,6 +809,7 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 			prepared, err := svc.PrepareSend(serviceTestContext("alice"), agent, req)
 			require.NoError(t, err)
 			require.Equal(t, uuid.Nil, prepared.DispatchID)
+			require.Equal(t, a2a.TaskID("task"), prepared.AcceptedTask.ID)
 			require.Equal(t, tc.want, prepared.AcceptedTask.Status.State)
 			require.Equal(t, tc.reverts, workflow.reverts)
 			require.Equal(t, []string{"opening"}, tasks.reservedIDs)
@@ -833,9 +836,10 @@ func (s *acceptedOpeningStore) GetSessionTask(ctx context.Context, sessionID, ta
 
 type acceptedOpeningWorkflow struct {
 	serviceTestWorkflow
-	tasks   *acceptedOpeningStore
-	after   a2a.TaskState
-	reverts int
+	admittedTimeout bool
+	tasks           *acceptedOpeningStore
+	after           a2a.TaskState
+	reverts         int
 }
 
 func (w *acceptedOpeningWorkflow) Revert(_ context.Context, s *apiv1.Session) (*apiv1.Session, error) {
@@ -843,5 +847,9 @@ func (w *acceptedOpeningWorkflow) Revert(_ context.Context, s *apiv1.Session) (*
 	task := *w.tasks.task
 	task.Status.State = w.after
 	w.tasks.task = &task
+	if w.admittedTimeout {
+		s.Operation = apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT
+		return nil, context.DeadlineExceeded
+	}
 	return s, nil
 }
