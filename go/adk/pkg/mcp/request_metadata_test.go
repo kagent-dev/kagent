@@ -113,7 +113,7 @@ func TestConcurrentToolCallsKeepTheirOwnMetadata(t *testing.T) {
 
 func TestRequestMetadataPreservesExistingCallMetadata(t *testing.T) {
 	serverURL, received := metadataServer(t, true, nil)
-	client := newMCPAppClient(nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}})
+	client := newMCPAppClient("request-metadata-test", nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}})
 	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{Endpoint: serverURL}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
@@ -156,7 +156,7 @@ func TestRequestMetadataDoesNotReachDiscovery(t *testing.T) {
 			httpServer := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, &mcpsdk.StreamableHTTPOptions{Stateless: stateless}))
 			t.Cleanup(httpServer.Close)
 			ctx := WithRequestMetadata(t.Context(), map[string]any{requestMetadataSessionKey: "request-only"})
-			client := newMCPAppClient(nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}})
+			client := newMCPAppClient("request-metadata-test", nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}})
 			session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{Endpoint: httpServer.URL}, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, session.Close()) })
@@ -221,7 +221,7 @@ func metadataTool(t *testing.T, serverURL string) func(context.Context, map[stri
 	t.Helper()
 	toolset, err := mcptoolset.New(mcptoolset.Config{
 		Transport: &mcpsdk.StreamableClientTransport{Endpoint: serverURL},
-		Client:    newMCPAppClient(nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}}),
+		Client:    newMCPAppClient("request-metadata-test", nil, &mcpAppDiscovery{listedAppNames: map[string]bool{}, appToolNames: map[string]bool{}}),
 	})
 	require.NoError(t, err)
 	closer, ok := toolset.(io.Closer)

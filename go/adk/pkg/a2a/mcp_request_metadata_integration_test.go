@@ -55,7 +55,7 @@ func (e *metadataIntegrationExecutor) Execute(ctx context.Context, request *a2as
 		if request.StoredTask == nil && !yield(a2atype.NewSubmittedTask(request, request.Message), nil) {
 			return
 		}
-		e.hitl <- HitlActivated(ctx)
+		e.hitl <- apia2a.HITLActive(ctx)
 		if e.pause.Swap(false) {
 			message := a2atype.NewMessage(a2atype.MessageRoleAgent, confirmationPart("metadata-confirmation", "echo", "metadata-call", map[string]any{}, nil))
 			yield(a2atype.NewStatusUpdateEvent(request, a2atype.TaskStateInputRequired, message), nil)
