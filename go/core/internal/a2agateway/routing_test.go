@@ -213,7 +213,7 @@ func TestFreshUnarySendCanSettleAfterReplayBudget(t *testing.T) {
 		task := &a2a.Task{ID: "fresh-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}}
 		start := time.Now()
 		store := &gatewayTestStore{session: gatewayTestSession(), task: task, settledRead: func() error {
-			if time.Since(start) < 11*time.Second {
+			if time.Since(start) < blockingReplayWait+time.Second {
 				return database.ErrConflict
 			}
 			return nil
@@ -295,14 +295,14 @@ func TestBlockingReplayBudget(t *testing.T) {
 				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
 				store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted, settledRead: func() error { return sc.readErr }}
 				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{}, "")
-				ctx, cancel := context.WithTimeout(gatewayTestContext(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(gatewayTestContext(), 2*blockingReplayWait)
 				defer cancel()
 				start := time.Now()
 				result, err := gateway.SendMessage(ctx, gatewayTestRequest())
 				require.ErrorIs(t, err, a2a.ErrInternalError)
 				require.Equal(t, "KAGENT_REPLAY_WAIT_EXPIRED", errorInfoReason(err))
 				require.Nil(t, result)
-				require.Equal(t, 10*time.Second, time.Since(start))
+				require.Equal(t, blockingReplayWait, time.Since(start))
 				require.NoError(t, ctx.Err())
 				require.Zero(t, store.revokeCalls)
 			})

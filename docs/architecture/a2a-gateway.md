@@ -202,7 +202,7 @@ not gain this guarantee; use GetTask or SubscribeToTask after an ambiguous respo
 Storage RPC retries remain internal to the runtime adapter and have a separate
 guarantee.
 
-For an accepted opening, blocking unary SendMessage waits up to 10 seconds for a
+For an accepted opening, blocking unary SendMessage waits up to 30 seconds for a
 published terminal, input-required, or auth-required result. If the task is still
 working or its events remain unpublished, expiry returns a JSON-RPC internal error
 (`-32603`, reason `KAGENT_REPLAY_WAIT_EXPIRED`), not a successful task snapshot.
