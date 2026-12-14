@@ -146,6 +146,11 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md). In particular:
 - Target fixes at `main` first, and follow the
   [release branch and backport policy](CONTRIBUTING.md#release-branches-and-backports)
   before opening or backporting a fix.
+- Post PR review comments using the format and rules of the
+  [`pr-review`](.agents/skills/pr-review/SKILL.md) skill, even when another
+  skill or tool found the issues: verify, classify, and cap the findings, then
+  post them as one review with inline comments and a summary. Do not use
+  another tool's own posting option, such as `/code-review --comment`.
 
 ## 9. References
 
