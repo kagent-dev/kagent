@@ -204,8 +204,9 @@ For an accepted opening, blocking unary SendMessage waits up to 10 seconds for a
 published terminal, input-required, or auth-required result. If the task is still
 working or its events remain unpublished, expiry returns a JSON-RPC internal error
 (`-32603`, reason `KAGENT_REPLAY_WAIT_EXPIRED`), not a successful task snapshot.
-The wait limits the reply, not the turn: the input is still accepted, nothing is
-canceled or dispatched again, and clients can check the task or retry the same opening.
+The `ErrorInfo` metadata includes `taskId` so clients can call `GetTask` even if
+they lost the original response. The timeout does not cancel the turn or dispatch
+the accepted input again.
 A shorter caller deadline still applies. New sends have no replay wait budget.
 
 With automatic recovery enabled, a unary or streaming replay of an active task without

@@ -243,14 +243,18 @@ func TestBlockingReplayWireError(t *testing.T) {
 			Result json.RawMessage
 			Error  struct {
 				Code int
-				Data json.RawMessage
+				Data []struct {
+					Metadata map[string]string
+				}
 			}
 		}
 		require.Equal(t, http.StatusOK, res.Code)
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &reply))
 		require.Empty(t, reply.Result)
 		require.Equal(t, -32603, reply.Error.Code)
-		require.Contains(t, string(reply.Error.Data), "KAGENT_REPLAY_WAIT_EXPIRED")
+		require.NotEmpty(t, reply.Error.Data)
+		require.Equal(t, "KAGENT_REPLAY_WAIT_EXPIRED", reply.Error.Data[0].Metadata["reason"])
+		require.Equal(t, string(task.ID), reply.Error.Data[0].Metadata["taskId"])
 	})
 }
 

@@ -85,7 +85,11 @@ func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, r
 		stored, err := g.awaitTaskCompletion(waitCtx, agent, req.Message, task.ID, historyLength)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) && context.Cause(waitCtx) == errReplayWaitExpired {
-				return nil, errReplayWaitExpired
+				return nil, a2atype.NewError(a2atype.ErrInternalError, "message was accepted but the blocking replay wait expired; check the task for its result").
+					WithErrorInfoMeta(map[string]string{
+						"reason": "KAGENT_REPLAY_WAIT_EXPIRED",
+						"taskId": string(task.ID),
+					})
 			}
 			return nil, err
 		}
@@ -340,8 +344,7 @@ func (g *Gateway) dial(ctx context.Context, session *apiv1.Session) (*a2aclient.
 	return client, nil
 }
 
-var errReplayWaitExpired = a2atype.NewError(a2atype.ErrInternalError, "message was accepted but the blocking replay wait expired; check the task for its result").
-	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_REPLAY_WAIT_EXPIRED"})
+var errReplayWaitExpired = errors.New("blocking replay wait expired")
 
 func (g *Gateway) awaitTaskCompletion(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, taskID a2atype.TaskID, historyLength *int) (*a2atype.Task, error) {
 	timer := time.NewTicker(50 * time.Millisecond)
