@@ -1,5 +1,5 @@
 import { test, expect } from "../../fixtures/test";
-import { agentConversation, agentNewConversation, agents, instances, withScenario } from "../../helpers/app";
+import { agentConversation, agentDetail, agentNewConversation, agents, instances, withScenario } from "../../helpers/app";
 
 /**
  * What sits beside the conversation: the record, and the agent.
@@ -33,14 +33,58 @@ test("conversation: a conversation's record is read without leaving the conversa
   // The record, not a summary: the id is what a reader copies into a CLI.
   await expect(fields).toContainText(instances.ready);
 
-  // Still on the conversation behind it — the point of not making this a page.
-  await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation$`));
+  // Still on the conversation behind it — the point of not making this a page. The
+  // query only says the dialog is open, so a reload or Back agrees with the screen.
+  await expect(page).toHaveURL(new RegExp(`/agents/${instances.ready}/conversation\\?details=$`));
   await expect(page.getByTestId("conversation-input")).toBeVisible();
 
   // There is no Edit anywhere on it: an instance has no spec to change. What the agent
   // *is* lives on its AgentTemplate and how it *runs* on its Harness, so a control here
   // would offer something that does not exist.
   await expect(page.getByTestId("agent-details-edit")).toHaveCount(0);
+});
+
+test("conversation: the record says what state it is in, what went wrong, and what it was cut from", async ({
+  page,
+}) => {
+  /*
+   * Everything the old `/agents/:id` page showed, now in the dialog — and that address
+   * still lands somewhere: on the conversation, with the dialog open.
+   */
+  await page.goto(agentDetail(instances.failed));
+  await expect(page).toHaveURL(new RegExp(`/agents/${instances.failed}/conversation\\?details=$`));
+  const modal = page.getByTestId("conversation-details-modal");
+  await expect(modal.getByTestId("conversation-details-fields")).toBeVisible({ timeout: 30_000 });
+
+  await test.step("1. its state, and what that state means", async () => {
+    await expect(modal.getByTestId("instance-state")).toBeVisible();
+    await expect(modal.getByTestId("instance-state-meaning")).not.toBeEmpty();
+  });
+
+  await test.step("2. the failure, as a banner rather than a row", async () => {
+    await expect(modal.getByTestId("instance-failure")).toContainText("The controller reported a failure");
+  });
+
+  await test.step("3. the template and harness it was cut from, as links", async () => {
+    await expect(modal.getByTestId("instance-template-link")).toBeVisible();
+    await expect(modal.getByTestId("instance-harness-link")).toBeVisible();
+  });
+
+  await test.step("4. the way back from a linked resource reopens the record", async () => {
+    await modal.getByTestId("instance-harness-link").click();
+    const back = page.getByTestId("harness-back");
+    await expect(back).toHaveText("Conversation details", { timeout: 30_000 });
+    await back.click();
+    await expect(modal.getByTestId("conversation-details-fields")).toBeVisible({ timeout: 30_000 });
+  });
+
+  await test.step("5. closed, it stays closed through a reload", async () => {
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(new RegExp(`/agents/${instances.failed}/conversation$`));
+    await page.reload();
+    await expect(page.getByTestId("conversation-details")).toBeVisible({ timeout: 30_000 });
+    await expect(modal).toBeHidden();
+  });
 });
 
 test("conversation: the agent panel says what the conversation cannot", async ({ page }) => {
