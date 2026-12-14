@@ -8,7 +8,8 @@ import { ConversationComposer, type ConversationComposerHandle } from "@/compone
 import { QueuedMessages, type QueuedMessage } from "@/components/conversation/QueuedMessages";
 import { sentHistory } from "@/components/conversation/messageHistory";
 import { queuedMessageStore } from "@/components/conversation/queuedMessageStore";
-import { ShareDialog } from "@/components/conversation/ShareDialog";
+import { ShareDialog, type ShareForkSource } from "@/components/conversation/ShareDialog";
+import { sharedSnapshotName } from "@/components/conversation/snapshotLabel";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
@@ -198,6 +199,8 @@ export function AgentConversationPage() {
   }, [conversation.messages]);
 
   const [isSharing, setSharing] = useState(false);
+  /** The snapshot sharing was opened from, when it was opened from one. */
+  const [sharingCheckpoint, setSharingCheckpoint] = useState<Checkpoint>();
   /*
    * Whether the details dialog is open, read from the address (see
    * `CONVERSATION_DETAILS_PARAM`). Replaced rather than pushed, so opening and closing
@@ -265,6 +268,16 @@ export function AgentConversationPage() {
     [checkpoints.data, setRenamingCheckpoint],
   );
 
+  const shareSnapshot = useCallback(
+    (checkpointId: string) => {
+      const checkpoint = checkpoints.data?.find((row) => row.id === checkpointId);
+      if (!checkpoint) return;
+      setSharingCheckpoint(checkpoint);
+      setSharing(true);
+    },
+    [checkpoints.data],
+  );
+
   const checkpointByMessage = useMemo(
     () => checkpointsByMessage(conversation.messages, checkpoints.data, marksHere),
     [conversation.messages, checkpoints.data, marksHere],
@@ -292,20 +305,42 @@ export function AgentConversationPage() {
    * controller, because the boundary has to show before the next read lands — see
    * `checkpointsByMessage` for why the message alone cannot say which turn it is in.
    */
+  const saveSnapshot = useCallback(async (name?: string): Promise<Checkpoint> => {
+    if (!id || !latest?.taskId) throw new Error("There is no finished turn to save.");
+    const anchor = [...conversation.messages].reverse().find((m) => m.role === "user")?.id;
+    let checkpoint = await apiClient.agentInstances.checkpoints.create(id, latest.taskId);
+    if (name) {
+      // Saving takes no name, so it is given one afterward. A snapshot that kept
+      // its generated name is still the snapshot that was asked for.
+      try {
+        checkpoint = await apiClient.agentInstances.checkpoints.rename(checkpoint.id, name);
+      } catch (cause: unknown) {
+        console.error("Could not name the snapshot:", cause);
+      }
+    }
+    if (anchor) {
+      setSavedHere((current) => {
+        const marks = new Map(current.conversation === id ? current.marks : []);
+        marks.set(anchor, checkpoint.id);
+        return { conversation: id, marks };
+      });
+    }
+    // The snapshot is saved and its mark is drawn. A list that could not be read
+    // again does not undo either, so it must not report the save as failed: a
+    // caller told so would leave behind a snapshot it believes was never made.
+    try {
+      await checkpoints.refresh();
+    } catch (cause: unknown) {
+      console.error("Could not re-read the snapshots after saving one:", cause);
+    }
+    return checkpoint;
+  }, [id, conversation.messages, checkpoints, latest]);
+
   const checkpointConversation = useCallback(async () => {
     if (!id || !latest?.taskId) return;
-    const anchor = [...conversation.messages].reverse().find((m) => m.role === "user")?.id;
     setCheckpointing(true);
     try {
-      const checkpoint = await apiClient.agentInstances.checkpoints.create(id, latest.taskId);
-      if (anchor) {
-        setSavedHere((current) => {
-          const marks = new Map(current.conversation === id ? current.marks : []);
-          marks.set(anchor, checkpoint.id);
-          return { conversation: id, marks };
-        });
-      }
-      await checkpoints.refresh();
+      await saveSnapshot();
       toast.success("Snapshot saved");
     } catch (cause: unknown) {
       const reason = cause instanceof Error ? cause.message : String(cause);
@@ -314,7 +349,66 @@ export function AgentConversationPage() {
     } finally {
       setCheckpointing(false);
     }
-  }, [id, conversation.messages, checkpoints, latest]);
+  }, [id, latest, saveSnapshot]);
+
+  /** Removes a snapshot this page saved, and the mark drawn for it. */
+  const discardSnapshot = useCallback(
+    async (checkpointId: string) => {
+      await apiClient.agentInstances.checkpoints.remove(checkpointId);
+      setSavedHere((current) => ({
+        conversation: current.conversation,
+        marks: new Map([...current.marks].filter(([, saved]) => saved !== checkpointId)),
+      }));
+      await checkpoints.refresh();
+    },
+    [checkpoints],
+  );
+
+  /*
+   * Where a share link that lets people fork would fork from.
+   *
+   * Opened from a snapshot, it is that snapshot. Opened from the conversation, it
+   * is the latest finished turn: the snapshot already there, or one saved when the
+   * link is made, so a reader forks what the owner was looking at.
+   */
+  const latestCheckpointId = latest ? checkpointByMessage.get(latest.id) : undefined;
+  const latestCheckpoint = latestCheckpointId ? checkpointsById.get(latestCheckpointId) : undefined;
+  const isStreaming = conversation.phase === "streaming";
+  const shareFork = useMemo((): ShareForkSource => {
+    const known = { checkpoints: checkpoints.data ?? [] };
+    if (sharingCheckpoint) return { ...known, checkpoint: sharingCheckpoint };
+    if (isStreaming) {
+      return { ...known, unavailable: "Wait for the agent to finish replying to let people fork a copy." };
+    }
+    if (!latest?.taskId) return known;
+    // Whether the latest turn already has a snapshot is read from the list. Until
+    // it has been read, saving one could make a second for the same turn.
+    if (checkpoints.data === undefined) {
+      return {
+        ...known,
+        unavailable: checkpoints.error
+          ? "This conversation's snapshots could not be read. Reload to let people fork a copy."
+          : "Loading this conversation's snapshots.",
+      };
+    }
+    return {
+      ...known,
+      snapshotLatest: async () => {
+        if (latestCheckpoint) return { checkpoint: latestCheckpoint };
+        const checkpoint = await saveSnapshot(sharedSnapshotName(new Date()));
+        return { checkpoint, discard: () => discardSnapshot(checkpoint.id) };
+      },
+    };
+  }, [
+    checkpoints.data,
+    checkpoints.error,
+    sharingCheckpoint,
+    isStreaming,
+    latest?.taskId,
+    latestCheckpoint,
+    saveSnapshot,
+    discardSnapshot,
+  ]);
 
   /*
    * Removes a saved boundary.
@@ -757,6 +851,7 @@ export function AgentConversationPage() {
             onDeleted={(target) => {
               if (target.id === id) navigate(paths.agents);
             }}
+            onShare={conversationRef ? () => setSharing(true) : undefined}
             /* In the rail's gutter, under the collapse toggle, rather than in a row of
                its own across the conversation. It is one icon; a whole row for it cost
                the transcript its width and left the three controls at the top of the
@@ -882,6 +977,7 @@ export function AgentConversationPage() {
             onOpenCheckpoint={openSnapshot}
             onRenameCheckpoint={renameSnapshot}
             onFork={forkCheckpoint}
+            onShareCheckpoint={shareSnapshot}
             onDeleteCheckpoint={deleteCheckpoint}
             // A conversation that is not ready has its own alert with Recover.
             onRecover={canSend ? () => void recover() : undefined}
@@ -1029,9 +1125,16 @@ export function AgentConversationPage() {
 
       {conversationRef ? (
         <ShareDialog
+          // Remounted per source, so the fork switch starts on for a snapshot's
+          // own Share action and off otherwise.
+          key={sharingCheckpoint?.id ?? "conversation"}
           conversation={conversationRef}
+          fork={shareFork}
           open={isSharing}
-          onClose={() => setSharing(false)}
+          onClose={() => {
+            setSharing(false);
+            setSharingCheckpoint(undefined);
+          }}
         />
       ) : null}
     </div>

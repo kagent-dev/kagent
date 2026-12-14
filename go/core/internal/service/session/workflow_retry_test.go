@@ -125,8 +125,9 @@ func TestLifecycleClientRetriesAmbiguousMutation(t *testing.T) {
 				require.ErrorIs(t, err, database.ErrConflict, "Delete must not erase uncertain work")
 			}
 			if checkpointID != "" {
-				_, _, err = store.BeginDeleteSessionCheckpoint(t.Context(), checkpointID, session.Creator)
-				require.ErrorIs(t, err, database.ErrNotFound, "uncertain fork must retain its checkpoint pin")
+				pinned, err := store.SessionCheckpointPinned(t.Context(), checkpointID)
+				require.NoError(t, err)
+				require.True(t, pinned, "uncertain fork must retain its checkpoint pin")
 				checkpoint, err := store.GetSessionCheckpoint(t.Context(), checkpointID, session.Creator)
 				require.NoError(t, err)
 				require.Equal(t, apiv1.CheckpointState_CHECKPOINT_STATE_READY, checkpoint.State)

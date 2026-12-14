@@ -59,6 +59,19 @@ message Session {
   // Output only. The Agent's latest successful revision, set only while the
   // Agent still exists and that revision differs from prepared_revision.
   string available_revision = 16;
+  // Output only. Set only when the call carries a share token, and describes
+  // what that share grants beyond reading.
+  SessionShareGrant share = 17;
+}
+
+// What a share token grants its holder on the shared Session.
+message SessionShareGrant {
+  // The checkpoint the holder may fork from. Empty means the share is
+  // read-only. The fields below are set only with it.
+  string fork_checkpoint_id = 1;
+  // The turn the fork checkpoint was taken at.
+  string fork_head_task_id = 2;
+  string fork_checkpoint_name = 3;
 }
 
 message AgentProvenance {
@@ -146,12 +159,16 @@ message DeleteSessionResponse {
 }
 
 // Grants read-only access to a session, including A2A get, list, and subscribe.
+// With fork_checkpoint_id it also lets the reader fork from that checkpoint.
 message SessionShare {
   string id = 1;
   string session_id = 2;
   google.protobuf.Timestamp created_at = 3;
   // When the share's token stops granting access. Unset means never.
   google.protobuf.Timestamp expires_at = 4;
+  // The checkpoint a reader may fork from. Empty means read-only, which a share
+  // also becomes once its checkpoint is deleted.
+  string fork_checkpoint_id = 5;
 }
 
 message CreateSessionShareRequest {
@@ -160,6 +177,12 @@ message CreateSessionShareRequest {
   // controller's maximum share lifetime; without one, the share grants access
   // until it is revoked or the session deleted.
   google.protobuf.Duration ttl = 2 [(buf.validate.field).duration.gt = {}];
+  // A ready volume checkpoint of this session, owned by the caller, that readers
+  // may fork from. Unset creates a read-only share.
+  string fork_checkpoint_id = 3 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {uuid: true}
+  }];
 }
 
 message CreateSessionShareResponse {

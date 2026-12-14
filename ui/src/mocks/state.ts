@@ -269,12 +269,27 @@ export const SEEDED_INSTANCE_SHARE: AgentInstanceShare = {
 
 export const SEEDED_INSTANCE_SHARE_TOKEN = "mock-instance-token-seed";
 
+/**
+ * A share issued before this tab opened that lets its reader fork.
+ *
+ * Seeded for the reason the read-only one is: forking through a link starts with a
+ * full page load, on a page that has created nothing. It names `SEEDED_CHECKPOINT`.
+ */
+export const SEEDED_FORK_SHARE: AgentInstanceShare = {
+  id: "mock-instance-share-fork-seed",
+  agentInstanceId: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
+  forkCheckpointId: "3f5b1c88-91d2-4a0e-b7c6-5d1f0a2e9b34",
+  createdAt: "2026-08-02T09:00:00Z",
+};
+
+export const SEEDED_FORK_SHARE_TOKEN = "mock-instance-token-fork-seed";
+
 export function readInstanceShares(): AgentInstanceShare[] {
   try {
     const stored = window.sessionStorage.getItem(INSTANCE_SHARES_KEY);
     // Absent, not empty: a tab that has revoked the seeded share stores `[]`, and
     // re-seeding it there would make a revoke impossible to observe.
-    if (stored === null) return [SEEDED_INSTANCE_SHARE];
+    if (stored === null) return [SEEDED_INSTANCE_SHARE, SEEDED_FORK_SHARE];
     return JSON.parse(stored) as AgentInstanceShare[];
   } catch {
     return [];
@@ -295,7 +310,10 @@ const instanceShareTokens = new Map<string, string>();
 const TOKENS_KEY = "kagent.mock.instanceShareTokens";
 
 function readTokens(): Record<string, string> {
-  const seeded = { [SEEDED_INSTANCE_SHARE_TOKEN]: SEEDED_INSTANCE_SHARE.id };
+  const seeded = {
+    [SEEDED_INSTANCE_SHARE_TOKEN]: SEEDED_INSTANCE_SHARE.id,
+    [SEEDED_FORK_SHARE_TOKEN]: SEEDED_FORK_SHARE.id,
+  };
   try {
     return {
       ...seeded,
@@ -311,11 +329,13 @@ function readTokens(): Record<string, string> {
 
 export function createInstanceShare(
   agentInstanceId: string,
+  forkCheckpointId?: string,
 ): { share: AgentInstanceShare; token: string } {
   const existing = readInstanceShares();
   const share: AgentInstanceShare = {
     id: `mock-share-${existing.length + 1}`,
     agentInstanceId,
+    forkCheckpointId,
     createdAt: new Date().toISOString(),
   };
   // Obviously fake, and long enough to look like the controller's own.

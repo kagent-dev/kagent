@@ -24,6 +24,11 @@ import (
 const (
 	defaultPageSize = 50
 	maxPageSize     = 100
+
+	// Messages a caller may see from more than one path of Fork.
+	messageShareForbidsFork   = "This share link does not allow forking this checkpoint"
+	messageForkRequestReused  = "request_id was already used for a different Session"
+	messageForkRequestDeleted = "request_id belongs to a deleted Session"
 )
 
 type store interface {
@@ -34,7 +39,10 @@ type store interface {
 	ListSessionCheckpoints(context.Context, string, string, string, int) ([]*apiv1.Checkpoint, error)
 	BeginDeleteSessionCheckpoint(context.Context, string, string) (*database.SessionTaskSnapshot, string, error)
 	DeleteSessionCheckpoint(context.Context, string, string) error
+	SessionCheckpointPinned(context.Context, string) (bool, error)
 	ForkSession(context.Context, string, string, string, string) (*apiv1.Session, bool, error)
+	ForkSessionFromShare(context.Context, string, string, string, string, string) (*apiv1.Session, bool, error)
+	GetSessionForkRequest(context.Context, string, string) (*apiv1.Session, string, error)
 	UpdateCheckpointName(context.Context, string, string, string) (*apiv1.Checkpoint, error)
 }
 
@@ -270,23 +278,51 @@ func (s *Service) Delete(ctx context.Context, checkpointID string) error {
 	if err != nil {
 		return serviceerrors.NewInternal("Failed to begin checkpoint deletion", err)
 	}
-	tag, err := s.tags.GetTag(ctx, snapshot.Atespace, tagName(checkpointID))
+	return removeCheckpoint(ctx, s.store, s.tags, database.DeletingSessionCheckpoint{
+		ID: checkpointID, UserID: userID, Snapshot: snapshot, TagUID: tagUID,
+	})
+}
+
+type removalStore interface {
+	SessionCheckpointPinned(context.Context, string) (bool, error)
+	DeleteSessionCheckpoint(context.Context, string, string) error
+}
+
+type removalTags interface {
+	GetTag(context.Context, string, string) (*ateapipb.Tag, error)
+	DeleteTag(context.Context, string, string, string) error
+}
+
+// removeCheckpoint deletes a DELETING checkpoint's tag and then its row. A fork
+// that still starts from the checkpoint needs both, so they are left in place for
+// CleanupWorker and the checkpoint stays hidden. Every step tolerates a repeat,
+// by the owner or by the worker.
+func removeCheckpoint(ctx context.Context, store removalStore, tags removalTags, checkpoint database.DeletingSessionCheckpoint) error {
+	pinned, err := store.SessionCheckpointPinned(ctx, checkpoint.ID)
+	if err != nil {
+		return serviceerrors.NewInternal("Failed to get checkpoint forks", err)
+	}
+	if pinned {
+		return nil
+	}
+	snapshot, name := checkpoint.Snapshot, tagName(checkpoint.ID)
+	tag, err := tags.GetTag(ctx, snapshot.Atespace, name)
 	if err != nil && status.Code(err) != codes.NotFound {
 		return serviceerrors.NewUnavailable("Failed to get checkpoint snapshot tag", err)
 	}
 	if err == nil {
 		// Failed creation records no tag UID after compensation. An unexpected tag
 		// at that name is not ours to delete, even if its snapshot URI matches.
-		if tagUID == "" || tag.GetMetadata().GetUid() != tagUID ||
-			tag.GetMetadata().GetAtespace() != snapshot.Atespace || tag.GetMetadata().GetName() != tagName(checkpointID) ||
+		if checkpoint.TagUID == "" || tag.GetMetadata().GetUid() != checkpoint.TagUID ||
+			tag.GetMetadata().GetAtespace() != snapshot.Atespace || tag.GetMetadata().GetName() != name ||
 			substrate.SnapshotURI(tag.GetStatus().GetSnapshot()) != snapshot.URI {
 			return serviceerrors.NewFailedPrecondition("Checkpoint snapshot tag identity changed", nil)
 		}
-		if err := s.tags.DeleteTag(ctx, snapshot.Atespace, tagName(checkpointID), tagUID); err != nil && status.Code(err) != codes.NotFound {
+		if err := tags.DeleteTag(ctx, snapshot.Atespace, name, checkpoint.TagUID); err != nil && status.Code(err) != codes.NotFound {
 			return serviceerrors.NewUnavailable("Failed to delete checkpoint snapshot tag", err)
 		}
 	}
-	if err := s.store.DeleteSessionCheckpoint(ctx, checkpointID, userID); err != nil {
+	if err := store.DeleteSessionCheckpoint(ctx, checkpoint.ID, checkpoint.UserID); err != nil {
 		return serviceerrors.NewInternal("Failed to delete checkpoint", err)
 	}
 	return nil
@@ -313,41 +349,81 @@ func (s *Service) Rename(ctx context.Context, checkpointID, name string) (*apiv1
 	return checkpoint, nil
 }
 
+// Fork creates a Session from a checkpoint. The caller forks a checkpoint they
+// own, or one a share token names: the share then stands in for ownership of the
+// checkpoint and its source Session, while the fork belongs to the caller, who
+// must still be allowed to create a Session for the Agent.
 func (s *Service) Fork(ctx context.Context, checkpointID, requestID string) (*apiv1.Session, error) {
 	checkpointID, err := validateCreate(checkpointID, requestID)
 	if err != nil {
 		return nil, err
 	}
-	userID, err := s.authorize(ctx, auth.VerbGet, auth.Resource{Type: "Checkpoint", Name: checkpointID})
-	if err != nil {
-		return nil, err
+	authSession, ok := auth.AuthSessionFrom(ctx)
+	if !ok {
+		return nil, serviceerrors.NewUnauthenticated("Failed to get authenticated principal", nil)
 	}
-	source, err := s.store.GetSessionCheckpointForkSource(ctx, checkpointID, userID)
+	caller := authSession.Principal().ID
+	share, shared := auth.ShareContextFrom(ctx)
+	rejectedToken := auth.ShareTokenRejected(ctx)
+	// A caller with no share token is asked about the checkpoint before anything
+	// is read, as every other checkpoint operation asks first. A share token
+	// stands in for that access, and is weighed below.
+	if !shared && !rejectedToken {
+		if _, err := s.authorize(ctx, auth.VerbGet, auth.Resource{Type: "Checkpoint", Name: checkpointID}); err != nil {
+			return nil, err
+		}
+	}
+	// A retry of a fork this caller already reserved continues it. The checkpoint
+	// may have been deleted since, and a share revoked or expired; neither undoes
+	// a fork that exists, and stopping here would leave it creating forever. The
+	// interceptor lets a ForkSession with a dead share token reach here for that.
+	existing, existingCheckpointID, err := s.store.GetSessionForkRequest(ctx, caller, requestID)
+	switch {
+	case err == nil:
+		return s.continueFork(ctx, existing, existingCheckpointID == checkpointID)
+	case !errors.Is(err, database.ErrNotFound):
+		return nil, serviceerrors.NewInternal("Failed to get fork request", err)
+	}
+	if rejectedToken {
+		// The share is gone and there is no fork of the caller's to finish.
+		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, nil)
+	}
+	owner := caller
+	if shared {
+		if authSession.Principal().RuntimeBinding != nil {
+			return nil, serviceerrors.NewPermissionDenied("Actors cannot use share credentials", nil)
+		}
+		if !share.AllowsFork(checkpointID) {
+			return nil, serviceerrors.NewPermissionDenied(messageShareForbidsFork, nil)
+		}
+		owner = share.UserID
+	}
+	source, err := s.store.GetSessionCheckpointForkSource(ctx, checkpointID, owner)
 	if errors.Is(err, database.ErrNotFound) {
 		return nil, serviceerrors.NewNotFound("Checkpoint not found", err)
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to get checkpoint fork source", err)
 	}
-	authSession, _ := auth.AuthSessionFrom(ctx) // authorize authenticated the caller.
 	// A retained checkpoint outlives its source Session. Authorize its saved
 	// source ID and target Agent without requiring a live source Session.
 	sourceID, err := validateIdentity(source.Checkpoint.GetSessionId())
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Invalid checkpoint source Session", err)
 	}
-	if _, err := s.authorize(ctx, auth.VerbGet, auth.Resource{Type: "Session", Name: sourceID}); err != nil {
+	if shared && !share.IsForSession(sourceID) {
+		return nil, serviceerrors.NewPermissionDenied(messageShareForbidsFork, nil)
+	}
+	// As when a share is read, the reader supplies the policy identity.
+	if err := s.check(ctx, auth.VerbGet, auth.Resource{Type: "Session", Name: sourceID}); err != nil {
 		return nil, err
 	}
 	agent := source.Agent
 	if agent.GetNamespace() == "" || agent.GetName() == "" {
 		return nil, serviceerrors.NewFailedPrecondition("Checkpoint has no target Agent", nil)
 	}
-	if _, err := s.authorize(ctx, auth.VerbCreate, auth.Resource{Type: "Session", Namespace: agent.Namespace}); err != nil {
+	if err := s.authorizeTarget(ctx, agent); err != nil {
 		return nil, err
-	}
-	if err := s.authorizer.Check(ctx, authSession.Principal(), auth.VerbGet, auth.Resource{Type: "Agent", Namespace: agent.Namespace, Name: agent.Name}); err != nil {
-		return nil, serviceerrors.NewPermissionDenied("Not authorized to access target Agent", err)
 	}
 	snapshot, tagUID := source.Snapshot, source.TagUID
 	if snapshot.Fidelity != "SNAPSHOT_FIDELITY_VOLUMES" {
@@ -367,12 +443,20 @@ func (s *Service) Fork(ctx context.Context, checkpointID, requestID string) (*ap
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to generate Session identifier", err)
 	}
-	session, _, err := s.store.ForkSession(ctx, checkpointID, userID, requestID, id.String())
+	var session *apiv1.Session
+	if shared {
+		session, _, err = s.store.ForkSessionFromShare(ctx, checkpointID, share.ShareID, caller, requestID, id.String())
+	} else {
+		session, _, err = s.store.ForkSession(ctx, checkpointID, caller, requestID, id.String())
+	}
+	if errors.Is(err, database.ErrShareRevoked) {
+		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, err)
+	}
 	if errors.Is(err, database.ErrIdempotencyConflict) {
-		return nil, serviceerrors.NewAlreadyExists("request_id was already used for a different Session", err)
+		return nil, serviceerrors.NewAlreadyExists(messageForkRequestReused, err)
 	}
 	if errors.Is(err, database.ErrFailedPrecondition) {
-		return nil, serviceerrors.NewFailedPrecondition("request_id belongs to a deleted Session", err)
+		return nil, serviceerrors.NewFailedPrecondition(messageForkRequestDeleted, err)
 	}
 	if errors.Is(err, database.ErrNotFound) {
 		return nil, serviceerrors.NewNotFound("Checkpoint not found", err)
@@ -380,7 +464,27 @@ func (s *Service) Fork(ctx context.Context, checkpointID, requestID string) (*ap
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to reserve fork Session", err)
 	}
-	session, err = s.workflow.Create(ctx, session)
+	return s.createFork(ctx, session)
+}
+
+// continueFork resumes a fork the caller reserved earlier under this request. It
+// asks only what creating a Session asks: the checkpoint and any share were
+// checked when the fork was reserved.
+func (s *Service) continueFork(ctx context.Context, session *apiv1.Session, sameCheckpoint bool) (*apiv1.Session, error) {
+	if !sameCheckpoint {
+		return nil, serviceerrors.NewAlreadyExists(messageForkRequestReused, database.ErrIdempotencyConflict)
+	}
+	if session.GetState() == apiv1.RuntimeState_RUNTIME_STATE_DELETED {
+		return nil, serviceerrors.NewFailedPrecondition(messageForkRequestDeleted, database.ErrFailedPrecondition)
+	}
+	if err := s.authorizeTarget(ctx, session.GetAgent().GetRef()); err != nil {
+		return nil, err
+	}
+	return s.createFork(ctx, session)
+}
+
+func (s *Service) createFork(ctx context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	session, err := s.workflow.Create(ctx, session)
 	if errors.Is(err, database.ErrConflict) {
 		return nil, serviceerrors.NewAborted(err.Error(), err)
 	}
@@ -393,6 +497,19 @@ func (s *Service) Fork(ctx context.Context, checkpointID, requestID string) (*ap
 	return session, nil
 }
 
+// authorizeTarget checks that the caller may create a Session for the Agent.
+func (s *Service) authorizeTarget(ctx context.Context, agent *apiv1.ResourceReference) error {
+	if err := s.check(ctx, auth.VerbCreate, auth.Resource{Type: "Session", Namespace: agent.GetNamespace()}); err != nil {
+		return err
+	}
+	if err := s.check(ctx, auth.VerbGet, auth.Resource{Type: "Agent", Namespace: agent.GetNamespace(), Name: agent.GetName()}); err != nil {
+		return serviceerrors.NewPermissionDenied("Not authorized to access target Agent", err)
+	}
+	return nil
+}
+
+// authorize checks the caller's own access to a checkpoint operation and returns
+// their ID. A share never grants it: Fork alone accepts one, and decides that itself.
 func (s *Service) authorize(ctx context.Context, verb auth.Verb, resource auth.Resource) (string, error) {
 	session, ok := auth.AuthSessionFrom(ctx)
 	if !ok {
@@ -401,11 +518,23 @@ func (s *Service) authorize(ctx context.Context, verb auth.Verb, resource auth.R
 	if _, shared := auth.ShareContextFrom(ctx); shared {
 		return "", serviceerrors.NewPermissionDenied("Session shares do not grant checkpoint access", nil)
 	}
-	principal := session.Principal()
-	if err := s.authorizer.Check(ctx, principal, verb, resource); err != nil {
-		return "", serviceerrors.NewPermissionDenied("Not authorized", err)
+	if err := s.check(ctx, verb, resource); err != nil {
+		return "", err
 	}
-	return principal.ID, nil
+	return session.Principal().ID, nil
+}
+
+// check asks policy about the authenticated caller, whether or not a share is
+// presented. The caller of check decides what a share adds.
+func (s *Service) check(ctx context.Context, verb auth.Verb, resource auth.Resource) error {
+	session, ok := auth.AuthSessionFrom(ctx)
+	if !ok {
+		return serviceerrors.NewUnauthenticated("Failed to get authenticated principal", nil)
+	}
+	if err := s.authorizer.Check(ctx, session.Principal(), verb, resource); err != nil {
+		return serviceerrors.NewPermissionDenied("Not authorized", err)
+	}
+	return nil
 }
 
 func validateCreate(id, requestID string) (string, error) {

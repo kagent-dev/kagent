@@ -9,6 +9,7 @@ import { DeleteModal, useModalState } from "@/components/table/DeleteConfirmModa
 import { halfway } from "@/theme/theme";
 import { SnapshotRenameDialog } from "./SnapshotRenameDialog";
 import { snapshotLabel } from "./snapshotLabel";
+import { SnapshotDeleteMessage } from "./SnapshotDeleteMessage";
 
 const { Text } = Typography;
 
@@ -279,7 +280,7 @@ export function SnapshotDetailsModal({
       {deletion.mounted && <DeleteModal open={deletion.open} onClose={deletion.hide} afterClose={deletion.afterClose}
         confirmation={{
           title: "Delete this snapshot?",
-          message: "The saved runtime goes with it and nothing brings it back. Conversations already forked from here are kept.",
+          message: <SnapshotDeleteMessage instanceId={instanceId} checkpointId={checkpoint.id} />,
           isDeleting: isBusy,
           confirm: (afterDelete) => act(() => onDelete(checkpoint.id)).then(afterDelete),
         }} />}

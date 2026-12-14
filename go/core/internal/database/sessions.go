@@ -36,12 +36,19 @@ func toSession(row sessionRow) (*apiv1.Session, error) {
 	session.PreparedRevision = derefStr(row.PreparedRevision)
 	// Derived on user-facing reads only; a stored copy would go stale.
 	session.AvailableRevision = ""
+	// Describes the caller's share token, never the stored session.
+	session.Share = nil
 	return session, nil
 }
 
 // marshalSession encodes a session for durable storage, preserving protobuf fields
-// unknown to this binary.
+// unknown to this binary. The share grant describes one caller's token, so it is
+// never stored.
 func marshalSession(session *apiv1.Session) ([]byte, error) {
+	if session.GetShare() != nil {
+		session = proto.Clone(session).(*apiv1.Session)
+		session.Share = nil
+	}
 	data, err := proto.Marshal(session)
 	if err != nil {
 		return nil, fmt.Errorf("encode Session %s: %w", session.GetId(), err)

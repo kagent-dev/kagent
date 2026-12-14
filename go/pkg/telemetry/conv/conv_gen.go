@@ -66,7 +66,7 @@ const (
 	KagentCaptureInputTruncatedKey = attribute.Key("kagent.capture.input_truncated")
 	// KagentCaptureOutputTruncatedKey is "kagent.capture.output_truncated". Whether the captured output messages or tool result were shortened to the capture budget.
 	KagentCaptureOutputTruncatedKey = attribute.Key("kagent.capture.output_truncated")
-	// KagentGCStageKey is "kagent.gc.stage". The stage of a runtime revision garbage collection attempt.
+	// KagentGCStageKey is "kagent.gc.stage". The stage of a garbage collection attempt.
 	KagentGCStageKey = attribute.Key("kagent.gc.stage")
 	// KagentGenaiProducerKey is "kagent.genai.producer". The component that writes the GenAI model and tool spans of an agent.
 	KagentGenaiProducerKey = attribute.Key("kagent.genai.producer")
@@ -238,9 +238,9 @@ const (
 
 // Values of KagentGCStageKey.
 const (
-	// KagentGCStageDiscovery: Discovering cleanup-eligible persisted revisions.
+	// KagentGCStageDiscovery: Discovering cleanup-eligible persisted records.
 	KagentGCStageDiscovery = "discovery"
-	// KagentGCStageCollection: Claiming, deleting compute for, or finalizing a revision.
+	// KagentGCStageCollection: Claiming, deleting external resources for, or finalizing a record.
 	KagentGCStageCollection = "collection"
 )
 
@@ -398,6 +398,20 @@ const (
 	GenAIInvokeAgentToolCalls            = "gen_ai.invoke_agent.tool_calls"
 	GenAIInvokeAgentToolCallsUnit        = "{tool_call}"
 	GenAIInvokeAgentToolCallsDescription = "The tool calls of one execution segment of a harness agent."
+)
+
+// KagentCheckpointGCDuration: Duration of a deleted checkpoint cleanup attempt.
+const (
+	KagentCheckpointGCDuration            = "kagent.checkpoint.gc.duration"
+	KagentCheckpointGCDurationUnit        = "s"
+	KagentCheckpointGCDurationDescription = "Duration of a deleted checkpoint cleanup attempt."
+)
+
+// KagentCheckpointGCPending: Number of deleted checkpoints still awaiting cleanup after the last completed pass.
+const (
+	KagentCheckpointGCPending            = "kagent.checkpoint.gc.pending"
+	KagentCheckpointGCPendingUnit        = "{checkpoint}"
+	KagentCheckpointGCPendingDescription = "Number of deleted checkpoints still awaiting cleanup after the last completed pass."
 )
 
 // KagentPushDeliveryClaimed: Number of push delivery attempts claimed.
