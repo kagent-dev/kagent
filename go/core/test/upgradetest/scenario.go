@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,11 @@ const (
 	probeInterval = 200 * time.Millisecond
 	probeSettle   = 15 * time.Second
 	// probeTimeout covers two connection attempts and the request.
-	probeTimeout    = 8 * time.Second
+	probeTimeout = 8 * time.Second
+	// maxProbeRetries bounds the connections the probe retries in one upgrade.
+	// Remove the retry when https://github.com/kagent-dev/kagent/issues/3928
+	// is fixed.
+	maxProbeRetries = 3
 	turnTimeout     = 5 * time.Minute
 	sandboxLifetime = 12 * time.Hour
 )
@@ -70,12 +75,12 @@ func Run(t *testing.T, product Product) {
 	s.step(2, "create MCP agents on the kagent, Claude, and Codex Harnesses")
 	mcpURL, mcp := e2efixture.StartMCPMock(t)
 	s.mcp = mcp
-	agents := map[e2efixture.Runtime]string{}
+	agents := map[e2efixture.Runtime]e2efixture.CreatedMCPAgent{}
 	for _, agent := range []struct {
 		runtime  e2efixture.Runtime
 		approval bool
 	}{{e2efixture.RuntimeKagent, false}, {e2efixture.RuntimeClaude, true}, {e2efixture.RuntimeCodex, false}} {
-		agents[agent.runtime], _ = e2efixture.CreateMCPAgent(t, kube, e2efixture.MCPAgent{
+		agents[agent.runtime] = e2efixture.CreateMCPAgent(t, kube, e2efixture.MCPAgent{
 			Runtime: agent.runtime, Harness: string(agent.runtime) + "-default", RequireApproval: agent.approval, RepeatTurns: true,
 			Server: &v1alpha3.RemoteMCPServer{
 				ObjectMeta: metav1.ObjectMeta{GenerateName: "upgrade-mcp-", Namespace: namespace},
@@ -86,7 +91,7 @@ func Run(t *testing.T, product Product) {
 			},
 		})
 	}
-	// ponytail: no Harness pins the previous default runtime image yet. Add one
+	// No Harness pins the previous default runtime image yet. Add one
 	// when the contract for a pinned image across an upgrade is decided.
 
 	s.step(3, "start Sessions: one completed, one waiting for tool approval, one with no turn")
@@ -120,7 +125,7 @@ func Run(t *testing.T, product Product) {
 	}
 
 	s.step(5, "suspend every Actor, then record the schema and the migration versions")
-	// ponytail: the upgrade replaces the worker pods when the Substrate version
+	// The upgrade replaces the worker pods when the Substrate version
 	// changes, and a running Actor crashes without a snapshot, because neither
 	// Substrate nor kagent suspends it first. Every Actor is at rest until kagent
 	// handles running Actors across a worker replacement.
@@ -153,6 +158,7 @@ func Run(t *testing.T, product Product) {
 	}
 	require.Positive(t, sent, "the probe sent no requests")
 	require.Empty(t, failures, "requests failed during the upgrade:\n%s", strings.Join(failures, "\n"))
+	require.LessOrEqual(t, len(probeRetries), maxProbeRetries, "the probe retried too many connections")
 	requireNoRestarts(t, upgradeRestarts)
 	waitForWorkers(t, kube, workerPool, product.WorkerImage)
 
@@ -208,6 +214,13 @@ type conversation struct {
 	session  *e2efixture.Session
 	approval bool
 	waiting  *a2atype.Task
+	// turns returns the turn of each model request of the Session's Agent.
+	turns func() []int
+	// prompts counts the prompts sent in the Session.
+	prompts int
+	// actorUID is the UID of the Session's Actor when the scenario first
+	// found it.
+	actorUID string
 }
 
 func (s *scenario) step(number int, name string) {
@@ -222,29 +235,33 @@ func (s *scenario) ctx(timeout time.Duration) context.Context {
 	return ctx
 }
 
-func (s *scenario) newConversation(agent string, approval bool) *conversation {
+func (s *scenario) newConversation(agent e2efixture.CreatedMCPAgent, approval bool) *conversation {
 	s.t.Helper()
-	return &conversation{session: e2efixture.NewSession(s.ctx(2*time.Minute), s.t, s.cluster.Conn, namespace, agent), approval: approval}
+	return &conversation{session: e2efixture.NewSession(s.ctx(2*time.Minute), s.t, s.cluster.Conn, namespace, agent.Name), approval: approval, turns: agent.Turns}
 }
 
 // startWaiting sends a turn that stops at the tool approval request.
 func (s *scenario) startWaiting(c *conversation) {
 	s.t.Helper()
 	_, _, task := c.session.Send(e2efixture.HITLContext(s.ctx(turnTimeout)), s.t, e2efixture.MCPPrompt)
+	c.prompts++
 	require.Equal(s.t, a2atype.TaskStateInputRequired, task.Status.State, "turn waiting for tool approval: %s", e2efixture.TaskText(task))
 	c.waiting = task
 }
 
 // turn completes one turn: it approves the waiting tool call, or sends a new
 // prompt and approves its tool call when the agent needs approval. It then
-// checks that each tool call carried a JWT for the Session's Actor.
+// checks that the model saw every prompt of the Session, that the Session kept
+// its Actor, and that each tool call carried a JWT for that Actor.
 func (s *scenario) turn(c *conversation) {
 	s.t.Helper()
 	ctx := e2efixture.HITLContext(s.ctx(turnTimeout))
 	before := len(s.mcp.Requests())
+	turnsBefore := len(c.turns())
 	task := c.waiting
 	if task == nil {
 		_, _, task = c.session.Send(ctx, s.t, e2efixture.MCPPrompt)
+		c.prompts++
 	}
 	if c.approval {
 		require.Equal(s.t, a2atype.TaskStateInputRequired, task.Status.State, "turn before tool approval: %s", e2efixture.TaskText(task))
@@ -253,10 +270,16 @@ func (s *scenario) turn(c *conversation) {
 	}
 	require.Equal(s.t, a2atype.TaskStateCompleted, task.Status.State, "turn: %s", e2efixture.TaskText(task))
 	require.Contains(s.t, e2efixture.TaskText(task), e2efixture.MCPResult)
+	// The turn of a model request counts the prompts in its history. A Session
+	// that lost its history sends fewer.
+	turns := c.turns()[turnsBefore:]
+	require.NotEmpty(s.t, turns, "the turn sent no model request")
+	require.Equal(s.t, c.prompts, slices.Max(turns), "Session %s: prompts in the model request history", c.session.ID)
 
 	actor, err := e2efixture.FindSubstrateActor(ctx, c.session.System, namespace, substrate.ActorName(c.session.ID))
 	require.NoError(s.t, err)
 	require.NotNil(s.t, actor, "Session %s has no Actor", c.session.ID)
+	s.keepActor(c, actor)
 	calls := 0
 	for _, request := range s.mcp.Requests()[before:] {
 		if bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) {
@@ -280,6 +303,18 @@ func (s *scenario) waitForActor(c *conversation, state ateapipb.ActorState) {
 		return actor.GetStatus().GetState() == state, nil
 	})
 	require.NoError(s.t, err, "Actor of Session %s did not reach %s; last status: %v", c.session.ID, state, last.GetStatus())
+	s.keepActor(c, last)
+}
+
+// keepActor records the UID of the Session's Actor the first time, and then
+// checks that the Actor was not replaced.
+func (s *scenario) keepActor(c *conversation, actor *ateapipb.Actor) {
+	s.t.Helper()
+	if c.actorUID == "" {
+		c.actorUID = actor.GetMetadata().GetUid()
+		return
+	}
+	require.Equal(s.t, c.actorUID, actor.GetMetadata().GetUid(), "Session %s has a new Actor", c.session.ID)
 }
 
 // continueAll completes a turn in each conversation, checks each Sandbox, and
@@ -330,10 +365,11 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 // sessionProbe alternates a read and a write of one Session. Each request
 // opens a new connection to target without waiting for readiness, so it
 // reaches the Service as a new client does. A connection that cannot be opened
-// is retried once after a second and added to retries, because clients must
-// retry: for a second or two after a controller pod starts terminating, new
-// connections to it fail (https://github.com/kagent-dev/kagent/issues/3928).
-// Any other error fails the request.
+// is retried once after a second and added to retries, because for a second
+// or two after a controller pod starts terminating, new connections to it are
+// refused or time out (https://github.com/kagent-dev/kagent/issues/3928). The
+// scenario allows maxProbeRetries in one upgrade. Any other error fails the
+// request.
 func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
 	requests := 0
 	return func(ctx context.Context) error {

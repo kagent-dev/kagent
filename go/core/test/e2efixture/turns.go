@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kagent-dev/mockllm"
@@ -31,10 +32,13 @@ type turnKey struct{}
 // turn of a Session its own response IDs. Native runtimes ignore a reply whose
 // IDs an earlier turn used. The turn of a request is the number of times
 // prompt appears in it. IDs return to the fixture's before the mock matches
-// the request.
-func startTurnProxy(t *testing.T, baseURL string, cfg mockllm.Config, prompt string) string {
+// the request. It returns the proxy URL and a function that returns the turn of
+// each request so far, in order.
+func startTurnProxy(t *testing.T, baseURL string, cfg mockllm.Config, prompt string) (string, func() []int) {
 	t.Helper()
 	ids := fixtureIDs(t, cfg)
+	var mu sync.Mutex
+	var turns []int
 	upstream, err := url.Parse(baseURL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
@@ -56,6 +60,9 @@ func startTurnProxy(t *testing.T, baseURL string, cfg mockllm.Config, prompt str
 			return
 		}
 		turn := bytes.Count(body, []byte(prompt))
+		mu.Lock()
+		turns = append(turns, turn)
+		mu.Unlock()
 		body = stripTurnIDs(body, ids)
 		r = r.WithContext(context.WithValue(r.Context(), turnKey{}, turn))
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -68,7 +75,11 @@ func startTurnProxy(t *testing.T, baseURL string, cfg mockllm.Config, prompt str
 	require.NoError(t, err)
 	server.Start()
 	t.Cleanup(server.Close)
-	return server.URL
+	return server.URL, func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(turns)
+	}
 }
 
 // fixtureIDs returns the ID values in cfg, longest first.

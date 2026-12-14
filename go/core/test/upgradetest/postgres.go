@@ -152,8 +152,8 @@ func deployDatabase(t *testing.T, extra []install.SQLScript) *database {
 	kagent.OwnerPassword, kagent.ReadWritePassword = db.password, db.password
 	substrate := substratesetup.DefaultConfig()
 	substrate.OwnerPassword, substrate.ReadWritePassword = db.password, db.password
-	// ponytail: runs the current setup scripts, not the previous release's;
-	// pin them per release if the scripts start to differ.
+	// The database setup uses the current scripts, not the previous release's.
+	// Pin them per release if the scripts start to differ.
 	var script strings.Builder
 	script.WriteString("BEGIN;\n" + kagentsetup.SQL() + "\n" + substratesetup.SQL() + "\n")
 	args := append(kagent.PSQLArgs(), substrate.PSQLArgs()...)

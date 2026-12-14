@@ -1005,10 +1005,11 @@ func createMCPInteractionTemplate(t *testing.T, harness testHarness, mcpURL stri
 
 func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alpha3.RemoteMCPServer, requireApproval bool) (string, string) {
 	t.Helper()
-	return e2efixture.CreateMCPAgent(t, e2efixture.KubeClient(t), e2efixture.MCPAgent{
+	agent := e2efixture.CreateMCPAgent(t, e2efixture.KubeClient(t), e2efixture.MCPAgent{
 		Runtime: harness.runtime(), Harness: harness.name, Server: server,
 		RequireApproval: requireApproval, Labels: harness.labels(),
 	})
+	return agent.Name, agent.Tool
 }
 
 func createSharedInteractionTemplates(t *testing.T, harness testHarness, modelURL string) (string, string) {

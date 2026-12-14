@@ -24,7 +24,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
-// ponytail: the controller names are fixed; make them Product inputs when a
+// The controller names are fixed. Make them Product inputs when a
 // product installs the controller under other names.
 const (
 	namespace           = e2efixture.Namespace
@@ -109,7 +109,7 @@ func recordControllerRestarts(ctx context.Context, kube ctrlclient.Client, label
 // before it, such as during the install, do not count. It fails if a pod list
 // failed, because pods deleted during a failed list are not recorded.
 //
-// ponytail: it polls every 2 seconds, so it misses a pod that restarts and is
+// It polls every 2 seconds, so it misses a pod that restarts and is
 // deleted between two polls. Watch pods if that gap matters.
 func watchControllerRestarts(t *testing.T, kube ctrlclient.Client, labels map[string]string) func() map[string]int32 {
 	t.Helper()

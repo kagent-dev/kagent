@@ -94,7 +94,10 @@ func (h *HelmUpgrade) Upgrade(t *testing.T) {
 		upgradeRelease(t, podCertificateRelease, h.PodCertificate, "-f", values[podCertificateRelease])
 		upgradeRelease(t, ateletRelease, h.Atelet, "-f", values[ateletRelease])
 		kubectl(t, "rollout", "status", "daemonset/atelet", "-n", substrateNS, "--timeout=10m")
-		// Workers must run the new image before the Substrate control plane moves.
+		// Step 3 of Substrate's supported upgrade order: the workers move to the
+		// new image before the Substrate control plane. The kagent chart owns the
+		// WorkerPool, so the installed chart changes only the worker image here.
+		// https://github.com/agent-substrate/substrate/blob/v1.1.0-rc.3/docs/reference/version-skew-policy.md#supported-upgrade-order
 		upgradeRelease(t, kagentRelease, h.previousKagent, "--reuse-values", "--set", "substrateWorkerPool.workerImage="+h.WorkerImage)
 		// Helm treats the WorkerPool as ready once it is applied, and Substrate
 		// replaces the worker pods afterwards.

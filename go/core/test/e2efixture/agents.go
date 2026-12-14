@@ -134,8 +134,10 @@ func deleteOnCleanup(t *testing.T, kube ctrlclient.Client, object ctrlclient.Obj
 // StartMCPModelMock serves a mock LLM that answers MCPPrompt with one
 // add_numbers call on the MCP server whose runtime name is serverName. It
 // returns the model URL and the tool name that runtime reports. With
-// repeatTurns, each turn of a Session gets its own response IDs.
-func StartMCPModelMock(t *testing.T, runtime Runtime, serverName string, repeatTurns bool) (string, string) {
+// repeatTurns, each turn of a Session gets its own response IDs, and the last
+// result returns the turn of each model request so far. Without it, the last
+// result is nil.
+func StartMCPModelMock(t *testing.T, runtime Runtime, serverName string, repeatTurns bool) (string, string, func() []int) {
 	t.Helper()
 	var cfg mockllm.Config
 	tool := "add_numbers"
@@ -153,14 +155,15 @@ func StartMCPModelMock(t *testing.T, runtime Runtime, serverName string, repeatT
 		t.Fatalf("no MCP model fixture for runtime %q", runtime)
 	}
 	baseURL := StartMockLLM(t, cfg)
+	var turns func() []int
 	if repeatTurns {
-		baseURL = startTurnProxy(t, baseURL, cfg, MCPPrompt)
+		baseURL, turns = startTurnProxy(t, baseURL, cfg, MCPPrompt)
 	}
 	if runtime == RuntimeClaude {
 		// Anthropic clients append /v1 themselves.
-		return ReachableServerURL(t, baseURL, ""), tool
+		return ReachableServerURL(t, baseURL, ""), tool, turns
 	}
-	return ReachableModelURL(t, baseURL), tool
+	return ReachableModelURL(t, baseURL), tool, turns
 }
 
 // StartCodexMCPModelMock serves a Responses mock that searches toolNamespace
@@ -219,14 +222,24 @@ type MCPAgent struct {
 	RepeatTurns bool
 }
 
+// CreatedMCPAgent is an Agent that CreateMCPAgent created.
+type CreatedMCPAgent struct {
+	// Name names the Agent and its AgentTemplate.
+	Name string
+	// Tool is the tool name the runtime reports.
+	Tool string
+	// Turns returns the turn of each model request so far: the number of times
+	// MCPPrompt appears in the request. It is nil unless RepeatTurns is set.
+	Turns func() []int
+}
+
 // CreateMCPAgent creates the RemoteMCPServer, a mock model, an AgentTemplate
-// and a ready Agent of the same name. It returns that name and the tool name
-// the runtime reports.
-func CreateMCPAgent(t *testing.T, kube ctrlclient.Client, agent MCPAgent) (string, string) {
+// and a ready Agent of the same name.
+func CreateMCPAgent(t *testing.T, kube ctrlclient.Client, agent MCPAgent) CreatedMCPAgent {
 	t.Helper()
 	require.NoError(t, kube.Create(t.Context(), agent.Server), "create RemoteMCPServer")
 	deleteOnCleanup(t, kube, agent.Server)
-	modelURL, tool := StartMCPModelMock(t, agent.Runtime, translator.MCPRuntimeName(Namespace, agent.Server), agent.RepeatTurns)
+	modelURL, tool, turns := StartMCPModelMock(t, agent.Runtime, translator.MCPRuntimeName(Namespace, agent.Server), agent.RepeatTurns)
 	model := CreateModel(t, kube, agent.Runtime, modelURL, nil)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "mcp-interaction-", Namespace: Namespace, Labels: agent.Labels},
@@ -241,7 +254,7 @@ func CreateMCPAgent(t *testing.T, kube ctrlclient.Client, agent MCPAgent) (strin
 		},
 	}
 	CreateAgent(t, kube, template, agent.Harness)
-	return template.Name, tool
+	return CreatedMCPAgent{Name: template.Name, Tool: tool, Turns: turns}
 }
 
 // CreateAgent creates template and an Agent of the same name on harness, then
