@@ -151,8 +151,15 @@ class KAgentTaskStore(TaskStore):
             else:
                 request = task_store_pb2.TaskStoreServiceUpdateTaskRequest(task=task, expected_version=version)
             method = self.client.task_store_service.UpdateTask
-        current = a2a_pb2.Task()
-        current.CopyFrom(task)
+        # The copy is what the next chunk is compared against, so it is only
+        # needed while chunks are saved without the task. A new task is copied
+        # regardless: whether the controller reports incremental saves is not
+        # known until it answers. Copy before awaiting: the SDK mutates its
+        # cached protobuf task in place.
+        current = None
+        if self._incremental_artifact_saves or version == 0:
+            current = a2a_pb2.Task()
+            current.CopyFrom(task)
         request.session_id = await self._session_id()
         if dispatch_id := context.state.get("headers", {}).get(_DISPATCH_HEADER):
             request.dispatch_id = dispatch_id
@@ -169,7 +176,10 @@ class KAgentTaskStore(TaskStore):
             raise
         self._incremental_artifact_saves = result.incremental_artifact_saves
         self._versions(context)[task.id] = result.version
-        self._saved(context)[task.id] = current
+        if current is not None and result.incremental_artifact_saves:
+            self._saved(context)[task.id] = current
+        else:
+            self._saved(context).pop(task.id, None)
         if task.status.state in (a2a_pb2.TASK_STATE_SUBMITTED, a2a_pb2.TASK_STATE_WORKING):
             if persisted := context.state.get(_PERSISTED):
                 persisted.set()
@@ -203,10 +213,11 @@ class KAgentTaskStore(TaskStore):
         versions = self._versions(context)
         if task_id not in versions:
             versions[task_id] = response.stored.version
-            # Copy: the SDK mutates the task it is given in place.
-            saved = a2a_pb2.Task()
-            saved.CopyFrom(response.stored.task)
-            self._saved(context)[task_id] = saved
+            if response.incremental_artifact_saves:
+                # Copy: the SDK mutates the task it is given in place.
+                saved = a2a_pb2.Task()
+                saved.CopyFrom(response.stored.task)
+                self._saved(context)[task_id] = saved
         return response.stored.task
 
     async def list(self, params: a2a_pb2.ListTasksRequest, context: ServerCallContext) -> a2a_pb2.ListTasksResponse:

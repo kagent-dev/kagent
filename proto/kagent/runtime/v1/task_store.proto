@@ -76,8 +76,10 @@ message TaskStoreServiceUpdateTaskRequest {
   // has stored, so the task is not sent again for every streamed chunk.
   lf.a2a.v1.Task task = 2;
   int64 expected_version = 3 [(buf.validate.field).int64.gt = 0];
-  // Go's SDK supplies the triggering event. Snapshot-only SDKs omit it; the
-  // task then describes the complete update. History is archived separately.
+  // The change that produced this update. Go's SDK supplies every triggering
+  // event. Python's SDK saves task snapshots, so its runtime supplies only an
+  // artifact update, and only when it omits the task; otherwise the task
+  // describes the complete update. History is archived separately.
   lf.a2a.v1.StreamResponse event = 4;
   optional string dispatch_id = 5 [(buf.validate.field).string.uuid = true];
   option (buf.validate.message).cel = {

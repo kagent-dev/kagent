@@ -733,6 +733,18 @@ async def test_chunk_is_saved_with_the_task_when_the_controller_does_not_report_
     assert not request.HasField("event")
 
 
+async def test_no_copy_of_the_task_is_kept_when_the_controller_does_not_report_incremental_saves(runtime):
+    service, store, _, _ = runtime
+    context = ServerCallContext()
+    task = a2a.Task(id="task", context_id=service.session_id, status=a2a.TaskStatus(state=a2a.TASK_STATE_WORKING))
+    await store.save(task, context)
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+
+    await store.save(task, context)
+
+    assert not store._saved(context)
+
+
 async def test_chunk_is_saved_with_the_task_once_the_controller_stops_reporting_incremental_saves(streaming):
     service, store, context, task = streaming
     service.incremental_artifact_saves = False

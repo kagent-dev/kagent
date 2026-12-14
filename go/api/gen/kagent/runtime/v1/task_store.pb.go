@@ -309,8 +309,10 @@ type TaskStoreServiceUpdateTaskRequest struct {
 	// has stored, so the task is not sent again for every streamed chunk.
 	Task            *v1.Task `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
 	ExpectedVersion int64    `protobuf:"varint,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	// Go's SDK supplies the triggering event. Snapshot-only SDKs omit it; the
-	// task then describes the complete update. History is archived separately.
+	// The change that produced this update. Go's SDK supplies every triggering
+	// event. Python's SDK saves task snapshots, so its runtime supplies only an
+	// artifact update, and only when it omits the task; otherwise the task
+	// describes the complete update. History is archived separately.
 	Event         *v1.StreamResponse `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
 	DispatchId    *string            `protobuf:"bytes,5,opt,name=dispatch_id,json=dispatchId,proto3,oneof" json:"dispatch_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
