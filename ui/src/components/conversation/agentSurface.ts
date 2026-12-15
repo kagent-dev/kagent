@@ -12,12 +12,13 @@ export const agentSurfaceRow = {
 } as const;
 
 /**
- * For a chat row: sidebars 16px from the header and the window's foot, through the app's
- * 24px padding. Their height subtracts 24px plus the foot, hence 8px.
+ * For a chat row: sidebars from 16px under the header down to the window's foot, where they
+ * scroll, with 16px left at the end of each scroll. Their height subtracts 24px plus the foot.
  */
 export const agentSurfaceToFoot = (headerHeight: number) => ({
   "--agent-rail-sticky-top": `${headerHeight + 16}px`,
-  "--agent-surface-foot": "8px",
+  "--agent-surface-foot": "-8px",
+  "--agent-surface-scroll-end": "16px",
   marginBlockStart: -8,
   marginBlockEnd: -24,
 }) as const;

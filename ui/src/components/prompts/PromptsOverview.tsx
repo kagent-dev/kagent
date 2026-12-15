@@ -18,7 +18,7 @@ export function PromptsOverview() {
   return (
     <OverviewCard storageKey="prompts" testId="prompts-overview">
       <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12, lineHeight: 1.9 }}>
-        A library holds named fragments. An agent template pulls them into its instructions.
+        Prompt libraries hold reusable prompt fragments that an agent template can include in its instructions.
       </Text>
       <div
         css={{

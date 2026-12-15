@@ -1213,6 +1213,7 @@ export function AgentRail({
               /* Room for the focus ring on the first and last rows, which is drawn
                  outside them and was clipped by the scroll box at 2px. */
               paddingBlock: theme.space(1),
+              paddingBlockEnd: `calc(${theme.space(1)} + var(--agent-surface-scroll-end, 0px))`,
               /* The list clips its own overflow, and a checkbox's ring is drawn just
                  outside the box it belongs to — so the clip box is widened to the left
                  and pulled back by the same amount. The rail's own left padding is

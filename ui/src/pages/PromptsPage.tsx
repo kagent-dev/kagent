@@ -162,7 +162,6 @@ export function PromptsPage() {
     <PageFrame
       title="Prompts"
       icon={resourceIcons.prompt}
-      description="Reusable prompt fragments that agents can include in their instructions."
       actions={
         <Space size={8}>
           <Link to={paths.promptNew}>
