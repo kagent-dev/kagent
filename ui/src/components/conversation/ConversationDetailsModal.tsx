@@ -201,7 +201,7 @@ export function ConversationDetailsModal({
   ];
 
   const fields = (data
-    ? instanceFields(data, theme, agentHref, () => setRenaming(true), autoTitle)
+    ? instanceFields(data, theme, agentHref, () => setRenaming(true), autoTitle, onClose)
     : undefined) ?? [];
   const agentIndex = fields.findIndex((field) => field.key === "agent");
   fields.splice(agentIndex + 1, 0, ...agentRows);
