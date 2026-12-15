@@ -160,6 +160,30 @@ export function AgentContextPanel({
       </Field>
 
       <Field
+        label="Harness"
+        hint="How this agent runs: the engine behind it (the built-in kagent engine, Codex or Claude) and the platform's runtime settings."
+        hintLink={{ label: "Read about harnesses", href: HARNESS_DOCS_URL }}
+      >
+        {harnessRef && namespace ? (
+          <ResourceLink
+            mono
+            css={linkCss}
+            to={buildPath(paths.harness, { namespace, name: harnessRef })}
+            state={back}
+            icon={resourceIcons.harness}
+            tooltip="Open the Harness this agent runs on"
+            data-testid="conversation-agent-context-harness"
+          >
+            {`${namespace}/${harnessRef}`}
+          </ResourceLink>
+        ) : (
+          <Text data-testid="conversation-agent-context-harness" css={{ color: theme.color.textMuted, fontSize: 12 }}>
+            Not reported
+          </Text>
+        )}
+      </Field>
+
+      <Field
         label="Template"
         hint={
           definition.data?.resource.spec.template.inline
@@ -184,30 +208,6 @@ export function AgentContextPanel({
             {definition.data?.resource.spec.template.inline
               ? "None. The agent defines its own model, tools and instructions."
               : "Not reported"}
-          </Text>
-        )}
-      </Field>
-
-      <Field
-        label="Harness"
-        hint="How this agent runs: the engine behind it (the built-in kagent engine, Codex or Claude) and the platform's runtime settings."
-        hintLink={{ label: "Read about harnesses", href: HARNESS_DOCS_URL }}
-      >
-        {harnessRef && namespace ? (
-          <ResourceLink
-            mono
-            css={linkCss}
-            to={buildPath(paths.harness, { namespace, name: harnessRef })}
-            state={back}
-            icon={resourceIcons.harness}
-            tooltip="Open the Harness this agent runs on"
-            data-testid="conversation-agent-context-harness"
-          >
-            {`${namespace}/${harnessRef}`}
-          </ResourceLink>
-        ) : (
-          <Text data-testid="conversation-agent-context-harness" css={{ color: theme.color.textMuted, fontSize: 12 }}>
-            Not reported
           </Text>
         )}
       </Field>

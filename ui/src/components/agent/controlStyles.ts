@@ -166,12 +166,9 @@ export function checkboxStyles(theme: Theme) {
  */
 export function scrollbarStyles(theme: Theme) {
   return {
-    // Firefox only: Chromium ignores the `::-webkit-scrollbar` rules below once these are set.
-    "@supports not selector(::-webkit-scrollbar)": {
-      scrollbarWidth: "thin" as const,
-      scrollbarColor: `${theme.color.border} transparent`,
-    },
-    "&::-webkit-scrollbar": { width: 14 },
+    scrollbarWidth: "thin" as const,
+    scrollbarColor: `${theme.color.border} transparent`,
+    "&::-webkit-scrollbar": { width: 10 },
     "&::-webkit-scrollbar-track": { background: "transparent" },
     "&::-webkit-scrollbar-thumb": {
       background: theme.color.border,
