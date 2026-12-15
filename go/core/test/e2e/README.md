@@ -22,7 +22,7 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
 ```
 
 `TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into
-`kagent-e2e-workers` with one worker and runs an Agent on it. It needs Substrate
+a new namespace with one worker and runs an Agent on it. It needs Substrate
 to watch WorkerPools in all namespaces and capacity for that extra worker.
 
 The controller restart test needs a stable service endpoint (NodePort or ingress);

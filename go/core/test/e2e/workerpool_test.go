@@ -16,8 +16,6 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 )
 
-const crossNamespaceWorkerNamespace = "kagent-e2e-workers"
-
 var workerPoolGVK = schema.GroupVersionKind{Group: "ate.dev", Version: "v1", Kind: "WorkerPool"}
 
 func TestWorkerPoolInAnotherNamespace(t *testing.T) {
@@ -25,7 +23,7 @@ func TestWorkerPoolInAnotherNamespace(t *testing.T) {
 	t.Run("Given a Harness whose WorkerPool is in another namespace, when an Agent on it is asked, assert that it answers", func(t *testing.T) {
 		kube := interactionKubeClient(t)
 		harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
-		pool := createWorkerPoolInNamespace(t, kube, harness.name, crossNamespaceWorkerNamespace)
+		pool := createWorkerPoolInNewNamespace(t, kube, harness.name)
 		shared := createHarnessOnPool(t, kube, harness.name, v1alpha3.WorkerPoolReference{Name: pool.GetName(), Namespace: pool.GetNamespace()})
 
 		model := harness.createModel(t, kube, startInteractionMock(t), nil)
@@ -40,10 +38,10 @@ func TestWorkerPoolInAnotherNamespace(t *testing.T) {
 	})
 }
 
-// createWorkerPoolInNamespace copies the pool of the named Harness into namespace
-// under a different name, so a reference that ignored the namespace would not
-// resolve. The copy gets one worker and its own ServiceAccount.
-func createWorkerPoolInNamespace(t *testing.T, kube ctrlclient.Client, harnessName, namespace string) *unstructured.Unstructured {
+// createWorkerPoolInNewNamespace copies the pool of the named Harness into a new
+// namespace under a different name, so a reference that ignored the namespace
+// would not resolve. The copy gets one worker and its own ServiceAccount.
+func createWorkerPoolInNewNamespace(t *testing.T, kube ctrlclient.Client, harnessName string) *unstructured.Unstructured {
 	t.Helper()
 	base := &v1alpha3.Harness{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: harnessName}, base))
@@ -51,9 +49,10 @@ func createWorkerPoolInNamespace(t *testing.T, kube ctrlclient.Client, harnessNa
 	source.SetGroupVersionKind(workerPoolGVK)
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: base.Spec.Substrate.WorkerPoolRef.Name}, source))
 
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "kagent-e2e-workers-"}}
 	require.NoError(t, kube.Create(t.Context(), ns))
 	t.Cleanup(func() { deleteIgnoringNotFound(t, kube, ns) })
+	namespace := ns.Name
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "e2e-workers", Namespace: namespace}}
 	require.NoError(t, kube.Create(t.Context(), account))
 
