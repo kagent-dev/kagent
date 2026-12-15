@@ -2,6 +2,12 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { env } from "@/env";
+
+/** Whether the deployment allows attaching files and images in the chat composer. */
+export function attachmentsEnabled(): boolean {
+  return env("ENABLE_ATTACHMENTS").trim().toLowerCase() !== "false";
+}
 
 // One cap for the whole message: the gateway's gRPC limit is 16 MiB, framing included.
 export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;

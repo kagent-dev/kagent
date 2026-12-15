@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { MAX_TOTAL_BYTES, formatBytes, isAllowedFile, mediaTypeOf, stageFiles, textLinks } from "./attachments";
+import { afterEach, describe, expect, it } from "vitest";
+import { MAX_TOTAL_BYTES, attachmentsEnabled, formatBytes, isAllowedFile, mediaTypeOf, stageFiles, textLinks } from "./attachments";
+
+afterEach(() => {
+  delete window.environmentVariables;
+});
 
 const sized = (name: string, type: string, size: number) =>
   ({ name, type, size }) as File;
@@ -117,5 +121,22 @@ describe("formatBytes", () => {
     [5 * 1024 * 1024, "5 MB"],
   ])("formats %d bytes as %s", (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected);
+  });
+});
+
+describe("attachmentsEnabled", () => {
+  it("defaults to true when unset or empty", () => {
+    expect(attachmentsEnabled()).toBe(true);
+    window.environmentVariables = { ENABLE_ATTACHMENTS: "" };
+    expect(attachmentsEnabled()).toBe(true);
+  });
+
+  it("is false only when ENABLE_ATTACHMENTS is false", () => {
+    window.environmentVariables = { ENABLE_ATTACHMENTS: "false" };
+    expect(attachmentsEnabled()).toBe(false);
+    window.environmentVariables = { ENABLE_ATTACHMENTS: " FALSE\n" };
+    expect(attachmentsEnabled()).toBe(false);
+    window.environmentVariables = { ENABLE_ATTACHMENTS: "true" };
+    expect(attachmentsEnabled()).toBe(true);
   });
 });

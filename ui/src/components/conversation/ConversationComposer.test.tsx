@@ -724,3 +724,63 @@ describe("ConversationComposer while loading", () => {
     }
   });
 });
+
+describe("ConversationComposer when attachments are disabled", () => {
+  afterEach(() => {
+    delete window.environmentVariables;
+  });
+
+  it("hides the attach button and disables file paste, drop, links, and restored files", async () => {
+    window.environmentVariables = { ENABLE_ATTACHMENTS: "false" };
+    const send = vi.fn<(text: string, files: File[]) => Promise<void>>(async () => {});
+    const ref = createRef<ConversationComposerHandle>();
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationComposer ref={ref} send={send} canAttach />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("conversation-composer").getAttribute("data-can-attach")).toBe("false");
+    expect(screen.queryByTestId("conversation-attach")).toBeNull();
+    expect(screen.queryByTestId("conversation-file-input")).toBeNull();
+
+    // Pasting files does nothing; pasting plain text still updates the box.
+    const input = screen.getByTestId("conversation-input");
+    const file = new File(["png"], "shot.png", { type: "image/png" });
+    fireEvent.paste(input, { clipboardData: { getData: () => "", files: [file], types: ["Files"] } });
+    expect(screen.queryByTestId("conversation-staged-files")).toBeNull();
+    fireEvent.change(input, { target: { value: TEXT } });
+
+    // Dragging and dropping files claims the drop (so the tab does not navigate) without staging or showing the overlay.
+    const drag = new Event("dragenter", { bubbles: true, cancelable: true });
+    Object.defineProperty(drag, "dataTransfer", { value: { types: ["Files"] } });
+    fireEvent(window, drag);
+    expect(screen.queryByTestId("conversation-drop-overlay")).toBeNull();
+
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+    fireEvent(window, drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(screen.queryByTestId("conversation-staged-files")).toBeNull();
+
+    // Restoring a queued draft ignores attached files.
+    act(() => ref.current?.restore("queued", [file]));
+    expect(screen.queryByTestId("conversation-staged-files")).toBeNull();
+
+    // Sending sends the text without LinkFile parts.
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0][1]).toEqual([]);
+  });
+
+  it("keeps the attach button visible and disabled when enabled globally for a non-file runtime", () => {
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationComposer send={vi.fn(async () => {})} canAttach={false} runtime="codex" />
+      </ThemeProvider>,
+    );
+
+    const attach = screen.getByTestId("conversation-attach");
+    expect(attach.hasAttribute("disabled")).toBe(true);
+  });
+});

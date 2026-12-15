@@ -132,3 +132,24 @@ tests:
       - notMatchRegex:
           path: data.KAGENT_UI_BUILTIN_SKILLS
           pattern: prometheus-observability
+
+  - it: enables UI attachments by default and allows turning them off
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_ENABLE_ATTACHMENTS
+          value: "true"
+
+  - it: sets KAGENT_UI_ENABLE_ATTACHMENTS to false when ui.features.attachments is false
+    set:
+      ui.features.attachments: false
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_ENABLE_ATTACHMENTS
+          value: "false"
+
+  - it: omits KAGENT_UI_ENABLE_ATTACHMENTS when ui.features is null
+    set:
+      ui.features: null
+    asserts:
+      - notExists:
+          path: data.KAGENT_UI_ENABLE_ATTACHMENTS

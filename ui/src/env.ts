@@ -48,6 +48,8 @@ export interface EnvironmentVariables {
   DOCS_URL: string;
   /** `"false"` hides the GitHub and Community links on the dashboard's Getting started card. */
   SHOW_COMMUNITY_LINKS: string;
+  /** `"false"` hides the attach button and disables file paste and drag-and-drop uploads. */
+  ENABLE_ATTACHMENTS: string;
 }
 
 /**
@@ -80,6 +82,7 @@ export const CORE_ENV_VARS = {
   ENABLE_TOOLS_HINT: "KAGENT_UI_ENABLE_TOOLS_HINT",
   DOCS_URL: "KAGENT_UI_DOCS_URL",
   SHOW_COMMUNITY_LINKS: "KAGENT_UI_SHOW_COMMUNITY_LINKS",
+  ENABLE_ATTACHMENTS: "KAGENT_UI_ENABLE_ATTACHMENTS",
 } as const satisfies Record<keyof EnvironmentVariables, string>;
 
 /**
@@ -105,6 +108,7 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   ENABLE_TOOLS_HINT: "true",
   DOCS_URL: "https://kagent.dev/docs/kagent",
   SHOW_COMMUNITY_LINKS: "true",
+  ENABLE_ATTACHMENTS: "true",
 };
 
 declare global {
