@@ -82,6 +82,9 @@ export function AgentContextAside({
       <div
         css={{
           ...sticky,
+          // Starts at the header so scrolled cards pass under its edge; the padding below keeps the resting gap.
+          top: `calc(${sticky.top} - var(--agent-surface-scroll-start, 0px))`,
+          marginBlockStart: "calc(-1 * var(--agent-surface-scroll-start, 0px))",
           flexShrink: 0,
           width: isOpen && !unavailable ? CONTEXT_WIDTH : 0,
           // Closed, it gives back the row gap before it too, so the toggle sits as far from the edge as the left one.
@@ -98,8 +101,9 @@ export function AgentContextAside({
           data-testid="conversation-context-aside"
           css={{
             width: CONTEXT_WIDTH,
-            maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}))`,
+            maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}) + var(--agent-surface-scroll-start, 0px))`,
             overflowY: "auto",
+            paddingBlockStart: "var(--agent-surface-scroll-start, 0px)",
           }}
         >
           {children}

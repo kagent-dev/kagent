@@ -13,12 +13,13 @@ export const agentSurfaceRow = {
 
 /**
  * For a chat row: sidebars from 16px under the header down to the window's foot, where they
- * scroll, with 16px left at the end of each scroll. Their height subtracts 24px plus the foot.
+ * scroll, with 16px left at each end of the scroll. Their height subtracts 24px plus the foot.
  */
 export const agentSurfaceToFoot = (headerHeight: number) => ({
   "--agent-rail-sticky-top": `${headerHeight + 16}px`,
   "--agent-surface-foot": "-8px",
   "--agent-surface-scroll-end": "16px",
+  "--agent-surface-scroll-start": "16px",
   marginBlockStart: -8,
   marginBlockEnd: -24,
 }) as const;
