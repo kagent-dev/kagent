@@ -18,11 +18,22 @@ export const agentSurfaceRow = {
   "--agent-gutter-collapsed-pull": "2px",
 } as const;
 
-/** For a conversation row: its columns run to the window's foot, through the app's 24px bottom padding. */
-export const agentSurfaceToFoot = {
-  "--agent-surface-foot": "0px",
+/**
+ * For a chat row: sidebars 16px from the header and the window's foot, through the app's
+ * 24px padding. Their height subtracts 24px plus the foot, hence 8px.
+ */
+export const agentSurfaceToFoot = (headerHeight: number) => ({
+  "--agent-rail-sticky-top": `${headerHeight + 16}px`,
+  "--agent-surface-foot": "8px",
+  marginBlockStart: -8,
   marginBlockEnd: -24,
-} as const;
+}) as const;
+
+/** For a chat row's middle column: from the header edge, past the row's 16px top gap, to the window's foot. */
+export const agentSurfaceMain = (headerHeight: number) => ({
+  height: `calc(100vh - ${headerHeight}px)`,
+  marginBlockStart: -16,
+}) as const;
 
 /** Where the agent panel's open state is remembered, per reader, for every page that shows it. */
 const CONTEXT_OPEN = "kagent.conversation.agentPanel.open";

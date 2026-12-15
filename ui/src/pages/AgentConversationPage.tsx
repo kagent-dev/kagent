@@ -12,7 +12,7 @@ import { ShareDialog } from "@/components/conversation/ShareDialog";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
-import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside, agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { ConversationDetailsModal } from "@/components/conversation/ConversationDetailsModal";
 import { SnapshotDetailsModal } from "@/components/conversation/SnapshotDetailsModal";
 import { SnapshotRenameDialog } from "@/components/conversation/SnapshotRenameDialog";
@@ -734,7 +734,7 @@ export function AgentConversationPage() {
           // them. At `space(6)` the gutters sat in more air than they are wide, which
           // read as three separated panels rather than one page.
           ...agentSurfaceRow,
-          ...agentSurfaceToFoot,
+          ...agentSurfaceToFoot(theme.layout.headerHeight),
           /*
            * `flex-start`, not `stretch`.
            *
@@ -831,12 +831,11 @@ export function AgentConversationPage() {
              * loading one moved it twice: once for the skeleton, once for the messages.
              * That is the flicker.
              *
-             * Fixed to the viewport instead: the header, this page's own padding, and
-             * nothing else. The transcript is the part that scrolls, so the message box
+             * Fixed to the viewport instead: everything under the header. The transcript is the part that scrolls, so the message box
              * is in the same place in every conversation and stays there while one
              * loads.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
+            ...agentSurfaceMain(theme.layout.headerHeight),
           }}
         >
           {/* The panel's own controls. What the agent is doing sits at the leading

@@ -11,7 +11,7 @@ import {
   ConversationComposer,
   type ConversationComposerHandle,
 } from "@/components/conversation/ConversationComposer";
-import { AgentContextAside, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside, agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useAgentRuntime, useOwnAgentConversations } from "@/api";
@@ -104,7 +104,7 @@ export function AgentNewConversationPage() {
         css={{
           display: "flex",
           ...agentSurfaceRow,
-          ...agentSurfaceToFoot,
+          ...agentSurfaceToFoot(theme.layout.headerHeight),
           /*
            * `flex-start`, not `stretch`.
            *
@@ -142,14 +142,10 @@ export function AgentNewConversationPage() {
             minWidth: 0,
             justifyContent: "center",
             /*
-             * Exactly the room there is, so nothing scrolls.
-             *
-             * It was `min-height: 70vh`, which with the header above it and this page's
-             * own padding came to more than the window — so a page whose entire content
-             * is one centred box had a scrollbar with nothing to scroll to. The same
-             * measurement the conversation itself uses, for the same reason.
+             * Exactly the room there is, so nothing scrolls: the same measurement the
+             * conversation itself uses, for the same reason.
              */
-            height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)})`,
+            ...agentSurfaceMain(theme.layout.headerHeight),
           }}
         >
           {error ? (
