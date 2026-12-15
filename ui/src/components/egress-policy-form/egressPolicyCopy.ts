@@ -1,3 +1,5 @@
+import { DOCS_URL } from "@/components/Structure/navItems";
+
 /** Every user-facing string for the egress policy pages, in one place. */
 export const egressCopy = {
   page: {
@@ -13,7 +15,7 @@ export const egressCopy = {
     noPolicyNeeded: "Model and MCP server hosts work without a policy.",
     /** SandboxTemplates have no form in this UI, so the overview says how to make one. */
     sandboxTemplateHow: "An operator creates sandbox templates outside this UI.",
-    sandboxTemplateDocs: { label: "Set up sandbox templates", href: "https://kagent.dev/docs/kagent/main/sandboxes/templates" },
+    sandboxTemplateDocs: { label: "Set up sandbox templates", href: `${DOCS_URL}/main/sandboxes/templates` },
     diagramLabel: "An agent or sandbox template selects a policy, and the policy lets it reach HTTP(S) hosts.",
     boxes: {
       agent: { kind: "Agent", detail: "Selects its policies." },
@@ -43,6 +45,7 @@ export const egressCopy = {
     none: "None",
     secret: "Secret key",
     actorJwt: "Actor JWT",
+    credentialProvider: "Credential provider",
   },
   details: {
     description: (namespace: string) => `Egress policy in ${namespace}.`,
@@ -56,7 +59,7 @@ export const egressCopy = {
     notFoundTitle: "This egress policy doesn't exist",
     notFound: (ref: string) => `No policy named ${ref} was found. Someone may have deleted it.`,
     loadError: "Could not load this egress policy",
-    noAuth: "No authentication",
+    noRules: "No rules",
   },
   destinationColumns: {
     origin: "Origin",
@@ -97,10 +100,16 @@ export const egressCopy = {
     addDestination: "Add destination",
     origin: "Origin",
     originHelp: "Scheme, host and optional port. No path. *.example.com matches one level of subdomain.",
-    authentication: "Authentication",
-    authenticationHelp: "The gateway sets this header on each request. The credential never reaches the agent.",
-    wildcardNoAuth: "A wildcard origin can't use authentication.",
-    authSettings: (option: string) => `${option} settings`,
+    rules: "Rules",
+    rulesHelp: (max: number) =>
+      `Each rule has the gateway set one header on every request. The credential never reaches the agent. Up to ${max} rules, one per header.`,
+    wildcardNoRules: "A wildcard origin can't have rules.",
+    ruleTitle: (n: number) => `Rule ${n}`,
+    ruleCredential: (n: number) => `Rule ${n} credential`,
+    removeRule: (n: number) => `Remove rule ${n}`,
+    addRule: "Add rule",
+    addRuleNeedsCredential: "Choose a credential for every rule before adding another.",
+    authSettings: (option: string, n: number) => `${option} settings for rule ${n}`,
     header: "Header name",
     headerHelp: "The request header that carries the credential.",
     prefix: "Prefix",
@@ -111,6 +120,10 @@ export const egressCopy = {
     secretKeyHelp: "The key that holds the credential.",
     secretNameRequired: "Enter the Secret name.",
     secretKeyRequired: "Enter the key in the Secret.",
+    providerName: "Provider name",
+    providerNameHelp: "A provider registered with the egress gateway, like vault.example.com.",
+    providerPath: "Path",
+    providerPathHelp: "The credential to fetch. The provider sees the policy's namespace before it.",
     audiences: "Audiences",
     audiencesHelp: "Services that accept the token. Commas or spaces split them.",
     lifetime: "Token lifetime",

@@ -7,7 +7,7 @@ import { extensionFieldsForForm } from "./formFields";
 import type { ExtensionFormFieldContribution, ExtensionFormId } from "./formFields";
 import { mergeExtensionNavOverrides } from "./navOverrides";
 import type { ExtensionNavOverrides } from "./navOverrides";
-import type { ExtensionAgentRailItemContribution } from "./types";
+import type { ExtensionAgentPageTabContribution, ExtensionAgentRailItemContribution } from "./types";
 import { mergeExtensionAgentRailOverrides } from "./railOverrides";
 import type { ExtensionAgentRailOverrides } from "./railOverrides";
 import type { ExtensionBranding } from "./branding";
@@ -69,6 +69,15 @@ export function extensionAgentRailItems(
 ): ExtensionAgentRailItemContribution[] {
   return extensions
     .flatMap((extension) => extension.agentRailItems ?? [])
+    .sort((a, b) => a.order - b.order);
+}
+
+/** Agent page tabs from every extension, in `order`. */
+export function extensionAgentPageTabs(
+  extensions: readonly AppExtensionConfig[],
+): ExtensionAgentPageTabContribution[] {
+  return extensions
+    .flatMap((extension) => extension.agentPageTabs ?? [])
     .sort((a, b) => a.order - b.order);
 }
 

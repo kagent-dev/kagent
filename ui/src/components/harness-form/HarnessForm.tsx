@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { Form } from "antd";
 import { apiClient, useInvalidateHarnesses, useNamespaces, useWorkerPools, type Harness, type HarnessSpec } from "@/api";
@@ -42,6 +42,7 @@ export function HarnessForm({
   onSaved,
   cancel,
   inDialog = false,
+  onDirtyChange,
 }: {
   harness?: Harness;
   /**
@@ -55,6 +56,8 @@ export function HarnessForm({
   cancel: { to: string } | { onClick: () => void };
   /** In a dialog the page around it owns the unsaved-changes guard; a router allows one. */
   inDialog?: boolean;
+  /** Told whenever the form starts or stops differing from the one it opened with. */
+  onDirtyChange?: (dirty: boolean) => void;
 } & ({ copyOf?: undefined } | { namespace?: undefined })) {
   const namespaces = useNamespaces();
   const invalidateHarnesses = useInvalidateHarnesses();
@@ -87,6 +90,7 @@ export function HarnessForm({
     !saved &&
     JSON.stringify([chosenNamespace, name, draft]) !==
       JSON.stringify([baseline.namespace, baseline.name, withDefaultPool(baseline.draft)]);
+  useEffect(() => onDirtyChange?.(isDirty), [isDirty, onDirtyChange]);
 
   const issues = useMemo(() => {
     const list: FieldIssue<HarnessField>[] = [];

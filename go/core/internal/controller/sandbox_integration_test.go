@@ -42,7 +42,7 @@ func TestSandboxKRTInformerQueueAndRestartCleanup(t *testing.T) {
 	template := sandboxTestTemplate()
 	template.UID = ""
 	template.Generation = 0
-	template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "tickets"}}
+	template.Spec.EgressPolicyRefs = []kagentv1alpha3.EgressPolicyReference{{Name: "tickets"}}
 	template, err = client.ApiV1alpha3().SandboxTemplates(template.Namespace).Create(t.Context(), template, metav1.CreateOptions{})
 	require.NoError(t, err)
 	unwatched := template.DeepCopy()
@@ -59,11 +59,11 @@ func TestSandboxKRTInformerQueueAndRestartCleanup(t *testing.T) {
 		runtimeClient, err := apiclient.New(config)
 		require.NoError(t, err)
 		options := krt.NewOptionsBuilder(ctx.Done(), "sandbox-integration", nil)
-		pools := krt.NewStaticCollection(nil, []*atev1.WorkerPool{pool}, options.WithName("WorkerPools")...)
+		pools := krt.NewMutableCollection(nil, []*atev1.WorkerPool{pool}, options.WithName("WorkerPools")...)
 		runtime := &Runtime{Client: runtimeClient, Options: options, Collections: Collections{
 			EgressPolicies:   typedCollection[*kagentv1alpha3.EgressPolicy](runtimeClient, []string{"team-a"}, "EgressPolicies", options),
 			Secrets:          typedCollection[*corev1.Secret](runtimeClient, []string{"team-a"}, "Secrets", options),
-			SandboxTemplates: typedCollection[*kagentv1alpha3.SandboxTemplate](runtimeClient, []string{"team-a"}, "SandboxTemplates", options), WorkerPools: pools,
+			SandboxTemplates: typedCollection[*kagentv1alpha3.SandboxTemplate](runtimeClient, []string{"team-a"}, "SandboxTemplates", options), WorkerPools: pools.AsCollection(),
 		}}
 		reconciler, err := NewSandboxReconciler(config, runtime, store, actors, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("b", 64), CPU: "1", Memory: "1Gi"})
 		require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestSandboxKRTInformerQueueAndRestartCleanup(t *testing.T) {
 	waitUnresolved(kagentv1alpha3.EgressPoliciesReasonNotFound, "tickets")
 	require.Eventually(t, ready, 10*time.Second, 10*time.Millisecond)
 	grant := &kagentv1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "tickets"}, Spec: kagentv1alpha3.EgressPolicySpec{
-		Destinations: []kagentv1alpha3.EgressDestination{{Origin: "https://tickets.example.com", Authentication: &kagentv1alpha3.EgressAuthentication{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ticket-auth"}, Key: "token"}}}},
+		Destinations: []kagentv1alpha3.EgressDestination{{Origin: "https://tickets.example.com", Authentication: &kagentv1alpha3.EgressRule{Header: "Authorization", Prefix: new("Bearer "), SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ticket-auth"}, Key: "token"}}}},
 	}}
 	grant, err = client.ApiV1alpha3().EgressPolicies(template.Namespace).Create(t.Context(), grant, metav1.CreateOptions{})
 	require.NoError(t, err)

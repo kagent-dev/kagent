@@ -39,7 +39,7 @@ test("conversation: the snapshot is taken from the composer, and marks where a f
     // exchange, not the question on its own.
     await expect(
       page.locator('[data-testid="conversation-message"][data-checkpointed="true"]'),
-    ).toHaveCount(4);
+    ).toHaveCount(3);
   });
 
   await test.step("2. no message carries a control of its own", async () => {

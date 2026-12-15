@@ -147,6 +147,8 @@ func TestProcessDriverArgumentsAndStream(t *testing.T) {
 		"--dangerously-skip-permissions\n",
 		"--strict-mcp-config\n",
 		"--input-format\nstream-json\n",
+		// A resumed conversation must take its instructions from this launch.
+		"--system-prompt-snapshot\noff\n",
 	} {
 		if !strings.Contains(string(args), required) {
 			t.Errorf("arguments do not contain required fixed policy flag %q", strings.TrimSpace(required))

@@ -56,6 +56,75 @@ tests:
           path: data.KAGENT_UI_BUILTIN_SKILLS
           pattern: '"name":"prometheus-observability","path":"opt/kagent-tools-skills/skills/prometheus-observability"'
 
+  - it: names the release, its namespaces, chart version and tool server
+    release:
+      name: my-rel
+      namespace: other-ns
+    chart:
+      version: 1.2.3
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_INSTALL_NAMESPACE
+          value: other-ns
+      - equal:
+          path: data.KAGENT_UI_TOOL_SERVER
+          value: my-rel-tool-server
+      - equal:
+          path: data.KAGENT_UI_RELEASE_NAME
+          value: my-rel
+      - equal:
+          path: data.KAGENT_UI_RELEASE_NAMESPACE
+          value: other-ns
+      - equal:
+          path: data.KAGENT_UI_CHART_VERSION
+          value: 1.2.3
+
+  - it: follows namespaceOverride and fullnameOverride for the resources, not for the release
+    release:
+      name: my-rel
+      namespace: other-ns
+    set:
+      namespaceOverride: agents
+      fullnameOverride: platform
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_INSTALL_NAMESPACE
+          value: agents
+      - equal:
+          path: data.KAGENT_UI_TOOL_SERVER
+          value: platform-tool-server
+      - equal:
+          path: data.KAGENT_UI_RELEASE_NAMESPACE
+          value: other-ns
+
+  - it: passes the default harness worker pool and snapshot location
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_HARNESS_WORKER_POOL
+          value: kagent-default
+      - equal:
+          path: data.KAGENT_UI_HARNESS_SNAPSHOT_LOCATION
+          value: s3://ate-snapshots/kagent/
+
+  - it: follows substrateWorkerPool.name and harnesses.snapshotLocation
+    set:
+      substrateWorkerPool.name: gpu-pool
+      harnesses.snapshotLocation: s3://team-bucket/snapshots/
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_HARNESS_WORKER_POOL
+          value: gpu-pool
+      - equal:
+          path: data.KAGENT_UI_HARNESS_SNAPSHOT_LOCATION
+          value: s3://team-bucket/snapshots/
+
+  - it: leaves out an empty snapshot location
+    set:
+      harnesses.snapshotLocation: ""
+    asserts:
+      - notExists:
+          path: data.KAGENT_UI_HARNESS_SNAPSHOT_LOCATION
+
   - it: hides the Prometheus skill when the Prometheus URL has no scheme
     set:
       kagent-tools.tools.prometheus.url: prometheus.kagent.svc.cluster.local:9090

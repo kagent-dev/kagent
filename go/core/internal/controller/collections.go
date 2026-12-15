@@ -62,7 +62,7 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 	configMaps := typedCollection[*corev1.ConfigMap](client, watchNamespaces, "ConfigMaps", opts)
 	secrets := typedCollection[*corev1.Secret](client, watchNamespaces, "Secrets", opts)
 	workerPools := typedCollection[*atev1.WorkerPool](client, watchNamespaces, "WorkerPools", opts)
-	agentRuntimeObservations := krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...)
+	agentRuntimeObservations := krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...)
 	modelConfigStatuses, resolvedModelConfigs := newModelConfigReconciliations(modelConfigs, configMaps, secrets, opts)
 	compilerCollections := translator.Collections{
 		EgressPolicies: egressPolicies,
@@ -70,7 +70,7 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 		ConfigMaps: configMaps, Secrets: secrets, WorkerPools: workerPools,
 	}
 	compilerCollections.Namespaces = newReferenceNamespaces(client, agents, compilerCollections, opts)
-	reconciliations := newAgentReconciliations(agents, compilerCollections, agentRuntimeObservations, opts, settings, images)
+	reconciliations := newAgentReconciliations(agents, compilerCollections, agentRuntimeObservations.AsCollection(), opts, settings, images)
 	statuses := newAgentStatuses(agents, reconciliations, opts)
 
 	return Collections{

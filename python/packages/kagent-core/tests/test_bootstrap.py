@@ -52,12 +52,66 @@ def test_fetch_then_restore_without_network(tmp_path, monkeypatch, bundle_and_de
     assert stub.GetBootstrapConfig.call_count == 1
 
 
-def test_rejects_other_revision(tmp_path, bundle_and_descriptor):
+def _newer_bundle(bundle):
+    newer = bootstrap_pb2.BootstrapBundle()
+    newer.CopyFrom(bundle)
+    newer.revision = "b" * 64
+    newer.config_json = b'{"instruction":"new"}'
+    newer.sha256 = _bootstrap._digest(newer)
+    return newer
+
+
+def _serve(monkeypatch, bundle):
+    stub = MagicMock()
+    stub.GetBootstrapConfig.return_value = bootstrap_pb2.BootstrapServiceGetBootstrapConfigResponse(bundle=bundle)
+    monkeypatch.setattr(_bootstrap.grpc, "insecure_channel", lambda *args, **kwargs: MagicMock())
+    monkeypatch.setattr(_bootstrap.bootstrap_pb2_grpc, "BootstrapServiceStub", lambda _: stub)
+    return stub
+
+
+def test_newer_revision_replaces_durable_bundle(tmp_path, monkeypatch, bundle_and_descriptor):
+    """An upgraded Session starts with the earlier revision's bundle on its volume."""
     bundle, descriptor = bundle_and_descriptor
     (tmp_path / "bundle.pb").write_bytes(bundle.SerializeToString())
-    descriptor["revision"] = "b" * 64
-    with pytest.raises(ValueError, match="revision mismatch"):
+    newer = _newer_bundle(bundle)
+    descriptor.update(revision=newer.revision, sha256=newer.sha256)
+    stub = _serve(monkeypatch, newer)
+
+    assert _bootstrap.load_bundle(json.dumps(descriptor), tmp_path) == newer
+
+    assert stub.GetBootstrapConfig.call_count == 1
+    assert bootstrap_pb2.BootstrapBundle.FromString((tmp_path / "bundle.pb").read_bytes()) == newer
+
+
+def test_pinned_revision_with_other_contents_stays_fatal(tmp_path, monkeypatch, bundle_and_descriptor):
+    bundle, descriptor = bundle_and_descriptor
+    newer = _newer_bundle(bundle)
+    tampered = _newer_bundle(bundle)
+    tampered.config_json = b'{"instruction":"tampered"}'
+    tampered.sha256 = _bootstrap._digest(tampered)
+    (tmp_path / "bundle.pb").write_bytes(tampered.SerializeToString())
+    descriptor.update(revision=newer.revision, sha256=newer.sha256)
+    stub = _serve(monkeypatch, newer)
+
+    with pytest.raises(ValueError, match="digest mismatch"):
         _bootstrap.load_bundle(json.dumps(descriptor), tmp_path)
+
+    assert stub.GetBootstrapConfig.call_count == 0
+    assert bootstrap_pb2.BootstrapBundle.FromString((tmp_path / "bundle.pb").read_bytes()) == tampered
+
+
+def test_damaged_earlier_revision_stays_fatal(tmp_path, monkeypatch, bundle_and_descriptor):
+    bundle, descriptor = bundle_and_descriptor
+    newer = _newer_bundle(bundle)
+    bundle.config_json = b'{"instruction":"edited"}'
+    (tmp_path / "bundle.pb").write_bytes(bundle.SerializeToString())
+    descriptor.update(revision=newer.revision, sha256=newer.sha256)
+    stub = _serve(monkeypatch, newer)
+
+    with pytest.raises(ValueError, match="digest mismatch"):
+        _bootstrap.load_bundle(json.dumps(descriptor), tmp_path)
+
+    assert stub.GetBootstrapConfig.call_count == 0
 
 
 @pytest.mark.parametrize("instruction_bytes", [48 << 10, 128 << 10, _bootstrap.MAX_PAYLOAD_BYTES - 4096])

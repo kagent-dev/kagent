@@ -110,6 +110,7 @@ const OPERATIONS: Record<AgentInstanceOperation, OperationAppearance> = {
   resume: { label: "Resuming", tone: "processing", inProgress: true },
   delete: { label: "Deleting", tone: "warning", inProgress: true },
   revert: { label: "Reverting", tone: "warning", inProgress: true },
+  upgrade: { label: "Upgrading", tone: "processing", inProgress: true },
   unknown: { label: "Unrecognised operation", tone: "warning", inProgress: true },
 };
 
@@ -146,6 +147,15 @@ export function relativeAge(timestamp: string): string {
   const parsed = new Date(timestamp);
   if (Number.isNaN(parsed.getTime())) return NOT_REPORTED;
   return `${formatDistanceToNow(parsed)} ago`;
+}
+
+const SHORT_UNITS: Record<string, string> = { second: "s", minute: "min", hour: "h", day: "d", month: "mo", year: "y" };
+
+/** `relativeAge` with short units, "22min ago" or "about 23h ago", for a narrow column. */
+export function shortRelativeAge(timestamp: string): string {
+  return relativeAge(timestamp)
+    .replace("less than a minute", "under 1min")
+    .replace(/(\d+) (second|minute|hour|day|month|year)s?/, (_, count: string, unit: string) => `${count}${SHORT_UNITS[unit]}`);
 }
 
 /**

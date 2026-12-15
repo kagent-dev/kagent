@@ -121,8 +121,32 @@ func admitAgentLifecycle(ctx context.Context, tx pgx.Tx, row sessionRow, kind ap
 // ClaimSessionOperation grants one bounded attempt permission to issue this
 // generation's runtime work. An ended or expired attempt can be retried, but a
 // stale generation cannot claim, even when later work has the same kind and state.
+//
+// Idle suspension may act on a Session whose upgrade has no attempt in flight,
+// so an upgrade is not claimed while a suspension holds its lease. The session
+// lock orders the two claims.
 func (c *Client) ClaimSessionOperation(ctx context.Context, sessionID string, id, executorID uuid.UUID) (bool, error) {
-	return c.claimRuntimeOperation(ctx, sessionID, runtimeKindAgent, id, executorID)
+	claimed := false
+	err := c.withTx(ctx, func(tx pgx.Tx) error {
+		row, err := lockSession(ctx, tx, sessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.Operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE.String() {
+			suspending, err := queryOne(ctx, tx, `
+				SELECT COALESCE(quiescence_executor_expires_at > clock_timestamp(), FALSE) FROM session WHERE id = $1
+			`, pgx.RowTo[bool], row.ID)
+			if err != nil || suspending {
+				return err
+			}
+		}
+		claimed, err = claimRuntimeOperation(ctx, tx, sessionID, runtimeKindAgent, id, executorID)
+		return err
+	})
+	return claimed, err
 }
 
 // FinishSessionOperation publishes known success only for the claiming

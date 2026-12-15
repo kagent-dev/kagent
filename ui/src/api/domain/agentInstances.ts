@@ -57,6 +57,7 @@ export type AgentInstanceOperation =
   | "resume"
   | "delete"
   | "revert"
+  | "upgrade"
   | "unknown";
 
 /**

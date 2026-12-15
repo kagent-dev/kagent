@@ -31,6 +31,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/app"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 func main() {
@@ -85,7 +86,7 @@ func run(path string, check bool, level string) error {
 	if check {
 		return nil
 	}
-	if err := app.SetupLogger(cfg.GetLogging().GetLevel()); err != nil {
+	if err := app.SetupLogger(cfg.GetLogging().GetLevel(), logging.WithOTLP(cfg.GetTelemetry().GetBridgeLogs())); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

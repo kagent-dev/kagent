@@ -10,17 +10,16 @@ import type { MouseEvent } from "react";
  * Popover and dropdown are here because their content is portalled outside the row's
  * markup in the tree but still inside it for event bubbling. Anything else portalled
  * (a modal's mask) is caught by `rowClickHandler`'s check that the target is in the row.
+ * The selection cell counts as its checkbox, so a near miss ticks nothing and opens nothing.
  */
-const INTERACTIVE = "a, button, input, [role='button'], .ant-popover, .ant-dropdown";
+const INTERACTIVE = "a, button, input, label, [role='button'], .ant-popover, .ant-dropdown, .ant-table-selection-column";
 
 /**
  * Runs `activate` on a click that did not land on something interactive.
  *
  * The primitive the two helpers below share, and the reason a row's own link keeps
  * working: the guard sees the `a` and bails, so the link navigates once rather than
- * the row navigating over it. Exported for a clickable row that is not a table row —
- * the agent page's schedules are a `ul` of `li`, which needs the guard but brings its
- * own hover styling.
+ * the row navigating over it.
  */
 export function rowClickHandler(
   activate: () => void,

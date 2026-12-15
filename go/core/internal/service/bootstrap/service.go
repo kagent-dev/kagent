@@ -32,13 +32,19 @@ var (
 )
 
 type Service struct {
-	verifier *substrate.ActorJWTVerifier
-	store    store
-	backend  backend
+	// Golden initialization presents the bootstrap audience. A running Session's
+	// egress mints only the runtime audience, which an upgraded Session presents
+	// when it fetches the bundle of its new revision.
+	verifiers []*substrate.ActorJWTVerifier
+	store     store
+	backend   backend
 }
 
 func NewService(verifier *substrate.ActorJWTVerifier, store store, backend backend) *Service {
-	return &Service{verifier: verifier.ForAudience(contract.Audience), store: store, backend: backend}
+	return &Service{
+		verifiers: []*substrate.ActorJWTVerifier{verifier.ForAudience(contract.Audience), verifier.ForAudience(substrate.RuntimeJWTAudience)},
+		store:     store, backend: backend,
+	}
 }
 
 type actorKey struct{}
@@ -53,11 +59,15 @@ func (s *Service) Authenticate(ctx context.Context, headers http.Header) (contex
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || len(token) > 131072 {
 		return ctx, serviceerrors.NewUnauthenticated("Invalid bootstrap credential", nil)
 	}
-	actor, err := s.verifier.Verify(ctx, token)
-	if err != nil {
-		return ctx, serviceerrors.NewUnauthenticated("Invalid bootstrap credential", err)
+	var failures []error
+	for _, verifier := range s.verifiers {
+		actor, err := verifier.Verify(ctx, token)
+		if err == nil {
+			return context.WithValue(ctx, actorKey{}, actor), nil
+		}
+		failures = append(failures, err)
 	}
-	return context.WithValue(ctx, actorKey{}, actor), nil
+	return ctx, serviceerrors.NewUnauthenticated("Invalid bootstrap credential", errors.Join(failures...))
 }
 
 // Get returns only the authenticated actor's associated template bundle.

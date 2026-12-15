@@ -322,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5)
+			expected = append(expected, 2, 3, 4, 5, 6)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -344,6 +344,10 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 		if !testColumnExists(t, dsn, "session", column) {
 			t.Fatalf("session %s is missing", column)
 		}
+	}
+	// Given all built-in migrations, when upgrading, assert that a Session upgrade can pin its target.
+	if !testColumnExists(t, dsn, "runtime_instance", "target_revision") {
+		t.Fatal("runtime instance target revision is missing")
 	}
 	// Given all built-in migrations, when upgrading, assert that handoff state can be persisted.
 	if !testTableExists(t, dsn, "push_signing_state") {

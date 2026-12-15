@@ -171,6 +171,11 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, tool *toolCo
 		if err != nil {
 			return runtime.Outcome{}, err
 		}
+		if d.config.PendingDir != "" {
+			if err := d.recordThreadInstruction(); err != nil {
+				return runtime.Outcome{}, err
+			}
+		}
 	} else {
 		result, err := client.call(ctx, 2, "thread/resume", map[string]any{
 			"threadId": threadID, "cwd": d.config.Workspace, "model": d.config.Model, "modelProvider": d.config.Provider,
@@ -185,6 +190,12 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, tool *toolCo
 		}
 		if resumedID != threadID {
 			return runtime.Outcome{}, fmt.Errorf("codex resumed unexpected thread %q", resumedID)
+		}
+		// A parked tool continues the turn that asked for it; its instructions stand.
+		if tool == nil {
+			if err := d.applyInstructionUpdate(ctx, client, 5, threadID); err != nil {
+				return runtime.Outcome{}, d.protocolError(err, stderr)
+			}
 		}
 	}
 	if err := sink.SessionStarted(runtime.SessionStarted{ContinuationID: threadID}); err != nil {

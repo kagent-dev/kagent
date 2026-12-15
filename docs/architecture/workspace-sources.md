@@ -109,6 +109,28 @@ replaces at its egress gateway. The real value never enters runtime configuratio
 Git remotes, environment variables, or the durable snapshot. Redirects, interactive
 credential prompts, inherited Git configuration, and checkout hooks are disabled.
 
+`credentialProvider` is the alternative to `credentialRef`, for a credential
+that does not live in a Secret, such as a short-lived token; set at most one:
+
+```yaml
+workspace:
+  repositories:
+    - url: https://github.com/org/repo.git
+      ref: main
+      credentialProvider:
+        name: github-app.example.com
+        path: my-org/git-authorization
+```
+
+It follows the rules of an
+[EgressPolicy credential provider](egress-policies.md#use-an-external-credential-provider):
+the provider must be registered with the egress gateway,
+reserved names are refused, and the credential is always requested under the
+namespace of the Agent or SandboxTemplate. There is no prefix: like the Secret,
+the provider must return the complete Authorization header value. The provider
+sees the identity of the golden actor that prepares the workspace, not of a
+later instance, and must authorize that identity.
+
 The immutable Agent golden policy combines source access with controller
 bootstrap access using the dedicated `kagent-bootstrap` Actor JWT audience.
 Conflicting credentials for the same origin and header are rejected. General

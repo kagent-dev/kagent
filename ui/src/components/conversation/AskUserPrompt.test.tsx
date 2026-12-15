@@ -66,7 +66,10 @@ describe("AskUserPrompt tool approval", () => {
 
     fireEvent.click(screen.getByTestId("conversation-approval-reject"));
     expect(onToolApproval).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Reason for rejecting delete_pod"), {
+    // The visible label points at the field too, not only the aria-label.
+    const label = screen.getByText("Deny reason", { selector: "label" }) as HTMLLabelElement;
+    expect(label.control).toBe(screen.getByLabelText("Deny reason for delete_pod"));
+    fireEvent.change(screen.getByLabelText("Deny reason for delete_pod"), {
       target: { value: "The production pod is still serving traffic" },
     });
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));
@@ -102,8 +105,8 @@ describe("AskUserPrompt tool approval", () => {
       </ThemeProvider>,
     );
 
-    const allow = screen.getAllByRole("button", { name: /allow/i });
-    const deny = screen.getAllByRole("button", { name: /deny/i });
+    const allow = screen.getAllByRole("button", { name: "Allow" });
+    const deny = screen.getAllByRole("button", { name: "Deny" });
     fireEvent.click(allow[0]);
     fireEvent.click(deny[1]);
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));
@@ -149,7 +152,7 @@ describe("AskUserPrompt tool approval", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
 
     fireEvent.click(screen.getByRole("button", { name: /done/i }));
-    fireEvent.click(screen.getByRole("button", { name: /allow/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     fireEvent.click(screen.getByTestId("conversation-approval-submit"));
 
     expect(onToolApproval).toHaveBeenCalledWith([

@@ -23,7 +23,8 @@ type EgressPolicySpec struct {
 }
 
 // EgressDestination grants access to one HTTP(S) origin, including all its paths.
-// +kubebuilder:validation:XValidation:rule="!has(self.authentication) || !self.origin.contains('*')",message="authentication requires an exact HTTP(S) origin"
+// +kubebuilder:validation:XValidation:rule="(!has(self.authentication) && !has(self.rules)) || !self.origin.contains('*')",message="rules require an exact HTTP(S) origin"
+// +kubebuilder:validation:XValidation:rule="!(has(self.authentication) && has(self.rules))",message="set rules or the deprecated authentication, not both"
 type EgressDestination struct {
 	// Origin is a scheme, DNS hostname, and optional port. A wildcard replaces
 	// exactly one leftmost DNS label, for example https://*.example.com.
@@ -31,15 +32,27 @@ type EgressDestination struct {
 	// +kubebuilder:validation:MaxLength=270
 	// +kubebuilder:validation:Pattern=`^https?://(\*\.([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+|([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$`
 	Origin string `json:"origin"`
-	// Authentication replaces a placeholder header at the gateway. Requests
-	// must send the header; its credential value is never supplied to the runtime.
+	// Authentication is a single rule.
+	//
+	// Deprecated: use Rules. Authentication is mutually exclusive with Rules.
 	// +optional
-	Authentication *EgressAuthentication `json:"authentication,omitempty"`
+	Authentication *EgressRule `json:"authentication,omitempty"`
+	// Rules inject credentials at the gateway. Each rule applies to every
+	// request to the origin and replaces one placeholder header that the request
+	// must send; credential values are never supplied to the runtime. Header
+	// names must be unique, ignoring case.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
+	// +kubebuilder:validation:XValidation:rule="self.all(a, self.exists_one(b, b.header.lowerAscii() == a.header.lowerAscii()))",message="rule headers must be unique (case-insensitive)"
+	Rules []EgressRule `json:"rules,omitempty"`
 }
 
-// EgressAuthentication replaces a request header with a prefix and credential.
-// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt
-type EgressAuthentication struct {
+// EgressRule replaces one request header with a prefix and credential on every
+// request to the destination's origin.
+// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt;credentialProvider
+type EgressRule struct {
 	// Header is the request header carrying the credential, for example
 	// Authorization or X-API-Key.
 	// +required
@@ -61,6 +74,33 @@ type EgressAuthentication struct {
 	// ActorJWT authenticates as the executing Actor. The gateway mints and injects the token.
 	// +optional
 	ActorJWT *ActorJWT `json:"actorJwt,omitempty"`
+	// CredentialProvider selects a credential served by an external credential
+	// provider registered with the egress gateway. Kagent does not check that the
+	// provider or the credential exists.
+	// +optional
+	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
+}
+
+// EgressCredentialProvider names one credential of an external credential provider.
+// The gateway asks the provider for <name>/<resource namespace>/<path>, where the
+// namespace is that of the resource naming the provider, and
+// passes the executing Actor's identity, which the provider must authorize.
+type EgressCredentialProvider struct {
+	// Name is the provider's name as registered with the egress gateway, a
+	// lowercase DNS name. k8s.io and kagent.dev names are reserved.
+	// +required
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'k8s.io' && self != 'kagent.dev' && !self.endsWith('.kagent.dev')",message="this credential provider name is reserved"
+	Name string `json:"name"`
+	// Path identifies the credential within the provider, as one or more
+	// segments separated by "/". The provider defines its meaning. The
+	// namespace of the resource naming the provider always precedes it and
+	// cannot be overridden.
+	// +required
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`
+	Path string `json:"path"`
 }
 
 // +genclient
@@ -100,4 +140,5 @@ const (
 	EgressPoliciesReasonNotFound            = "EgressPolicyNotFound"
 	EgressPoliciesReasonInvalidEgressPolicy = "InvalidEgressPolicy"
 	EgressPoliciesReasonConflict            = "EgressGrantConflict"
+	EgressPoliciesReasonInvalidKind         = "InvalidKind"
 )

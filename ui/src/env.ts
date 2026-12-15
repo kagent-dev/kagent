@@ -28,6 +28,26 @@ export interface EnvironmentVariables {
   BASE_PATH: string;
   /** JSON naming the skills image and the skills in it; read through `runtimeConfig`. */
   BUILTIN_SKILLS: string;
+  /** Namespace the chart put its resources in; the Quickstart reads and creates there. */
+  INSTALL_NAMESPACE: string;
+  /** The chart's kagent tool server, a RemoteMCPServer in `INSTALL_NAMESPACE`. */
+  TOOL_SERVER: string;
+  /** The chart's worker pool and snapshot location, which its `kagent-default` harness uses. */
+  HARNESS_WORKER_POOL: string;
+  HARNESS_SNAPSHOT_LOCATION: string;
+  /** Helm release name, namespace and chart version, for the Quickstart's `helm upgrade` command. */
+  RELEASE_NAME: string;
+  RELEASE_NAMESPACE: string;
+  /** Empty when unknown, and the command then leaves out `--version`. */
+  CHART_VERSION: string;
+  /** Chart the Quickstart's `helm upgrade` command names. */
+  CHART_REF: string;
+  /** `"false"` leaves `--set kagent-tools.enabled=true` out of that command and shows a note instead. */
+  ENABLE_TOOLS_HINT: string;
+  /** Where the docs links point. */
+  DOCS_URL: string;
+  /** `"false"` hides the GitHub and Community links on the dashboard's Getting started card. */
+  SHOW_COMMUNITY_LINKS: string;
 }
 
 /**
@@ -49,6 +69,17 @@ export const CORE_ENV_VARS = {
   ENABLE_MOCK_UI: "KAGENT_UI_ENABLE_MOCK",
   BASE_PATH: "KAGENT_UI_BASE_PATH",
   BUILTIN_SKILLS: "KAGENT_UI_BUILTIN_SKILLS",
+  INSTALL_NAMESPACE: "KAGENT_UI_INSTALL_NAMESPACE",
+  TOOL_SERVER: "KAGENT_UI_TOOL_SERVER",
+  HARNESS_WORKER_POOL: "KAGENT_UI_HARNESS_WORKER_POOL",
+  HARNESS_SNAPSHOT_LOCATION: "KAGENT_UI_HARNESS_SNAPSHOT_LOCATION",
+  RELEASE_NAME: "KAGENT_UI_RELEASE_NAME",
+  RELEASE_NAMESPACE: "KAGENT_UI_RELEASE_NAMESPACE",
+  CHART_VERSION: "KAGENT_UI_CHART_VERSION",
+  CHART_REF: "KAGENT_UI_CHART_REF",
+  ENABLE_TOOLS_HINT: "KAGENT_UI_ENABLE_TOOLS_HINT",
+  DOCS_URL: "KAGENT_UI_DOCS_URL",
+  SHOW_COMMUNITY_LINKS: "KAGENT_UI_SHOW_COMMUNITY_LINKS",
 } as const satisfies Record<keyof EnvironmentVariables, string>;
 
 /**
@@ -63,6 +94,17 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   ENABLE_MOCK_UI: "false",
   BASE_PATH: "",
   BUILTIN_SKILLS: "",
+  INSTALL_NAMESPACE: "kagent",
+  TOOL_SERVER: "kagent-tool-server",
+  HARNESS_WORKER_POOL: "kagent-default",
+  HARNESS_SNAPSHOT_LOCATION: "s3://ate-snapshots/kagent/",
+  RELEASE_NAME: "kagent",
+  RELEASE_NAMESPACE: "kagent",
+  CHART_VERSION: "",
+  CHART_REF: "oci://ghcr.io/kagent-dev/kagent/helm/kagent",
+  ENABLE_TOOLS_HINT: "true",
+  DOCS_URL: "https://kagent.dev/docs/kagent",
+  SHOW_COMMUNITY_LINKS: "true",
 };
 
 declare global {
@@ -86,6 +128,11 @@ function raw(): Record<string, string | undefined> {
 export function env<K extends keyof EnvironmentVariables>(key: K): string {
   const value = raw()[key];
   return typeof value === "string" && value.length > 0 ? value : ENV_DEFAULTS[key];
+}
+
+/** One setting, falling back to its default when unset, empty or only whitespace. */
+export function envTrimmed<K extends keyof EnvironmentVariables>(key: K): string {
+  return env(key).trim() || ENV_DEFAULTS[key];
 }
 
 /**

@@ -1,18 +1,29 @@
-import type { Ref } from "react";
-import { Form, Input, Radio, type InputRef } from "antd";
+import { useId, type Ref } from "react";
+import { Form, Input, Radio, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
-import { isWildcardOrigin } from "@/api";
+import { EGRESS_LIMITS, isWildcardOrigin } from "@/api";
 import { DurationInput } from "@/components/form/DurationInput";
 import { secondsFromText, secondsText } from "@/components/form/duration";
-import { FormField } from "@/components/form/FormField";
+import { FieldLabel, FormField } from "@/components/form/FormField";
+import { FormRow, FormRowList } from "@/components/form/FormRowList";
 import { ListInput } from "@/components/form/ListInput";
 import { FieldRow } from "@/components/form/FieldRow";
 import { OptionPanel } from "@/components/form/OptionPanel";
 import type { FieldValidation } from "@/components/form/useSubmitValidation";
 import { egressCopy } from "./egressPolicyCopy";
-import { destinationFieldKey, type AuthChoice, type DestinationDraft, type DestinationField } from "./egressPolicyDraft";
+import {
+  destinationFieldKey,
+  emptyRule,
+  ruleFieldKey,
+  type AuthChoice,
+  type DestinationDraft,
+  type RuleDraft,
+  type RuleField,
+} from "./egressPolicyDraft";
 
-/** The fields of one destination: an origin and optional authentication. */
+const { Text } = Typography;
+
+/** The fields of one destination: an origin and its optional rules, one card per rule. */
 export function DestinationEditor({
   index,
   row,
@@ -30,14 +41,18 @@ export function DestinationEditor({
   originRef?: Ref<InputRef>;
 }) {
   const theme = useTheme();
+  const rulesLabelId = useId();
   const update = (patch: Partial<DestinationDraft>) => onChange({ ...row, ...patch });
   const wildcard = isWildcardOrigin(row.origin);
   const testId = (field: string) => `egress-destination-${index}-${field}`;
   // Keyed on the row id, not the index, so an id stays with its row after a removal.
   const fieldId = (field: string) => `egress-destination-${row.id}-${field}-input`;
-  const field = (name: DestinationField) => fieldFor(destinationFieldKey(row.id, name));
-  const error = (name: DestinationField) => field(name).error;
-  const mono = { fontFamily: theme.font.mono };
+  const origin = fieldFor(destinationFieldKey(row.id, "origin"));
+  const rules = fieldFor(destinationFieldKey(row.id, "rules"));
+  // Another card is offered once every card names a credential, so no card stands empty.
+  const canAdd = !wildcard && row.rules.every((rule) => rule.auth !== "none");
+
+  const updateRule = (next: RuleDraft) => update({ rules: row.rules.map((rule) => (rule.id === next.id ? next : rule)) });
 
   return (
     <Form layout="vertical" component="div">
@@ -46,7 +61,7 @@ export function DestinationEditor({
         label={egressCopy.form.origin}
         required
         help={egressCopy.form.originHelp}
-        {...field("origin")}
+        {...origin}
       >
         <Input
           id={fieldId("origin")}
@@ -55,37 +70,124 @@ export function DestinationEditor({
           value={row.origin}
           placeholder="https://api.example.com"
           disabled={disabled}
-          status={error("origin") ? "error" : undefined}
+          status={origin.error ? "error" : undefined}
           onChange={(event) => update({ origin: event.target.value })}
-          css={mono}
+          css={{ fontFamily: theme.font.mono }}
         />
       </FormField>
 
-      <FormField
-        htmlFor={fieldId("auth")}
-        label={egressCopy.form.authentication}
-        required={false}
-        {...field("auth")}
-        help={wildcard ? egressCopy.form.wildcardNoAuth : egressCopy.form.authenticationHelp}
-      >
+      <div role="group" aria-labelledby={rulesLabelId} onBlur={rules.onTouch}>
+        <div css={{ marginBottom: theme.space(2) }}>
+          <Text strong css={{ display: "block" }}>
+            <FieldLabel required={false} id={rulesLabelId}>
+              {egressCopy.form.rules}
+            </FieldLabel>
+          </Text>
+          <Text css={{ display: "block", color: theme.color.textMuted }}>
+            {wildcard ? egressCopy.form.wildcardNoRules : egressCopy.form.rulesHelp(EGRESS_LIMITS.rules)}
+          </Text>
+        </div>
+        <FormRowList
+          data-testid={testId("rules")}
+          addLabel={egressCopy.form.addRule}
+          onAdd={canAdd ? () => update({ rules: [...row.rules, emptyRule()] }) : undefined}
+          addDisabled={disabled || row.rules.length >= EGRESS_LIMITS.rules}
+          manageFocus
+        >
+          {row.rules.map((rule, ruleIndex) => (
+            <FormRow
+              key={rule.id}
+              data-testid={testId(`rule-${ruleIndex}`)}
+              title={egressCopy.form.ruleTitle(ruleIndex + 1)}
+              removeLabel={egressCopy.form.removeRule(ruleIndex + 1)}
+              removeDisabled={disabled}
+              onRemove={
+                row.rules.length > 1 ? () => update({ rules: row.rules.filter((entry) => entry.id !== rule.id) }) : undefined
+              }
+            >
+              <RuleEditor
+                rowId={row.id}
+                testId={(field) => testId(`rule-${ruleIndex}-${field}`)}
+                number={ruleIndex + 1}
+                rule={rule}
+                wildcard={wildcard}
+                disabled={disabled}
+                fieldFor={fieldFor}
+                onChange={updateRule}
+              />
+            </FormRow>
+          ))}
+        </FormRowList>
+        {rules.error ? (
+          <Text type="danger" css={{ display: "block", marginTop: theme.space(2) }} data-testid={testId("rules-error")}>
+            {rules.error}
+          </Text>
+        ) : null}
+      </div>
+    </Form>
+  );
+}
+
+/** One rule card: which credential it uses, then that credential's fields. */
+function RuleEditor({
+  rowId,
+  testId,
+  number,
+  rule,
+  wildcard,
+  disabled,
+  fieldFor,
+  onChange,
+}: {
+  rowId: number;
+  testId: (field: string) => string;
+  /** The rule's position, counted from 1, for labels. */
+  number: number;
+  rule: RuleDraft;
+  wildcard: boolean;
+  disabled?: boolean;
+  fieldFor: (key: string) => FieldValidation;
+  onChange: (next: RuleDraft) => void;
+}) {
+  const theme = useTheme();
+  const update = (patch: Partial<RuleDraft>) => onChange({ ...rule, ...patch });
+  // Keyed on ids, not positions, so an id stays with its rule after a removal.
+  const fieldId = (field: string) => `egress-destination-${rowId}-rule-${rule.id}-${field}-input`;
+  const field = (name: RuleField) => fieldFor(ruleFieldKey(rowId, rule.id, name));
+  const error = (name: RuleField) => field(name).error;
+  const mono = { fontFamily: theme.font.mono };
+
+  return (
+    <>
+      <div css={{ marginBottom: theme.space(rule.auth === "none" ? 0 : 3) }}>
         <Radio.Group
           optionType="button"
           id={fieldId("auth")}
-          aria-label={egressCopy.form.authentication}
+          aria-label={egressCopy.form.ruleCredential(number)}
           data-testid={testId("auth")}
-          value={row.auth}
+          value={rule.auth}
           disabled={disabled}
           onChange={(event) => update({ auth: event.target.value as AuthChoice })}
           options={[
             { value: "none", label: egressCopy.auth.none },
-            { value: "secret", label: egressCopy.auth.secret, disabled: wildcard && row.auth !== "secret" },
-            { value: "actorJwt", label: egressCopy.auth.actorJwt, disabled: wildcard && row.auth !== "actorJwt" },
+            { value: "secret", label: egressCopy.auth.secret, disabled: wildcard && rule.auth !== "secret" },
+            { value: "actorJwt", label: egressCopy.auth.actorJwt, disabled: wildcard && rule.auth !== "actorJwt" },
+            {
+              value: "credentialProvider",
+              label: egressCopy.auth.credentialProvider,
+              disabled: wildcard && rule.auth !== "credentialProvider",
+            },
           ]}
         />
-      </FormField>
+        {error("auth") ? (
+          <Text type="danger" css={{ display: "block", marginTop: theme.space(1) }}>
+            {error("auth")}
+          </Text>
+        ) : null}
+      </div>
 
-      {row.auth !== "none" ? (
-        <OptionPanel label={egressCopy.form.authSettings(egressCopy.auth[row.auth])} data-testid={testId("auth-panel")}>
+      {rule.auth !== "none" ? (
+        <OptionPanel label={egressCopy.form.authSettings(egressCopy.auth[rule.auth], number)} data-testid={testId("panel")}>
           <FormField
             htmlFor={fieldId("header")}
             label={egressCopy.form.header}
@@ -96,7 +198,7 @@ export function DestinationEditor({
             <Input
               id={fieldId("header")}
               data-testid={testId("header")}
-              value={row.header}
+              value={rule.header}
               placeholder="Authorization"
               disabled={disabled}
               status={error("header") ? "error" : undefined}
@@ -114,7 +216,7 @@ export function DestinationEditor({
             <Input
               id={fieldId("prefix")}
               data-testid={testId("prefix")}
-              value={row.prefix}
+              value={rule.prefix}
               placeholder="Bearer "
               disabled={disabled}
               status={error("prefix") ? "error" : undefined}
@@ -122,7 +224,7 @@ export function DestinationEditor({
               css={mono}
             />
           </FormField>
-          {row.auth === "secret" ? (
+          {rule.auth === "secret" ? (
             <>
               <FormField
                 htmlFor={fieldId("secret-name")}
@@ -134,7 +236,7 @@ export function DestinationEditor({
                 <Input
                   id={fieldId("secret-name")}
                   data-testid={testId("secret-name")}
-                  value={row.secretName}
+                  value={rule.secretName}
                   placeholder="api-credentials"
                   disabled={disabled}
                   status={error("secretName") ? "error" : undefined}
@@ -151,7 +253,7 @@ export function DestinationEditor({
                 <Input
                   id={fieldId("secret-key")}
                   data-testid={testId("secret-key")}
-                  value={row.secretKey}
+                  value={rule.secretKey}
                   placeholder="token"
                   disabled={disabled}
                   status={error("secretKey") ? "error" : undefined}
@@ -159,51 +261,88 @@ export function DestinationEditor({
                 />
               </FormField>
             </>
-          ) : (
+          ) : rule.auth === "credentialProvider" ? (
             <>
-              <div css={{ gridColumn: "1 / -1" }}>
-<FieldRow columns="minmax(0, 2fr) minmax(0, 1fr)">
               <FormField
-                                htmlFor={fieldId("audiences")}
-                label={egressCopy.form.audiences}
+                htmlFor={fieldId("provider-name")}
+                label={egressCopy.form.providerName}
                 required
-                {...field("audiences")}
-                help={egressCopy.form.audiencesHelp}
+                {...field("providerName")}
+                help={egressCopy.form.providerNameHelp}
               >
-                <ListInput
-                  id={fieldId("audiences")}
-                  data-testid={testId("audiences")}
-                  split="commasAndSpaces"
-                  unique
-                  value={row.audiences}
+                <Input
+                  id={fieldId("provider-name")}
+                  data-testid={testId("provider-name")}
+                  value={rule.providerName}
+                  placeholder="vault.example.com"
                   disabled={disabled}
-                  placeholder="https://api.example.com"
-                  onChange={(audiences) => update({ audiences })}
+                  status={error("providerName") ? "error" : undefined}
+                  onChange={(event) => update({ providerName: event.target.value })}
+                  css={mono}
                 />
               </FormField>
               <FormField
-                                htmlFor={fieldId("lifetime")}
-                label={egressCopy.form.lifetime}
-                required={false}
-                {...field("lifetime")}
-                help={egressCopy.form.lifetimeHelp}
+                htmlFor={fieldId("provider-path")}
+                label={egressCopy.form.providerPath}
+                required
+                {...field("providerPath")}
+                help={egressCopy.form.providerPathHelp}
               >
-                <DurationInput
-                  id={fieldId("lifetime")}
-                  data-testid={testId("lifetime")}
-                  value={secondsFromText(row.expirationSeconds)}
-                  placeholder={900}
+                <Input
+                  id={fieldId("provider-path")}
+                  data-testid={testId("provider-path")}
+                  value={rule.providerPath}
+                  placeholder="my-org/token"
                   disabled={disabled}
-                  status={error("lifetime") ? "error" : undefined}
-                  onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
+                  status={error("providerPath") ? "error" : undefined}
+                  onChange={(event) => update({ providerPath: event.target.value })}
+                  css={mono}
                 />
               </FormField>
-              </FieldRow>
-              </div>
             </>
+          ) : (
+            <div css={{ gridColumn: "1 / -1" }}>
+              <FieldRow columns="minmax(0, 2fr) minmax(0, 1fr)">
+                <FormField
+                  htmlFor={fieldId("audiences")}
+                  label={egressCopy.form.audiences}
+                  required
+                  {...field("audiences")}
+                  help={egressCopy.form.audiencesHelp}
+                >
+                  <ListInput
+                    id={fieldId("audiences")}
+                    data-testid={testId("audiences")}
+                    split="commasAndSpaces"
+                    unique
+                    value={rule.audiences}
+                    disabled={disabled}
+                    placeholder="https://api.example.com"
+                    onChange={(audiences) => update({ audiences })}
+                  />
+                </FormField>
+                <FormField
+                  htmlFor={fieldId("lifetime")}
+                  label={egressCopy.form.lifetime}
+                  required={false}
+                  {...field("lifetime")}
+                  help={egressCopy.form.lifetimeHelp}
+                >
+                  <DurationInput
+                    id={fieldId("lifetime")}
+                    data-testid={testId("lifetime")}
+                    value={secondsFromText(rule.expirationSeconds)}
+                    placeholder={900}
+                    disabled={disabled}
+                    status={error("lifetime") ? "error" : undefined}
+                    onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
+                  />
+                </FormField>
+              </FieldRow>
+            </div>
           )}
         </OptionPanel>
       ) : null}
-    </Form>
+    </>
   );
 }

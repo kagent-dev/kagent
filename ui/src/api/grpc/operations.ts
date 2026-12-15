@@ -108,7 +108,7 @@ import type {
   AgentInstanceState,
 } from "../domain/agentInstances";
 import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
-import type { EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
 import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 import type {
   ApiOperations,
@@ -566,6 +566,7 @@ const INSTANCE_OPERATION_BY_ENUM: Record<
   [RuntimeOperation.RESUME]: "resume",
   [RuntimeOperation.DELETE]: "delete",
   [RuntimeOperation.REVERT]: "revert",
+  [RuntimeOperation.UPGRADE]: "upgrade",
 };
 
 /**
@@ -1214,12 +1215,14 @@ const agentBuildingBlocks: Pick<
 /** Go marshals nil slices as null, so lists are normalised here once. */
 function toEgressPolicy(policy: PbEgressPolicy, rpcName: string): EgressPolicy {
   const resource = unwrap<EgressPolicyResource>(policy.resource, rpcName, `egress policy ${policy.ref?.name ?? ""}`);
-  const destinations = list(resource.spec?.destinations ?? undefined).map((destination) => {
-    const actorJwt = destination.authentication?.actorJwt;
-    return actorJwt
-      ? { ...destination, authentication: { ...destination.authentication!, actorJwt: { ...actorJwt, audiences: list(actorJwt.audiences ?? undefined) } } }
-      : destination;
-  });
+  const withAudiences = (rule: EgressRule): EgressRule =>
+    rule.actorJwt ? { ...rule, actorJwt: { ...rule.actorJwt, audiences: list(rule.actorJwt.audiences ?? undefined) } } : rule;
+  const destinations = list(resource.spec?.destinations ?? undefined).map(({ authentication, rules, ...destination }) => ({
+    ...destination,
+    ...(authentication ? { authentication: withAudiences(authentication) } : {}),
+    // A null list is the same as none; an empty one is kept so it reads as the invalid spec it is.
+    ...(rules ? { rules: rules.map(withAudiences) } : {}),
+  }));
   return {
     ref: refToString(policy.ref),
     namespace: policy.ref?.namespace ?? "",

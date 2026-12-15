@@ -6,7 +6,7 @@ import { ErrorInfoSchema } from "@/generated/google/rpc/error_details_pb";
 import { setApiTransport } from "../transport";
 import { A2AGrpcConversationClient } from "../conversation/a2aGrpcConversationClient";
 import { resetConversationClient, setConversationClientFactory } from "../conversation";
-import type { ConversationClient, ConversationEvent } from "../conversation/types";
+import type { ConversationClient, ConversationEvent, ConversationMessage } from "../conversation/types";
 import { useConversation } from "./useConversation";
 
 const CONVERSATION = { id: "instance-1", agent: "team-a/assistant" };
@@ -318,5 +318,152 @@ describe("useConversation cancel during a not-accepted retry", () => {
     expect(sends).toBe(1);
     expect(hook.result.current.turnState).toBe("canceled");
     expect(hook.result.current.messages.filter((m) => m.role === "user")).toEqual([]);
+  });
+});
+
+describe("useConversation opened mid-reply", () => {
+  afterEach(() => resetConversationClient());
+
+  function setupRunning() {
+    const stream = controlledStream();
+    const cancel = vi.fn<ConversationClient["cancel"]>(async () => {});
+    const send = vi.fn<ConversationClient["send"]>(() => stream.iterable());
+    setConversationClientFactory(() => ({
+      protocolVersion: "test",
+      history: async () => ({ messages: [], runningTaskId: "task-9" }),
+      cancel,
+      send,
+    }));
+    // A page drains its queue on a loaded, idle conversation, so no render may show one while the task runs.
+    let loadedIdle = 0;
+    const hook = renderHook(() => {
+      const controller = useConversation(CONVERSATION);
+      if (!controller.isLoadingHistory && controller.phase === "idle") loadedIdle += 1;
+      return controller;
+    });
+    return { stream, cancel, send, hook, loadedIdle: () => loadedIdle };
+  }
+
+  it("follows the running task until it settles, and only then reads as idle", async () => {
+    const { stream, send, hook, loadedIdle } = setupRunning();
+
+    await waitFor(() => expect(hook.result.current.isLoadingHistory).toBe(false));
+    expect(hook.result.current.phase).toBe("streaming");
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ attachTo: "task-9", text: "" }));
+    expect(hook.result.current.messages).toEqual([]);
+
+    await act(async () => {
+      stream.push({ type: "status", state: "working", taskId: "task-9" });
+    });
+    expect(hook.result.current.turnPhase).toBe("working");
+    expect(loadedIdle()).toBe(0);
+
+    await act(async () => {
+      stream.push({ type: "status", state: "completed", taskId: "task-9" });
+      stream.end();
+    });
+    await waitFor(() => expect(hook.result.current.phase).toBe("idle"));
+  });
+
+  it("stops the re-attached task by name", async () => {
+    const { cancel, hook } = setupRunning();
+    await waitFor(() => expect(hook.result.current.phase).toBe("streaming"));
+
+    await act(async () => {
+      await hook.result.current.cancel();
+    });
+
+    expect(cancel).toHaveBeenCalledWith(CONVERSATION, "task-9");
+    expect(hook.result.current.turnState).toBe("canceled");
+  });
+});
+
+describe("useConversation retrying a failed re-attach", () => {
+  afterEach(() => resetConversationClient());
+
+  it("re-attaches to the same task instead of sending a message", async () => {
+    const stream = controlledStream();
+    const send = vi.fn<ConversationClient["send"]>()
+      .mockImplementationOnce(() => stream.iterable())
+      .mockImplementation(() => controlledStream().iterable());
+    setConversationClientFactory(() => ({
+      protocolVersion: "test",
+      history: async () => ({ messages: [], runningTaskId: "task-9" }),
+      cancel: async () => {},
+      send,
+    }));
+    const hook = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(hook.result.current.phase).toBe("streaming"));
+
+    await act(async () => {
+      stream.push({ type: "error", error: new Error("stream lost") });
+      stream.end();
+    });
+    await waitFor(() => expect(hook.result.current.turnPhase).toBe("failed"));
+    await act(async () => {
+      void hook.result.current.retry();
+    });
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toMatchObject({ attachTo: "task-9", text: "" });
+    expect(hook.result.current.phase).toBe("streaming");
+  });
+});
+
+describe("useConversation retrying an attached task that failed on the server", () => {
+  afterEach(() => resetConversationClient());
+
+  async function failAttachedTask(parts: ConversationMessage["parts"]) {
+    const stream = controlledStream();
+    const send = vi.fn<ConversationClient["send"]>()
+      .mockImplementationOnce(() => stream.iterable())
+      .mockImplementation(() => controlledStream().iterable());
+    const started = { id: "msg-1", role: "user" as const, parts, createdAt: "2026-01-01T00:00:00Z", taskId: "task-9" };
+    setConversationClientFactory(() => ({
+      protocolVersion: "test",
+      history: async () => ({ messages: [started], runningTaskId: "task-9" }),
+      cancel: async () => {},
+      send,
+    }));
+    const hook = renderHook(() => useConversation(CONVERSATION));
+    await waitFor(() => expect(hook.result.current.phase).toBe("streaming"));
+    await act(async () => {
+      stream.push({ type: "status", state: "failed", taskId: "task-9" });
+      stream.end();
+    });
+    await waitFor(() => expect(hook.result.current.turnPhase).toBe("failed"));
+    return { send, hook };
+  }
+
+  it("resends the message that started the task, attachments included, under a new id", async () => {
+    const report = new Blob(["pods"], { type: "text/plain" });
+    const { send, hook } = await failAttachedTask([
+      { kind: "text", text: "check the pods" },
+      { kind: "file", name: "report.txt", mediaType: "text/plain", blob: report },
+    ]);
+    expect(hook.result.current.retryDismisses).toBe(false);
+
+    await act(async () => {
+      void hook.result.current.retry();
+    });
+
+    expect(send).toHaveBeenCalledTimes(2);
+    const resent = send.mock.calls[1][0];
+    expect(resent).toMatchObject({ text: "check the pods" });
+    expect(resent.files?.map((file) => [file.name, file.type])).toEqual([["report.txt", "text/plain"]]);
+    expect(resent.attachTo).toBeUndefined();
+    expect(resent.messageId).not.toBe("msg-1");
+  });
+
+  it("offers Dismiss when the message that started the task cannot be recovered", async () => {
+    const { send, hook } = await failAttachedTask([{ kind: "file", name: "lost.bin", mediaType: "application/octet-stream" }]);
+    expect(hook.result.current.retryDismisses).toBe(true);
+
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.turnPhase).toBe("idle");
   });
 });

@@ -61,10 +61,13 @@ type AgentDefinition struct {
 }
 
 type RuntimeRevision struct {
-	Revision                string
-	Namespace               string
-	AgentName               string
-	AgentUID                string
+	Revision  string
+	Namespace string
+	AgentName string
+	AgentUID  string
+	// HarnessType names the runtime that owns the Actor's durable state. It is
+	// empty for a revision recorded by a release that did not store it.
+	HarnessType             string
 	SourceSnapshot          json.RawMessage
 	AgentCard               *a2apb.AgentCard
 	Credentials             []egress.Credential

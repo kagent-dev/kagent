@@ -303,7 +303,7 @@ func beginSandboxOperation(ctx context.Context, tx pgx.Tx, row sandboxRow, kind 
 }
 
 func (c *Client) ClaimSandboxOperation(ctx context.Context, id string, operationID, executorID uuid.UUID) (bool, error) {
-	return c.claimRuntimeOperation(ctx, id, runtimeKindSandbox, operationID, executorID)
+	return claimRuntimeOperation(ctx, c.db, id, runtimeKindSandbox, operationID, executorID)
 }
 
 func (c *Client) FinishSandboxOperation(ctx context.Context, id string, operationID, executorID uuid.UUID, failure string) (*apiv1.Sandbox, error) {

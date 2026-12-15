@@ -23,6 +23,7 @@ import {
   orNotReported,
   relativeAge,
   shortInstanceId,
+  shortRelativeAge,
   stateAppearance,
 } from "./instanceLabels";
 
@@ -136,6 +137,14 @@ describe("age", () => {
   it("says nothing was reported rather than printing an invalid date", () => {
     expect(relativeAge("")).toBe(NOT_REPORTED);
     expect(relativeAge("not a date")).toBe(NOT_REPORTED);
+  });
+
+  it("shortens the units for a narrow column", () => {
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    expect(shortRelativeAge(ago(22 * 60 * 1000))).toBe("22min ago");
+    expect(shortRelativeAge(ago(23 * 60 * 60 * 1000))).toBe("about 23h ago");
+    expect(shortRelativeAge(ago(10 * 1000))).toBe("under 1min ago");
+    expect(shortRelativeAge("")).toBe(NOT_REPORTED);
   });
 });
 

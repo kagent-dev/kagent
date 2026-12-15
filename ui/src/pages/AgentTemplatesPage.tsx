@@ -7,6 +7,8 @@ import type { ColumnsType } from "antd/es/table";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { useTheme } from "@emotion/react";
 import { FilterBar } from "@/components/table/FilterBar";
+import { LayoutTemplate } from "lucide-react";
+import { QuickstartEmptyState } from "@/pages/agents/QuickstartEmptyState";
 import { useListView } from "@/components/table/useListView";
 import {
   byText,
@@ -112,6 +114,11 @@ export function AgentTemplatesTab() {
 
   const namespaceFailure = namespaceDenied ? undefined : namespaces.error;
   const loadFailure = namespaceFailure ?? templates.error;
+  // Only a complete, unfiltered read can say there are none. Until the namespaces land the
+  // read answers empty at once, so it can't be trusted yet.
+  const listed = (namespaces.data !== undefined || namespaceDenied) && templates.data !== undefined;
+  const showEmpty = !loadFailure && listed && !view.isNarrowed &&
+    rows.length === 0;
 
   const columns = useMemo<ColumnsType<AgentTemplate>>(
     () => [
@@ -158,7 +165,6 @@ export function AgentTemplatesTab() {
               mono
               to={buildPath(paths.modelDetail, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
-              icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
               title={row.modelConfigRef}
               css={{ ...shrinkingLink, fontSize: 12 }}
@@ -254,29 +260,36 @@ export function AgentTemplatesTab() {
           }
         />
 
-        <Table<AgentTemplate>
-          data-testid="templates-table"
-          rowKey={(row) => row.ref}
-          columns={columns}
-          // A failure has its own banner above; leaving the rows out keeps the table
-          // from also claiming the namespace holds nothing.
-          dataSource={loadFailure ? [] : filtered}
-          loading={templates.isLoading}
-          onChange={listTableChange<AgentTemplate>(view)}
-          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-          tableLayout="fixed"
-          scroll={{ x: minTableWidth(columns, 180) }}
-          locale={{
-            emptyText: loadFailure
-              ? " "
-              : rows.length === 0
-                ? "No agent templates yet."
+        {showEmpty ? (
+          <QuickstartEmptyState
+            testId="templates-empty"
+            icon={LayoutTemplate}
+            title="No agent templates yet"
+            description="Create agent templates with the Quickstart."
+          />
+        ) : (
+          <Table<AgentTemplate>
+            data-testid="templates-table"
+            rowKey={(row) => row.ref}
+            columns={columns}
+            // A failure has its own banner above; leaving the rows out keeps the table
+            // from also claiming the namespace holds nothing.
+            dataSource={loadFailure ? [] : filtered}
+            loading={templates.isLoading}
+            onChange={listTableChange<AgentTemplate>(view)}
+            pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+            tableLayout="fixed"
+            scroll={{ x: minTableWidth(columns, 180) }}
+            locale={{
+              emptyText: loadFailure
+                ? " "
                 : view.isNarrowed
                   ? "No agent templates match those filters."
                   : " ",
-          }}
-          onRow={() => linkRow()}
-        />
+            }}
+            onRow={() => linkRow()}
+          />
+        )}
     </Space>
   );
 }

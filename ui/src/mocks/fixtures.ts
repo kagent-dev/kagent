@@ -28,6 +28,13 @@ import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import type { EgressPolicy, EgressPolicySpec } from "@/api/domain/egressPolicies";
 import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
+import { DEFAULT_MODEL_CONFIG, SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
+
+/** What a default chart install has before anyone adds to it: `?mock=fresh` serves only these. No harnesses, since `harnesses.enabled` defaults to false. */
+export const CHART_REFS: ReadonlySet<string> = new Set([
+  "kagent/default-model-config",
+  "kagent/kagent-tool-server",
+]);
 
 export const mockModels: ModelConfig[] = [
   {
@@ -202,6 +209,21 @@ export const mockMcpServers: ToolServerResponse[] = [
       { name: "k8s_get_pods", description: "List pods in a namespace." },
       { name: "k8s_describe_resource", description: "Describe any cluster resource." },
       { name: "k8s_get_events", description: "Read recent events for a resource." },
+      // The approval conversation asks about these; one is long enough to need "See more".
+      {
+        name: "k8s_rollout_restart",
+        description:
+          "Restart a deployment, daemonset or statefulset by patching its pod template, so every pod is replaced one at a time. Pods are drained under the workload's rollout strategy and disruption budget, and the command returns once the rollout starts, not when it finishes.",
+      },
+      { name: "k8s_scale", description: "Set the replica count of a deployment or statefulset." },
+    ],
+  },
+  {
+    ref: "kagent/ticket-tracker",
+    groupKind: "RemoteMCPServer.api.kagent.dev",
+    discoveredTools: [
+      { name: "ticket_create", description: "Open a ticket." },
+      { name: "ticket_search", description: "Search tickets." },
     ],
   },
   {
@@ -540,10 +562,8 @@ export const mockAgentInstances: AgentInstance[] = [
     updatedAt: "2026-08-21T05:15:00Z",
   },
   /*
-   * One conversation with each of the two agents `shared-brain` is.
-   *
-   * Two distinct Agents reuse a template. Grouping instances by template would
-   * incorrectly merge their conversations.
+   * One conversation each for `shared-brain` and `shared-brain-mirror`, which share a
+   * template and Harness, and for `shared-brain-fast`. Grouping by template would merge them.
    */
   {
     id: "1d4f7a92-0c38-4e61-b25a-7f930e6c8b14",
@@ -580,6 +600,19 @@ export const mockAgentInstances: AgentInstance[] = [
     operation: "unspecified",
     createdAt: "2026-08-16T12:00:00Z",
     updatedAt: "2026-08-16T12:00:00Z",
+  },
+  {
+    id: "6e1a9d34-52b7-4c80-9f13-a4d7c0e8b625",
+
+    name: "Planning the migration",
+    creator: MOCK_INSTANCE_CREATOR,
+    agent: "kagent/shared-brain-mirror",
+    preparedRevision: "rev-shared-k8s",
+    a2aAuthority: "shared-brain-6e1a9d34.kagent.svc.cluster.local:8080",
+    state: "ready",
+    operation: "unspecified",
+    createdAt: "2026-08-18T10:00:00Z",
+    updatedAt: "2026-08-20T08:30:00Z",
   },
   {
     id: "2b6e0c45-8a71-4f39-9d02-3c85f1a7e6d0",
@@ -756,7 +789,18 @@ export const mockBuiltinSkills: BuiltinSkillsCatalog = {
   ],
 };
 
+/** The chart's own example template, so the Quickstart has one to find already there. */
+const platformKubernetes = specialistTemplate(SPECIALISTS[0], mockBuiltinSkills, DEFAULT_MODEL_CONFIG)!;
+
 export const mockAgentTemplates: AgentTemplate[] = [
+  {
+    ref: "kagent/platform-kubernetes",
+    namespace: "kagent",
+    name: "platform-kubernetes",
+    modelConfigRef: "kagent/default-model-config",
+    description: platformKubernetes.spec.description ?? "",
+    resource: platformKubernetes,
+  },
   {
     ref: "kagent/k8s-agent-7f3a91c",
     namespace: "kagent",
@@ -834,6 +878,13 @@ export const mockAgentTemplates: AgentTemplate[] = [
         tools: [
           { mcp: { server: { kind: "RemoteMCPServer", name: "grafana-mcp", namespace: "platform" } } },
           { mcp: { server: { kind: "RemoteMCPServer", name: "warehouse-mcp", namespace: "analytics" } } },
+          {
+            subAgent: {
+              name: "cluster-checker",
+              description: "Checks the cluster when a ticket mentions a workload.",
+              templateRef: { name: "k8s-agent-7f3a91c" },
+            },
+          },
         ],
       },
     },
@@ -850,6 +901,15 @@ export const mockAgentTemplates: AgentTemplate[] = [
         modelConfig: { name: "default-model-config" },
         description: "Summarises a conversation into notes.",
         systemPrompt: "You take notes.",
+        tools: [
+          {
+            subAgent: {
+              name: "triage",
+              description: "Sorts a note into the right support queue.",
+              templateRef: { name: "support-triage-2b91d0e" },
+            },
+          },
+        ],
       },
     },
   },
@@ -870,6 +930,65 @@ export const mockAgentTemplates: AgentTemplate[] = [
         modelConfig: { name: "default-model-config" },
         description: "One configuration, run on two different runtimes.",
         systemPrompt: "You are a general assistant.",
+        // Sub-agents chain three deep (note-taker -> support-triage -> k8s-agent), past
+        // what the agent page expands in place. The controller rejects cycles.
+        tools: [
+          {
+            mcp: {
+              server: { kind: "RemoteMCPServer", name: "kagent-tool-server" },
+              tools: ["k8s_get_pods", "k8s_get_events"],
+            },
+          },
+          {
+            mcp: {
+              server: { kind: "RemoteMCPServer", name: "kagent-tool-server" },
+              tools: ["k8s_describe_resource"],
+              requireApproval: true,
+            },
+          },
+          {
+            // No tool list: every tool on the server, and each one asks first.
+            mcp: {
+              server: { kind: "RemoteMCPServer", name: "ticket-tracker" },
+              requireApproval: true,
+            },
+          },
+          {
+            subAgent: {
+              name: "note-taker",
+              description: "Writes up what was decided.",
+              templateRef: { name: "note-taker" },
+            },
+          },
+        ],
+      },
+    },
+  },
+  {
+    // Binds each server once: the Codex and Claude compilers reject a server bound twice.
+    ref: "kagent/shared-brain-fast",
+    namespace: "kagent",
+    name: "shared-brain-fast",
+    modelConfigRef: "kagent/default-model-config",
+    description: "One configuration, run on two different runtimes.",
+    resource: {
+      metadata: {
+        name: "shared-brain-fast",
+        namespace: "kagent",
+        labels: { "kagent.dev/runtime": "k8s-agent", "kagent.dev/tier": "shared" },
+      },
+      spec: {
+        modelConfig: { name: "default-model-config" },
+        description: "One configuration, run on two different runtimes.",
+        systemPrompt: "You are a general assistant.",
+        tools: [
+          {
+            mcp: {
+              server: { kind: "RemoteMCPServer", name: "ticket-tracker" },
+              tools: ["ticket_search"],
+            },
+          },
+        ],
       },
     },
   },
@@ -934,9 +1053,10 @@ export const mockAgents: Agent[] = [
       { type: "Ready", status: "False", reason: "ActorTemplatePending", message: "waiting for the ActorTemplate golden snapshot" },
     ],
   }),
-  agent("kagent", "shared-brain-fast", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "fast-lane" } }),
+  agent("kagent", "shared-brain-fast", { template: { ref: { name: "shared-brain-fast" } }, harnessRef: { name: "fast-lane" } }),
   agent("kagent", "shared-brain", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
-  // Same refs as `shared-brain`: still a separate agent with its own conversations.
+  // `shared-brain-mirror` and `shared-brain-twin` have the same refs as `shared-brain`; only the mirror has a conversation.
+  agent("kagent", "shared-brain-mirror", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
   agent("kagent", "shared-brain-twin", { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "k8s-agent" } }),
   agent("kagent", "release-notes", {
     template: { inline: {
@@ -1011,7 +1131,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://api.github.com",
-        authentication: { header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } },
+        rules: [{ header: "Authorization", prefix: "Bearer ", secretKeyRef: { name: "github-token", key: "token" } }],
       },
       { origin: "https://*.githubusercontent.com" },
     ],
@@ -1020,11 +1140,15 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://tools.internal.example.com",
-        authentication: {
-          header: "Authorization",
-          prefix: "Bearer ",
-          actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
-        },
+        // Two rules, one header each: the caller's identity and the service's own key.
+        rules: [
+          {
+            header: "Authorization",
+            prefix: "Bearer ",
+            actorJwt: { audiences: ["https://tools.internal.example.com"], expirationSeconds: 900 },
+          },
+          { header: "X-API-Key", secretKeyRef: { name: "tools-api-key", key: "key" } },
+        ],
       },
     ],
   }),
@@ -1035,6 +1159,7 @@ export const mockEgressPolicies: EgressPolicy[] = [
     destinations: [
       {
         origin: "https://warehouse.example.com:8443",
+        // The deprecated single-credential field, which the CRD still accepts.
         authentication: { header: "X-API-Key", secretKeyRef: { name: "warehouse-credentials", key: "api-key" } },
       },
     ],

@@ -113,6 +113,7 @@ export {
   useAgentTemplatesAcrossNamespaces,
   useHarnesses,
   useHarnessesAcrossNamespaces,
+  useAgentRuntime,
   useAgentTakesFiles,
 } from "./hooks/useAgentBuildingBlocks";
 export {

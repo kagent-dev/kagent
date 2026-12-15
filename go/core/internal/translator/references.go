@@ -66,7 +66,7 @@ func ResolveModelReference(ctx krt.HandlerContext, collections Collections, sour
 	return model, nil
 }
 
-// fetchModel and fetchMCPServer hold the one kind switch per reference type.
+// fetchModel, fetchMCPServer and fetchEgressPolicy hold the one kind switch per reference type.
 // A nil object means not found; other kinds fail with ErrInvalidKind.
 func fetchModel(ctx krt.HandlerContext, collections Collections, source string, ref v1alpha3.ModelConfigReference) (types.NamespacedName, *ResolvedModelConfig, error) {
 	switch kind, key := ref.Target(source); kind {
@@ -83,6 +83,17 @@ func fetchMCPServer(ctx krt.HandlerContext, collections Collections, source stri
 		return key, ptr.Deref(krt.FetchOne(ctx, collections.RemoteMCPServers, krt.FilterObjectName(key)), nil), nil
 	default:
 		return key, nil, fmt.Errorf("resolve MCP server %q: %w %s", key, ErrInvalidKind, kind)
+	}
+}
+
+// fetchEgressPolicy resolves in the owner's namespace; egress policies have no cross-namespace references.
+// Unlike fetchModel, its error omits the key because the caller keys each issue.
+func fetchEgressPolicy(ctx krt.HandlerContext, collections Collections, namespace string, ref v1alpha3.EgressPolicyReference) (*v1alpha3.EgressPolicy, error) {
+	switch kind := ref.GroupKind(); kind {
+	case v1alpha3.EgressPolicyGroupKind:
+		return ptr.Deref(krt.FetchOne(ctx, collections.EgressPolicies, krt.FilterKey(namespace+"/"+ref.Name)), nil), nil
+	default:
+		return nil, fmt.Errorf("%w %s", ErrInvalidKind, kind)
 	}
 }
 
