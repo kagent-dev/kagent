@@ -1,7 +1,8 @@
 import { Typography } from "antd";
 import { OverviewCard } from "@/components/common/OverviewCard";
 import { useTheme, type Theme } from "@emotion/react";
-import { Plus } from "lucide-react";
+import { MessageSquare, Plus, type LucideIcon } from "lucide-react";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { Link, useSearchParams } from "react-router-dom";
 import { ExtensionSlot } from "@/appExtensions";
 import { inlineLink } from "@/components/common/linkStyles";
@@ -78,12 +79,14 @@ export function AgentConcepts() {
         <div css={{ display: "grid", gap: theme.space(2), flex: "1 1 260px", minWidth: 0 }}>
           <Box
             kind="AgentTemplate"
+            icon={resourceIcons.template}
             create={CREATE_OPTIONS.AgentTemplate}
             detail={CREATE_OPTIONS.AgentTemplate.description}
             onOpen={() => open("templates")}
           />
           <Box
             kind="Harness"
+            icon={resourceIcons.harness}
             create={CREATE_OPTIONS.Harness}
             detail={CREATE_OPTIONS.Harness.description}
             onOpen={() => open("harnesses")}
@@ -93,12 +96,13 @@ export function AgentConcepts() {
         <MergeArrow theme={theme} />
         <Box
           kind="Agent"
+          icon={resourceIcons.agent}
           create={CREATE_OPTIONS.Agent}
           detail={CREATE_OPTIONS.Agent.description}
           onOpen={() => open("agents")}
         />
         <FlowArrow theme={theme} />
-        <Box kind="Session" detail="One conversation with an agent, run as a Substrate Actor." />
+        <Box kind="Session" icon={MessageSquare} detail="One conversation with an agent, run as a Substrate Actor." />
       </div>
 
     </OverviewCard>
@@ -114,11 +118,13 @@ export function AgentConcepts() {
  */
 function Box({
   kind,
+  icon: Icon,
   detail,
   onOpen,
   create,
 }: {
   kind: string;
+  icon: LucideIcon;
   detail: string;
   onOpen?: () => void;
   /** Adds a corner "+" that goes to this option's create form. */
@@ -173,12 +179,16 @@ function Box({
         <div
           css={{
             fontFamily: theme.font.mono,
+            display: "flex",
+            alignItems: "center",
+            gap: theme.space(2),
             fontSize: 13,
             // The derived one is marked, because it is the one that is not a resource and
             // the confusion is people looking for where to create it.
             color: theme.color.text,
           }}
         >
+          <Icon size={14} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
           {kind}
         </div>
         <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{detail}</Text>
