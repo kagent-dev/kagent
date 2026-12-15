@@ -113,6 +113,9 @@ On each send the gateway passes the runtime only those headers, from the
 Session's pinned revision. It drops every other caller header before the
 runtime sees it, and the authenticator's upstream headers replace a caller's
 value of the same name.
+A forwarded value must be scoped to the one MCP server that receives it, never a
+user's general access token: `runtimeDefaults.tokenPropagation.enabled` already
+sends the caller's `Authorization` to every MCP server.
 
 Admission, compilation and the gateway all refuse names with underscores and
 names that carry credentials, identity, framing, proxy hops, trace context or
