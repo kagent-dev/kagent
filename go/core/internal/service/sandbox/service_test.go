@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -460,6 +461,10 @@ func sandboxOperations(id string) []struct {
 			_, err := s.WriteFile(ctx, id, func() (*guestpb.WriteFileRequest, error) { panic("denied input") })
 			return err
 		}},
+		{"resolve tunnel", auth.VerbUpdate, func(ctx context.Context, s *Service) error {
+			_, err := s.ResolveTunnel(ctx, id)
+			return err
+		}},
 	}
 }
 func TestSandboxChecksEveryOperationBeforeStorageOrGuest(t *testing.T) {
@@ -513,4 +518,63 @@ func TestSandboxViewPermissionCannotMutateLifecycleOrGuest(t *testing.T) {
 		})
 	}
 	require.Equal(t, before, actors.observedCalls())
+}
+
+func TestSandboxResolveTunnel(t *testing.T) {
+	t.Run("Given a ready sandbox, when its owner resolves a tunnel, assert that the stored Actor and expiry are returned", func(t *testing.T) {
+		svc, ctx, _ := serviceFixture(t)
+		instance, err := svc.Create(ctx, createRequest())
+		require.NoError(t, err)
+
+		target, err := svc.ResolveTunnel(ctx, instance.Id)
+
+		require.NoError(t, err)
+		require.Equal(t, TunnelTarget{Atespace: "team-a", Actor: substrate.ActorName(instance.Id), ExpiresAt: instance.ExpiresAt.AsTime()}, target)
+	})
+	t.Run("Given a suspended sandbox, when its owner resolves a tunnel, assert that it is rejected as not ready", func(t *testing.T) {
+		svc, ctx, _ := serviceFixture(t)
+		instance, err := svc.Create(ctx, createRequest())
+		require.NoError(t, err)
+		_, err = svc.Suspend(ctx, instance.Id)
+		require.NoError(t, err)
+
+		_, err = svc.ResolveTunnel(ctx, instance.Id)
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeFailedPrecondition))
+		require.ErrorIs(t, err, ErrSandboxNotReady)
+	})
+	t.Run("Given a malformed ID, when a caller resolves a tunnel, assert that it is rejected before authorization", func(t *testing.T) {
+		policy := &sandboxOperationPolicy{deny: true}
+		svc := &Service{config: Config{Authorizer: policy}}
+
+		_, err := svc.ResolveTunnel(auth.AuthSessionTo(t.Context(), testSession("alice")), "not-a-uuid")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeInvalidArgument))
+		require.Empty(t, policy.verb)
+	})
+}
+
+func TestSandboxRuntimeAvailability(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	scenarios := []struct {
+		name    string
+		state   apiv1.RuntimeState
+		expires time.Time
+		want    error
+	}{
+		{"Given a ready unexpired sandbox, when availability is checked, assert that it is available", apiv1.RuntimeState_RUNTIME_STATE_READY, now.Add(time.Minute), nil},
+		{"Given a ready sandbox at its expiry, when availability is checked, assert that it is gone", apiv1.RuntimeState_RUNTIME_STATE_READY, now, ErrSandboxGone},
+		{"Given a suspended expired sandbox, when availability is checked, assert that expiry wins", apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED, now.Add(-time.Minute), ErrSandboxGone},
+		{"Given a deleted sandbox, when availability is checked, assert that it is gone", apiv1.RuntimeState_RUNTIME_STATE_DELETED, now.Add(time.Minute), ErrSandboxGone},
+		{"Given a deleting sandbox, when availability is checked, assert that it is gone", apiv1.RuntimeState_RUNTIME_STATE_DELETING, now.Add(time.Minute), ErrSandboxGone},
+		{"Given a suspended sandbox, when availability is checked, assert that it is not ready", apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED, now.Add(time.Minute), ErrSandboxNotReady},
+		{"Given a creating sandbox, when availability is checked, assert that it is not ready", apiv1.RuntimeState_RUNTIME_STATE_CREATING, now.Add(time.Minute), ErrSandboxNotReady},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			err := runtimeAvailability(&apiv1.Sandbox{State: scenario.state, ExpiresAt: timestamppb.New(scenario.expires)}, now)
+
+			require.Equal(t, scenario.want, err)
+		})
+	}
 }
