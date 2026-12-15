@@ -258,7 +258,9 @@ controller:
   # config.runtimeDefaults.controlPlaneUrl is set to
   # https://<fullname>-controller.<namespace>.svc:<port>, without the cluster
   # domain: that is the only name on the serving certificate, a rotating
-  # Substrate ServiceDNS pod certificate. Runtimes reach it through the Substrate
+  # Substrate ServiceDNS pod certificate. Changing that URL cuts existing
+  # Sessions off from the controller until `kagent session upgrade` moves them
+  # to the new revision. Runtimes reach it through the Substrate
   # egress gateway, which verifies the hosts in the Substrate chart's
   # atenetEgress.serviceDNSHostname (default *.kagent.svc) against the
   # ServiceDNS CA; set that to *.<namespace>.svc in another namespace. Sessions

@@ -474,7 +474,10 @@ them the controller pod waits on its certificate volume. A `LoadBalancer`
 controller Service exposes the TLS port too. Runtimes keep using the plaintext
 port until `config.runtimeDefaults.controlPlaneUrl` is set to
 `https://<fullname>-controller.<namespace>.svc:8444`, without the cluster domain;
-new runtime revisions then call the TLS port. The Substrate egress gateway verifies the controller
+new runtime revisions then call the TLS port. Existing Sessions stop reaching
+the controller when this URL changes, in either direction, until
+`kagent session upgrade` moves them to the new revision; change it while Sessions
+are idle. The Substrate egress gateway verifies the controller
 against the ServiceDNS CA for hosts that match the Substrate chart's
 `atenetEgress.serviceDNSHostname` (default `*.kagent.svc`), so set that value
 when kagent runs in another namespace. See
