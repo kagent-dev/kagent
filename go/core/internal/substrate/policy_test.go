@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func TestActorPolicyRequiresControlPlaneOrigin(t *testing.T) {
 		{"invalid", "kagent-controller.kagent.svc:8083"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			policy, err := ActorEgressPolicy("team", nil, nil, test.url)
+			policy, err := ActorEgressPolicy("team", nil, nil, test.url, "")
 			require.ErrorContains(t, err, "invalid runtime control-plane origin")
 			require.Nil(t, policy)
 		})
@@ -35,7 +36,7 @@ func TestActorPolicyKeepsCredentialsOnExactOrigin(t *testing.T) {
 	policy, err := ActorEgressPolicy("team", []string{"https://*.example.com", "https://api.example.com:443", "https://api.example.com:8443", "http://api.example.com"}, []egress.Credential{
 		{Origin: "https://api.example.com", Header: "authorization", Prefix: "Bearer ", URI: "ate-secret://k8s.io/default/team/auth/token"},
 		{Origin: "https://api.example.com:8443", Header: "x-api-key", URI: "ate-secret://k8s.io/default/team/other/key"},
-	}, testControlPlaneURL)
+	}, testControlPlaneURL, "")
 	require.NoError(t, err)
 	require.Len(t, policy.Rules, 4)
 	require.Empty(t, policy.Rules[0].GetHttp().GetEffects().GetReplaceHeaders())
@@ -131,7 +132,7 @@ func TestCompileActorEgressPolicyWithoutExtensionsLeavesTargetsUnbound(t *testin
 
 func TestActorPolicyInjectsRuntimeJWTOnlyAtControlPlane(t *testing.T) {
 	const controlPlane = testControlPlaneURL
-	policy, err := ActorEgressPolicy("team", []string{controlPlane, "https://models.example"}, nil, "http://KAGENT-CONTROLLER.kagent.svc.:8083")
+	policy, err := ActorEgressPolicy("team", []string{controlPlane, "https://models.example"}, nil, "http://KAGENT-CONTROLLER.kagent.svc.:8083", "")
 	require.NoError(t, err)
 	headers := policy.Rules[0].GetHttp().GetEffects().GetReplaceHeaders()
 	require.Len(t, headers, 1)
@@ -141,12 +142,12 @@ func TestActorPolicyInjectsRuntimeJWTOnlyAtControlPlane(t *testing.T) {
 	require.Equal(t, []string{RuntimeJWTAudience}, headers[0].ActorJwt.Audiences)
 	require.EqualValues(t, 300, headers[0].ActorJwt.ExpirationSeconds)
 	require.Empty(t, policy.Rules[1].GetHttps().GetEffects().GetReplaceHeaders())
-	policy, err = ActorEgressPolicy("team", nil, nil, controlPlane)
+	policy, err = ActorEgressPolicy("team", nil, nil, controlPlane, "")
 	require.NoError(t, err)
 	require.Empty(t, policy.Rules, "runtime authentication must not grant sandbox network access")
 	_, err = ActorEgressPolicy("team", []string{controlPlane}, []egress.Credential{
 		{Origin: controlPlane, Header: "Authorization", URI: "ate-secret://k8s.io/default/team/auth/token"},
-	}, controlPlane)
+	}, controlPlane, "")
 	require.Error(t, err, "a credential binding must not override runtime identity")
 }
 
@@ -154,7 +155,7 @@ func TestActorJWTHeaderUsesGatewayMinting(t *testing.T) {
 	for _, origin := range []string{"http://mcp.example.com:80", "https://mcp.example.com:443"} {
 		t.Run(origin, func(t *testing.T) {
 			credential := egress.Credential{Origin: origin, Header: "Authorization", Prefix: "Bearer ", ActorJWT: &egress.ActorJWT{Audiences: []string{"mcp"}, ExpirationSeconds: 900}}
-			policy, err := ActorEgressPolicy("team", []string{testControlPlaneURL, origin}, []egress.Credential{credential}, testControlPlaneURL)
+			policy, err := ActorEgressPolicy("team", []string{testControlPlaneURL, origin}, []egress.Credential{credential}, testControlPlaneURL, "")
 			require.NoError(t, err)
 			headers, err := policyHeaders(policy)
 			require.NoError(t, err)
@@ -266,5 +267,74 @@ func TestControlPlaneAlias(t *testing.T) {
 		require.NoError(t, err)
 		_, http := hostnames(policy.GetRules())
 		require.Equal(t, []string{shortName}, http)
+	})
+}
+
+func TestActorPolicyFollowsControlPlaneHost(t *testing.T) {
+	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
+	const plaintext, tls = "http://" + shortName + ":8083", "https://" + shortName + ":8444"
+	// runtimeJWT returns the hostname and port of every rule that injects the runtime Actor JWT.
+	runtimeJWT := func(policy *ateapipb.EgressPolicy) (origins []string) {
+		for _, rule := range policy.GetRules() {
+			hostnames, ports, effects := rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts(), rule.GetHttps().GetEffects()
+			if rule.GetHttp() != nil {
+				hostnames, ports, effects = rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts(), rule.GetHttp().GetEffects()
+			}
+			for _, header := range effects.GetReplaceHeaders() {
+				if slices.Equal(header.GetActorJwt().GetAudiences(), []string{RuntimeJWTAudience}) {
+					origins = append(origins, fmt.Sprintf("%s:%d", hostnames[0], ports.GetNumbers()[0]))
+				}
+			}
+		}
+		return origins
+	}
+
+	scenarios := []struct {
+		name            string
+		revisionURL     string
+		controlPlaneURL string
+		expected        string
+	}{
+		{name: "Given a revision built with the plaintext URL, when the control plane moves to the TLS listener, assert that the plaintext URL keeps the Actor JWT", revisionURL: plaintext, controlPlaneURL: tls, expected: shortName + ":8083"},
+		{name: "Given a revision built with the TLS URL, when the control plane moves back to plaintext, assert that the TLS URL keeps the Actor JWT", revisionURL: tls, controlPlaneURL: plaintext, expected: shortName + ":8444"},
+		{name: "Given a revision built with the cluster-domain name, when the control plane moves to the .svc name, assert that the cluster-domain name keeps the Actor JWT", revisionURL: "http://" + fullName + ":8083", controlPlaneURL: tls, expected: fullName + ":8083"},
+		{name: "Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that the .svc name keeps the Actor JWT", revisionURL: plaintext, controlPlaneURL: "http://" + fullName + ":8083", expected: shortName + ":8083"},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{scenario.revisionURL, "https://models.example"}}, scenario.controlPlaneURL, "cluster.local", nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{scenario.expected}, runtimeJWT(policy))
+		})
+	}
+
+	t.Run("Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that the cluster-domain name still resolves", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{plaintext}}, "https://"+fullName+":8444", "cluster.local", nil)
+		require.NoError(t, err)
+		require.Len(t, policy.GetRules(), 2)
+		alias := policy.GetRules()[1].GetHttp()
+		require.Equal(t, []string{fullName}, alias.GetHostnames())
+		require.Equal(t, []int32{8083}, alias.GetPorts().GetNumbers())
+		require.Nil(t, alias.GetEffects())
+	})
+
+	t.Run("Given a revision built with a URL on another host, when the actor policy is compiled, assert that it gets no Actor JWT", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"http://kagent-controller.other.svc:8083", "http://" + shortName + ".example.com:8083"}}, tls, "cluster.local", nil)
+		require.NoError(t, err)
+		require.Empty(t, runtimeJWT(policy))
+	})
+
+	t.Run("Given no cluster domain, when a revision uses the cluster-domain name of a .svc control plane, assert that it gets no Actor JWT", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"http://" + fullName + ":8083"}}, plaintext, "", nil)
+		require.NoError(t, err)
+		require.Empty(t, runtimeJWT(policy))
+	})
+
+	t.Run("Given a credential for the Authorization header on another port of the control plane's host, when the actor policy is compiled, assert that it is rejected", func(t *testing.T) {
+		_, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{
+			Destinations: []string{plaintext},
+			Credentials:  []egress.Credential{{Origin: plaintext, Header: "authorization", URI: "ate-secret://k8s.io/default/team/auth/token"}},
+		}, tls, "cluster.local", nil)
+		require.ErrorContains(t, err, "reserved for Actor JWTs")
 	})
 }

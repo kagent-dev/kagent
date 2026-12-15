@@ -186,16 +186,21 @@ Setting `config.runtimeDefaults.controlPlaneUrl` to
 revisions against the TLS port. The host has no cluster
 domain because the ServiceDNS signer issues the certificate for that name only.
 
-Changing `runtimeDefaults.controlPlaneUrl` requires upgrading existing Sessions.
-The egress gateway adds the Actor JWT only on the controller's current URL, and
-a Session's runtime keeps calling the URL its revision was built with, so a
-Session on an earlier revision can no longer reach the control plane and its
-next turn fails. The change produces a new revision for every Agent; each
-Session reports it as `available_revision`, and
+Changing `runtimeDefaults.controlPlaneUrl` between listeners of the same
+controller Service does not interrupt existing Sessions. A Session's runtime
+keeps calling the URL its revision was built with, and the egress gateway adds
+the Actor JWT to every URL in a revision that is on the current control-plane
+host, whatever its scheme or port. `<service>.<namespace>.svc` and
+`<service>.<namespace>.svc.<clusterDomain>` count as the same host. A Session
+built with the plaintext URL therefore keeps using plaintext after runtimes
+switch to HTTPS, and one built with the HTTPS URL keeps using the TLS port after
+a switch back, so keep the TLS listener enabled while such Sessions exist. The
+change produces a new revision for every Agent; each Session reports it as
+`available_revision`, and
 [`kagent session upgrade`](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
-moves the Session there. A turn that is running when the controller restarts
-with the new URL fails, so change the URL while Sessions are idle. Changing the
-URL back has the same effect on Sessions built with the new one.
+moves the Session onto the new URL. Moving the control plane to a different host
+is the exception: Sessions built with the old host lose the Actor JWT and must
+be upgraded.
 
 Cluster DNS answers only the full name,
 `<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses

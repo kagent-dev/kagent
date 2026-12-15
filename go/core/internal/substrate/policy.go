@@ -19,17 +19,43 @@ import (
 
 // ActorEgressPolicy compiles HTTP(S) origins into an actor's default allowlist.
 // Credential bindings are already canonicalized by the store.
-func ActorEgressPolicy(atespace string, destinations []string, credentials []egress.Credential, controlPlaneURL string) (*ateapipb.EgressPolicy, error) {
+//
+// Every destination on the control plane's host gets the Actor JWT, whatever
+// its scheme or port. A revision lists the control-plane URL it was built
+// with, so its Sessions keep authenticating after that URL moves to another
+// listener of the same Service, or between the Service's .svc name and its
+// clusterDomain name.
+func ActorEgressPolicy(atespace string, destinations []string, credentials []egress.Credential, controlPlaneURL, clusterDomain string) (*ateapipb.EgressPolicy, error) {
 	access, err := egress.CanonicalAccess(destinations, credentials, nil)
 	if err != nil {
 		return nil, err
 	}
+	onControlPlane, err := controlPlaneHostMatcher(controlPlaneURL, clusterDomain)
+	if err != nil {
+		return nil, err
+	}
+	return originEgressPolicy(atespace, access, onControlPlane)
+}
+
+// controlPlaneHostMatcher reports whether an origin is on the control plane's
+// host. <service>.<namespace>.svc and its clusterDomain name are one host.
+func controlPlaneHostMatcher(controlPlaneURL, clusterDomain string) (func(origin string) bool, error) {
 	u, err := egress.ParseOrigin(controlPlaneURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid runtime control-plane origin: %w", err)
 	}
-	runtimeOrigin := u.String()
-	return originEgressPolicy(atespace, access, runtimeOrigin)
+	suffix := ".svc." + strings.ToLower(strings.Trim(clusterDomain, "."))
+	serviceHost := func(host string) string {
+		if short, qualified := strings.CutSuffix(host, suffix); qualified && suffix != ".svc." {
+			return short + ".svc"
+		}
+		return host
+	}
+	controlPlaneHost := serviceHost(u.Hostname())
+	return func(origin string) bool {
+		target, err := egress.ParseOrigin(origin)
+		return err == nil && serviceHost(target.Hostname()) == controlPlaneHost
+	}, nil
 }
 
 // goldenEgressPolicy has no Session identity or live runtime grants.
@@ -38,17 +64,19 @@ func goldenEgressPolicy(atespace string, access egress.Access) (*ateapipb.Egress
 	if err != nil {
 		return nil, err
 	}
-	policy, err := originEgressPolicy(atespace, canonical, "")
+	policy, err := originEgressPolicy(atespace, canonical, func(string) bool { return false })
 	if err != nil {
 		return nil, err
 	}
 	return &ateapipb.EgressPolicyTemplate{Rules: policy.Rules}, nil
 }
 
-func originEgressPolicy(atespace string, access egress.Access, runtimeOrigin string) (*ateapipb.EgressPolicy, error) {
+// originEgressPolicy adds the runtime Actor JWT to each destination that
+// onControlPlane accepts.
+func originEgressPolicy(atespace string, access egress.Access, onControlPlane func(origin string) bool) (*ateapipb.EgressPolicy, error) {
 	effects := map[string]*ateapipb.HttpRuleEffects{}
 	for _, binding := range access.Credentials {
-		if binding.Origin == runtimeOrigin && binding.Header == "authorization" {
+		if binding.Header == "authorization" && onControlPlane(binding.Origin) {
 			return nil, fmt.Errorf("runtime authorization header is reserved for Actor JWTs")
 		}
 		if effects[binding.Origin] == nil {
@@ -62,7 +90,7 @@ func originEgressPolicy(atespace string, access egress.Access, runtimeOrigin str
 	}
 	policy := &ateapipb.EgressPolicy{Metadata: &ateapipb.ResourceMetadata{Atespace: atespace, Name: "default"}}
 	for _, origin := range access.Destinations {
-		if origin == runtimeOrigin {
+		if onControlPlane(origin) {
 			if effects[origin] == nil {
 				effects[origin] = &ateapipb.HttpRuleEffects{}
 			}
@@ -89,10 +117,11 @@ func originEgressPolicy(atespace string, access egress.Access, runtimeOrigin str
 type defaultEgressPolicyCompiler struct {
 	access          egress.Access
 	controlPlaneURL string
+	clusterDomain   string
 }
 
 func (c defaultEgressPolicyCompiler) Compile(_ context.Context, input egresspolicy.Input, policy *ateapipb.EgressPolicy) error {
-	base, err := ActorEgressPolicy(input.Atespace, c.access.Destinations, c.access.Credentials, c.controlPlaneURL)
+	base, err := ActorEgressPolicy(input.Atespace, c.access.Destinations, c.access.Credentials, c.controlPlaneURL, c.clusterDomain)
 	if err != nil {
 		return err
 	}
@@ -105,7 +134,7 @@ func (c defaultEgressPolicyCompiler) Compile(_ context.Context, input egresspoli
 // any extension every tokenPassthrough target must end bound.
 func compileActorEgressPolicy(ctx context.Context, atespace string, access egress.Access, controlPlaneURL, clusterDomain string, compilers []egresspolicy.Compiler) (*ateapipb.EgressPolicy, error) {
 	policy := &ateapipb.EgressPolicy{Metadata: &ateapipb.ResourceMetadata{Atespace: atespace, Name: "default"}}
-	chain := append([]egresspolicy.Compiler{defaultEgressPolicyCompiler{access: access, controlPlaneURL: controlPlaneURL}}, compilers...)
+	chain := append([]egresspolicy.Compiler{defaultEgressPolicyCompiler{access: access, controlPlaneURL: controlPlaneURL, clusterDomain: clusterDomain}}, compilers...)
 	for _, compiler := range chain {
 		input := egresspolicy.Input{Atespace: atespace, GatewayTargets: slices.Clone(access.TokenPassthroughTargets)}
 		if err := compiler.Compile(ctx, input, policy); err != nil {
@@ -132,9 +161,19 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 			return nil, fmt.Errorf("gateway target %s header %s has no credential", target.Origin, target.Header)
 		}
 	}
-	policy.Rules, err = withControlPlaneAlias(policy.Rules, controlPlaneURL, translator.ControlPlaneAlias(controlPlaneURL, clusterDomain))
+	// The current URL comes first, then each URL an older revision still uses.
+	onControlPlane, err := controlPlaneHostMatcher(controlPlaneURL, clusterDomain)
 	if err != nil {
 		return nil, err
+	}
+	for _, origin := range slices.Concat([]string{controlPlaneURL}, access.Destinations) {
+		if !onControlPlane(origin) {
+			continue
+		}
+		policy.Rules, err = withControlPlaneAlias(policy.Rules, origin, translator.ControlPlaneAlias(origin, clusterDomain))
+		if err != nil {
+			return nil, err
+		}
 	}
 	return policy, nil
 }
@@ -143,8 +182,8 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 // of a control plane addressed as <service>.<namespace>.svc.
 //
 // The rule exists so the name resolves: the actor still connects with the short
-// name, which keeps the Actor JWT rule. It therefore carries no effects, and is
-// skipped when the policy already names the alias.
+// name, which carries the Actor JWT rule. It therefore carries no effects, and
+// is skipped when the policy already names the alias.
 func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, alias string) ([]*ateapipb.EgressRule, error) {
 	if alias == "" {
 		return rules, nil

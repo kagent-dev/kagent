@@ -45,6 +45,14 @@ passes, and the Actor is suspended rather than crashed. CI sets
 `drainTimeout: 5s`; for local runs, install with the same value, or the test
 waits for the 1200s default and times out.
 
+`TestExclusiveControlPlaneURLChange` creates a Session per harness, then
+changes `runtimeDefaults.controlPlaneUrl` in controller config to another URL for
+the same controller: the Service name with the cluster domain added or removed,
+on the plaintext port. Each Session must report the resulting revision as
+available and still complete a turn on the revision it was built with, without
+an upgrade. The harness cases share the one controller rollout, and the original
+config is restored afterward.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
