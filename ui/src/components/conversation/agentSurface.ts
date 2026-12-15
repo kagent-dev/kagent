@@ -11,8 +11,10 @@ export const agentSurfaceRow = {
   "--agent-gutter-collapsed-pull": "2px",
 } as const;
 
-// A chat row sits as far under the header as its gutter icons sit from the panels.
-const CHAT_TOP = agentSurfaceRow.gap;
+// A chat row sits as far under the header as its gutter icons sit from the panels (the gap plus
+// the button's 4px padding). The buttons rise by that padding so the icons line up with the tops.
+const GUTTER_BUTTON_PADDING = 4;
+const CHAT_TOP = agentSurfaceRow.gap + GUTTER_BUTTON_PADDING;
 
 /**
  * For a chat row: sidebars from `CHAT_TOP` under the header down to the window's foot, where
@@ -23,6 +25,7 @@ export const agentSurfaceToFoot = (headerHeight: number) => ({
   "--agent-surface-foot": `${CHAT_TOP - 24}px`,
   "--agent-surface-scroll-end": `${CHAT_TOP}px`,
   "--agent-surface-scroll-start": `${CHAT_TOP}px`,
+  "--agent-gutter-button-lift": `${GUTTER_BUTTON_PADDING}px`,
   marginBlockStart: CHAT_TOP - 24,
   marginBlockEnd: -24,
 }) as const;

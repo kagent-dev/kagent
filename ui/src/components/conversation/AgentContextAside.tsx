@@ -62,6 +62,8 @@ export function AgentContextAside({
       <div
         css={{
           ...sticky,
+          top: `calc(${sticky.top} - var(--agent-gutter-button-lift, 0px))`,
+          marginBlockStart: "calc(-1 * var(--agent-gutter-button-lift, 0px))",
           flexShrink: 0,
           // Hidden rather than absent, so the row does not shift when the subject loads.
           visibility: ready ? "visible" : "hidden",

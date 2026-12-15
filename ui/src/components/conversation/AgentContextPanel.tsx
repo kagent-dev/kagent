@@ -128,10 +128,10 @@ export function AgentContextPanel({
       data-testid="conversation-agent-context"
       css={{
         display: "grid",
-        gap: theme.space(2),
+        gap: theme.space(2.5),
         alignContent: "start",
         paddingInlineEnd: theme.space(1),
-        paddingBlockEnd: theme.space(4),
+        paddingBlockEnd: theme.space(2.5),
       }}
     >
       <Field
@@ -231,7 +231,7 @@ export function AgentContextPanel({
       ) : spec ? (
         <div
           data-testid="conversation-agent-context-spec"
-          css={{ display: "grid", gap: theme.space(2) }}
+          css={{ display: "grid", gap: theme.space(2.5) }}
         >
           <Field label="Model" hint="The ModelConfig that determines which LLM provider and model to use.">
             {spec.modelConfig?.name ? (

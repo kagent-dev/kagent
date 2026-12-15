@@ -1290,7 +1290,8 @@ export function AgentRail({
       css={{
         flexShrink: 0,
         position: "sticky",
-        top: `var(--agent-rail-sticky-top, ${theme.layout.headerHeight + 24}px)`,
+        top: `calc(var(--agent-rail-sticky-top, ${theme.layout.headerHeight + 24}px) - var(--agent-gutter-button-lift, 0px))`,
+        marginBlockStart: "calc(-1 * var(--agent-gutter-button-lift, 0px))",
         alignSelf: "start",
         marginInlineStart: -theme.space(2),
         display: "grid",
