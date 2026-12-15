@@ -36,6 +36,8 @@ export interface McpToolDraft {
   tools: string[];
   /** Pause before each invocation of a tool this binding exposes. */
   requireApproval?: boolean;
+  /** Caller headers forwarded to the server. The form does not edit them. */
+  allowedHeaders?: string[];
 }
 
 /** One agent template used as a tool, flattened for a form to hold. */
@@ -225,6 +227,7 @@ export function draftFromSpec(spec: AgentTemplateSpec, namespace: string): Agent
         serverRef: { ...binding.mcp?.server, name: binding.mcp?.server.name ?? "" },
         tools: [...(binding.mcp?.tools ?? [])],
         requireApproval: binding.mcp?.requireApproval,
+        allowedHeaders: binding.mcp?.allowedHeaders,
       })),
     subAgentTools: tools
       .filter((binding) => binding.subAgent)
@@ -263,6 +266,7 @@ export function specFromDraft(
           ...(tool.tools.length > 0 ? { tools: [...tool.tools] } : {}),
           // omitempty on the CRD: false is the default, so only true is sent.
           ...(tool.requireApproval ? { requireApproval: true } : {}),
+          ...(tool.allowedHeaders?.length ? { allowedHeaders: [...tool.allowedHeaders] } : {}),
         },
       })),
     ...draft.subAgentTools

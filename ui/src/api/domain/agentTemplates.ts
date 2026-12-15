@@ -40,6 +40,8 @@ export interface McpToolBinding {
   server: ObjectReference;
   tools?: string[];
   requireApproval?: boolean;
+  /** Caller headers this binding forwards to the MCP server. */
+  allowedHeaders?: string[];
 }
 
 /**
