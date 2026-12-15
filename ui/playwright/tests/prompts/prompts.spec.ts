@@ -93,7 +93,7 @@ test("prompts: a library is created, read, changed and deleted", async ({
     const toggle = page.getByTestId("prompts-overview-toggle");
     const example = page.getByTestId("prompts-include-example");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(example).toContainText('{{include "library/key"}}');
+    await expect(example).toHaveValue('{{include "library/key"}}');
     await toggle.press("Enter");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(example).toBeHidden();

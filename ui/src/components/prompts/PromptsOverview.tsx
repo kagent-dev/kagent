@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
-import { Typography } from "antd";
+import { Button, Input, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
+import { Copy } from "lucide-react";
+import toast from "react-hot-toast";
+import { copyText } from "@/components/common/copyText";
 import { OverviewCard } from "@/components/common/OverviewCard";
 import { FlowArrow } from "@/pages/agents/AgentConcepts";
 
-const { Paragraph, Text } = Typography;
+const { Text } = Typography;
 
 const INCLUDE = '{{include "library/key"}}';
 
@@ -31,22 +34,39 @@ export function PromptsOverview() {
         </Step>
         <FlowArrow theme={theme} />
         <Step number={2} title="Include a fragment">
-          <Paragraph
-            data-testid="prompts-include-example"
-            copyable={{ text: INCLUDE, tooltips: ["Copy include tag", "Copied"] }}
-            css={{
-              "&&": { margin: `${theme.space(1)} 0` },
-              fontFamily: theme.font.mono,
-              fontSize: 12,
-              padding: `${theme.space(1)} ${theme.space(2)}`,
-              borderRadius: theme.radius.sm,
-              background: theme.color.surfaceSubtle,
-              border: `1px solid ${theme.color.border}`,
-            }}
-          >
-            {INCLUDE}
-          </Paragraph>
-          Use the library&apos;s alias, or its name if it has none, and the fragment key.
+          Put this in an agent template&apos;s system prompt. Use the library&apos;s alias, or its name if it
+          has none, and the fragment key.
+          <div css={{ display: "flex", gap: theme.space(1), marginTop: theme.space(2) }}>
+            <Input
+              readOnly
+              size="small"
+              value={INCLUDE}
+              aria-label="Include tag"
+              data-testid="prompts-include-example"
+              onFocus={(event) => event.currentTarget.select()}
+              // Monospace, so ch fits the whole tag; 24px covers padding and border.
+              css={{
+                width: `calc(${INCLUDE.length}ch + 24px)`,
+                maxWidth: "100%",
+                fontFamily: theme.font.mono,
+                fontSize: 12,
+                background: theme.color.surfaceSubtle,
+              }}
+            />
+            <Tooltip title="Copy include tag">
+              <Button
+                size="small"
+                icon={<Copy size={13} />}
+                aria-label="Copy include tag"
+                data-testid="prompts-include-copy"
+                onClick={() =>
+                  void copyText(INCLUDE).then((ok) =>
+                    ok ? toast.success("Include tag copied") : toast.error("Could not copy the include tag"),
+                  )
+                }
+              />
+            </Tooltip>
+          </div>
         </Step>
       </div>
     </OverviewCard>
