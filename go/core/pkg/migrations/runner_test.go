@@ -322,7 +322,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6)
+			expected = append(expected, 2, 3, 4, 5, 6, 7)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -330,6 +330,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	}
 	if !testColumnExists(t, dsn, "runtime_revision", "token_passthrough_targets") || !testColumnExists(t, dsn, "agent_runtime_revision", "token_passthrough_targets") {
 		t.Fatal("runtime and agent revisions must expose passthrough targets")
+	}
+	if !testColumnExists(t, dsn, "agent_runtime_revision", "forwarded_headers") {
+		t.Fatal("agent revisions must expose forwarded headers")
 	}
 	for _, table := range []string{"agent_definition", "sandbox_template_definition"} {
 		if !testColumnExists(t, dsn, table, "grant_destinations") || !testColumnExists(t, dsn, table, "grant_credentials") {

@@ -11,7 +11,7 @@ import (
 
 // addRemoteMCPServer translates the two remote protocols supported by the ADK.
 // This path intentionally has no proxy URL or egress-gateway indirection.
-func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1alpha3.RemoteMCPServer, tools []string, requireApproval bool, headers map[string]string) error {
+func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1alpha3.RemoteMCPServer, tools []string, requireApproval bool, allowedHeaders []string, headers map[string]string) error {
 	targetURL := server.Spec.URL
 	if server.Spec.ActorJWT != nil {
 		headers = translator.MCPActorJWTHeaders(headers)
@@ -28,7 +28,7 @@ func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1
 		}
 		params.TlsInsecureSkipVerify = tlsInsecureSkipVerify(server.Spec.TLS)
 		config.SseTools = append(config.SseTools, &configv1.ADKSSEMCPServerConfig{
-			Name: server.Name, Params: params, Tools: tools, RequireApproval: requireApproval,
+			Name: server.Name, Params: params, Tools: tools, RequireApproval: requireApproval, AllowedHeaders: allowedHeaders,
 			TokenPassthrough: ptr.Deref(server.Spec.TokenPassthrough, false),
 		})
 	default:
@@ -44,7 +44,7 @@ func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1
 		}
 		params.TlsInsecureSkipVerify = tlsInsecureSkipVerify(server.Spec.TLS)
 		config.HttpTools = append(config.HttpTools, &configv1.ADKHTTPMCPServerConfig{
-			Name: server.Name, Params: params, Tools: tools, RequireApproval: requireApproval,
+			Name: server.Name, Params: params, Tools: tools, RequireApproval: requireApproval, AllowedHeaders: allowedHeaders,
 			TokenPassthrough: ptr.Deref(server.Spec.TokenPassthrough, false),
 		})
 	}

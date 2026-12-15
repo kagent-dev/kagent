@@ -73,6 +73,9 @@ type RuntimeRevision struct {
 	Credentials             []egress.Credential
 	EgressDestinations      []string
 	TokenPassthroughTargets []egresspolicy.GatewayTarget
+	// ForwardedHeaders are the lowercase caller headers the gateway passes to
+	// this revision's runtime.
+	ForwardedHeaders        []string
 	ActorTemplateAtespace   string
 	ActorTemplateName       string
 	ActorTemplateUID        string

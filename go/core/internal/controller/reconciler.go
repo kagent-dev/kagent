@@ -418,6 +418,7 @@ func (r *Reconciler) reconcileAgent(ctx context.Context, key string) error {
 		EgressDestinations:      target.Revision.EgressDestinations,
 		Credentials:             target.Revision.Credentials,
 		TokenPassthroughTargets: target.Revision.TokenPassthroughTargets,
+		ForwardedHeaders:        target.Revision.ForwardedHeaders,
 		ActorTemplateAtespace:   desiredRef.GetAtespace(), ActorTemplateName: desiredRef.GetName(),
 		ActorTemplateSpecDigest: digest,
 	}

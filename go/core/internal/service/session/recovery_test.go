@@ -700,6 +700,10 @@ type suspensionTestStore struct {
 	reserves   int
 }
 
+func (s *suspensionTestStore) GetRuntimeRevision(context.Context, string) (*database.RuntimeRevision, error) {
+	return &database.RuntimeRevision{}, nil
+}
+
 func (s *suspensionTestStore) ReserveSessionDispatch(context.Context, string, uuid.UUID, string) error {
 	s.reserves++
 	return s.reserveErr

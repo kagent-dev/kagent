@@ -649,6 +649,17 @@ func TestCompileMCPRejectsTokenPassthrough(t *testing.T) {
 	}
 }
 
+func TestCompileMCPRejectsAllowedHeaders(t *testing.T) {
+	server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Name: "user"}, Spec: v1alpha3.RemoteMCPServerSpec{
+		URL: "https://mcp.example.com/mcp",
+	}}
+	binding := v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Name: "user"}, AllowedHeaders: []string{"X-Tenant-Id"}}
+	_, err := (&Compiler{}).compileMCP(t.Context(), "team", []translator.ResolvedMCPTool{{Binding: binding, Server: server}})
+	if want := "Claude does not support allowedHeaders on the MCP binding for \"user\""; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("expected %q, got %v", want, err)
+	}
+}
+
 func TestCompileIdleTimeout(t *testing.T) {
 	model := v1alpha3.ModelConfigSpec{
 		Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-sonnet-4-5",

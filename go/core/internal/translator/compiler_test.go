@@ -847,6 +847,7 @@ func TestCompileAgentSharedADKConfig(t *testing.T) {
 			ModelConfig: &v1alpha3.ModelConfigReference{Name: "default-model"}, Description: "template description", SystemPrompt: "research carefully",
 			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
 				Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: "search"}, Tools: []string{"lookup"},
+				AllowedHeaders: []string{"X-Tenant-Id"},
 			}}},
 			Skills: []v1alpha3.AgentTemplateSkill{{Name: "review", Source: v1alpha3.ArtifactSource{
 				OCI: "ghcr.io/acme/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -888,6 +889,8 @@ func TestCompileAgentSharedADKConfig(t *testing.T) {
 			require.Equal(t, "research the web", config.Agent.SubAgents[0].Description)
 			require.Equal(t, "research carefully", config.Agent.SubAgents[0].Instruction)
 			require.Equal(t, []string{"lookup"}, config.Agent.SubAgents[0].HttpTools[0].Tools)
+			require.Equal(t, []string{"X-Tenant-Id"}, config.Agent.SubAgents[0].HttpTools[0].AllowedHeaders)
+			require.Equal(t, []string{"x-tenant-id"}, revision.ForwardedHeaders, "a subagent's binding widens what the root runtime receives")
 			require.Equal(t, "review", config.Agent.SubAgents[0].AgentPlugins.Skills[0].Name)
 			require.NotContains(t, revision.EgressDestinations, "https://tickets.example.com:443")
 			require.Contains(t, revision.EgressDestinations, "https://search.example.com:443")
@@ -1287,4 +1290,18 @@ func TestRevisionDigestIncludesTokenPassthroughTargets(t *testing.T) {
 	revision.TokenPassthroughTargets[0].Header = "x-api-key"
 	require.NotEqual(t, without, bearer)
 	require.NotEqual(t, bearer, digest(), "the header is part of revision identity")
+}
+
+func TestRevisionDigestIncludesForwardedHeaders(t *testing.T) {
+	revision := translator.Revision{AgentName: "agent"}
+	digest := func() translator.RevisionID {
+		id, err := revision.Digest()
+		require.NoError(t, err)
+		return id
+	}
+	without := digest()
+	revision.ForwardedHeaders = []string{}
+	require.Equal(t, without, digest(), "revisions that forward no headers keep their identity")
+	revision.ForwardedHeaders = []string{"x-tenant-id"}
+	require.NotEqual(t, without, digest())
 }

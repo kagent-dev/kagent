@@ -86,6 +86,9 @@ type Revision struct {
 	TokenPassthroughTargets []egresspolicy.GatewayTarget
 	// EgressDestinations is the HTTP(S) origin allowlist required by this revision.
 	EgressDestinations []string
+	// ForwardedHeaders are the lowercase caller headers the gateway passes to
+	// this revision's runtime, for its MCP bindings to send on.
+	ForwardedHeaders []string
 	// GoldenAccess grants repository access only during preparation. It is
 	// immutable and never contributes to an instance's live egress policy.
 	GoldenAccess *egress.Access
@@ -133,6 +136,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		Credentials             []egress.Credential          `json:"credentials,omitempty"`
 		TokenPassthroughTargets []egresspolicy.GatewayTarget `json:"tokenPassthroughTargets,omitempty"`
 		EgressDestinations      []string                     `json:"egressDestinations"`
+		ForwardedHeaders        []string                     `json:"forwardedHeaders,omitempty"`
 		SandboxClass            atev1.SandboxClass           `json:"sandboxClass"`
 		GoldenAccess            *egress.Access               `json:"goldenAccess,omitempty"`
 
@@ -148,7 +152,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		SkillImages:    r.SkillImages,
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
-		SandboxClass: sandboxClass, WorkerPoolNamespace: r.Namespace,
+		ForwardedHeaders: r.ForwardedHeaders, SandboxClass: sandboxClass, WorkerPoolNamespace: r.Namespace,
 		GoldenAccess: r.GoldenAccess,
 	})
 	if err != nil {

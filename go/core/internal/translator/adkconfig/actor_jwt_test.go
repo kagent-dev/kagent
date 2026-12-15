@@ -59,7 +59,7 @@ func TestActorJWTMCPPlaceholder(t *testing.T) {
 		config := &configv1.ADKAgentConfig{}
 		server := &v1alpha3.RemoteMCPServer{Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.example.com", Protocol: protocol, ActorJWT: &v1alpha3.ActorJWT{Audiences: []string{"mcp"}}}}
 		original := map[string]string{"X-Other": "value"}
-		require.NoError(t, (&Builder{}).addRemoteMCPServer(config, server, nil, false, original))
+		require.NoError(t, (&Builder{}).addRemoteMCPServer(config, server, nil, false, nil, original))
 		var headers map[string]string
 		if len(config.HttpTools) > 0 {
 			headers = config.HttpTools[0].Params.Headers

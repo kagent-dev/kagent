@@ -76,6 +76,9 @@ type PreparedSend struct {
 	Session      *apiv1.Session
 	DispatchID   uuid.UUID
 	AcceptedTask *a2atype.Task
+	// ForwardedHeaders names the caller headers the Session's revision lets the
+	// gateway pass to the runtime. It is set only with DispatchID.
+	ForwardedHeaders []string
 }
 
 // storedSession keeps operation permissions and Agent membership checks private.
@@ -169,6 +172,10 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 	if err != nil {
 		return nil, err
 	}
+	revision, err := s.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
+	if err != nil {
+		return nil, interactionStoreError(ctx, err)
+	}
 	if pushConfig != nil {
 		if pushConfig.ID == "" {
 			pushConfig.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("a2a/push/"+session.Id+"/"+req.Message.ID)).String()
@@ -248,7 +255,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		return nil, err
 	}
 	apia2a.SetTimelinePosition(req.Message, time.Now().UTC())
-	return &PreparedSend{Session: session, DispatchID: id}, nil
+	return &PreparedSend{Session: session, DispatchID: id, ForwardedHeaders: revision.ForwardedHeaders}, nil
 }
 
 // PrepareCancelTask authorizes cancellation and returns the actor target and

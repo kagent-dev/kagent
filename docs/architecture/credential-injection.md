@@ -104,6 +104,21 @@ require one should set the `kagent.dev/discovery: disabled` label. The runtime
 shares one MCP session per server. The standalone SSE stream and session
 teardown therefore carry the token of the caller that opened the session.
 
+### Caller header forwarding
+
+`allowedHeaders` on an AgentTemplate MCP tool binding names caller headers that
+the runtime copies onto that binding's MCP requests. Compilation records the
+lowercase union over the Agent's bindings, subagents included, in the revision.
+On each send the gateway passes the runtime only those headers, from the
+Session's pinned revision. It drops every other caller header before the
+runtime sees it. Admission and the gateway both refuse credential, identity,
+framing, `x-kagent-*`, `ate-*` and gRPC-reserved names, so a caller header never
+replaces the `Authorization`, `X-User-Id` or dispatch values the gateway sets.
+Static `headersFrom` values and `tokenPassthrough` win over a forwarded header.
+The kagent and BYO harnesses support the field; Codex and Claude reject it at
+compilation. Like a passthrough token, the standalone SSE stream and session
+teardown carry the headers of the caller that opened the shared MCP session.
+
 ### Gateway token passthrough
 
 Without `app.Options.EgressPolicyCompilers`, runtimes forward the caller token

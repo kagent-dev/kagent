@@ -583,6 +583,29 @@ func TestRuntimeRevisionPersistsCredentialBindings(t *testing.T) {
 	require.Equal(t, got.Credentials, unchanged.Credentials, "revision credentials are immutable")
 }
 
+func TestRuntimeRevisionForwardedHeaders(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		forwarded []string
+		want      []string
+	}{
+		{name: "forwards caller headers", forwarded: []string{"x-region", "x-tenant-id"}, want: []string{"x-region", "x-tenant-id"}},
+		{name: "forwards no headers", want: []string{}},
+	} {
+		t.Run("Given a revision that "+scenario.name+", when it is recorded and read back, assert that the list is preserved", func(t *testing.T) {
+			client := NewClient(setupTestDB(t), "public")
+			revision := RuntimeRevision{Revision: "forwarded-revision", Namespace: "team", AgentName: "agent", AgentUID: "agent", ForwardedHeaders: scenario.forwarded,
+				SourceSnapshot: []byte("{}"), AgentCard: &a2apb.AgentCard{}, EgressDestinations: []string{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime"}
+
+			require.NoError(t, recordErr(client.RecordRuntimeRevision(t.Context(), revision, RecordRevisionOptions{})))
+
+			got, err := client.GetRuntimeRevision(t.Context(), revision.Revision)
+			require.NoError(t, err)
+			require.Equal(t, scenario.want, got.ForwardedHeaders)
+		})
+	}
+}
+
 func TestRuntimeRevisionHarnessType(t *testing.T) {
 	record := func(t *testing.T, client *Client, harness string) string {
 		t.Helper()

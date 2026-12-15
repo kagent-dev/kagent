@@ -128,6 +128,10 @@ func (c *Client) RecordRuntimeRevision(ctx context.Context, revision RuntimeRevi
 	if err != nil {
 		return GoldenRetry{}, fmt.Errorf("encode runtime revision Agent Card: %w", err)
 	}
+	forwardedHeaders := revision.ForwardedHeaders
+	if forwardedHeaders == nil {
+		forwardedHeaders = []string{}
+	}
 	var bundle []byte
 	if options.Bootstrap != nil {
 		if err := bootstrap.ValidateBundle(options.Bootstrap); err != nil {
@@ -163,14 +167,14 @@ func (c *Client) RecordRuntimeRevision(ctx context.Context, revision RuntimeRevi
 			return err
 		}
 		result, err := tx.Exec(ctx, `
-			INSERT INTO agent_revision (revision, agent_name, agent_uid, agent_card, bootstrap_bundle, harness_type)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO agent_revision (revision, agent_name, agent_uid, agent_card, bootstrap_bundle, harness_type, forwarded_headers)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (revision) DO UPDATE SET
 			    bootstrap_bundle = COALESCE(agent_revision.bootstrap_bundle, EXCLUDED.bootstrap_bundle),
 			    harness_type = COALESCE(NULLIF(agent_revision.harness_type, ''), EXCLUDED.harness_type)
 			WHERE EXCLUDED.bootstrap_bundle IS NULL OR agent_revision.bootstrap_bundle IS NULL
 			    OR agent_revision.bootstrap_bundle = EXCLUDED.bootstrap_bundle
-		`, revision.Revision, revision.AgentName, revision.AgentUID, card, bundle, revision.HarnessType)
+		`, revision.Revision, revision.AgentName, revision.AgentUID, card, bundle, revision.HarnessType, forwardedHeaders)
 		if err != nil {
 			return fmt.Errorf("record agent revision: %w", err)
 		}
@@ -201,7 +205,7 @@ func (c *Client) GetRuntimeRevision(ctx context.Context, revision string) (*Runt
 	row, err := queryOne(ctx, c.db, `
 		SELECT revision, namespace, agent_name, agent_uid, harness_type,
 		    source_snapshot, egress_destinations, token_passthrough_targets, credentials, actor_template_atespace, actor_template_name, actor_template_uid,
-		    actor_template_spec_digest, agent_card, deleted_at FROM agent_runtime_revision WHERE revision = $1
+		    actor_template_spec_digest, agent_card, forwarded_headers, deleted_at FROM agent_runtime_revision WHERE revision = $1
 	`, pgx.RowToStructByName[runtimeRevisionRow], revision)
 	if err != nil {
 		return nil, fmt.Errorf("get runtime revision %s: %w", revision, notFoundOr(err))
@@ -270,6 +274,7 @@ func toRuntimeRevision(row runtimeRevisionRow) (*RuntimeRevision, error) {
 		SourceSnapshot: row.SourceSnapshot, AgentCard: card,
 		EgressDestinations:      row.EgressDestinations,
 		TokenPassthroughTargets: targets,
+		ForwardedHeaders:        row.ForwardedHeaders,
 		Credentials:             credentials,
 		ActorTemplateAtespace:   row.ActorTemplateAtespace, ActorTemplateName: row.ActorTemplateName,
 		ActorTemplateUID: row.ActorTemplateUID, ActorTemplateSpecDigest: row.ActorTemplateSpecDigest,
@@ -319,7 +324,7 @@ func getAvailableRuntimeRevisionForUpdate(ctx context.Context, tx pgx.Tx, revisi
 	return queryOne(ctx, tx, `
   SELECT revision, namespace, agent_name, agent_uid, harness_type,
    source_snapshot, egress_destinations, token_passthrough_targets, credentials, actor_template_atespace, actor_template_name, actor_template_uid,
-   actor_template_spec_digest, agent_card, deleted_at FROM agent_runtime_revision WHERE revision = $1
+   actor_template_spec_digest, agent_card, forwarded_headers, deleted_at FROM agent_runtime_revision WHERE revision = $1
  `, pgx.RowToStructByName[runtimeRevisionRow], revision)
 }
 
@@ -469,6 +474,7 @@ type runtimeRevisionRow struct {
 	ActorTemplateUID        string
 	ActorTemplateSpecDigest string
 	AgentCard               []byte
+	ForwardedHeaders        []string
 	DeletedAt               *time.Time
 }
 

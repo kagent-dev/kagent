@@ -9,6 +9,7 @@ import (
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -95,7 +96,7 @@ func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, r
 		}
 		return stored, nil
 	}
-	ctx = a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
+	ctx = a2aclient.AttachServiceParams(ctx, dispatchParams(ctx, prepared))
 	// A local dial failure starts no RPC, so it cannot interrupt a resume.
 	dialed := false
 	finish := sync.OnceValue(func() error { return g.finishSend(ctx, agent, req.Message, dispatchID, err, dialed && err != nil) })
@@ -179,7 +180,7 @@ func (g *Gateway) sendStreamingMessage(ctx context.Context, agent types.Namespac
 			g.subscribeToTask(ctx, agent, &a2atype.SubscribeToTaskRequest{ID: task.ID})(yield)
 			return
 		}
-		ctx := a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
+		ctx := a2aclient.AttachServiceParams(ctx, dispatchParams(ctx, prepared))
 		// Stopping observation before a boundary is cancellation, even when the
 		// caller stops iterating without canceling its context.
 		sendErr, dialed := error(context.Canceled), false
@@ -333,6 +334,27 @@ func recoverBoundary(task *a2atype.Task, err error) (*a2atype.Task, error) {
 		return nil, err
 	}
 	return nil, nil
+}
+
+// dispatchParams carries the dispatch fence and the caller's values for the
+// headers the Session's revision forwards. Every other caller header stays at
+// the gateway; ForwardableHeader keeps a caller from replacing one the gateway
+// or its authenticator sets.
+func dispatchParams(ctx context.Context, prepared *sessionsvc.PreparedSend) a2aclient.ServiceParams {
+	params := a2aclient.ServiceParams{apia2a.DispatchHeader: {prepared.DispatchID.String()}}
+	callCtx, ok := a2asrv.CallContextFrom(ctx)
+	if !ok {
+		return params
+	}
+	for _, name := range prepared.ForwardedHeaders {
+		if !apia2a.ForwardableHeader(name) {
+			continue
+		}
+		if values, ok := callCtx.ServiceParams().Get(name); ok {
+			params.Append(name, values...)
+		}
+	}
+	return params
 }
 
 func (g *Gateway) dial(ctx context.Context, session *apiv1.Session) (*a2aclient.Client, error) {
