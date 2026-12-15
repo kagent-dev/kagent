@@ -78,7 +78,7 @@ type A2AServer struct {
 // NewA2AServer creates a new A2A server using a2asrv.
 func NewA2AServer(agentCard a2atype.AgentCard, executor a2asrv.AgentExecutor, logger *slog.Logger, config ServerConfig, handlerOpts ...a2asrv.RequestHandlerOption) (*A2AServer, error) {
 	handlerOpts = append(handlerOpts, a2asrv.WithCallInterceptors(
-		newInvocationInterceptor(logger, config.Telemetry, config.Flush)))
+		newInvocationInterceptor(logger, config.Telemetry, config.Flush)), a2asrv.WithLogger(logger))
 	requestHandler := a2asrv.NewHandler(executor, handlerOpts...)
 	jsonrpcHandler := a2asrv.NewJSONRPCHandler(requestHandler)
 	maxContentLength := defaultMaxContentLength

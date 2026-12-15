@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	a2alog "github.com/a2aproject/a2a-go/v2/log"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -248,6 +250,44 @@ func runA2ARequest(t *testing.T, flush bool) tracetest.SpanStubs {
 	}
 
 	return exporter.GetSpans()
+}
+
+type failureLogExecutor struct{}
+
+func (failureLogExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
+	return func(yield func(a2atype.Event, error) bool) {
+		a2alog.Error(ctx, "Harness runtime execution failed", errors.New("boom"))
+		yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateCompleted, nil), nil)
+	}
+}
+
+func (failureLogExecutor) Cancel(context.Context, *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
+	return func(func(a2atype.Event, error) bool) {}
+}
+
+func TestExecutorErrorsUseConfiguredLogger(t *testing.T) {
+	t.Run("Given a configured logger, when an A2A executor logs a failure, assert that the record goes to the configured logger", func(t *testing.T) {
+		var configured, fallback bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&fallback, nil)))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+
+		srv, err := NewA2AServer(a2atype.AgentCard{}, failureLogExecutor{}, slog.New(slog.NewTextHandler(&configured, nil)), ServerConfig{Port: "0"})
+		require.NoError(t, err)
+		body, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": "1", "method": "SendMessage",
+			"params": &a2atype.SendMessageRequest{Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi"))},
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(a2atype.SvcParamVersion, string(a2atype.Version))
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		require.Contains(t, configured.String(), "Harness runtime execution failed")
+		require.NotContains(t, fallback.String(), "Harness runtime execution failed")
+	})
 }
 
 const adkInvokeAgentSpan = "invoke_agent root"
