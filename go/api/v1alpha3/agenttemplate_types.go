@@ -71,14 +71,15 @@ type MCPToolBinding struct {
 	// AllowedHeaders names headers copied from the caller's A2A request to each
 	// request this binding sends to the MCP server. Names match case-insensitively,
 	// and a header the caller omits is not sent. The gateway passes the runtime
-	// only the headers some binding of the Agent lists. Credential, identity,
-	// framing and kagent routing headers cannot be listed. Static headers and
-	// tokenPassthrough on the server take precedence. Only the kagent and BYO
-	// harnesses support this field.
+	// only the headers some binding of the Agent lists, and the runtime sends them
+	// only on requests made during a tool listing or call. Credential, identity,
+	// framing, proxy, trace, MCP protocol and kagent routing headers cannot be
+	// listed. Static headers and tokenPassthrough on the server take precedence.
+	// Only the kagent and BYO harnesses support this field.
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=128
-	// +kubebuilder:validation:items:XValidation:rule="self.matches('^[A-Za-z0-9][A-Za-z0-9_.-]*$')",message="allowedHeaders entries must be header names of letters, digits, '-', '_' or '.'"
-	// +kubebuilder:validation:items:XValidation:rule="!(self.lowerAscii() in ['authorization', 'proxy-authorization', 'proxy-authenticate', 'cookie', 'host', 'x-user-id', 'x-share-token', 'a2a-extensions', 'content-type', 'content-length', 'connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive']) && !self.lowerAscii().startsWith('x-kagent-') && !self.lowerAscii().startsWith('ate-') && !self.lowerAscii().startsWith('grpc-') && !self.lowerAscii().endsWith('-bin')",message="this header cannot be forwarded from the caller"
+	// +kubebuilder:validation:items:XValidation:rule="self.matches('^[A-Za-z0-9][A-Za-z0-9.-]*$')",message="allowedHeaders entries must be header names of letters, digits, '-' or '.'"
+	// +kubebuilder:validation:items:XValidation:rule="!(self.lowerAscii() in ['authorization', 'proxy-authorization', 'proxy-authenticate', 'cookie', 'host', 'x-user-id', 'x-share-token', 'a2a-extensions', 'content-type', 'content-length', 'connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'accept', 'last-event-id', 'forwarded', 'baggage', 'traceparent', 'tracestate']) && !['x-kagent-', 'ate-', 'grpc-', 'mcp-', 'x-forwarded-'].exists(p, self.lowerAscii().startsWith(p)) && !self.lowerAscii().endsWith('-bin')",message="this header cannot be forwarded from the caller"
 	// +listType=set
 	// +optional
 	AllowedHeaders []string `json:"allowedHeaders,omitempty"`

@@ -13,20 +13,26 @@ const RuntimeIdentityPath = "/run/kagent/identity/name"
 // DispatchHeader carries the gateway's attempt fence to the runtime TaskStore.
 const DispatchHeader = "x-kagent-dispatch-id"
 
-var forwardableHeaderName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+// Underscores are excluded because proxies and frameworks may treat them as
+// dashes, which would let x_kagent_dispatch_id reach a reserved name.
+var forwardableHeaderName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
-// reservedHeaders carry credentials, identity, framing or A2A protocol state
-// that the gateway or transport sets, so a caller's value must never replace them.
+// reservedHeaders carry credentials, identity, framing, proxy, trace or
+// protocol state that the gateway, transport or MCP SDK sets, so a caller's
+// value must never replace them.
 var reservedHeaders = []string{
 	"authorization", "proxy-authorization", "proxy-authenticate", "cookie", "host",
 	"x-user-id", "x-share-token", "a2a-extensions",
 	"content-type", "content-length", "connection", "transfer-encoding", "te", "trailer", "upgrade", "keep-alive",
+	"accept", "last-event-id", "forwarded", "baggage", "traceparent", "tracestate",
 }
+
+var reservedHeaderPrefixes = []string{"x-kagent-", "ate-", "grpc-", "mcp-", "x-forwarded-"}
 
 // ForwardableHeader reports whether the gateway may copy a caller's header of
 // this name to a runtime. Names must also be valid gRPC metadata keys, and the
-// kagent, Substrate and gRPC namespaces stay reserved. The MCPToolBinding
-// allowedHeaders CEL rules mirror this check.
+// kagent, Substrate, gRPC, MCP and proxy namespaces stay reserved. The
+// MCPToolBinding allowedHeaders CEL rules mirror this check.
 func ForwardableHeader(name string) bool {
 	if len(name) > 128 || !forwardableHeaderName.MatchString(name) {
 		return false
@@ -35,7 +41,7 @@ func ForwardableHeader(name string) bool {
 	if slices.Contains(reservedHeaders, name) {
 		return false
 	}
-	for _, prefix := range []string{"x-kagent-", "ate-", "grpc-"} {
+	for _, prefix := range reservedHeaderPrefixes {
 		if strings.HasPrefix(name, prefix) {
 			return false
 		}

@@ -20,7 +20,7 @@ func testMCPAllowedHeaderValidation(t *testing.T, cl ctrlclient.Client, namespac
 	}{
 		{name: "a tenant header", header: "X-Tenant-Id"},
 		{name: "a lowercase header", header: "x-request-id"},
-		{name: "underscores and dots", header: "x_trace.id"},
+		{name: "dots", header: "x-trace.id"},
 		{name: "the longest name", header: strings.Repeat("x", 128)},
 		{name: "a name that is too long", header: strings.Repeat("x", 129), reject: "may not be more than 128"},
 		{name: "whitespace", header: "X Tenant", reject: "must be header names"},
@@ -42,6 +42,18 @@ func testMCPAllowedHeaderValidation(t *testing.T, cl ctrlclient.Client, namespac
 		{name: "the Substrate routing header", header: "ate-target-actor", reject: "cannot be forwarded"},
 		{name: "a gRPC header", header: "grpc-timeout", reject: "cannot be forwarded"},
 		{name: "a binary metadata key", header: "x-tenant-bin", reject: "cannot be forwarded"},
+		{name: "an underscore", header: "x_tenant_id", reject: "must be header names"},
+		{name: "the dispatch fence spelled with underscores", header: "x_kagent_dispatch_id", reject: "must be header names"},
+		{name: "the MCP session header", header: "Mcp-Session-Id", reject: "cannot be forwarded"},
+		{name: "the MCP protocol version header", header: "MCP-Protocol-Version", reject: "cannot be forwarded"},
+		{name: "an MCP parameter header", header: "Mcp-Param-Region", reject: "cannot be forwarded"},
+		{name: "Last-Event-ID", header: "Last-Event-ID", reject: "cannot be forwarded"},
+		{name: "Accept", header: "Accept", reject: "cannot be forwarded"},
+		{name: "Forwarded", header: "Forwarded", reject: "cannot be forwarded"},
+		{name: "X-Forwarded-For", header: "X-Forwarded-For", reject: "cannot be forwarded"},
+		{name: "baggage", header: "baggage", reject: "cannot be forwarded"},
+		{name: "traceparent", header: "traceparent", reject: "cannot be forwarded"},
+		{name: "tracestate", header: "tracestate", reject: "cannot be forwarded"},
 	} {
 		t.Run("Given an MCP binding that allows "+scenario.name+", when it is created, assert that admission and the gateway agree", func(t *testing.T) {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "mcp-allowed-header-", Namespace: namespace}, Spec: AgentTemplateSpec{
