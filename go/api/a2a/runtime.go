@@ -24,10 +24,10 @@ var reservedHeaders = []string{
 	"authorization", "proxy-authorization", "proxy-authenticate", "cookie", "host",
 	"x-user-id", "x-share-token", "a2a-extensions",
 	"content-type", "content-length", "connection", "transfer-encoding", "te", "trailer", "upgrade", "keep-alive",
-	"accept", "last-event-id", "forwarded", "baggage", "traceparent", "tracestate",
+	"accept", "last-event-id", "forwarded", "x-real-ip", "true-client-ip", "baggage", "traceparent", "tracestate",
 }
 
-var reservedHeaderPrefixes = []string{"x-kagent-", "ate-", "grpc-", "mcp-", "x-forwarded-"}
+var reservedHeaderPrefixes = []string{"x-kagent-", "ate-", "grpc-", "mcp-", "x-forwarded-", "x-envoy-"}
 
 // ForwardableHeader reports whether the gateway may copy a caller's header of
 // this name to a runtime. Names must also be valid gRPC metadata keys, and the

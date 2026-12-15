@@ -79,7 +79,7 @@ type MCPToolBinding struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:XValidation:rule="self.matches('^[A-Za-z0-9][A-Za-z0-9.-]*$')",message="allowedHeaders entries must be header names of letters, digits, '-' or '.'"
-	// +kubebuilder:validation:items:XValidation:rule="!(self.lowerAscii() in ['authorization', 'proxy-authorization', 'proxy-authenticate', 'cookie', 'host', 'x-user-id', 'x-share-token', 'a2a-extensions', 'content-type', 'content-length', 'connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'accept', 'last-event-id', 'forwarded', 'baggage', 'traceparent', 'tracestate']) && !['x-kagent-', 'ate-', 'grpc-', 'mcp-', 'x-forwarded-'].exists(p, self.lowerAscii().startsWith(p)) && !self.lowerAscii().endsWith('-bin')",message="this header cannot be forwarded from the caller"
+	// +kubebuilder:validation:items:XValidation:rule="!(self.lowerAscii() in ['authorization', 'proxy-authorization', 'proxy-authenticate', 'cookie', 'host', 'x-user-id', 'x-share-token', 'a2a-extensions', 'content-type', 'content-length', 'connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'accept', 'last-event-id', 'forwarded', 'x-real-ip', 'true-client-ip', 'baggage', 'traceparent', 'tracestate']) && !['x-kagent-', 'ate-', 'grpc-', 'mcp-', 'x-forwarded-', 'x-envoy-'].exists(p, self.lowerAscii().startsWith(p)) && !self.lowerAscii().endsWith('-bin')",message="this header cannot be forwarded from the caller"
 	// +listType=set
 	// +optional
 	AllowedHeaders []string `json:"allowedHeaders,omitempty"`

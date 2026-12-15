@@ -117,9 +117,9 @@ value of the same name.
 Admission, compilation and the gateway all refuse names with underscores and
 names that carry credentials, identity, framing, proxy hops, trace context or
 MCP protocol state: `Authorization`, `Cookie`, `Host`, `X-User-Id`, `Accept`,
-`Last-Event-ID`, `Forwarded`, `baggage`, `traceparent`, `tracestate`, and the
-`x-kagent-*`, `ate-*`, `grpc-*`, `mcp-*` and `x-forwarded-*` families, among
-others. A caller header therefore never replaces a value the gateway, the MCP
+`Last-Event-ID`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `baggage`,
+`traceparent`, `tracestate`, and the `x-kagent-*`, `ate-*`, `grpc-*`, `mcp-*`,
+`x-forwarded-*` and `x-envoy-*` families, among others. A caller header therefore never replaces a value the gateway, the MCP
 SDK or the tracer sets. Static `headersFrom` values and `tokenPassthrough` win
 over a forwarded header.
 

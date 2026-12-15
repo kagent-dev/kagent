@@ -449,9 +449,10 @@ spec:
                                         ''connection'', ''transfer-encoding'', ''te'',
                                         ''trailer'', ''upgrade'', ''keep-alive'',
                                         ''accept'', ''last-event-id'', ''forwarded'',
-                                        ''baggage'', ''traceparent'', ''tracestate''])
-                                        && ![''x-kagent-'', ''ate-'', ''grpc-'', ''mcp-'',
-                                        ''x-forwarded-''].exists(p, self.lowerAscii().startsWith(p))
+                                        ''x-real-ip'', ''true-client-ip'', ''baggage'',
+                                        ''traceparent'', ''tracestate'']) && ![''x-kagent-'',
+                                        ''ate-'', ''grpc-'', ''mcp-'', ''x-forwarded-'',
+                                        ''x-envoy-''].exists(p, self.lowerAscii().startsWith(p))
                                         && !self.lowerAscii().endsWith(''-bin'')'
                                   maxItems: 16
                                   type: array
