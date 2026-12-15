@@ -1185,10 +1185,10 @@ func createMCPInteractionTemplate(t *testing.T, harness testHarness, mcpURL stri
 			ActorJWT:    actorJWT,
 		},
 	}
-	return createMCPReferenceTemplate(t, harness, server, requireApproval)
+	return createMCPReferenceTemplate(t, harness, server, v1alpha3.MCPToolBinding{RequireApproval: requireApproval})
 }
 
-func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alpha3.RemoteMCPServer, requireApproval bool) (string, string) {
+func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alpha3.RemoteMCPServer, binding v1alpha3.MCPToolBinding) (string, string) {
 	t.Helper()
 	kube := interactionKubeClient(t)
 	if err := kube.Create(t.Context(), server); err != nil {
@@ -1199,6 +1199,7 @@ func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alp
 			t.Errorf("delete interaction RemoteMCPServer: %v", err)
 		}
 	})
+	binding.Server = v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name, Namespace: server.Namespace}
 	nativeName := translator.MCPRuntimeName("kagent", server)
 	var modelURL string
 	toolName := "add_numbers"
@@ -1229,10 +1230,7 @@ func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alp
 			ModelConfig:  &v1alpha3.ModelConfigReference{Name: model.Name},
 			Description:  "MCP interaction E2E fixture",
 			SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
-			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-				Server:          v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name, Namespace: server.Namespace},
-				RequireApproval: requireApproval,
-			}}},
+			Tools:        []v1alpha3.ToolBinding{{MCP: &binding}},
 		},
 	}
 	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)

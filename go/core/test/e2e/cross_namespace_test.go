@@ -77,7 +77,7 @@ func TestCrossNamespaceMCPCredentialDelivery(t *testing.T) {
 			AllowedNamespaces: &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromAll},
 			HeadersFrom:       []v1alpha3.ValueRef{{Name: "X-Shared-Token", ValueFrom: &v1alpha3.ValueSource{Type: v1alpha3.SecretValueSource, Name: secret.Name, Key: "token"}}},
 		}}
-		template, _ := createMCPReferenceTemplate(t, harness, server, false)
+		template, _ := createMCPReferenceTemplate(t, harness, server, v1alpha3.MCPToolBinding{})
 		fixture := newInteractionFixtureForTemplate(t, harness, interactionTarget(t), template)
 		_, _, task := fixture.send(t, "Add 3 and 5 using the configured MCP server.")
 		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
