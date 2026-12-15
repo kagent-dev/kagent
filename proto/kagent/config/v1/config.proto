@@ -249,6 +249,13 @@ message SubstrateConfig {
     uri: true
     pattern: "^https://[^/?#]+"
   }];
+  // The router's CONNECT listener for sandbox tunnels. https uses the same
+  // ca_file and client_cert_file mTLS as router_url; http is plaintext h2c for
+  // development only.
+  optional string router_connect_url = 6 [(buf.validate.field).string = {
+    uri: true
+    pattern: "^https?://[^/?#]+"
+  }];
 }
 
 message SessionsConfig {

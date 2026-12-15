@@ -317,6 +317,57 @@ The MCP process tools include `exit_code` only when state is
 request acknowledges signal delivery; use `get_sandbox_process` to observe exit.
 An interrupted file write reports an error and does not reserve lifecycle access.
 
+## Application access
+
+Applications listening inside a sandbox are reached through byte tunnels, not
+through the guest API. The access path is:
+
+```mermaid
+flowchart LR
+    C[Client] -- "h2 CONNECT sandbox-uuid.sandboxes.kagent.dev:port" --> GW[kagent API listener]
+    GW -- "h2 CONNECT actor:port over mTLS" --> R[Atenet router connect listener]
+    R --> A[Actor port]
+```
+
+The kagent API listener accepts HTTP/2 `CONNECT` (h2c without TLS, h2 with TLS)
+ahead of its HTTP routes; gRPC requests are unaffected. The request authority,
+`<sandbox-uuid>.sandboxes.kagent.dev:<port>`, is the only routing key; session
+and agent IDs are not targets. Only `CONNECT` requests whose host is under
+`sandboxes.kagent.dev` reach the tunnel handler; other `CONNECT` requests fall
+through to the normal HTTP routes. The name is a routing label in the
+`:authority`, not a DNS name: clients connect to the kagent API address. Requests use the API's normal authentication. Establishing a tunnel
+requires `update` on the sandbox and a READY, unexpired sandbox; authorization
+is checked once, when the tunnel opens. Kagent resolves the Actor from storage
+and dials the router's connect listener (`config.substrate.routerConnectUrl`)
+with `ate-target-actor` set by kagent. No caller header or credential is
+forwarded to the router or the application.
+
+Ports 1–65535 are addressable except reserved ports; port 80 is the guest control
+API. Failures are reported before any tunnel bytes as plain-text responses
+marked `Cache-Control: private, no-store`:
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Malformed authority under `sandboxes.kagent.dev`, non-UUID sandbox ID, or port out of range |
+| 401 | Unauthenticated |
+| 403 | `update` on the sandbox is denied |
+| 404 | Sandbox is unknown or not visible to the caller |
+| 409 | Sandbox is not READY |
+| 410 | Sandbox has expired or was deleted |
+| 421 | Port is reserved |
+| 502 | Router refused the tunnel, for example nothing listens on the port |
+| 503 | Router is unreachable |
+| 505 | `CONNECT` over HTTP/1.x |
+
+On success kagent responds 200 and copies bytes in both directions without
+parsing or buffering application data. A tunnel ends when either side closes it
+or when the sandbox reaches its expiry; a client half-close is passed upstream.
+
+The Substrate router terminates the CONNECT and routes the tunneled bytes
+through its HTTP connection manager, so applications must speak HTTP/1.1 or
+HTTP/2 on tunneled ports. HTTP upgrades such as WebSocket stream in both
+directions; raw TCP protocols are rejected by the router.
+
 ## CLI access
 
 `kagent sandbox` uses the CLI's existing API connection, identity, and TLS
@@ -335,6 +386,17 @@ the command. Interrupted observation does not kill or restart remote work.
 binary data through the public gRPC file API, up to its 64 MiB limit. Downloads
 stage beside the local destination and replace it only after a complete transfer.
 Uploads replace the remote destination and may leave partial writes on failure.
+
+`proxy ID [LOCAL_PORT:]REMOTE_PORT...` forwards local ports to sandbox ports in
+the manner of `kubectl port-forward`. It checks the sandbox with `GetSandbox`,
+listens on `--address` (default `127.0.0.1`), and opens one HTTP/2 `CONNECT`
+tunnel per accepted connection through the gateway URL, sharing one gateway
+connection. A local port of `0` selects a free port; remote port 80 is reserved.
+Forwarded ports must serve HTTP, as described in [Application access](#application-access).
+Tunnels refused with 502 are retried for about ten seconds while the application
+starts. The command exits nonzero if no tunnel has opened before one fails;
+later failures close only the affected local connection. `--timeout` bounds only
+the preflight.
 
 With `-o json`, `exec` and `wait` emit newline-delimited `started`, `output`,
 `finished`, and `interrupted` events. Records retain the sandbox/process IDs and

@@ -45,6 +45,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	kagentv1alpha3 "github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/a2agateway"
 	"github.com/kagent-dev/kagent/go/core/internal/controller"
@@ -55,6 +56,7 @@ import (
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/internal/mcp"
 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
+	"github.com/kagent-dev/kagent/go/core/internal/sandboxtunnel"
 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
 	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
@@ -443,6 +445,11 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	defer guests.Close()
+	tunnels, err := substrate.NewRouterConnectDialer(cfg.GetSubstrate())
+	if err != nil {
+		return err
+	}
+	defer tunnels.Close()
 	policy := substrate.SandboxPolicy{
 		GuestImage: cfg.GetSandboxes().GetGuestImage(),
 		CPU:        cfg.GetSandboxes().GetCpu(),
@@ -495,6 +502,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	}
 	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
 	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))
+	httpHandler := routeConnect(sandboxTunnelHandler(sandboxtunnel.NewHandler(sandboxes, tunnels, authenticator)), mux)
 	server, err := grpcserver.New(grpcserver.Config{
 		MethodPolicies:        policies,
 		RegisterServices:      opts.GRPCServices,
@@ -525,7 +533,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		SandboxService:         sandboxes,
 		CheckpointService:      checkpoints,
 		A2AHandler:             gateway,
-		HTTPHandler:            mux,
+		HTTPHandler:            httpHandler,
 	})
 	if err != nil {
 		return err
@@ -536,6 +544,27 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	group.Go(func() error { return manager.Start(ctx) })
 	group.Go(func() error { return server.Start(ctx) })
 	return group.Wait()
+}
+
+// sandboxTunnelHandler instruments tunnel. otelhttp otherwise takes
+// server.address and server.port from the CONNECT authority, which names a
+// sandbox, so every sandbox would create its own metric series. Port 0 makes
+// otelhttp omit server.port.
+func sandboxTunnelHandler(tunnel http.Handler) http.Handler {
+	return otelhttp.NewHandler(tunnel, "sandbox-tunnel", otelhttp.WithServerName(sandboxapi.TunnelDomain+":0"))
+}
+
+// routeConnect sends CONNECTs to sandbox tunnel authorities to connect and
+// everything else to next. ServeMux cannot route CONNECT by path because its
+// target is an authority.
+func routeConnect(connect, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect && sandboxtunnel.IsTunnelAuthority(r.Host) {
+			connect.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // mergePolicies overlays a consumer's method policies onto core's defaults.
