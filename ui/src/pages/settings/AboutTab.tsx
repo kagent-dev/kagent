@@ -89,7 +89,7 @@ export function AboutTab() {
   const theme = useTheme();
   const version = productVersion(env("VERSION"), env("COMMIT"), env("BUILD_DATE"));
 
-  if (!version || (!version.release && !version.commit)) {
+  if (!version) {
     return (
       <p data-testid="about-empty" css={{ margin: 0, color: theme.color.textMuted }}>
         Version unknown.
@@ -116,7 +116,7 @@ export function AboutTab() {
           background: theme.color.surfaceCard,
         }}
       >
-        {version.release ? (
+        {version.tag ? (
           <Row label="Version" testId="about-version">
             <span data-testid="about-version-value" css={value}>
               {version.tag}

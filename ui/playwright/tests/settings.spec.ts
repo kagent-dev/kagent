@@ -145,18 +145,23 @@ test("settings: a placeholder version with a commit shows only the commit", asyn
   await expect(page.getByRole("button", { name: "Copy commit" })).toBeVisible();
 });
 
-test("settings: a placeholder version with no commit says the version is unknown", async ({
+test("settings: a placeholder version with no commit shows it as the chip does, without release notes", async ({
   page,
 }) => {
-  await serveConfig(page, { VERSION: "0.0.0", BUILD_DATE: "2026-12-10T08:30:00Z" });
+  await serveConfig(page, { VERSION: "v0.0.0-abc1234", BUILD_DATE: "2026-12-10T08:30:00Z" });
   await loadPage(page, "/settings?tab=about", { title: "Settings" });
 
-  await expect(page.getByTestId("about-empty")).toHaveText("Version unknown.");
-  await expect(page.getByTestId("about")).toHaveCount(0);
-  await expect(page.getByTestId("about-build")).toHaveCount(0);
+  await expect(page.getByTestId("sidebar-version-chip")).toHaveText("0.0.0-abc1234");
+  await expect(page.getByTestId("about-version-value")).toHaveText("0.0.0-abc1234");
+  await expect(page.getByRole("button", { name: "Copy version" })).toBeVisible();
+  await expect(page.getByTestId("about-commit")).toHaveCount(0);
+  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
+  await expect(page.getByTestId("about-empty")).toHaveCount(0);
 });
 
 test("settings: a failed copy says so on the button", async ({ page }) => {
+  // A fake clock keeps the button from resetting to "Copy" mid-assertion.
+  await page.clock.install();
   await page.addInitScript(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
     document.execCommand = () => false;

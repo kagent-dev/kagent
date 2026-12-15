@@ -127,6 +127,13 @@ describe("productVersion", () => {
       localBuild: false,
       release: false,
     });
+    // About shows the tag as its Version row, with no release notes.
+    expect(productVersion("v0.0.0-abc1234", "")).toMatchObject({
+      value: "0.0.0-abc1234",
+      tag: "0.0.0-abc1234",
+      commit: "",
+      releaseNotesUrl: "",
+    });
   });
 
   it.each(["2026.11.1-patch.0", "1.2.3-rc.1", "1.0.0-beta-2", "0.0.10", "10.0.0-1"])(
