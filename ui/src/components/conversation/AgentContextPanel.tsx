@@ -412,8 +412,8 @@ function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
 function toolCountLabel({ allTools, selected, discovered }: ServerToolGroup): string {
   const total = discovered?.length;
   const tools = (n: number) => (n === 1 ? "tool" : "tools");
-  if (allTools) return total ? `All ${total}` : "All tools";
-  return total ? `${selected.length} of ${total}` : `${selected.length} ${tools(selected.length)}`;
+  if (allTools) return total ? `All ${total} ${tools(total)}` : "All tools";
+  return total ? `${selected.length} of ${total} ${tools(total)}` : `${selected.length} ${tools(selected.length)}`;
 }
 
 /** One MCP server's tools, as a collapsible group; the server name in the header is a link. */
@@ -439,20 +439,32 @@ function ServerTools({
       name={group.ref}
       open={open}
       onToggle={onToggle}
-      count={toolCountLabel(group)}
       testId="conversation-agent-context-server"
       heading={
-        <ResourceLink
-          mono
-          to={to}
-          state={back}
-          icon={resourceIcons.mcpServer}
-          aria-label={`Open MCP server ${group.ref}`}
-          data-testid="conversation-agent-context-server"
-          css={{ justifySelf: "start" }}
-        >
-          {group.ref}
-        </ResourceLink>
+        // The count sits under the name so the name has the panel's width, and the name breaks only after its namespace.
+        <span css={{ display: "grid", minWidth: 0 }}>
+          <ResourceLink
+            mono
+            to={to}
+            state={back}
+            icon={resourceIcons.mcpServer}
+            aria-label={`Open MCP server ${group.ref}`}
+            data-testid="conversation-agent-context-server"
+            css={{ justifySelf: "start", overflowWrap: "anywhere" }}
+          >
+            {group.ref.split(/(?<=\/)/).map((part) => (
+              <span key={part} css={{ whiteSpace: "nowrap" }}>
+                {part}
+              </span>
+            ))}
+          </ResourceLink>
+          <span
+            data-testid="conversation-agent-context-server-count"
+            css={{ paddingInlineStart: 20, fontSize: 11, lineHeight: "16px", fontVariantNumeric: "tabular-nums" }}
+          >
+            {toolCountLabel(group)}
+          </span>
+        </span>
       }
     >
       {names.length ? (
