@@ -325,7 +325,8 @@ func createTransport(ctx context.Context, params mcpServerParams) (mcpsdk.Transp
 // higher-priority sources win on collision:
 //  1. propagateToken: when true, Authorization is read from the incoming A2A
 //     CallContext and forwarded unconditionally (independent of allowedHeaders).
-//  2. allowedHeaders: explicit per-header forwarding from the A2A CallContext.
+//  2. allowedHeaders: explicit per-header forwarding from the A2A CallContext,
+//     on POSTs made while a tool listing or call is in progress.
 //  3. headerProvider: runtime headers derived from ADK context, such as STS tokens.
 //  4. headers: static key/value pairs configured on the MCP server spec.
 //
@@ -361,9 +362,13 @@ func (rt *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 		}
 	}
 
-	// Forward explicitly allowed headers from the incoming A2A request.
-	for k, v := range allowedRequestHeaders(req.Context(), rt.allowedHeaders) {
-		req.Header.Set(k, v)
+	// Forward explicitly allowed headers from the incoming A2A request, only on
+	// a call's own requests: the shared session's stream, close, replies and
+	// reconnects keep the context of whichever caller opened it.
+	if traceMCPRequest(req) {
+		for k, v := range allowedRequestHeaders(req.Context(), rt.allowedHeaders) {
+			req.Header.Set(k, v)
+		}
 	}
 
 	// Dynamic headers (e.g., STS access tokens) override propagated/allowed headers.
