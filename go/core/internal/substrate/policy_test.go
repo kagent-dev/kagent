@@ -109,7 +109,7 @@ func TestCompileActorEgressPolicyExtensions(t *testing.T) {
 		})}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			policy, err := compileActorEgressPolicy(t.Context(), "team", access, testControlPlaneURL, test.compilers)
+			policy, err := compileActorEgressPolicy(t.Context(), "team", access, testControlPlaneURL, "", test.compilers)
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				require.Nil(t, policy)
@@ -123,7 +123,7 @@ func TestCompileActorEgressPolicyExtensions(t *testing.T) {
 
 func TestCompileActorEgressPolicyWithoutExtensionsLeavesTargetsUnbound(t *testing.T) {
 	target := egresspolicy.GatewayTarget{Origin: "https://api.example.com:443", Header: "authorization", Prefix: "Bearer "}
-	policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{target.Origin}, TokenPassthroughTargets: []egresspolicy.GatewayTarget{target}}, testControlPlaneURL, nil)
+	policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{target.Origin}, TokenPassthroughTargets: []egresspolicy.GatewayTarget{target}}, testControlPlaneURL, "", nil)
 	require.NoError(t, err, "runtimes forward the caller token without an extension")
 	require.Empty(t, policy.GetRules()[0].GetHttps().GetEffects().GetReplaceHeaders())
 }
@@ -172,7 +172,7 @@ func TestActorJWTHeaderUsesGatewayMinting(t *testing.T) {
 func TestGoldenPolicyComposesBootstrapAndGit(t *testing.T) {
 	t.Run("Given private Git access, when compiling golden policy, assert that bootstrap and Git keep distinct credentials", func(t *testing.T) {
 		access := egress.Access{Destinations: []string{"https://git.example"}, Credentials: []egress.Credential{{Origin: "https://git.example", Header: "Authorization", URI: "ate-secret://k8s.io/default/team/git/header"}}}
-		policy, err := bootstrapEgressPolicy("team", "https://controller.example", &access)
+		policy, err := bootstrapEgressPolicy("team", "https://controller.example", "", &access)
 		require.NoError(t, err)
 		require.Len(t, policy.Rules, 2)
 		headers, err := policyHeaders(&ateapipb.EgressPolicy{Rules: policy.Rules})
@@ -186,13 +186,66 @@ func TestGoldenPolicyComposesBootstrapAndGit(t *testing.T) {
 	})
 	t.Run("Given Git on the bootstrap origin, when compiling its Authorization grant, assert that the conflict is rejected", func(t *testing.T) {
 		access := egress.Access{Destinations: []string{"https://CONTROLLER.example:443"}, Credentials: []egress.Credential{{Origin: "https://controller.example", Header: "Authorization", URI: "ate-secret://k8s.io/default/team/git/header"}}}
-		_, err := bootstrapEgressPolicy("team", "https://controller.example", &access)
+		_, err := bootstrapEgressPolicy("team", "https://controller.example", "", &access)
 		require.ErrorContains(t, err, "conflicting")
 	})
 	t.Run("Given duplicate bootstrap access without credentials, when composing policy, assert that one rule retains bootstrap authority", func(t *testing.T) {
-		policy, err := bootstrapEgressPolicy("team", "https://controller.example", &egress.Access{Destinations: []string{"https://CONTROLLER.example:443"}})
+		policy, err := bootstrapEgressPolicy("team", "https://controller.example", "", &egress.Access{Destinations: []string{"https://CONTROLLER.example:443"}})
 		require.NoError(t, err)
 		require.Len(t, policy.Rules, 1)
 		require.Equal(t, []string{"kagent-bootstrap"}, policy.Rules[0].GetHttps().GetEffects().GetReplaceHeaders()[0].GetActorJwt().GetAudiences())
+	})
+}
+
+func TestClusterServiceAliases(t *testing.T) {
+	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
+	hostnames := func(policy *ateapipb.EgressPolicy) (https, http []string) {
+		for _, rule := range policy.GetRules() {
+			https = append(https, rule.GetHttps().GetHostnames()...)
+			http = append(http, rule.GetHttp().GetHostnames()...)
+		}
+		return https, http
+	}
+
+	t.Run("Given a control plane named by its .svc name, when the actor policy is compiled, assert that the cluster-domain name is allowed without credentials", func(t *testing.T) {
+		controlPlane := "https://" + shortName + ":8443"
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{controlPlane}}, controlPlane, "cluster.local", nil)
+		require.NoError(t, err)
+		require.Len(t, policy.GetRules(), 2)
+		require.Equal(t, []string{shortName}, policy.GetRules()[0].GetHttps().GetHostnames())
+		require.Len(t, policy.GetRules()[0].GetHttps().GetEffects().GetReplaceHeaders(), 1, "the Actor JWT stays on the name the actor connects to")
+		alias := policy.GetRules()[1].GetHttps()
+		require.Equal(t, []string{fullName}, alias.GetHostnames())
+		require.Equal(t, []int32{8443}, alias.GetPorts().GetNumbers())
+		require.Nil(t, alias.GetEffects())
+	})
+
+	t.Run("Given a control plane named by its .svc name, when the bootstrap policy is compiled, assert that the cluster-domain name is allowed", func(t *testing.T) {
+		policy, err := bootstrapEgressPolicy("team", "https://"+shortName+":8443", "cluster.local", nil)
+		require.NoError(t, err)
+		https, _ := hostnames(&ateapipb.EgressPolicy{Rules: policy.GetRules()})
+		require.Equal(t, []string{shortName, fullName}, https)
+	})
+
+	t.Run("Given a destination that already lists the cluster-domain name, when the actor policy is compiled, assert that no second rule is added for it", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"http://" + shortName + ":8083", "http://" + fullName + ":8083"}}, testControlPlaneURL, "cluster.local", nil)
+		require.NoError(t, err)
+		_, http := hostnames(policy)
+		require.ElementsMatch(t, []string{shortName, fullName}, http)
+	})
+
+	t.Run("Given destinations outside the cluster, when the actor policy is compiled, assert that only the listed names are allowed", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"https://api.example.com", "https://*.team.svc", "http://" + fullName + ":8083"}}, testControlPlaneURL, "cluster.local", nil)
+		require.NoError(t, err)
+		https, http := hostnames(policy)
+		require.ElementsMatch(t, []string{"api.example.com", "*.team.svc"}, https)
+		require.Equal(t, []string{fullName}, http)
+	})
+
+	t.Run("Given no cluster domain, when the actor policy is compiled, assert that only the .svc name is allowed", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{testControlPlaneURL}}, testControlPlaneURL, "", nil)
+		require.NoError(t, err)
+		_, http := hostnames(policy)
+		require.Equal(t, []string{shortName}, http)
 	})
 }

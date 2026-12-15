@@ -174,3 +174,24 @@ tests:
           value: [IPv6]
       - notExists:
           path: spec.ipFamilyPolicy
+
+  - it: should not expose a TLS port by default
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+
+  - it: should expose the TLS port beside the plaintext port when controller TLS is enabled
+    set:
+      controller.tls.enabled: true
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 8083
+      - contains:
+          path: spec.ports
+          content:
+            port: 8443
+            targetPort: 8443
+            protocol: TCP
+            name: controller-tls

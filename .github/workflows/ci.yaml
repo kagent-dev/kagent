@@ -137,6 +137,11 @@ jobs:
                 secretName: e2e-push-signing
             service:
               type: LoadBalancer
+            # The microVM jobs run every runtime over the TLS listener; the
+            # gVisor jobs keep the release default of plaintext.
+            tls:
+              enabled: ${{ matrix.sandbox_class == 'microvm' }}
+              runtimes: ${{ matrix.sandbox_class == 'microvm' }}
             # Check startup promptly across restart tests, keeping a 60s budget.
             startupProbe:
               httpGet:

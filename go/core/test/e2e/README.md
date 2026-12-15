@@ -215,13 +215,16 @@ CI runs separate gVisor and Cloud Hypervisor jobs in parallel on Blacksmith.
 The Cloud Hypervisor job first checks that `/dev/kvm` can create a VM, then
 mounts it into Kind and installs Substrate's pinned microVM assets and
 `SandboxConfig`. A runner without nested KVM fails that job before image builds.
+The Cloud Hypervisor jobs also set `controller.tls.enabled` and
+`controller.tls.runtimes`, so every runtime there calls the control plane over the
+TLS listener. The gVisor jobs keep the release default of plaintext.
 Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 `e2e-logs-gvisor-concurrent` or `e2e-logs-microvm-exclusive`.
 
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-rc.1 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.4 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.

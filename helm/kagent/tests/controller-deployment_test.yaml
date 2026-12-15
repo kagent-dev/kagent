@@ -466,3 +466,51 @@ tests:
             name: metrics
             containerPort: 9443
             protocol: TCP
+
+  - it: should not mount a serving certificate by default
+    template: controller-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: controller-tls
+      - notContains:
+          path: spec.template.spec.containers[0].ports
+          any: true
+          content:
+            name: https
+
+  - it: should mount a ServiceDNS serving certificate and open the TLS port when controller TLS is enabled
+    template: controller-deployment.yaml
+    set:
+      controller.tls.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: controller-tls
+            projected:
+              sources:
+                - podCertificate:
+                    signerName: servicedns.podcert.ate.dev/identity
+                    keyType: ECDSAP256
+                    credentialBundlePath: credential-bundle.pem
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: controller-tls
+            mountPath: /run/kagent-controller-tls
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: https
+            containerPort: 8443
+            protocol: TCP
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: http
+            containerPort: 8083
+            protocol: TCP

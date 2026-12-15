@@ -343,6 +343,14 @@ match the Substrate egress policy without search-domain expansion.
 {{- end -}}
 
 {{/*
+Controller TLS host:port. The Substrate ServiceDNS signer issues the serving
+certificate for <service>.<namespace>.svc only, so the cluster domain is left off.
+*/}}
+{{- define "kagent.controllerTLSServiceAuthority" -}}
+{{- printf "%s-controller.%s.svc:%d" (include "kagent.fullname" .) (include "kagent.namespace" .) (.Values.controller.tls.port | int) -}}
+{{- end -}}
+
+{{/*
 imagePullSecrets from global values (for subchart usage).
 Reads .Values.global.imagePullSecrets set by the parent chart.
 */}}

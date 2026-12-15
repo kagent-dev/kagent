@@ -253,6 +253,20 @@ controller:
   # Mount rotating Substrate PodIdentity/ServiceDNS credentials.
   substrateClientCertificate:
     enabled: false
+  # Serve the controller API over TLS on a second port. The plaintext port keeps
+  # serving, so existing sessions are unaffected. The serving certificate is a
+  # rotating Substrate ServiceDNS pod certificate for
+  # <fullname>-controller.<namespace>.svc.
+  tls:
+    enabled: false
+    port: 8443
+    # Compile new runtime revisions to call the controller at the TLS port.
+    # Runtimes reach it through the Substrate egress gateway, which verifies
+    # the hosts in the Substrate chart's atenetEgress.serviceDNSHostname
+    # (default *.kagent.svc) against the ServiceDNS CA. Set that value to
+    # *.<namespace>.svc when kagent runs in another namespace.
+    # Sessions on older revisions keep using the plaintext port.
+    runtimes: false
   push:
     signing:
       # Optional operator-managed Secret with an unencrypted PKCS#8 Ed25519 key

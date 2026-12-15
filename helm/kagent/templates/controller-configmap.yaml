@@ -12,8 +12,21 @@
   "database" $database
   "gateway" (dict "publicUrl" $apiURL)
   "push" (dict)
-  "runtimeDefaults" (dict "controlPlaneUrl" $apiURL "gatewayUrl" $apiURL)
+  "runtimeDefaults" (dict "controlPlaneUrl" $apiURL "gatewayUrl" $apiURL "clusterDomain" (.Values.global.clusterDomain | default "cluster.local"))
 -}}
+{{- if and .Values.controller.tls.runtimes (not .Values.controller.tls.enabled) -}}
+{{- fail "controller.tls.runtimes requires controller.tls.enabled" -}}
+{{- end -}}
+{{- if .Values.controller.tls.enabled -}}
+{{- $_ := set $base.server "tls" (dict
+  "bindAddress" (printf ":%v" .Values.controller.tls.port)
+  "certFile" "/run/kagent-controller-tls/credential-bundle.pem"
+  "keyFile" "/run/kagent-controller-tls/credential-bundle.pem"
+) -}}
+{{- end -}}
+{{- if .Values.controller.tls.runtimes -}}
+{{- $_ := set $base.runtimeDefaults "controlPlaneUrl" (printf "https://%s" (include "kagent.controllerTLSServiceAuthority" .)) -}}
+{{- end -}}
 {{- $config := mergeOverwrite $base (deepCopy .Values.config) -}}
 {{- if and $config.sandboxes $config.sandboxes.guestImage -}}
 {{- $_ := set $config.sandboxes "guestImage" (include "kagent.mirroredImage" (dict "root" . "image" $config.sandboxes.guestImage)) -}}

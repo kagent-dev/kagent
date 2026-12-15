@@ -49,6 +49,9 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'controlPlaneUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.example:8083'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'clusterDomain: cluster.example'
 
   - it: mounts one config document and secret files
     template: controller-deployment.yaml
@@ -316,3 +319,47 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'issuer: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:'
+
+  - it: keeps runtimes on the plaintext URL when controller TLS is only enabled
+    template: controller-configmap.yaml
+    set:
+      controller.tls.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :8443\n\s+certFile: /run/kagent-controller-tls/credential-bundle.pem\n\s+keyFile: /run/kagent-controller-tls/credential-bundle.pem'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'bindAddress: :8083'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'controlPlaneUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:8083'
+
+  - it: points new runtime revisions at the certificate's DNS name when controller.tls.runtimes is set
+    template: controller-configmap.yaml
+    set:
+      controller.tls.enabled: true
+      controller.tls.runtimes: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8443'
+
+  - it: lets config.runtimeDefaults.controlPlaneUrl override the TLS runtime URL
+    template: controller-configmap.yaml
+    set:
+      controller.tls.enabled: true
+      controller.tls.runtimes: true
+      config.runtimeDefaults.controlPlaneUrl: https://controller.example.com
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'controlPlaneUrl: https://controller.example.com'
+
+  - it: rejects controller.tls.runtimes without the TLS listener
+    template: controller-deployment.yaml
+    set:
+      controller.tls.runtimes: true
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.tls.runtimes requires controller.tls.enabled
