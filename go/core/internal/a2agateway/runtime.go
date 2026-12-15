@@ -3,6 +3,8 @@ package a2agateway
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
@@ -81,10 +83,10 @@ func (u *upstreamAuthInterceptor) Before(ctx context.Context, req *a2aclient.Req
 			return ctx, nil, err
 		}
 	}
+	// The authenticator's values replace any a caller forwarded under the same
+	// name, because runtimes read only the first value of a header.
 	for key, values := range httpRequest.Header {
-		for _, value := range values {
-			req.ServiceParams.Append(key, value)
-		}
+		req.ServiceParams[strings.ToLower(key)] = slices.Clone(values)
 	}
 	req.ServiceParams["ate-target-actor"] = []string{u.targetActor}
 	return ctx, nil, nil
