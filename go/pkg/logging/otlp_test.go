@@ -8,12 +8,14 @@ import (
 	"testing"
 	"time"
 
+	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 var (
@@ -86,6 +88,29 @@ func TestOTLPBridge(t *testing.T) {
 					t.Errorf("scope = %q %q", got.Name, got.SchemaURL)
 				}
 			})
+		}
+	})
+
+	t.Run("Given the bridge is on, when a record carries named string IDs, assert that the exported attributes carry the ID values", func(t *testing.T) {
+		fixture := newBridgeFixture(t).GivenLogger("info", WithOTLP(true))
+		fixture.logger = fixture.logger.With("reconcileID", types.UID("1a7cd541-b625-438f-b9b1-1723bcab31ab"))
+		record := fixture.
+			WhenLogged(context.Background(), slog.LevelInfo, "task failed", "task_id", a2atype.TaskID("01a279e4-4c78-7595-93ca-1ff0127375a4")).
+			AssertThatExportedCount(1)[0]
+		attributes := map[string]string{}
+		record.WalkAttributes(func(kv attribute.KeyValue) bool {
+			attributes[string(kv.Key)] = kv.Value.AsString()
+			return true
+		})
+		want := map[string]string{
+			"component":   "test",
+			"task_id":     "01a279e4-4c78-7595-93ca-1ff0127375a4",
+			"reconcileID": "1a7cd541-b625-438f-b9b1-1723bcab31ab",
+		}
+		for key, value := range want {
+			if attributes[key] != value {
+				t.Errorf("%s = %q, want %q", key, attributes[key], value)
+			}
 		}
 	})
 

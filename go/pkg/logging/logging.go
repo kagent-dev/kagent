@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"reflect"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -66,12 +67,72 @@ func (h otlpHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.Handler.Enabled(ctx, level)
 }
 
+func (h otlpHandler) Handle(ctx context.Context, record slog.Record) error {
+	normalized := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
+	record.Attrs(func(attr slog.Attr) bool {
+		normalized.AddAttrs(normalizeAttr(attr))
+		return true
+	})
+	return h.Handler.Handle(ctx, normalized)
+}
+
 func (h otlpHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return otlpHandler{h.Handler.WithAttrs(attrs), h.level}
+	normalized := make([]slog.Attr, len(attrs))
+	for i, attr := range attrs {
+		normalized[i] = normalizeAttr(attr)
+	}
+	return otlpHandler{h.Handler.WithAttrs(normalized), h.level}
 }
 
 func (h otlpHandler) WithGroup(name string) slog.Handler {
 	return otlpHandler{h.Handler.WithGroup(name), h.level}
+}
+
+// normalizeAttr converts named scalar values to their underlying slog kinds.
+// The otelslog bridge matches only builtin types on KindAny values and
+// otherwise renders them as "unhandled: (Type) value".
+func normalizeAttr(attr slog.Attr) slog.Attr {
+	attr.Value = normalizeValue(attr.Value)
+	return attr
+}
+
+func normalizeValue(value slog.Value) slog.Value {
+	switch value.Kind() {
+	case slog.KindAny:
+		any := value.Any()
+		if any == nil {
+			return value
+		}
+		if _, ok := any.(error); ok {
+			return value
+		}
+		if _, ok := any.(slog.LogValuer); ok {
+			return value
+		}
+		reflected := reflect.ValueOf(any)
+		switch reflected.Kind() {
+		case reflect.String:
+			return slog.StringValue(reflected.String())
+		case reflect.Bool:
+			return slog.BoolValue(reflected.Bool())
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return slog.Int64Value(reflected.Int())
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			return slog.Uint64Value(reflected.Uint())
+		case reflect.Float32, reflect.Float64:
+			return slog.Float64Value(reflected.Float())
+		}
+		return value
+	case slog.KindGroup:
+		attrs := value.Group()
+		normalized := make([]slog.Attr, len(attrs))
+		for i, attr := range attrs {
+			normalized[i] = normalizeAttr(attr)
+		}
+		return slog.GroupValue(normalized...)
+	default:
+		return value
+	}
 }
 
 // traceHandler adds the trace context of the record's span, using the field
