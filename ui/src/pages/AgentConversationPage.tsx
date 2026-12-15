@@ -12,7 +12,8 @@ import { ShareDialog } from "@/components/conversation/ShareDialog";
 import { AgentRail } from "@/components/agent/AgentRail";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
-import { AgentContextAside, agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside } from "@/components/conversation/AgentContextAside";
+import { agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/agentSurface";
 import { ConversationDetailsModal } from "@/components/conversation/ConversationDetailsModal";
 import { SnapshotDetailsModal } from "@/components/conversation/SnapshotDetailsModal";
 import { SnapshotRenameDialog } from "@/components/conversation/SnapshotRenameDialog";
@@ -821,20 +822,7 @@ export function AgentConversationPage() {
                conversation, not two separate parts of a page. The composer paints its
                own fade above itself, which is the separation that was wanted. */
             gap: theme.space(2),
-            /*
-             * The panel owns its height, and the transcript scrolls inside it.
-             *
-             * It used to be `min-height: 64vh` with the page doing the scrolling, which
-             * meant the composer sat at the end of the content — so its position was a
-             * function of how much had been said. Clicking between conversations moved
-             * it by whatever the difference in transcript length happened to be, and
-             * loading one moved it twice: once for the skeleton, once for the messages.
-             * That is the flicker.
-             *
-             * Fixed to the viewport instead: everything under the header. The transcript is the part that scrolls, so the message box
-             * is in the same place in every conversation and stays there while one
-             * loads.
-             */
+            // Fixed to the space under the header; only the transcript scrolls, so the message box never moves.
             ...agentSurfaceMain(theme.layout.headerHeight),
           }}
         >

@@ -11,7 +11,8 @@ import {
   ConversationComposer,
   type ConversationComposerHandle,
 } from "@/components/conversation/ConversationComposer";
-import { AgentContextAside, agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/AgentContextAside";
+import { AgentContextAside } from "@/components/conversation/AgentContextAside";
+import { agentSurfaceMain, agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/agentSurface";
 import { AgentContextPanel } from "@/components/conversation/AgentContextPanel";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useAgentRuntime, useOwnAgentConversations } from "@/api";

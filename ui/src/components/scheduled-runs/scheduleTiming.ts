@@ -58,9 +58,9 @@ export function localZoneName(now = new Date()): string {
     .find((part) => part.type === "timeZoneName")?.value ?? "local";
 }
 
-/** A zone's short name ("UTC", "PDT", "CET"), trying en-GB for European names; the IANA name when only an offset exists. */
+/** A zone's short name ("UTC", "PDT", "CET"), trying en-GB for European names en-US lacks; the IANA name when only an offset exists. */
 export function zoneAbbreviation(timeZone: string, now = new Date()): string {
-  for (const locale of [undefined, "en-GB"]) {
+  for (const locale of ["en-US", "en-GB"]) {
     try {
       // Chromium writes London's winter zone as "GMT+0".
       const name = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: "short" })

@@ -12,7 +12,7 @@ import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { AgentSchedules } from "@/components/agent/AgentSchedules";
 import { useAgentSchedules } from "@/components/agent/useAgentSchedules";
 import { AgentStructure, AgentStructureSkeleton } from "@/components/agent/AgentStructure";
-import { agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { agentSurfaceRow } from "@/components/conversation/agentSurface";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
 import { useUrlState, useUrlStateWriter } from "@/router/useUrlState";

@@ -138,8 +138,7 @@ export function ScheduledRunsPage() {
             render: (_, row) => row.agent?.name || "—" },
           { title: "Namespace", key: "namespace", ...sortBy("namespace", byText<ScheduledRun>((row) => row.agent?.namespace ?? "")),
             render: (_, row) => row.agent?.namespace || "—" },
-          { title: "Schedule", key: "schedule", ...sortBy("schedule", byText<ScheduledRun>((row) =>
-              row.config ? `${scheduleDescription(row.config.schedule)} ${row.config.timeZone || "UTC"}` : "")),
+          { title: "Schedule", key: "schedule",
             render: (_, row) => row.config ? <>
               <ScheduleText cron={row.config.schedule} truncate />
               <ScheduleZone timeZone={row.config.timeZone} />

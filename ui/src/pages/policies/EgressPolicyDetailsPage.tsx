@@ -1,11 +1,11 @@
 import { Alert, Button, Card, Descriptions, Skeleton, Space, Table, Tag, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { durationLabel } from "@/components/form/duration";
 import { useTheme } from "@emotion/react";
 import { CircleCheck, CircleDashed, Copy, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { durationLabel } from "@/components/form/duration";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
