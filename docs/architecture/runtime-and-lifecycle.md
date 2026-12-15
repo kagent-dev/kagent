@@ -436,7 +436,9 @@ Session read calls Substrate.
 A client waiting on a task or its push notification sends nothing more, so with
 the setting on, a leader-elected sweeper also recovers crashes in the background.
 Every `sessions.automaticRecoveryInterval` (one minute by default) it reads the
-Actor of each Session a crash can leave stuck and runs the same Revert:
+Actor of each Session a crash can leave stuck and runs the same Revert. It fails
+the turns of every crashed Session before it restores any runtime, so a slow
+restore does not delay another client's notification:
 
 - Selected: a READY Session with an active task, an unpublished result, or a held
   suspension claim, and any Session with an unfinished recovery.
@@ -450,12 +452,14 @@ worker's pod object is deleted. On a node that stops responding while its pod
 object remains, the Actor stays RUNNING and nothing recovers it until Kubernetes
 removes the pod.
 
-An accepted send that ends without a result from the runtime is not retryable.
-The gateway reads the Actor once, with or without the setting, and names the
-failure in the internal error's ErrorInfo metadata:
+A send the runtime may have accepted that ends without a result is not
+retryable. The gateway reads the Actor once, with or without the setting:
 
-- `KAGENT_RUNTIME_CRASHED`: Substrate confirms the crash; the turn will not finish.
-- `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not confirmed; the turn may still finish.
+- Confirmed crash: an internal error with reason `KAGENT_RUNTIME_CRASHED` in its
+  ErrorInfo metadata; the turn will not finish.
+- Unconfirmed, internal failure: the reason is `KAGENT_RUNTIME_UNAVAILABLE`; the
+  turn may still finish.
+- Unconfirmed, timeout: `DEADLINE_EXCEEDED` passes through unchanged.
 
 The task and its push notification carry the outcome. Errors with an A2A reason,
 transport statuses with their own meaning, and the caller's own cancellation or

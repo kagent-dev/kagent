@@ -79,8 +79,15 @@ func crashedTurnFixture(t *testing.T) (*lifecycleTestStore, *lifecycleTestActors
 	t.Helper()
 	store, session := lifecycleFixture(t)
 	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
+	session, task, version := crashTurn(t, store, actors, session)
+	return store, actors, session, task, version
+}
+
+// crashTurn starts the Session's runtime and crashes it during a turn.
+func crashTurn(t *testing.T, store *lifecycleTestStore, actors *lifecycleTestActors, session *apiv1.Session) (*apiv1.Session, *a2a.Task, int64) {
+	t.Helper()
 	var err error
-	session, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider()).Create(t.Context(), session)
+	session, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Create(t.Context(), session)
 	require.NoError(t, err)
 	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("original input"))
 	message.ContextID = session.ContextId
@@ -90,7 +97,7 @@ func crashedTurnFixture(t *testing.T) (*lifecycleTestStore, *lifecycleTestActors
 	version, err := store.CreateRuntimeTask(t.Context(), session.Id, hash[:], task, "")
 	require.NoError(t, err)
 	actors.actors[actorKey("team-a", substrate.ActorName(session.Id))].Status.State = ateapipb.ActorState_ACTOR_STATE_CRASHED
-	return store, actors, session, task, version
+	return session, task, version
 }
 
 func TestCrashedSessionRecoveryRetriesWithoutLosingState(t *testing.T) {
@@ -117,7 +124,7 @@ func TestCrashedSessionRecoveryRetriesWithoutLosingState(t *testing.T) {
 				}
 				return base.RevertActor(ctx, atespace, name)
 			}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			_, err := workflow.Revert(t.Context(), session)
 			require.Error(t, err)
 			failed, err := store.GetSessionByID(t.Context(), session.Id)
@@ -135,7 +142,7 @@ func TestCrashedSessionRecoveryRetriesWithoutLosingState(t *testing.T) {
 			require.ErrorIs(t, store.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), uuid.NewString()), database.ErrConflict)
 			// A retried RevertSession on another workflow instance joins the admitted
 			// operation from PostgreSQL.
-			restarted := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			restarted := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			_, err = restarted.Revert(t.Context(), failed)
 			require.NoError(t, err)
 			ready, err := store.GetSessionByID(t.Context(), session.Id)
@@ -173,7 +180,7 @@ func TestCrashedSessionRecoveryFencesConcurrentWork(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	done := make(chan error, 1)
 	go func() { _, err := workflow.Revert(ctx, session); done <- err }()
 	select {
@@ -228,7 +235,7 @@ func TestSessionRecoveryRequiresConfirmedRecordedActorCrash(t *testing.T) {
 				t.Fatal("unconfirmed crash issued a revert")
 				return nil, nil
 			}
-			returned, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider()).Revert(t.Context(), session)
+			returned, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Revert(t.Context(), session)
 			switch {
 			case test.healthy:
 				require.NoError(t, err)
@@ -248,7 +255,7 @@ func TestSessionRecoveryRequiresConfirmedRecordedActorCrash(t *testing.T) {
 				// The loss is recorded so later sends and reverts need not ask Substrate.
 				require.True(t, database.RuntimeLost(current), "state = %s/%s", current.State, current.Operation)
 				require.Equal(t, a2a.TaskStateFailed, stored.Status.State, "no runtime remains to finish the turn")
-				_, err = NewActorWorkflow(store, &recoveryTestActors{lifecycleTestActors: base, readErr: status.Error(codes.Internal, "Substrate must not be read")}, make(chan struct{}, 1), time.Second, noop.NewMeterProvider()).Revert(t.Context(), current)
+				_, err = NewActorWorkflow(store, &recoveryTestActors{lifecycleTestActors: base, readErr: status.Error(codes.Internal, "Substrate must not be read")}, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Revert(t.Context(), current)
 				require.ErrorIs(t, err, errRuntimeUnrecoverable)
 				return
 			}
@@ -266,7 +273,7 @@ func TestSessionRecoveryRequiresConfirmedRecordedActorCrash(t *testing.T) {
 func TestRuntimeCrashedOnlyObserves(t *testing.T) {
 	t.Run("Given a turn whose runtime crashed, when the crash is observed, assert that it is reported and the turn is left open", func(t *testing.T) {
 		store, actors, session, task, _ := crashedTurnFixture(t)
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 		crashed, err := workflow.RuntimeCrashed(t.Context(), session)
 
@@ -283,7 +290,7 @@ func TestRuntimeCrashedOnlyObserves(t *testing.T) {
 	t.Run("Given a turn on a healthy runtime, when the crash is observed, assert that none is reported", func(t *testing.T) {
 		store, actors, session, _, _ := crashedTurnFixture(t)
 		actors.actors[actorKey("team-a", substrate.ActorName(session.Id))].Status.State = ateapipb.ActorState_ACTOR_STATE_RUNNING
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 		crashed, err := workflow.RuntimeCrashed(t.Context(), session)
 
@@ -294,7 +301,7 @@ func TestRuntimeCrashedOnlyObserves(t *testing.T) {
 	t.Run("Given a turn whose Actor is gone, when the crash is observed, assert that the loss is an error and is not recorded", func(t *testing.T) {
 		store, actors, session, _, _ := crashedTurnFixture(t)
 		delete(actors.actors, actorKey("team-a", substrate.ActorName(session.Id)))
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 		_, err := workflow.RuntimeCrashed(t.Context(), session)
 
@@ -319,7 +326,7 @@ func TestExplicitRevertSeparatesContentionFromRestingState(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Neither check reaches the store or Substrate.
-			workflow := NewActorWorkflow(nil, nil, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			workflow := NewActorWorkflow(nil, nil, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			session := &apiv1.Session{Id: uuid.NewString(), State: test.state, Operation: test.operation}
 			returned, err := workflow.Revert(t.Context(), session)
 			if test.want == nil {
@@ -364,7 +371,7 @@ func TestCrashedSessionRecoversAnOlderResumedTask(t *testing.T) {
 	hash = sha256.Sum256([]byte("resume older task"))
 	_, err = store.UpdateSessionTask(t.Context(), session.Id, waitingVersion, hash[:], older, older, "")
 	require.NoError(t, err)
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	_, err = workflow.Revert(t.Context(), session)
 	require.NoError(t, err)
 	failed, err := store.GetSettledSessionTask(t.Context(), session.Id, string(older.ID), nil)
@@ -393,7 +400,7 @@ func TestExplicitRevertRespectsCheckpointCreation(t *testing.T) {
 		Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID),
 	}, session.Creator, uuid.NewString())
 	require.NoError(t, err)
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider())
 	_, err = workflow.Revert(t.Context(), session)
 	require.ErrorIs(t, err, database.ErrConflict)
 	actor, err := actors.GetActor(t.Context(), "team-a", substrate.ActorName(session.Id))
@@ -415,7 +422,7 @@ func TestExplicitRevertRetiresIdleSuspensionOfCrashedActor(t *testing.T) {
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
 	work, err := store.ClaimSessionQuiescence(t.Context())
 	require.NoError(t, err)
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider())
 	recovered, err := workflow.Revert(t.Context(), session)
 	require.NoError(t, err)
 	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, recovered.State)
@@ -440,7 +447,7 @@ func TestExplicitRevertRejectsCrashObservedBeforeAnotherRevert(t *testing.T) {
 	key := actorKey("team-a", substrate.ActorName(session.Id))
 	var next *a2a.Task
 	paused := &recoveryTestActors{lifecycleTestActors: base, revert: base.RevertActor, afterRead: func(ctx context.Context) {
-		recovered, err := NewActorWorkflow(store, base, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Revert(ctx, session)
+		recovered, err := NewActorWorkflow(store, base, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Revert(ctx, session)
 		require.NoError(t, err)
 		require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, recovered.State)
 		base.mu.Lock()
@@ -454,7 +461,7 @@ func TestExplicitRevertRejectsCrashObservedBeforeAnotherRevert(t *testing.T) {
 		_, err = store.CreateRuntimeTask(ctx, session.Id, hash[:], next, "")
 		require.NoError(t, err)
 	}}
-	_, err := NewActorWorkflow(store, paused, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
+	_, err := NewActorWorkflow(store, paused, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
 	require.ErrorIs(t, err, database.ErrConflict)
 	current, err := store.GetSessionByID(t.Context(), session.Id)
 	require.NoError(t, err)
@@ -472,7 +479,7 @@ func TestExplicitRevertCannotCheckpointDiscardedTerminalState(t *testing.T) {
 	version, err := store.UpdateSessionTask(t.Context(), session.Id, version, hash[:], task, task, "")
 	require.NoError(t, err)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider())
 	_, err = workflow.Revert(t.Context(), session)
 	require.NoError(t, err)
 	_, err = store.ClaimSessionQuiescence(t.Context())
@@ -509,7 +516,7 @@ func TestExplicitRevertPreservesOnlyCapturedWaits(t *testing.T) {
 						Generation: 2, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING},
 					})
 				}
-				_, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
+				_, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
 				require.NoError(t, err)
 				stored, err := store.GetSettledSessionTask(t.Context(), session.Id, string(task.ID), nil)
 				require.NoError(t, err)
@@ -544,7 +551,7 @@ func TestExplicitRevertRetainsWaitCapturedByLaterTurn(t *testing.T) {
 		Atespace: "team-a", URI: "s3://snapshots/later-turn", Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES.String(),
 	}))
 	actors.actors[actorKey("team-a", substrate.ActorName(session.Id))].Status.Snapshots = []*ateapipb.Snapshot{{Generation: 1, Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/later-turn"}}}}
-	_, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
+	_, err = NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
 	require.NoError(t, err)
 	retained, err := store.GetSettledSessionTask(t.Context(), session.Id, string(waiting.ID), nil)
 	require.NoError(t, err)
@@ -578,7 +585,7 @@ func TestDeleteSupersedesCrashRecovery(t *testing.T) {
 				unavailable := &recoveryTestActors{lifecycleTestActors: base, revert: func(context.Context, string, string) (*ateapipb.Actor, error) {
 					return nil, status.Error(codes.Unavailable, "response unavailable")
 				}}
-				_, err := NewActorWorkflow(store, unavailable, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
+				_, err := NewActorWorkflow(store, unavailable, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Revert(t.Context(), session)
 				require.Error(t, err)
 			} else {
 				_, err := store.BeginCrashedSessionRecovery(t.Context(), revertGeneration(t, store, session.Id, base.actors[key].GetMetadata().GetUid()), database.SessionTaskSnapshot{})
@@ -597,7 +604,7 @@ func TestDeleteSupersedesCrashRecovery(t *testing.T) {
 					t.Fatal("an unread or replaced Actor was reverted")
 					return nil, nil
 				}
-				workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider())
+				workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider())
 				for range 2 {
 					admitted, err := store.GetSessionByID(t.Context(), session.Id)
 					require.NoError(t, err)
@@ -615,7 +622,7 @@ func TestDeleteSupersedesCrashRecovery(t *testing.T) {
 			} else {
 				require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT, pending.Operation, "a failed attempt keeps the recovery for a retry")
 			}
-			deleted, err := NewActorWorkflow(store, base, make(chan struct{}, 1), time.Minute, noop.NewMeterProvider()).Delete(t.Context(), pending, false)
+			deleted, err := NewActorWorkflow(store, base, make(chan struct{}, 1), nil, time.Minute, noop.NewMeterProvider()).Delete(t.Context(), pending, false)
 			if test.replaced {
 				require.NotErrorIs(t, err, database.ErrConflict)
 				deleting, err := store.GetSessionByID(t.Context(), session.Id)
@@ -660,7 +667,7 @@ func TestSendRecoveryAnswersTheSend(t *testing.T) {
 			}
 			authorizer := &verbAuthorizer{denied: auth.VerbUpdate, err: test.authErr}
 			sessions := NewService(&serviceTestStore{getResult: session}, authorizer, serviceTestWorkflow{err: test.err})
-			interactions := NewInteractionService(nil, nil, sessions, false, true)
+			interactions := NewInteractionService(nil, nil, sessions, nil, false, true)
 			err := interactions.recoverForSend(serviceTestContext("alice"), session.Id)
 			if test.want == nil {
 				require.NoError(t, err)
@@ -678,7 +685,7 @@ func TestSendRecoveryIsBounded(t *testing.T) {
 	session := &apiv1.Session{Id: uuid.NewString(), State: apiv1.RuntimeState_RUNTIME_STATE_FAILED,
 		Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT}
 	workflow := &blockingRevertWorkflow{stopped: make(chan error, 1)}
-	interactions := NewInteractionService(nil, nil, NewService(&serviceTestStore{getResult: session}, serviceTestAuthorizer{}, workflow), false, true)
+	interactions := NewInteractionService(nil, nil, NewService(&serviceTestStore{getResult: session}, serviceTestAuthorizer{}, workflow), nil, false, true)
 	interactions.recoveryWait = 50 * time.Millisecond
 	ctx, cancel := context.WithCancel(serviceTestContext("alice"))
 	defer cancel()
@@ -728,7 +735,7 @@ func TestRecoverRejectedSendReturnsSessionErrors(t *testing.T) {
 		{name: "permission denied", store: &serviceTestStore{}, authorizer: serviceTestAuthorizer{err: serviceerrors.NewPermissionDenied("denied", nil)}, want: a2a.ErrUnauthorized},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			interactions := NewInteractionService(nil, nil, NewService(test.store, test.authorizer, serviceTestWorkflow{}), false, true)
+			interactions := NewInteractionService(nil, nil, NewService(test.store, test.authorizer, serviceTestWorkflow{}), nil, false, true)
 			message := &a2a.Message{ID: "input", ContextID: uuid.NewString()}
 			err := interactions.RecoverRejectedSend(serviceTestContext("alice"), types.NamespacedName{Namespace: "team-a", Name: "assistant"}, message)
 			require.ErrorIs(t, err, test.want)
@@ -796,7 +803,7 @@ func TestSendRecoversACrashDuringSuspension(t *testing.T) {
 				Agent:     &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
 			store := &suspensionTestStore{reserveErr: test.reserveErr}
 			workflow := &suspensionTestWorkflow{serviceTestWorkflow: serviceTestWorkflow{err: test.revertErr}, store: store, crashed: test.crashed}
-			interactions := NewInteractionService(store, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, workflow), false, !test.disabled)
+			interactions := NewInteractionService(store, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, workflow), nil, false, !test.disabled)
 			const wait = 200 * time.Millisecond
 			interactions.dispatchWait = wait
 			message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("What is 2+2?"))
@@ -872,7 +879,7 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 			if tc.denied {
 				policy.err = serviceerrors.NewPermissionDenied("denied", nil)
 			}
-			svc := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, policy, workflow), false, !tc.disabled)
+			svc := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, policy, workflow), nil, false, !tc.disabled)
 			req := &a2a.SendMessageRequest{Message: &a2a.Message{ID: "opening", ContextID: id}}
 			if tc.optOut {
 				req.Config = &a2a.SendMessageConfig{ReturnImmediately: true}

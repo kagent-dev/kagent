@@ -233,16 +233,36 @@ func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, me
 			return g.interactions.RecoverRejectedSend(ctx, agent, message)
 		}
 	} else if !callerGone && runtimeConnectionLost(sendErr) {
-		// The runtime accepted the input, so the turn is not retryable; say
-		// whether it crashed instead of passing on the router's failure.
-		return g.interactions.LostRuntimeError(ctx, agent, message, sendErr)
+		// The runtime may have accepted the input, so the turn is not retryable;
+		// say whether it crashed instead of passing on the router's failure.
+		return g.lostRuntimeError(ctx, agent, message, sendErr)
 	}
 	return sendErr
 }
 
-// runtimeConnectionLost reports whether err shows that an accepted send got no
-// result from the runtime: an internal failure or a deadline that carries no A2A
-// reason. That is a broken connection or the router's own timeout, and also a
+// lostRuntimeError names the failure of a send that got no result from the
+// runtime: ErrRuntimeCrashed once Substrate confirms the crash, and otherwise
+// sendErr, because the turn may still be running. A timeout already says that and
+// keeps its status; an internal failure gains ReasonRuntimeUnavailable. A crash
+// that cannot be read counts as unconfirmed.
+func (g *Gateway) lostRuntimeError(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, sendErr error) error {
+	crashed, err := g.interactions.RuntimeCrashed(ctx, agent, message)
+	switch {
+	case err != nil:
+		logging.FromContext(ctx).WarnContext(ctx, "observe runtime after a lost send", "session_id", message.ContextID, "error", err)
+	case crashed:
+		return sessionsvc.ErrRuntimeCrashed
+	}
+	if errors.Is(sendErr, context.DeadlineExceeded) {
+		return sendErr
+	}
+	return a2atype.NewError(a2atype.ErrInternalError, sendErr.Error()).
+		WithErrorInfoMeta(map[string]string{"reason": sessionsvc.ReasonRuntimeUnavailable})
+}
+
+// runtimeConnectionLost reports whether err shows that a send the runtime may
+// have accepted got no result: an internal failure or a deadline that carries no
+// A2A reason. That is a broken connection or the router's own timeout, and also a
 // failure the runtime returned as a bare gRPC status, such as an unhandled
 // exception; the gateway cannot tell these apart, and none of them reports the
 // turn's outcome. A failure the runtime's A2A server reported carries a reason and

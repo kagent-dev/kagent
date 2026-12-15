@@ -149,6 +149,21 @@ func (w *ActorWorkflow) admitCrashRecovery(ctx context.Context, session *apiv1.S
 	return operation, err
 }
 
+// settleCrash is the fast half of Revert: it fails the open work of a crashed
+// runtime and admits its revert, which a later Revert executes. It reports whether
+// a revert awaits execution, including one admitted earlier. CrashSweeper settles
+// every Session before it restores any, so a slow restore delays no notification.
+func (w *ActorWorkflow) settleCrash(ctx context.Context, session *apiv1.Session) (bool, error) {
+	if database.CrashRecoveryAdmitted(session) {
+		return true, nil
+	}
+	if !database.LifecycleIdle(session) {
+		return false, nil
+	}
+	operation, err := w.admitCrashRecovery(ctx, session)
+	return operation != nil, err
+}
+
 // RuntimeCrashed reports whether Substrate confirms that the Session's recorded
 // Actor crashed. It changes nothing: a missing or replaced Actor is an error here
 // and is recorded only by Revert or Delete.

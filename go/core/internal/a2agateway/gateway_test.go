@@ -833,8 +833,9 @@ func TestGatewayReportsOnlyRevokedAttemptsAsNotAccepted(t *testing.T) {
 	}
 }
 
-// An accepted send is not retryable, so a connection lost mid-turn must say
-// whether the runtime crashed. An error the runtime itself returned is passed on.
+// A send the runtime may have accepted is not retryable, so a connection lost
+// mid-turn must say whether the runtime crashed. A timeout without a confirmed
+// crash keeps its status, and an error the runtime itself returned is passed on.
 func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
 	connectionLost := func() error {
 		failure := a2atype.NewError(a2atype.ErrInternalError, "upstream connection failed")
@@ -854,6 +855,8 @@ func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
 		crashErr error
 		reason   string
 		checks   int
+		// want is the error the caller sees; nil means an A2A internal error.
+		want error
 	}{
 		{name: "Given a crashed runtime, when the connection is lost, assert that the send reports the crash",
 			failure: connectionLost, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
@@ -863,8 +866,8 @@ func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
 			failure: connectionLost, crashErr: status.Error(codes.Unavailable, "control plane unavailable"), reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
 		{name: "Given a crashed runtime, when the router times out while the caller still waits, assert that the send reports the crash",
 			failure: routerTimeout, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
-		{name: "Given a running runtime, when the router times out while the caller still waits, assert that the send reports an unknown outcome",
-			failure: routerTimeout, reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given a running runtime, when the router times out while the caller still waits, assert that the timeout is passed on unchanged",
+			failure: routerTimeout, checks: 1, want: context.DeadlineExceeded},
 		{name: "Given a crashed runtime, when the runtime returned its own error, assert that the error is passed on unchanged",
 			failure: runtimeError, crashed: true},
 	}
@@ -887,7 +890,11 @@ func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
 					_, err = gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
 				}
 
-				require.ErrorIs(t, err, a2atype.ErrInternalError, "an accepted send must not become retryable")
+				want := scenario.want
+				if want == nil {
+					want = a2atype.ErrInternalError
+				}
+				require.ErrorIs(t, err, want, "a send the runtime may have accepted must not become retryable")
 				require.Equal(t, scenario.reason, errorInfoReason(err))
 				require.Equal(t, scenario.checks, store.crashChecks)
 				require.Zero(t, store.reverts, "naming the failure must not recover the runtime")

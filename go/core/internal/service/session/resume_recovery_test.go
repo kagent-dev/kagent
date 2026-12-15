@@ -145,7 +145,7 @@ func TestResumeRecovery(t *testing.T) {
 				close(attemptDone)
 			}
 			store := &resumeTestStore{}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, nil)
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			workerDone := make(chan struct{})
 			go func() {
@@ -333,7 +333,7 @@ func newResumeFixture(t *testing.T, actors *resumeTestActors) *resumeFixture {
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 	store := &resumeTestStore{}
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Minute, provider)
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Minute, provider)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

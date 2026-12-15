@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -22,9 +24,8 @@ import (
 func TestCrashSweepSettlesTurnsNoClientIsWatching(t *testing.T) {
 	t.Run("Given a turn whose runtime crashed, when the sweeper runs, assert that the turn fails and the runtime is restored without a client request", func(t *testing.T) {
 		store, actors, session, task, _ := crashedTurnFixture(t)
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
 		pushWake := make(chan struct{}, 1)
-		workflow.WakePushOnRecovery(pushWake)
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), pushWake, time.Second, noop.NewMeterProvider())
 		sweeper, err := NewCrashSweeper(store, workflow, time.Hour)
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -49,6 +50,36 @@ func TestCrashSweepSettlesTurnsNoClientIsWatching(t *testing.T) {
 		actor, err := actors.GetActor(t.Context(), "team-a", substrate.ActorName(session.Id))
 		require.NoError(t, err)
 		require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, actor.GetStatus().GetState())
+	})
+
+	t.Run("Given more crashed turns than the sweeper restores at once, when the sweeper runs, assert that every turn fails before any runtime is restored", func(t *testing.T) {
+		store, base, session, task, _ := crashedTurnFixture(t)
+		turns := map[string]a2a.TaskID{session.Id: task.ID}
+		for range crashSweepConcurrency {
+			another, _, err := store.CreateSession(t.Context(), &apiv1.Session{Id: uuid.NewString(), Creator: session.Creator, Agent: session.Agent}, uuid.NewString())
+			require.NoError(t, err)
+			another, task, _ := crashTurn(t, store, base, another)
+			turns[another.Id] = task.ID
+		}
+		var open atomic.Int32
+		actors := &recoveryTestActors{lifecycleTestActors: base, revert: func(ctx context.Context, atespace, name string) (*ateapipb.Actor, error) {
+			for id, taskID := range turns {
+				turn, _, err := store.GetVersionedSessionTask(ctx, id, string(taskID))
+				if err != nil || turn.Status.State != a2a.TaskStateFailed {
+					open.Add(1)
+				}
+			}
+			return base.RevertActor(ctx, atespace, name)
+		}}
+
+		newTestCrashSweeper(t, store, actors).sweep(t.Context())
+
+		require.Zero(t, open.Load(), "a restore started while a crashed turn was still open")
+		for id := range turns {
+			recovered, err := store.GetSessionByID(t.Context(), id)
+			require.NoError(t, err)
+			require.True(t, database.LifecycleIdle(recovered))
+		}
 	})
 
 	t.Run("Given a turn on a healthy runtime, when the sweeper runs, assert that the turn keeps running", func(t *testing.T) {
@@ -115,7 +146,7 @@ func TestCrashSweeperConfiguration(t *testing.T) {
 
 func newTestCrashSweeper(t *testing.T, store *lifecycleTestStore, actors actorClient) *CrashSweeper {
 	t.Helper()
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	sweeper, err := NewCrashSweeper(store, workflow, time.Hour)
 	require.NoError(t, err)
 	return sweeper

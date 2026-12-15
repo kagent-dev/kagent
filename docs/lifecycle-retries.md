@@ -56,13 +56,16 @@ reads `READY` until something reverts it. Call `RevertSession`, then send again:
 - While a recovery is pending, sends are refused because a lifecycle operation is
   active. Call `RevertSession` again to finish it.
 
-An accepted send that gets no result from its runtime fails with an internal
-error whose ErrorInfo metadata names the cause. Do not resend the message; read
-the task or wait for its push notification:
+A send the runtime may have accepted and then gave no result for is not
+retryable. Do not resend the message; read the task or wait for its push
+notification. The error says what is known:
 
-- `KAGENT_RUNTIME_CRASHED`: the runtime crashed, so the turn will not finish.
-- `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not confirmed, so the turn may still
-  finish.
+- Internal error with reason `KAGENT_RUNTIME_CRASHED`: the runtime crashed, so the
+  turn will not finish.
+- Internal error with reason `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not
+  confirmed, so the turn may still finish.
+- `DEADLINE_EXCEEDED`: the send timed out and a crash is not confirmed, so the
+  turn may still finish.
 
 With `sessions.automaticRecovery: true` in controller config, a send recovers the
 runtime itself:

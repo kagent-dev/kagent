@@ -48,6 +48,11 @@ type agentService interface {
 	Get(context.Context, types.NamespacedName) (*v1alpha3.Agent, error)
 }
 
+// crashObserver reads whether Substrate confirms a Session's runtime crashed.
+type crashObserver interface {
+	RuntimeCrashed(context.Context, *apiv1.Session) (bool, error)
+}
+
 // InteractionService owns authorization, Session resolution, and persisted A2A
 // state. It never connects to actors: the gateway owns dispatch and observation.
 // These operations form the persistence boundary for a separate API service.
@@ -55,6 +60,7 @@ type InteractionService struct {
 	store             interactionStore
 	agents            agentService
 	sessions          *Service
+	crashes           crashObserver
 	allowPushHTTP     bool
 	automaticRecovery bool
 	// recoveryWait bounds how long a send waits on the recovery it starts.
@@ -68,8 +74,8 @@ type InteractionService struct {
 // client's retry continues it.
 const sendRecoveryWait = 10 * time.Second
 
-func NewInteractionService(store interactionStore, agents agentService, sessions *Service, allowPushHTTP, automaticRecovery bool) *InteractionService {
-	return &InteractionService{store: store, agents: agents, sessions: sessions, allowPushHTTP: allowPushHTTP, automaticRecovery: automaticRecovery,
+func NewInteractionService(store interactionStore, agents agentService, sessions *Service, crashes crashObserver, allowPushHTTP, automaticRecovery bool) *InteractionService {
+	return &InteractionService{store: store, agents: agents, sessions: sessions, crashes: crashes, allowPushHTTP: allowPushHTTP, automaticRecovery: automaticRecovery,
 		recoveryWait: sendRecoveryWait, dispatchWait: 10 * time.Second}
 }
 
@@ -342,43 +348,31 @@ var ErrRuntimeRecovering = a2atype.NewError(a2atype.ErrUnsupportedOperation, "in
 var ErrSendNotAccepted = a2atype.NewError(a2atype.ErrUnsupportedOperation, "input was not accepted; retry after the session becomes available").
 	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED", "retryAfterMs": "100"})
 
-// Reasons a send's ErrorInfo metadata carries once the runtime accepted the input
-// and then returned no result for it. Clients tell them apart from other internal
-// errors; both leave the turn's result to the task and its push.
+// Reasons a send's ErrorInfo metadata carries once the runtime may have accepted
+// the input and then returned no result for it. Clients tell them apart from
+// other internal errors; both leave the turn's result to the task and its push.
 const (
 	// ReasonRuntimeCrashed says Substrate confirmed the runtime crashed, so the
 	// turn will not finish.
 	ReasonRuntimeCrashed = "KAGENT_RUNTIME_CRASHED"
-	// ReasonRuntimeUnavailable says the runtime returned no result and a crash is
-	// not confirmed, so the turn may still finish. It covers a lost connection and
-	// a failure the runtime reported without an A2A reason.
+	// ReasonRuntimeUnavailable says the runtime failed without a result and a
+	// crash is not confirmed, so the turn may still finish. It covers a lost
+	// connection and a failure the runtime reported without an A2A reason.
 	ReasonRuntimeUnavailable = "KAGENT_RUNTIME_UNAVAILABLE"
 )
 
-// ErrRuntimeCrashed answers an accepted send whose runtime crashed mid-turn.
+// ErrRuntimeCrashed answers a send whose runtime crashed mid-turn.
 var ErrRuntimeCrashed = a2atype.NewError(a2atype.ErrInternalError, "The runtime crashed before this turn completed.").
 	WithErrorInfoMeta(map[string]string{"reason": ReasonRuntimeCrashed})
 
-// LostRuntimeError names the failure of an accepted send that got no result from
-// the runtime: ErrRuntimeCrashed once Substrate confirms the crash, and otherwise
-// the cause under ReasonRuntimeUnavailable, because the turn may still be running.
-// It only reads; settling the turn is left to recovery.
-func (s *InteractionService) LostRuntimeError(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, cause error) error {
-	unavailable := a2atype.NewError(a2atype.ErrInternalError, cause.Error()).
-		WithErrorInfoMeta(map[string]string{"reason": ReasonRuntimeUnavailable})
+// RuntimeCrashed reports whether Substrate confirms that the runtime of the
+// message's Session crashed. It only reads; settling the turn is left to recovery.
+func (s *InteractionService) RuntimeCrashed(ctx context.Context, agent types.NamespacedName, message *a2atype.Message) (bool, error) {
 	session, err := s.messageSession(ctx, agent, message)
 	if err != nil {
-		return unavailable
+		return false, err
 	}
-	crashed, err := s.sessions.workflow.RuntimeCrashed(ctx, session)
-	if err != nil {
-		logging.FromContext(ctx).WarnContext(ctx, "observe runtime after a lost send", "session_id", session.Id, "error", err)
-		return unavailable
-	}
-	if crashed {
-		return ErrRuntimeCrashed
-	}
-	return unavailable
+	return s.crashes.RuntimeCrashed(ctx, session)
 }
 
 // RevokeSend releases an unused attempt. A true result proves that the input was

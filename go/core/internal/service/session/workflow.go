@@ -53,8 +53,6 @@ type ActorWorkflow struct {
 	recoveryInterval time.Duration
 	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
-	// pushWake hints the push worker after crash recovery fails a turn; nil
-	// leaves delivery to the worker's recovery scan.
 	pushWake         chan<- struct{}
 	meterProvider    metric.MeterProvider
 	resumeRecoveries chan string
@@ -67,9 +65,11 @@ type ActorWorkflow struct {
 	quiescenceFailures  metric.Int64Counter
 }
 
-// quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
-// the workflow stops through context cancellation.
-func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
+// quiescenceWake and pushWake are shared, single-slot hint channels. Callers must
+// not close them; the workflow stops through context cancellation. Crash recovery
+// hints pushWake after it fails a turn; nil leaves that notification to the push
+// worker's recovery scan.
+func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, pushWake chan<- struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
 	if provider == nil {
 		provider = noop.NewMeterProvider()
 	}
@@ -85,15 +85,10 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
 		failures = noop.Int64Counter{}
 	}
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, pushWake: pushWake, meterProvider: provider,
 		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
 		resumeRecoveryDrops: drops, quiescenceFailures: failures}
 }
-
-// WakePushOnRecovery makes crash recovery hint the push worker through wake, a
-// shared single-slot channel, so the failed turn's notification is not left to
-// the worker's recovery scan. Call it before the workflow is used.
-func (w *ActorWorkflow) WakePushOnRecovery(wake chan<- struct{}) { w.pushWake = wake }
 
 func (w *ActorWorkflow) wakePush() {
 	select {

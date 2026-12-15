@@ -22,7 +22,7 @@ import (
 func TestDeleteSessionWithInterruptedResume(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	actors := &deletionTestActors{lifecycleTestActors: &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}}
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	session, err := workflow.Create(t.Context(), session)
 	require.NoError(t, err)
 	actors.actors[actorKey("team-a", substrate.ActorName(session.Id))].Status.State = ateapipb.ActorState_ACTOR_STATE_RESUMING
@@ -48,7 +48,7 @@ func TestPlainDeleteSettlesACrashedRuntime(t *testing.T) {
 			require.NoError(t, err)
 			settled = stored.Status.State
 		}}
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 		_, err := store.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
 		require.ErrorIs(t, err, database.ErrConflict, "the open turn alone refuses deletion")
 
@@ -64,7 +64,7 @@ func TestPlainDeleteSettlesACrashedRuntime(t *testing.T) {
 	t.Run("Given a turn whose Actor is gone, when the session is deleted without force, assert that the session is deleted", func(t *testing.T) {
 		store, actors, session, _, _ := crashedTurnFixture(t)
 		delete(actors.actors, actorKey("team-a", substrate.ActorName(session.Id)))
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 		deleted, err := workflow.Delete(t.Context(), session, false)
 
@@ -76,7 +76,7 @@ func TestPlainDeleteSettlesACrashedRuntime(t *testing.T) {
 		store, actors, session, task, _ := crashedTurnFixture(t)
 		key := actorKey("team-a", substrate.ActorName(session.Id))
 		actors.actors[key].Status.State = ateapipb.ActorState_ACTOR_STATE_RUNNING
-		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+		workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 		_, err := workflow.Delete(t.Context(), session, false)
 
@@ -105,7 +105,7 @@ func TestForceDeletionRetriesWithoutForceAfterInterruption(t *testing.T) {
 		t.Run("Given "+scenario.name+", when a normal retry follows force deletion, assert that deletion completes", func(t *testing.T) {
 			store, session := lifecycleFixture(t)
 			actors := &deletionTestActors{lifecycleTestActors: &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			session, err := workflow.Create(t.Context(), session)
 			require.NoError(t, err)
 			input := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("keep working"))
@@ -124,7 +124,7 @@ func TestForceDeletionRetriesWithoutForceAfterInterruption(t *testing.T) {
 				workflow = NewActorWorkflow(&completionTestStore{
 					lifecycleTestStore: store,
 					finishErr:          status.Error(codes.Unavailable, "database completion unavailable"),
-				}, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+				}, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			}
 			_, err = workflow.Delete(t.Context(), session, true)
 			require.Error(t, err)
@@ -134,7 +134,7 @@ func TestForceDeletionRetriesWithoutForceAfterInterruption(t *testing.T) {
 			working, err := store.GetSessionTask(t.Context(), session.Id, string(task.ID), nil)
 			require.NoError(t, err)
 			require.Equal(t, a2a.TaskStateWorking, working.Status.State)
-			restarted := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			restarted := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			deleted, err := restarted.Delete(t.Context(), pending, false)
 			require.NoError(t, err)
 			require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_DELETED, deleted.State)
@@ -156,7 +156,7 @@ func TestDeletionPreservesActorReplacedAfterPreparation(t *testing.T) {
 		t.Run("Given a replacement after preparation, when "+scenario.name+" deletion runs, assert that the replacement survives", func(t *testing.T) {
 			store, session := lifecycleFixture(t)
 			actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			session, err := workflow.Create(t.Context(), session)
 			require.NoError(t, err)
 			name := substrate.ActorName(session.Id)
@@ -166,7 +166,7 @@ func TestDeletionPreservesActorReplacedAfterPreparation(t *testing.T) {
 				actors.actors[actorKey("team-a", name)].Metadata.Uid = "replacement-uid"
 			}}
 
-			_, err = NewActorWorkflow(replacingStore, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider()).Delete(t.Context(), session, scenario.force)
+			_, err = NewActorWorkflow(replacingStore, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Delete(t.Context(), session, scenario.force)
 			require.Equal(t, codes.FailedPrecondition, status.Code(err))
 			replacement, err := actors.GetActor(t.Context(), "team-a", name)
 			require.NoError(t, err)
