@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "antd";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { iconControlStyles } from "@/components/agent/controlStyles";
+import { iconControlStyles, scrollbarStyles } from "@/components/agent/controlStyles";
 import { useCollapsedBelow } from "@/components/conversation/useNarrowViewport";
 import { agentSurfaceRow } from "@/components/conversation/agentSurface";
 
@@ -106,6 +106,7 @@ export function AgentContextAside({
             maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}) + var(--agent-surface-scroll-start, 0px))`,
             overflowY: "auto",
             paddingBlockStart: "var(--agent-surface-scroll-start, 0px)",
+            ...scrollbarStyles(theme),
           }}
         >
           {children}

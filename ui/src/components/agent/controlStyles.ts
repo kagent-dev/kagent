@@ -55,11 +55,11 @@ export function rowStyles(theme: Theme, isActive: boolean) {
      */
     background: isActive ? theme.color.navActiveBg : "transparent",
     border: "1px solid transparent",
-    fontWeight: isActive ? 600 : 400,
+    fontWeight: isActive ? 500 : 400,
     // A translucent tint, so it shows inside the bgElevated switcher panel as well as on the page.
     transition: states.transition,
-    "&:hover": isActive ? { background: theme.color.navActiveHoverBg } : { ...states["&:hover"], color: theme.color.text },
-    "&:active": isActive ? { background: theme.color.navActivePressBg } : { ...states["&:active"], color: theme.color.text },
+    "&:hover": isActive ? { background: theme.color.navActiveHoverBg, color: theme.color.navActiveText } : { ...states["&:hover"], color: theme.color.text },
+    "&:active": isActive ? { background: theme.color.navActivePressBg, color: theme.color.navActiveText } : { ...states["&:active"], color: theme.color.text },
     // The open row matches the app sidebar's selected item.
     ...(isActive && { "& svg": { color: theme.color.navActiveIcon } }),
   } as const;
@@ -166,9 +166,12 @@ export function checkboxStyles(theme: Theme) {
  */
 export function scrollbarStyles(theme: Theme) {
   return {
-    scrollbarWidth: "thin" as const,
-    scrollbarColor: `${theme.color.border} transparent`,
-    "&::-webkit-scrollbar": { width: 10 },
+    // Firefox only: Chromium ignores the `::-webkit-scrollbar` rules below once these are set.
+    "@supports not selector(::-webkit-scrollbar)": {
+      scrollbarWidth: "thin" as const,
+      scrollbarColor: `${theme.color.border} transparent`,
+    },
+    "&::-webkit-scrollbar": { width: 14 },
     "&::-webkit-scrollbar-track": { background: "transparent" },
     "&::-webkit-scrollbar-thumb": {
       background: theme.color.border,
