@@ -111,13 +111,23 @@ the runtime copies onto that binding's MCP requests. Compilation records the
 lowercase union over the Agent's bindings, subagents included, in the revision.
 On each send the gateway passes the runtime only those headers, from the
 Session's pinned revision. It drops every other caller header before the
-runtime sees it. Admission and the gateway both refuse credential, identity,
-framing, `x-kagent-*`, `ate-*` and gRPC-reserved names, so a caller header never
-replaces the `Authorization`, `X-User-Id` or dispatch values the gateway sets.
-Static `headersFrom` values and `tokenPassthrough` win over a forwarded header.
-The kagent and BYO harnesses support the field; Codex and Claude reject it at
-compilation. Like a passthrough token, the standalone SSE stream and session
-teardown carry the headers of the caller that opened the shared MCP session.
+runtime sees it, and the authenticator's upstream headers replace a caller's
+value of the same name.
+
+Admission, compilation and the gateway all refuse names with underscores and
+names that carry credentials, identity, framing, proxy hops, trace context or
+MCP protocol state: `Authorization`, `Cookie`, `Host`, `X-User-Id`, `Accept`,
+`Last-Event-ID`, `Forwarded`, `baggage`, `traceparent`, `tracestate`, and the
+`x-kagent-*`, `ate-*`, `grpc-*`, `mcp-*` and `x-forwarded-*` families, among
+others. A caller header therefore never replaces a value the gateway, the MCP
+SDK or the tracer sets. Static `headersFrom` values and `tokenPassthrough` win
+over a forwarded header.
+
+The runtime sends forwarded headers only on the POSTs of a tool listing or call
+in progress. The shared MCP session's standalone SSE stream, its teardown, its
+replies to server requests and its reconnects keep the context of the caller
+that opened the session, so they carry no forwarded headers. The kagent and BYO
+harnesses support the field; Codex and Claude reject it at compilation.
 
 ### Gateway token passthrough
 
