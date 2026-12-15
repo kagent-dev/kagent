@@ -1386,7 +1386,7 @@ function RailEntry({ item, isActive }: { item: RailItem; isActive: boolean }) {
       data-testid={testId}
       data-active={isActive}
       aria-current={isActive ? "page" : undefined}
-      css={{ ...rowStyles(theme, isActive), fontSize: 13, fontWeight: isActive ? 600 : 400 }}
+      css={{ ...rowStyles(theme, isActive), fontSize: 13 }}
     >
       <Icon size={14} aria-hidden />
       {label}
@@ -1524,7 +1524,7 @@ function ConversationEntry({
           aria-hidden
           data-testid={`rail-conversation-icon-${instance.id}`}
           css={{
-            color: theme.color.textMuted,
+            color: isActive ? theme.color.navActiveIcon : theme.color.textMuted,
             opacity: isSelecting || isSelected ? 0 : 1,
             transition: "opacity 100ms ease",
             "li:hover &": { opacity: 0 },
@@ -1558,7 +1558,12 @@ function ConversationEntry({
           flex: 1,
           minWidth: 0,
           borderRadius: theme.radius.sm,
-          background: isActive ? `${theme.color.primary}24` : "transparent",
+          background: isActive ? theme.color.navActiveBg : "transparent",
+          // The open row matches the app sidebar's selected item, as `rowStyles` does above.
+          ...(isActive && {
+            "&:hover": { background: theme.color.navActiveHoverBg },
+            "&:active": { background: theme.color.navActivePressBg },
+          }),
         }}
       >
         <Link
@@ -1575,7 +1580,11 @@ function ConversationEntry({
             fontSize: 13,
             minWidth: 0,
             paddingRight: theme.space(1),
-            ...(isActive ? { color: theme.color.text, fontWeight: 600 } : {}),
+            ...(isActive && {
+              color: theme.color.navActiveText,
+              fontWeight: 500,
+              "&:hover, &:active": { background: "transparent", color: theme.color.navActiveText },
+            }),
           }}
         >
           {/* Tooltipped, because the row is narrow and a conversation named after a
