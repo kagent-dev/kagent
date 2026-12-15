@@ -165,6 +165,7 @@ export function AgentTemplatesTab() {
               mono
               to={buildPath(paths.modelDetail, { namespace: model.namespace || row.namespace, name: model.name })}
               state={backLinkState(location, "Templates")}
+              icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
               title={row.modelConfigRef}
               css={{ ...shrinkingLink, fontSize: 12 }}
@@ -322,7 +323,7 @@ function ToolsCell({
 
   const { total, unknownServers } = countTemplateTools(bindings, serversByRef, row.namespace);
   const groups = groupToolsByServer(bindings, serversByRef, row.namespace);
-  const subAgents = bindings.filter((binding) => binding.subAgent).length;
+  const subAgents = bindings.flatMap((binding) => (binding.subAgent ? [binding.subAgent] : []));
   const serverLink = (group: ServerToolGroup, testId: string) => {
     const server = { namespace: group.server.namespace || row.namespace, name: group.server.name, groupKind: group.groupKind };
     return (
@@ -340,6 +341,20 @@ function ToolsCell({
     );
   };
 
+  const templateLink = (templateName: string, label: string, testId: string) => (
+    <ResourceLink
+      mono
+      to={buildPath(paths.agentTemplateDetail, { namespace: row.namespace, name: templateName })}
+      state={backLinkState(location, "Templates")}
+      icon={resourceIcons.template}
+      data-testid={testId}
+      title={`${row.namespace}/${templateName}`}
+      css={{ ...shrinkingLink, fontSize: 12 }}
+    >
+      {label}
+    </ResourceLink>
+  );
+
   // Until the servers load, or when one has no discovered tools on record, a total would be a guess.
   const count =
     unknownServers.length > 0 && serversLoading ? (
@@ -351,7 +366,20 @@ function ToolsCell({
         <span>{total}+</span>
       </Tooltip>
     );
-  const [first, ...rest] = groups;
+  // Servers first, then agent template tools: each line names where tools come from, never a second count.
+  const sources = [
+    ...groups.map((group) => ({
+      key: `server|${group.groupKind}|${group.ref}`,
+      link: (testId: string) => serverLink(group, `${testId}-${group.server.name}`),
+      label: serverToolsLabel(group),
+    })),
+    ...subAgents.map((subAgent) => ({
+      key: `template|${subAgent.name}`,
+      link: (testId: string) => templateLink(subAgent.templateRef.name, subAgent.name, `${testId}-${subAgent.name}`),
+      label: "Agent template tool",
+    })),
+  ];
+  const [first, ...rest] = sources;
 
   return (
     <div css={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: "20px" }}>
@@ -360,22 +388,21 @@ function ToolsCell({
         {total === 1 && unknownServers.length === 0 ? "tool" : "tools"}
       </span>
       <div css={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, whiteSpace: "nowrap" }}>
-        {first ? (
-          serverLink(first, `template-tool-server-${row.name}-${first.server.name}`)
-        ) : (
-          <Text css={muted}>{plural(subAgents, "sub-agent")}</Text>
-        )}
+        {first?.link(first.key.startsWith("server|") ? `template-tool-server-${row.name}` : `template-tool-subagent-${row.name}`)}
         {rest.length > 0 ? (
           <Popover
             trigger={["hover", "focus"]}
             placement="bottomLeft"
-            title={`${plural(groups.length, "server")}${subAgents ? `, ${plural(subAgents, "sub-agent")}` : ""}`}
+            title={[
+              groups.length ? plural(groups.length, "server") : "",
+              subAgents.length ? plural(subAgents.length, "agent template tool") : "",
+            ].filter(Boolean).join(", ")}
             content={
               <ul css={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, maxWidth: 360 }}>
-                {groups.map((group) => (
-                  <li key={`${group.groupKind}|${group.ref}`} css={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                    {serverLink(group, `template-tool-popover-server-${row.name}-${group.server.name}`)}
-                    <Text css={{ ...muted, marginInlineStart: "auto", flexShrink: 0 }}>{serverToolsLabel(group)}</Text>
+                {sources.map((source) => (
+                  <li key={source.key} css={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                    {source.link(source.key.startsWith("server|") ? `template-tool-popover-server-${row.name}` : `template-tool-popover-subagent-${row.name}`)}
+                    <Text css={{ ...muted, marginInlineStart: "auto", flexShrink: 0 }}>{source.label}</Text>
                   </li>
                 ))}
               </ul>
@@ -384,7 +411,7 @@ function ToolsCell({
             <button
               type="button"
               data-testid={`template-tool-servers-more-${row.name}`}
-              aria-label={`Show all ${plural(groups.length, "server")}`}
+              aria-label={`Show all ${sources.length} tool sources`}
               css={{
                 flexShrink: 0,
                 font: "inherit",

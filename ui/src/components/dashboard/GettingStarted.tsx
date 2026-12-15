@@ -98,7 +98,7 @@ export function GettingStarted() {
           width: 56,
           height: 56,
           borderRadius: "50%",
-          border: `1px solid ${color.accentBorder}`,
+          border: `1px solid color-mix(in srgb, ${color.accentBorder} 45%, transparent)`,
           background: color.bgElevated,
         }}
       >

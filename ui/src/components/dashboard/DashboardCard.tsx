@@ -62,7 +62,7 @@ export function DashboardCard({
           width: 40,
           height: 40,
           borderRadius: "50%",
-          border: `1px solid ${color.accentBorder}`,
+          border: `1px solid color-mix(in srgb, ${color.accentBorder} 45%, transparent)`,
           background: color.accentBg,
           color: color.accentText,
         }}

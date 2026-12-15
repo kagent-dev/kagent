@@ -5,6 +5,7 @@ import { Card, Empty, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
+import { linkInk } from "@/components/common/linkStyles";
 import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
@@ -328,7 +329,7 @@ function RecentAgent({
         <Link
           to={buildPath(paths.agentConversation, { id: row.id })}
           title={title}
-          css={{ ...oneLine, fontWeight: 500 }}
+          css={{ ...oneLine, ...linkInk(theme), fontWeight: 500 }}
         >
           {/* The name the reader gave it, the title derived from its first message, or
               "Untitled" and the short id — the same three answers in the same order as

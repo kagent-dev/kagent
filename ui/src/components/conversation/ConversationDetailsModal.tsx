@@ -9,6 +9,7 @@ import { stateAppearance } from "@/components/agent-instances/instanceLabels";
 import { RenameConversationDialog } from "@/components/agent-instances/RenameConversationDialog";
 import { agentPageUrl, agentUrl, useConversationUrl } from "@/components/agent/agentUrl";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError, type EgressPolicyRef } from "@/api";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
@@ -128,6 +129,7 @@ export function ConversationDetailsModal({
                 mono
                 to={buildPath(paths.agentTemplateDetail, { namespace: agentNamespace, name: agentSpec.template.ref.name })}
                 state={back}
+                icon={resourceIcons.template}
                 data-testid="instance-template-link"
               >
                 {agentSpec.template.ref.name}
@@ -145,6 +147,7 @@ export function ConversationDetailsModal({
                 mono
                 to={buildPath(paths.harness, { namespace: agentNamespace, name: agentSpec.harnessRef.name })}
                 state={back}
+                icon={resourceIcons.harness}
                 data-testid="instance-harness-link"
               >
                 {agentSpec.harnessRef.name}
@@ -180,6 +183,7 @@ export function ConversationDetailsModal({
                       mono
                       to={buildPath(paths.egressPolicyDetail, { namespace: agentNamespace, name: ref.name })}
                       state={back}
+                      icon={resourceIcons.egressPolicy}
                     >
                       {ref.name}
                     </ResourceLink>
