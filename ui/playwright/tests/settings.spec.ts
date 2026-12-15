@@ -172,7 +172,7 @@ test("settings: a placeholder version with no commit, or a nightly, shows the ve
 });
 
 test("settings: a failed copy says so on the button", async ({ page }) => {
-  // A fake clock keeps the button from resetting to "Copy" mid-assertion.
+  // The clock is paused after load, so the 2 s reset to "Copy" cannot fire mid-assertion.
   await page.clock.install();
   await page.addInitScript(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
@@ -180,6 +180,7 @@ test("settings: a failed copy says so on the button", async ({ page }) => {
   });
   await serveConfig(page, { VERSION: "v2026.11.1", COMMIT });
   await loadPage(page, "/settings?tab=about", { title: "Settings" });
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
 
   const button = page.getByRole("button", { name: "Copy version" });
   await button.click();
