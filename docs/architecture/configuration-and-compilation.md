@@ -448,8 +448,9 @@ load these skills; the Go ADK BYO fixture does so.
 - **kagent** emits configuration for the Go or Python ADK, the Harness's memory and context
   compaction policy, Shared native subagents, and the kagent HITL extension.
 - **Codex** emits native App Server configuration, OpenAI or Bedrock model setup,
-  Streamable HTTP MCP servers, Shared agents, and skills. Approvals are currently
-  disabled by policy.
+  Streamable HTTP MCP servers, Shared agents, and skills. Codex's own sandbox,
+  rule, and skill approval prompts are disabled; MCP tools on a binding with
+  `requireApproval` prompt for approval.
 - **Claude** emits Anthropic, Bedrock, or Vertex model setup, HTTP/SSE MCP
   servers, Shared agents, and skills.
 - **BYO** runs a digest-pinned user image that implements private A2A gRPC and
