@@ -145,18 +145,30 @@ test("settings: a placeholder version with a commit shows only the commit", asyn
   await expect(page.getByRole("button", { name: "Copy commit" })).toBeVisible();
 });
 
-test("settings: a placeholder version with no commit shows it as the chip does, without release notes", async ({
+test("settings: a placeholder version with no commit, or a nightly, shows the version as the chip does, without release notes", async ({
   page,
 }) => {
-  await serveConfig(page, { VERSION: "v0.0.0-abc1234", BUILD_DATE: "2026-12-10T08:30:00Z" });
-  await loadPage(page, "/settings?tab=about", { title: "Settings" });
+  const expectVersionOnly = async (version: string) => {
+    await expect(page.getByTestId("sidebar-version-chip")).toHaveText(version);
+    await expect(page.getByTestId("about-version-value")).toHaveText(version);
+    await expect(page.getByRole("button", { name: "Copy version" })).toBeVisible();
+    await expect(page.getByTestId("about-commit")).toHaveCount(0);
+    await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
+    await expect(page.getByTestId("about-empty")).toHaveCount(0);
+  };
 
-  await expect(page.getByTestId("sidebar-version-chip")).toHaveText("0.0.0-abc1234");
-  await expect(page.getByTestId("about-version-value")).toHaveText("0.0.0-abc1234");
-  await expect(page.getByRole("button", { name: "Copy version" })).toBeVisible();
-  await expect(page.getByTestId("about-commit")).toHaveCount(0);
-  await expect(page.getByTestId("about-release-notes-link")).toHaveCount(0);
-  await expect(page.getByTestId("about-empty")).toHaveCount(0);
+  await test.step("1. a placeholder version with no commit", async () => {
+    await serveConfig(page, { VERSION: "v0.0.0-abc1234", BUILD_DATE: "2026-12-10T08:30:00Z" });
+    await loadPage(page, "/settings?tab=about", { title: "Settings" });
+    await expectVersionOnly("0.0.0-abc1234");
+  });
+
+  await test.step("2. a nightly drops its commit like a release", async () => {
+    await page.unroute("**/env-config.js");
+    await serveConfig(page, { VERSION: "0.0.0-alpha.g0123456789ab", COMMIT });
+    await loadPage(page, "/settings?tab=about", { title: "Settings" });
+    await expectVersionOnly("0.0.0-alpha.g0123456789ab");
+  });
 });
 
 test("settings: a failed copy says so on the button", async ({ page }) => {

@@ -88,7 +88,7 @@ describe("productVersion", () => {
     expect(productVersion("vv1.2.3", "")?.value).toBe("vv1.2.3");
   });
 
-  it.each(["0.0.0", "v0.0.0-a1b2c3d", "0.0.0-dev.1", "1.1.0-alpha1-5-g671688ea5"])(
+  it.each(["0.0.0", "v0.0.0-a1b2c3d", "0.0.0-A1B2C3D4E5F6", "1.1.0-alpha1-5-g671688ea5"])(
     "treats %j as a local build and shows the commit when it is known",
     (version) => {
       expect(productVersion(version, COMMIT)).toMatchObject({
@@ -135,6 +135,34 @@ describe("productVersion", () => {
       releaseNotesUrl: "",
     });
   });
+
+  it.each([COMMIT, ""])("shows a nightly as a version, with no commit or release notes (commit %j)", (commit) => {
+    expect(productVersion("v0.0.0-alpha.g0123456789ab", commit)).toEqual({
+      value: "0.0.0-alpha.g0123456789ab",
+      full: "0.0.0-alpha.g0123456789ab",
+      label: "Version 0.0.0-alpha.g0123456789ab",
+      localBuild: false,
+      release: false,
+      tag: "0.0.0-alpha.g0123456789ab",
+      commit: "",
+      releaseNotesUrl: "",
+      logLine: "Version 0.0.0-alpha.g0123456789ab",
+      buildDate: "",
+    });
+  });
+
+  it.each(["0.0.0-nightly.1", "0.0.0-dev.1", "0.0.0-abc123"])(
+    "treats the prerelease %j as published, not a local build",
+    (version) => {
+      expect(productVersion(version, COMMIT)).toMatchObject({
+        value: version,
+        localBuild: false,
+        release: false,
+        commit: "",
+        releaseNotesUrl: "",
+      });
+    },
+  );
 
   it.each(["2026.11.1-patch.0", "1.2.3-rc.1", "1.0.0-beta-2", "0.0.10", "10.0.0-1"])(
     "does not treat the release %j as a local build",

@@ -8,7 +8,7 @@ export interface ProductVersion {
   label: string;
   /** The value is a commit hash: no release version is set, or the version marks a local build. */
   localBuild: boolean;
-  /** The version looks like a real release: set, and not a local-build marker. */
+  /** The version is a tagged release with release notes: not a local build or a `0.0.0-*` prerelease. */
   release: boolean;
   /** The release version, without a `v`; empty on a local build. */
   tag: string;
@@ -36,9 +36,11 @@ const known = (value: string) => {
 // A leading `v` before a digit is a tag prefix, not part of the version.
 const withoutPrefix = (version: string) => version.replace(/^v(?=\d)/i, "");
 
-// Versions that mark a local build: `0.0.0` or `0.0.0-*`, or a git-describe `-g<sha>` suffix.
-const PLACEHOLDER_VERSION = /^0\.0\.0(-|$)/;
+// Versions that mark a local build: `0.0.0` or `0.0.0-<sha>`, or a git-describe `-g<sha>` suffix.
+// Any other `0.0.0-*`, like a nightly's `0.0.0-alpha.g<sha>`, is published but has no release notes.
+const PLACEHOLDER_VERSION = /^0\.0\.0(-[0-9a-f]{7,40})?$/i;
 const DESCRIBE_SUFFIX = /-g([0-9a-f]{7,40})$/i;
+const UNRELEASED_VERSION = /^0\.0\.0-/;
 
 // An ISO 8601 date, or a date and time with a `Z` or `±hh:mm` offset; anything else is unknown.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/i;
@@ -63,6 +65,7 @@ export function productVersion(version: string, commit: string, builtAt = ""): P
   const describeSha = DESCRIBE_SUFFIX.exec(release)?.[1] ?? "";
   const looksLocal = PLACEHOLDER_VERSION.test(release) || describeSha !== "";
   const hash = commitHash || (release ? describeSha : "");
+  const tagged = !looksLocal && !UNRELEASED_VERSION.test(release);
 
   // A release, or a local-looking version with no hash anywhere, shows the version as given.
   // A release's tag already names its commit, so the commit is dropped.
@@ -72,12 +75,10 @@ export function productVersion(version: string, commit: string, builtAt = ""): P
       full: release,
       label: `Version ${release}`,
       localBuild: false,
-      release: !looksLocal,
+      release: tagged,
       tag: release,
       commit: "",
-      releaseNotesUrl: looksLocal
-        ? ""
-        : `https://github.com/${REPOSITORY}/releases/tag/v${release}`,
+      releaseNotesUrl: tagged ? `https://github.com/${REPOSITORY}/releases/tag/v${release}` : "",
       logLine: `Version ${release}`,
       buildDate,
     };
