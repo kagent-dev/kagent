@@ -10,7 +10,9 @@ import (
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
@@ -57,6 +59,10 @@ func TestExclusiveControlPlaneURLChange(t *testing.T) {
 			var available string
 			require.NoError(t, wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 				current, err := conversation.sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: conversation.sessionID})
+				if status.Code(err) == codes.Unavailable {
+					// The rollout leaves the fixture's connection backing off.
+					return false, nil
+				}
 				if err != nil {
 					return false, err
 				}
