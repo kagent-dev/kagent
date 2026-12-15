@@ -7,15 +7,14 @@ export function ScheduleZone({ timeZone }: { timeZone?: string }) {
   const theme = useTheme();
   const zone = timeZone || "UTC";
   const short = zoneAbbreviation(zone);
-  const label = (
-    <span
-      data-testid="schedule-zone"
-      // Focusable only when it hides a longer name, so a keyboard can reach the tooltip.
-      {...(short === zone ? {} : { tabIndex: 0, "aria-label": zone })}
-      css={{ display: "block", width: "fit-content", fontSize: 12, color: theme.color.textMuted, whiteSpace: "nowrap" }}
-    >
-      {short}
-    </span>
+  const css = { display: "block", width: "fit-content", fontSize: 12, color: theme.color.textMuted, whiteSpace: "nowrap", textDecoration: "none" } as const;
+  if (short === zone) return <span data-testid="schedule-zone" css={css}>{short}</span>;
+  // Focusable so a keyboard can open the tooltip with the full name.
+  return (
+    <Tooltip title={zone} trigger={["hover", "focus"]}>
+      <abbr data-testid="schedule-zone" tabIndex={0} css={css}>
+        {short}
+      </abbr>
+    </Tooltip>
   );
-  return short === zone ? label : <Tooltip title={zone}>{label}</Tooltip>;
 }
