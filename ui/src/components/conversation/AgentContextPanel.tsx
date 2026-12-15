@@ -130,7 +130,7 @@ export function AgentContextPanel({
         display: "grid",
         gap: theme.space(2.5),
         alignContent: "start",
-        paddingInlineEnd: theme.space(1),
+        paddingInlineEnd: theme.space(2.5),
         paddingBlockEnd: theme.space(2.5),
       }}
     >

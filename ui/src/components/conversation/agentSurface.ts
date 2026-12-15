@@ -26,6 +26,8 @@ export const agentSurfaceToFoot = (headerHeight: number) => ({
   "--agent-surface-scroll-end": `${CHAT_TOP}px`,
   "--agent-surface-scroll-start": `${CHAT_TOP}px`,
   "--agent-gutter-button-lift": `${GUTTER_BUTTON_PADDING}px`,
+  // The open agent panel reaches the window's right edge, so its scrollbar sits there.
+  "--agent-surface-edge": "8px",
   marginBlockStart: CHAT_TOP - 24,
   marginBlockEnd: -24,
 }) as const;

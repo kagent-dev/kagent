@@ -91,7 +91,9 @@ export function AgentContextAside({
           width: isOpen && !unavailable ? CONTEXT_WIDTH : 0,
           // Closed, it gives back the row gap before it too, so the toggle sits as far from the edge as the left one.
           marginInlineStart: isOpen && !unavailable ? 0 : -agentSurfaceRow.gap,
-          marginInlineEnd: isOpen && !unavailable ? 0 : "calc(-1 * var(--agent-gutter-collapsed-pull, 0px))",
+          marginInlineEnd: isOpen && !unavailable
+            ? "calc(-1 * var(--agent-surface-edge, 0px))"
+            : "calc(-1 * var(--agent-gutter-collapsed-pull, 0px))",
           overflow: "hidden",
           // Hidden for real once closed, after the width transition; immediate when opening.
           visibility: isOpen ? "visible" : "hidden",
