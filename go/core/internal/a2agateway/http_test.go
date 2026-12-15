@@ -106,14 +106,17 @@ func TestGatewayCreatesConversationAndReusesInitialMessage(t *testing.T) {
 			request := func(id string) *a2atype.SendMessageRequest {
 				message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
 				message.ID = id
-				return &a2atype.SendMessageRequest{Tenant: tenant, Message: message, Config: &a2atype.SendMessageConfig{ReturnImmediately: true}}
+				return &a2atype.SendMessageRequest{Tenant: tenant, Message: message, Config: &a2atype.SendMessageConfig{ReturnImmediately: true, HistoryLength: new(0)}}
 			}
-			first, err := transport.SendMessage(t.Context(), params, request("first"))
+			opening := request("first")
+			first, err := transport.SendMessage(t.Context(), params, opening)
 			require.NoError(t, err)
 			task := first.(*a2atype.Task)
 			require.Equal(t, store.session.Id, task.ContextID)
 			require.Equal(t, "first", store.initialID)
-			store.reserveErr, store.replay, store.task = database.ErrMessageAccepted, task, task
+			saved := *task
+			saved.History = []*a2atype.Message{opening.Message}
+			store.reserveErr, store.replay, store.task = database.ErrMessageAccepted, &saved, task
 			retry, err := transport.SendMessage(t.Context(), params, request("first"))
 			require.NoError(t, err)
 			require.Equal(t, first, retry)
@@ -533,7 +536,7 @@ func TestEmbeddedPushAcrossTransports(t *testing.T) {
 				require.Equal(t, 0, *runtime.sentConfig.HistoryLength)
 				// Already accepted input still registers, without dispatching again.
 				store.reserveErr = database.ErrMessageAccepted
-				store.task = &a2atype.Task{ID: "accepted", ContextID: store.session.Id, Status: a2atype.TaskStatus{State: a2atype.TaskStateCompleted}}
+				store.task = &a2atype.Task{ID: "accepted", ContextID: store.session.Id, Status: a2atype.TaskStatus{State: a2atype.TaskStateCompleted}, History: []*a2atype.Message{request().Message}}
 				store.replay = store.task
 				runtime.sentConfig, store.pushConfig = nil, nil
 				require.NoError(t, send())

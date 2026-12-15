@@ -136,11 +136,13 @@ func TestShareCannotCreateConversation(t *testing.T) {
 }
 
 func TestInitialStreamingRetrySubscribesWithoutRedispatch(t *testing.T) {
-	task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+	opening := gatewayTestRequest().Message
+	task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, History: []*a2a.Message{opening}}
 	store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted}
 	runtime := &gatewayTestRuntime{subscribeEvent: task}
 	gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
 	req := gatewayTestRequest()
+	req.Message.ID = opening.ID
 	req.Message.ContextID = ""
 	events := gateway.SendStreamingMessage(gatewayTestContext(), req)
 	for event, err := range events {
@@ -229,10 +231,11 @@ func TestFreshUnarySendCanSettleAfterReplayBudget(t *testing.T) {
 
 func TestBlockingReplayWireError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+		opening := gatewayTestRequest()
+		task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, History: []*a2a.Message{opening.Message}}
 		store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted}
 		handler := NewHTTPHandler(newTestGateway(store, &gatewayTestAuthorizer{}, nil, ""), httpTestAuthenticator{}, nil)
-		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "retry", "method": "SendMessage", "params": gatewayTestRequest()})
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "retry", "method": "SendMessage", "params": opening})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, HTTPPathPrefix+gatewayTestAgent, bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer valid")
@@ -268,12 +271,13 @@ func TestBlockingReplayPreservesErrors(t *testing.T) {
 	} {
 		t.Run(sc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+				opening := gatewayTestRequest()
+				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, History: []*a2a.Message{opening.Message}}
 				store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted, settledRead: func() error { return sc.readErr }}
 				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, nil, "")
 				ctx, cancel := context.WithTimeout(gatewayTestContext(), time.Second)
 				defer cancel()
-				result, err := gateway.SendMessage(ctx, gatewayTestRequest())
+				result, err := gateway.SendMessage(ctx, opening)
 				require.ErrorIs(t, err, sc.want)
 				require.Nil(t, result)
 				require.Zero(t, store.revokeCalls)
@@ -292,13 +296,14 @@ func TestBlockingReplayBudget(t *testing.T) {
 	} {
 		t.Run(sc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+				opening := gatewayTestRequest()
+				task := &a2a.Task{ID: "accepted-task", ContextID: gatewayTestID, Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, History: []*a2a.Message{opening.Message}}
 				store := &gatewayTestStore{session: gatewayTestSession(), task: task, replay: task, reserveErr: database.ErrMessageAccepted, settledRead: func() error { return sc.readErr }}
 				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{}, "")
 				ctx, cancel := context.WithTimeout(gatewayTestContext(), 2*blockingReplayWait)
 				defer cancel()
 				start := time.Now()
-				result, err := gateway.SendMessage(ctx, gatewayTestRequest())
+				result, err := gateway.SendMessage(ctx, opening)
 				require.ErrorIs(t, err, a2a.ErrInternalError)
 				require.Equal(t, "KAGENT_REPLAY_WAIT_EXPIRED", errorInfoReason(err))
 				require.Nil(t, result)

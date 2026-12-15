@@ -988,6 +988,15 @@ func TestGatewayRecoversLostCancelOnlyAfterTerminalState(t *testing.T) {
 	}
 }
 
+func (s *gatewayTestStore) GetAcceptedMessage(_ context.Context, _, messageID string) (string, *a2atype.Message, error) {
+	for _, message := range s.replay.History {
+		if message.ID == messageID {
+			return string(s.replay.ID), message, nil
+		}
+	}
+	return "", nil, database.ErrNotFound
+}
+
 func (s *gatewayTestStore) GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error) {
 	if s.replay != nil {
 		return s.replay, nil
