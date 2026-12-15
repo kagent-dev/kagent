@@ -34,9 +34,10 @@ import (
 )
 
 // substrateExecutor stands in for an ADK turn: it opens the invoke_agent span
-// ADK emits beneath the request span. It does not flush; exporting everything,
-// including the otelhttp server span that stays open until the mux handler
-// returns, is the server's flushing handler's job.
+// ADK emits beneath the request span, and ends it before the final status
+// event, as ADK does. It does not flush; exporting everything, including the
+// otelhttp server span that stays open until the mux handler returns, is the
+// server's flushing handler's job.
 type substrateExecutor struct{ finalState a2atype.TaskState }
 
 func (e substrateExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) iter.Seq2[a2atype.Event, error] {
@@ -58,6 +59,12 @@ func (e substrateExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorC
 		if state == a2atype.TaskStateUnspecified {
 			state = a2atype.TaskStateCompleted
 		}
+		// ADK's agent run ends invoke_agent before its A2A executor builds the
+		// final status. Ending it only in the deferred call would race the
+		// handler: a2a-go runs this executor on its own goroutine, so the response
+		// can be written and flushed before that call runs, and the span is then
+		// never exported. The deferred End covers the early returns above.
+		span.End()
 		yield(a2atype.NewStatusUpdateEvent(reqCtx, state, msg), nil)
 	}
 }
