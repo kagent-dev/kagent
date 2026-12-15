@@ -207,7 +207,8 @@ cluster's DNS domain and use full names in custom model, MCP, and telemetry URLs
 Substrate alpha3 returns `NXDOMAIN` for denied DNS lookups, allowing musl-based
 Codex and Claude clients to continue past Kubernetes search-domain expansions.
 Service URLs no longer need the trailing-dot workaround. Continue using full
-service names; short-name aliases are not inferred from egress policies.
+service names; the only short name kagent makes resolvable is the control
+plane's own `<service>.<namespace>.svc` URL (see [Controller TLS](#controller-tls)).
 Native retry caps remain temporary: even with the DNS fix, denied connections
 can trigger minutes of native retries.
 
@@ -465,9 +466,15 @@ validation commands, defaults, and runtime configuration.
 ### Controller TLS
 
 `controller.tls.enabled` serves the controller API over TLS on a second port
-(`controller.tls.port`, 8443) with a rotating Substrate ServiceDNS certificate.
-The plaintext port keeps serving. `controller.tls.runtimes` points new runtime
-revisions at the TLS port. The Substrate egress gateway verifies the controller
+(`controller.tls.port`, 8444) with a rotating Substrate ServiceDNS certificate.
+The plaintext port keeps serving, and the TLS port must differ from it and from
+the metrics port. The certificate comes from the Substrate pod certificate
+controller and its ServiceDNS signer, which the Substrate chart installs; without
+them the controller pod waits on its certificate volume. A `LoadBalancer`
+controller Service exposes the TLS port too. Runtimes keep using the plaintext
+port until `config.runtimeDefaults.controlPlaneUrl` is set to
+`https://<fullname>-controller.<namespace>.svc:8444`, without the cluster domain;
+new runtime revisions then call the TLS port. The Substrate egress gateway verifies the controller
 against the ServiceDNS CA for hosts that match the Substrate chart's
 `atenetEgress.serviceDNSHostname` (default `*.kagent.svc`), so set that value
 when kagent runs in another namespace. See

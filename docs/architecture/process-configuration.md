@@ -157,7 +157,7 @@ API over TLS:
 server:
   bindAddress: :8083
   tls:
-    bindAddress: :8443
+    bindAddress: :8444
     certFile: /run/kagent-controller-tls/credential-bundle.pem
     keyFile: /run/kagent-controller-tls/credential-bundle.pem
 ```
@@ -176,21 +176,28 @@ to HTTPS, and switching back is a URL change.
 
 In Helm, `controller.tls.enabled` turns the listener on. The chart mounts a
 Substrate ServiceDNS pod certificate for
-`<fullname>-controller.<namespace>.svc`, opens `controller.tls.port` (8443) on
-the pod and the Service, and leaves `runtimeDefaults.controlPlaneUrl` alone.
-`controller.tls.runtimes` then compiles new runtime revisions against
-`https://<fullname>-controller.<namespace>.svc:<port>`. The host has no cluster
+`<fullname>-controller.<namespace>.svc`, opens `controller.tls.port` (8444) on
+the pod and the Service, and leaves `runtimeDefaults.controlPlaneUrl` alone. The port
+must differ from the plaintext port and the metrics port; the chart rejects a
+clash. The certificate needs Substrate's pod certificate controller and
+ServiceDNS signer.
+Setting `config.runtimeDefaults.controlPlaneUrl` to
+`https://<fullname>-controller.<namespace>.svc:<port>` then compiles new runtime
+revisions against the TLS port. The host has no cluster
 domain because the ServiceDNS signer issues the certificate for that name only.
 
 Cluster DNS answers only the full name,
 `<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses
 any query name that the egress policy does not list. A runtime's resolver
-reaches the full name by appending its search domains, so every egress rule for
-a `<service>.<namespace>.svc` host is paired with a rule for the same host under
-`runtimeDefaults.clusterDomain` (`global.clusterDomain` in Helm, default
-`cluster.local`). The paired rule carries no credentials: the runtime still
-connects with the short name, which is the name on the certificate and on the
-rule that injects the Actor JWT.
+reaches the full name by appending its search domains, so when the control-plane
+URL is a `<service>.<namespace>.svc` host, its egress rule is paired with a rule
+for the same host under `runtimeDefaults.clusterDomain` (`global.clusterDomain`
+in Helm, default `cluster.local`). Only the control-plane rule is paired; other
+destinations still need full names. The paired rule carries no credentials: the
+runtime still connects with the short name, which is the name on the certificate
+and on the rule that injects the Actor JWT. The paired name is part of the
+revision digest, so changing the cluster domain produces new revisions instead of
+changing the egress policy of existing ones.
 
 A runtime never connects to the controller directly. The Substrate egress
 gateway terminates the runtime's TLS with its interception certificate, which
@@ -200,7 +207,7 @@ Substrate chart's `atenetEgress.serviceDNSHostname` names the hosts the gateway
 verifies against that CA. It defaults to `*.kagent.svc`, and the kagent CLI
 sets it to `*.<namespace>.svc` for the namespace it installs into. A Helm
 install into another namespace has to set it on the Substrate release before
-`controller.tls.runtimes`; otherwise new sessions cannot reach the control
+pointing runtimes at the TLS port; otherwise new sessions cannot reach the control
 plane. `gatewayUrl` is not changed by either value.
 
 Config files use `sigs.k8s.io/yaml.YAMLToJSONStrict` followed by Go's

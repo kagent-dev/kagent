@@ -57,5 +57,15 @@ def test_secure_controller_channel_trusts_ssl_cert_file(monkeypatch, tmp_path, c
     monkeypatch.setattr(_grpc.grpc, "ssl_channel_credentials", ssl_channel_credentials)
     monkeypatch.setattr(_grpc.grpc.aio, "secure_channel", secure_channel)
 
-    assert AsyncControllerClient("https://kagent-controller.kagent.svc:8443").channel == "channel"
-    assert seen == {"roots": roots, "target": "kagent-controller.kagent.svc:8443", "credentials": "credentials"}
+    assert AsyncControllerClient("https://kagent-controller.kagent.svc:8444").channel == "channel"
+    assert seen == {"roots": roots, "target": "kagent-controller.kagent.svc:8444", "credentials": "credentials"}
+
+
+def test_secure_controller_channel_rejects_an_empty_ssl_cert_file(monkeypatch, tmp_path) -> None:
+    """An empty bundle must not fall back to gRPC's public roots."""
+    ca_file = tmp_path / "ca.pem"
+    ca_file.write_bytes(b"\n")
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_file))
+
+    with pytest.raises(ValueError, match="contains no certificates"):
+        _ = AsyncControllerClient("https://kagent-controller.kagent.svc:8444").channel

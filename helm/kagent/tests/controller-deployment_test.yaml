@@ -506,7 +506,7 @@ tests:
           path: spec.template.spec.containers[0].ports
           content:
             name: https
-            containerPort: 8443
+            containerPort: 8444
             protocol: TCP
       - contains:
           path: spec.template.spec.containers[0].ports

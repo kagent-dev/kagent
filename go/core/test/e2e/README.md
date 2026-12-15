@@ -215,9 +215,9 @@ CI runs separate gVisor and Cloud Hypervisor jobs in parallel on Blacksmith.
 The Cloud Hypervisor job first checks that `/dev/kvm` can create a VM, then
 mounts it into Kind and installs Substrate's pinned microVM assets and
 `SandboxConfig`. A runner without nested KVM fails that job before image builds.
-The Cloud Hypervisor jobs also set `controller.tls.enabled` and
-`controller.tls.runtimes`, so every runtime there calls the control plane over the
-TLS listener. The gVisor jobs keep the release default of plaintext.
+The Cloud Hypervisor jobs also set `controller.tls.enabled` and an HTTPS
+`config.runtimeDefaults.controlPlaneUrl`, so every runtime there calls the
+control plane over the TLS listener. The gVisor jobs keep the release default of plaintext.
 Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 `e2e-logs-gvisor-concurrent` or `e2e-logs-microvm-exclusive`.
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/egress"
+	"github.com/kagent-dev/kagent/go/core/internal/translator"
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 )
 
@@ -131,69 +132,49 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 			return nil, fmt.Errorf("gateway target %s header %s has no credential", target.Origin, target.Header)
 		}
 	}
-	policy.Rules = withClusterServiceAliases(policy.Rules, clusterDomain)
+	policy.Rules, err = withControlPlaneAlias(policy.Rules, controlPlaneURL, translator.ControlPlaneAlias(controlPlaneURL, clusterDomain))
+	if err != nil {
+		return nil, err
+	}
 	return policy, nil
 }
 
-// withClusterServiceAliases appends a rule for <service>.<namespace>.svc.<clusterDomain>
-// beside each rule that names <service>.<namespace>.svc.
+// withControlPlaneAlias appends a rule allowing alias, the cluster-domain name
+// of a control plane addressed as <service>.<namespace>.svc.
 //
-// Cluster DNS answers only the full name, and an actor reaches it by search-domain
-// expansion. The sandbox DNS relay denies every query name the policy does not
-// list, so without the alias the expansion is denied and the short name never
-// resolves. The alias is a separate rule without effects: a credential rule
-// names one hostname, and the actor still connects with the short name.
-func withClusterServiceAliases(rules []*ateapipb.EgressRule, clusterDomain string) []*ateapipb.EgressRule {
-	clusterDomain = strings.Trim(clusterDomain, ".")
-	if clusterDomain == "" {
-		return rules
+// The rule exists so the name resolves: the actor still connects with the short
+// name, which keeps the Actor JWT rule. It therefore carries no effects, and is
+// skipped when the policy already names the alias.
+func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, alias string) ([]*ateapipb.EgressRule, error) {
+	if alias == "" {
+		return rules, nil
 	}
-	type destination struct {
-		scheme, hostname string
-		port             int32
-	}
-	destinations := func(rule *ateapipb.EgressRule) (string, []string, []int32) {
-		switch {
-		case rule.GetHttp() != nil:
-			return "http", rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts().GetNumbers()
-		case rule.GetHttps() != nil:
-			return "https", rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts().GetNumbers()
-		}
-		return "", nil, nil
-	}
-	listed := map[destination]bool{}
 	for _, rule := range rules {
-		scheme, hostnames, ports := destinations(rule)
-		for _, hostname := range hostnames {
-			for _, port := range ports {
-				listed[destination{scheme, hostname, port}] = true
-			}
+		hostnames := slices.Concat(rule.GetHttp().GetHostnames(), rule.GetHttps().GetHostnames(), rule.GetTlsPassthrough().GetHostnames())
+		if slices.Contains(hostnames, alias) {
+			return rules, nil
 		}
 	}
-	out := slices.Clone(rules)
-	for _, rule := range rules {
-		scheme, hostnames, ports := destinations(rule)
-		for _, hostname := range hostnames {
-			if !strings.HasSuffix(hostname, ".svc") || strings.HasPrefix(hostname, "*") {
-				continue
-			}
-			alias := hostname + "." + clusterDomain
-			for _, port := range ports {
-				if listed[destination{scheme, alias, port}] {
-					continue
-				}
-				listed[destination{scheme, alias, port}] = true
-				numbers := &ateapipb.Ports{Numbers: []int32{port}}
-				if scheme == "https" {
-					out = append(out, &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{alias}, Ports: numbers}})
-				} else {
-					out = append(out, &ateapipb.EgressRule{Http: &ateapipb.HttpRule{Hostnames: []string{alias}, Ports: numbers}})
-				}
-			}
-		}
+	u, err := egress.ParseOrigin(controlPlaneURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid control-plane origin: %w", err)
 	}
-	return out
+	port, err := strconv.ParseInt(u.Port(), 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("invalid control-plane port: %w", err)
+	}
+	if len(rules) >= maxEgressRules {
+		return nil, fmt.Errorf("egress policy exceeds %d rules with the control-plane cluster-domain name", maxEgressRules)
+	}
+	ports := &ateapipb.Ports{Numbers: []int32{int32(port)}}
+	if u.Scheme == "https" {
+		return append(slices.Clone(rules), &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{alias}, Ports: ports}}), nil
+	}
+	return append(slices.Clone(rules), &ateapipb.EgressRule{Http: &ateapipb.HttpRule{Hostnames: []string{alias}, Ports: ports}}), nil
 }
+
+// maxEgressRules is Substrate's limit on rules in one egress policy.
+const maxEgressRules = 256
 
 // policyHeaders returns credential headers keyed by origin and lowercase header.
 func policyHeaders(policy *ateapipb.EgressPolicy) (map[string]*ateapipb.CredentialHeader, error) {
@@ -224,7 +205,7 @@ func policyHeaders(policy *ateapipb.EgressPolicy) (map[string]*ateapipb.Credenti
 
 // bootstrapEgressPolicy combines the bootstrap binding with preparation-only
 // access. Runtime grants and invoking-user credentials do not enter a golden.
-func bootstrapEgressPolicy(atespace, controlPlaneURL, clusterDomain string, preparation *egress.Access) (*ateapipb.EgressPolicyTemplate, error) {
+func bootstrapEgressPolicy(atespace, controlPlaneURL, controlPlaneAlias string, preparation *egress.Access) (*ateapipb.EgressPolicyTemplate, error) {
 	u, err := egress.ParseOrigin(controlPlaneURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid bootstrap control-plane origin: %w", err)
@@ -246,6 +227,9 @@ func bootstrapEgressPolicy(atespace, controlPlaneURL, clusterDomain string, prep
 	if err != nil {
 		return nil, err
 	}
-	policy.Rules = withClusterServiceAliases(policy.Rules, clusterDomain)
+	policy.Rules, err = withControlPlaneAlias(policy.Rules, controlPlaneURL, controlPlaneAlias)
+	if err != nil {
+		return nil, err
+	}
 	return policy, nil
 }

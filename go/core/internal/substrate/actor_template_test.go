@@ -32,7 +32,7 @@ func TestActorTemplateSkillVolumeLimit(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			actor, err := ActorTemplateForRevision(spec, id, bundle, "")
+			actor, err := ActorTemplateForRevision(spec, id, bundle)
 			if count > 29 {
 				require.ErrorContains(t, err, "33 volumes and 33 container mounts")
 				require.ErrorContains(t, err, "at most 32 volumes and 32 mounts per container")
@@ -73,7 +73,7 @@ func TestActorTemplateForRevision(t *testing.T) {
 	}
 	bundle, err := spec.BootstrapBundle(revisionID)
 	require.NoError(t, err)
-	template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
+	template, err := ActorTemplateForRevision(spec, revisionID, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestActorTemplateStampsTheRevisionOnTheResource(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(revisionID)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
+			template, err := ActorTemplateForRevision(spec, revisionID, bundle)
 			require.NoError(t, err)
 			require.Equal(t, test.environment, spec.Environment, "stamping the revision must not change the compiled revision")
 			for _, variable := range template.GetContainers()[0].Env {
@@ -220,7 +220,7 @@ func TestActorTemplateEnvironmentValueSize(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, id, bundle, "")
+			template, err := ActorTemplateForRevision(spec, id, bundle)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, template)
@@ -284,7 +284,7 @@ func TestActorTemplateContainerCapabilities(t *testing.T) {
 		require.NoError(t, err)
 		bundle, err := spec.BootstrapBundle(revisionID)
 		require.NoError(t, err)
-		return ActorTemplateForRevision(spec, revisionID, bundle, "")
+		return ActorTemplateForRevision(spec, revisionID, bundle)
 	}
 
 	for _, scenario := range []struct {

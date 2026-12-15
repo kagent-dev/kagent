@@ -3,6 +3,7 @@ package substrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -197,10 +198,11 @@ func TestGoldenPolicyComposesBootstrapAndGit(t *testing.T) {
 	})
 }
 
-func TestClusterServiceAliases(t *testing.T) {
+func TestControlPlaneAlias(t *testing.T) {
 	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
-	hostnames := func(policy *ateapipb.EgressPolicy) (https, http []string) {
-		for _, rule := range policy.GetRules() {
+	const controlPlane = "https://" + shortName + ":8443"
+	hostnames := func(rules []*ateapipb.EgressRule) (https, http []string) {
+		for _, rule := range rules {
 			https = append(https, rule.GetHttps().GetHostnames()...)
 			http = append(http, rule.GetHttp().GetHostnames()...)
 		}
@@ -208,7 +210,6 @@ func TestClusterServiceAliases(t *testing.T) {
 	}
 
 	t.Run("Given a control plane named by its .svc name, when the actor policy is compiled, assert that the cluster-domain name is allowed without credentials", func(t *testing.T) {
-		controlPlane := "https://" + shortName + ":8443"
 		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{controlPlane}}, controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
 		require.Len(t, policy.GetRules(), 2)
@@ -221,31 +222,49 @@ func TestClusterServiceAliases(t *testing.T) {
 	})
 
 	t.Run("Given a control plane named by its .svc name, when the bootstrap policy is compiled, assert that the cluster-domain name is allowed", func(t *testing.T) {
-		policy, err := bootstrapEgressPolicy("team", "https://"+shortName+":8443", "cluster.local", nil)
+		policy, err := bootstrapEgressPolicy("team", controlPlane, fullName, nil)
 		require.NoError(t, err)
-		https, _ := hostnames(&ateapipb.EgressPolicy{Rules: policy.GetRules()})
+		https, _ := hostnames(policy.GetRules())
 		require.Equal(t, []string{shortName, fullName}, https)
 	})
 
-	t.Run("Given a destination that already lists the cluster-domain name, when the actor policy is compiled, assert that no second rule is added for it", func(t *testing.T) {
-		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"http://" + shortName + ":8083", "http://" + fullName + ":8083"}}, testControlPlaneURL, "cluster.local", nil)
+	t.Run("Given another in-cluster destination named by its .svc name, when the actor policy is compiled, assert that only the control plane gets a cluster-domain name", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{controlPlane, "https://git.tools.svc:8443", "https://api.example.com"}}, controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
-		_, http := hostnames(policy)
-		require.ElementsMatch(t, []string{shortName, fullName}, http)
+		https, http := hostnames(policy.GetRules())
+		require.ElementsMatch(t, []string{shortName, fullName, "git.tools.svc", "api.example.com"}, https)
+		require.Empty(t, http)
 	})
 
-	t.Run("Given destinations outside the cluster, when the actor policy is compiled, assert that only the listed names are allowed", func(t *testing.T) {
-		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{"https://api.example.com", "https://*.team.svc", "http://" + fullName + ":8083"}}, testControlPlaneURL, "cluster.local", nil)
+	t.Run("Given a destination that already names the control plane's cluster-domain name on another protocol, when the actor policy is compiled, assert that no second rule names it", func(t *testing.T) {
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{controlPlane, "http://" + fullName + ":8443"}}, controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
-		https, http := hostnames(policy)
-		require.ElementsMatch(t, []string{"api.example.com", "*.team.svc"}, https)
+		https, http := hostnames(policy.GetRules())
+		require.Equal(t, []string{shortName}, https)
+		require.Equal(t, []string{fullName}, http)
+	})
+
+	t.Run("Given a policy already at the rule limit, when the control plane's cluster-domain name is added, assert that compilation fails", func(t *testing.T) {
+		rules := make([]*ateapipb.EgressRule, maxEgressRules)
+		for i := range rules {
+			rules[i] = &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{fmt.Sprintf("host-%d.example.com", i)}}}
+		}
+		_, err := withControlPlaneAlias(rules, controlPlane, fullName)
+		require.ErrorContains(t, err, "exceeds 256 rules")
+	})
+
+	t.Run("Given a control plane named by its full cluster name, when the actor policy is compiled, assert that only that name is allowed", func(t *testing.T) {
+		full := "http://" + fullName + ":8083"
+		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{full}}, full, "cluster.local", nil)
+		require.NoError(t, err)
+		_, http := hostnames(policy.GetRules())
 		require.Equal(t, []string{fullName}, http)
 	})
 
 	t.Run("Given no cluster domain, when the actor policy is compiled, assert that only the .svc name is allowed", func(t *testing.T) {
 		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{testControlPlaneURL}}, testControlPlaneURL, "", nil)
 		require.NoError(t, err)
-		_, http := hostnames(policy)
+		_, http := hostnames(policy.GetRules())
 		require.Equal(t, []string{shortName}, http)
 	})
 }

@@ -63,6 +63,18 @@ func TestServerTLSListener(t *testing.T) {
 			t.Fatalf("presented certificate serial = %v, want last good serial %v", after, before)
 		}
 	})
+
+	t.Run("Given a TLS listener that kept its key pair through an unusable replacement, when a usable key pair is written, assert that new connections receive it", func(t *testing.T) {
+		fixture := newTLSServerFixture(t).GivenServingController()
+		fixture.WhenKeyPairIsCorrupted()
+		fixture.presentedSerial()
+
+		fixture.WhenKeyPairIsRotated()
+
+		if after := fixture.presentedSerial(); after.Cmp(fixture.serial) != 0 {
+			t.Fatalf("presented certificate serial = %v, want recovered serial %v", after, fixture.serial)
+		}
+	})
 }
 
 func TestNewRejectsIncompleteTLSListenerConfiguration(t *testing.T) {

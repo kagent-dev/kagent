@@ -191,7 +191,7 @@ tests:
       - contains:
           path: spec.ports
           content:
-            port: 8443
-            targetPort: 8443
+            port: 8444
+            targetPort: 8444
             protocol: TCP
             name: controller-tls

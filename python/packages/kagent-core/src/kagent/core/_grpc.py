@@ -22,7 +22,13 @@ def controller_channel_credentials() -> grpc.ChannelCredentials:
     only in that file.
     """
     ca_file = os.getenv("SSL_CERT_FILE")
-    roots = Path(ca_file).read_bytes() if ca_file else None
+    if not ca_file:
+        return grpc.ssl_channel_credentials()
+    roots = Path(ca_file).read_bytes()
+    if not roots.strip():
+        # gRPC treats empty roots as "use the public roots", which would hide a
+        # broken trust bundle behind an unrelated handshake failure.
+        raise ValueError(f"SSL_CERT_FILE {ca_file} contains no certificates")
     return grpc.ssl_channel_credentials(root_certificates=roots)
 
 

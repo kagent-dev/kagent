@@ -87,9 +87,10 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	slices.Sort(compiled.Egress)
 
 	return &translator.CompileResult{Revision: translator.Revision{
-		ControlPlaneURL: c.settings.GetControlPlaneUrl(),
-		Namespace:       template.Namespace,
-		Command:         harness.Spec.Workload.Command, Args: harness.Spec.Workload.Args,
+		ControlPlaneURL:   c.settings.GetControlPlaneUrl(),
+		ControlPlaneAlias: translator.ControlPlaneAlias(c.settings.GetControlPlaneUrl(), c.settings.GetClusterDomain()),
+		Namespace:         template.Namespace,
+		Command:           harness.Spec.Workload.Command, Args: harness.Spec.Workload.Args,
 		Environment: environment, ConfigJSON: configJSON, AgentCard: card,
 		SkillImages:    compiled.SkillImages,
 		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,

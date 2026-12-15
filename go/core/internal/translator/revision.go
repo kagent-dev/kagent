@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
@@ -44,6 +45,10 @@ type CompileResult struct {
 // Revision is the resolved runtime configuration for one immutable revision.
 type Revision struct {
 	ControlPlaneURL string
+	// ControlPlaneAlias is the cluster-domain name of a control plane addressed
+	// by its <service>.<namespace>.svc name, and empty otherwise. Preparation
+	// egress allows it so the short name resolves inside an actor.
+	ControlPlaneAlias string
 
 	// These fields identify the Agent that produced the revision.
 	AgentName string
@@ -91,6 +96,25 @@ type Revision struct {
 	GoldenAccess *egress.Access
 }
 
+// ControlPlaneAlias returns <service>.<namespace>.svc.<clusterDomain> for a
+// control plane addressed as <service>.<namespace>.svc, and "" for any other.
+//
+// Cluster DNS answers only the full name, and an actor reaches the short one by
+// search-domain expansion. The sandbox DNS relay denies every name the egress
+// policy does not list, so the policy must list the full name too.
+func ControlPlaneAlias(controlPlaneURL, clusterDomain string) string {
+	clusterDomain = strings.ToLower(strings.Trim(clusterDomain, "."))
+	u, err := egress.ParseOrigin(controlPlaneURL)
+	if err != nil || clusterDomain == "" {
+		return ""
+	}
+	host := u.Hostname()
+	if !strings.HasSuffix(host, ".svc") || strings.HasPrefix(host, "*") {
+		return ""
+	}
+	return host + "." + clusterDomain
+}
+
 // Equals compares the Agent Card's contents without inspecting protobuf caches.
 func (r Revision) Equals(other Revision) bool {
 	if !proto.Equal(r.AgentCard, other.AgentCard) {
@@ -115,6 +139,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 	raw, err := json.Marshal(struct {
 		BootstrapVersion        uint32                       `json:"bootstrapVersion"`
 		ControlPlaneURL         string                       `json:"controlPlaneURL"`
+		ControlPlaneAlias       string                       `json:"controlPlaneAlias,omitempty"`
 		AgentName               string                       `json:"agentName"`
 		AgentUID                string                       `json:"agentUID"`
 		Namespace               string                       `json:"namespace"`
@@ -140,7 +165,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		// Hash it explicitly so existing immutable templates do not conflict after upgrades.
 		WorkerPoolNamespace string `json:"workerPoolNamespace"`
 	}{
-		BootstrapVersion: bootstrap.FormatVersion, ControlPlaneURL: r.ControlPlaneURL,
+		BootstrapVersion: bootstrap.FormatVersion, ControlPlaneURL: r.ControlPlaneURL, ControlPlaneAlias: r.ControlPlaneAlias,
 		AgentName: r.AgentName, AgentUID: r.AgentUID, Namespace: r.Namespace,
 		CPU: r.CPU, Memory: r.Memory,
 		AddCapabilities: r.AddCapabilities, DropCapabilities: r.DropCapabilities,

@@ -223,11 +223,16 @@ func (s *Server) Start(ctx context.Context) error {
 	s.healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 	shutdownContext, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
 	defer cancel()
+	// Drain the listeners together so each gets the whole shutdown window.
+	var draining sync.WaitGroup
 	for _, serving := range servers {
-		if err := serving.server.Shutdown(shutdownContext); err != nil {
-			_ = serving.server.Close()
-		}
+		draining.Go(func() {
+			if err := serving.server.Shutdown(shutdownContext); err != nil {
+				_ = serving.server.Close()
+			}
+		})
 	}
+	draining.Wait()
 	s.server.Stop()
 	for ; running > 0; running-- {
 		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) && failure == nil {
@@ -268,11 +273,17 @@ func (s *Server) listen() (_ []servingListener, err error) {
 			protocols.SetHTTP2(true)
 			listener = tls.NewListener(listener, tlsConfig)
 		}
-		servers = append(servers, servingListener{listener: listener, server: &http.Server{
+		server := &http.Server{
 			Handler:   s.HandlerOr(s.config.HTTPHandler),
 			TLSConfig: tlsConfig,
 			Protocols: protocols,
-		}})
+		}
+		if tlsConfig != nil {
+			// Bounds the TLS handshake, which otherwise holds a connection open
+			// for a peer that never completes it.
+			server.ReadHeaderTimeout = tlsHandshakeTimeout
+		}
+		servers = append(servers, servingListener{listener: listener, server: server})
 		return nil
 	}
 	if err := add(s.config.Listener, s.config.BindAddress, nil); err != nil {
@@ -314,13 +325,18 @@ type reloadingCertificate struct {
 	mu          sync.Mutex
 	modified    time.Time
 	certificate *tls.Certificate
+	// rejected is the modification time of a key pair that failed to load, so
+	// a bad rotation is neither re-read nor logged on every handshake.
+	rejected time.Time
 }
 
-func (r *reloadingCertificate) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+const tlsHandshakeTimeout = 10 * time.Second
+
+func (r *reloadingCertificate) get(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	info, err := os.Stat(r.certFile)
-	if err == nil && r.certificate != nil && info.ModTime().Equal(r.modified) {
+	if err == nil && r.certificate != nil && (info.ModTime().Equal(r.modified) || info.ModTime().Equal(r.rejected)) {
 		return r.certificate, nil
 	}
 	if err == nil {
@@ -333,6 +349,13 @@ func (r *reloadingCertificate) get(*tls.ClientHelloInfo) (*tls.Certificate, erro
 	// A rotation can be observed half-written. Keep serving the previous key
 	// pair until the new one loads; it stays valid past the rotation.
 	if r.certificate != nil {
+		if hello != nil {
+			ctx := hello.Context()
+			logging.FromContext(ctx).WarnContext(ctx, "keeping the previous gRPC TLS key pair; the one on disk did not load", "cert_file", r.certFile, "error", err)
+		}
+		if info != nil {
+			r.rejected = info.ModTime()
+		}
 		return r.certificate, nil
 	}
 	return nil, err

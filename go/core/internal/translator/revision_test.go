@@ -212,3 +212,39 @@ func TestRevisionDigestIncludesResources(t *testing.T) {
 		require.NotEqual(t, before, after)
 	}
 }
+
+func TestControlPlaneAlias(t *testing.T) {
+	scenarios := []struct {
+		name, controlPlaneURL, clusterDomain, alias string
+	}{
+		{"Given a control plane named by its .svc name, when its alias is derived, assert that it is the cluster-domain name", "https://kagent-controller.kagent.svc:8443", "cluster.local", "kagent-controller.kagent.svc.cluster.local"},
+		{"Given a cluster domain in mixed case with dots around it, when the alias is derived, assert that it is a lowercase DNS name", "https://kagent-controller.kagent.svc:8443", ".Cluster.Local.", "kagent-controller.kagent.svc.cluster.local"},
+		{"Given a control plane named by its full cluster name, when its alias is derived, assert that there is none", "http://kagent-controller.kagent.svc.cluster.local:8083", "cluster.local", ""},
+		{"Given a control plane outside the cluster, when its alias is derived, assert that there is none", "https://controller.example", "cluster.local", ""},
+		{"Given no cluster domain, when the alias is derived, assert that there is none", "https://kagent-controller.kagent.svc:8443", "", ""},
+		{"Given an unparseable control-plane URL, when the alias is derived, assert that there is none", "kagent-controller.kagent.svc", "cluster.local", ""},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			require.Equal(t, scenario.alias, ControlPlaneAlias(scenario.controlPlaneURL, scenario.clusterDomain))
+		})
+	}
+}
+
+func TestRevisionDigestIncludesControlPlaneAlias(t *testing.T) {
+	t.Run("Given a revision whose preparation egress allows a control-plane alias, when the alias changes, assert that the revision identity changes", func(t *testing.T) {
+		revision := &Revision{Namespace: "agents", AgentName: "helper", ControlPlaneURL: "https://kagent-controller.kagent.svc:8443"}
+		without, err := revision.Digest()
+		require.NoError(t, err)
+
+		revision.ControlPlaneAlias = "kagent-controller.kagent.svc.cluster.local"
+		local, err := revision.Digest()
+		require.NoError(t, err)
+		revision.ControlPlaneAlias = "kagent-controller.kagent.svc.corp.example"
+		corp, err := revision.Digest()
+		require.NoError(t, err)
+
+		require.NotEqual(t, without, local, "the alias is part of the immutable golden egress policy")
+		require.NotEqual(t, local, corp)
+	})
+}

@@ -90,7 +90,7 @@ func TestWorkspaceSelectionAndPreparationAccess(t *testing.T) {
 					require.NoError(t, err)
 					bundle, err := result.BootstrapBundle(id)
 					require.NoError(t, err)
-					actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle, "")
+					actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle)
 					require.NoError(t, err)
 					if selection == "empty" || selection == "omitted" {
 						require.Len(t, actor.GoldenEgressPolicy.Rules, 1, "bootstrap access remains without a workspace")

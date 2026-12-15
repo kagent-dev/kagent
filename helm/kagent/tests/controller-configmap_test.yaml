@@ -327,7 +327,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["controller.yaml"]
-          pattern: 'tls:\n\s+bindAddress: :8443\n\s+certFile: /run/kagent-controller-tls/credential-bundle.pem\n\s+keyFile: /run/kagent-controller-tls/credential-bundle.pem'
+          pattern: 'tls:\n\s+bindAddress: :8444\n\s+certFile: /run/kagent-controller-tls/credential-bundle.pem\n\s+keyFile: /run/kagent-controller-tls/credential-bundle.pem'
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'bindAddress: :8083'
@@ -335,31 +335,41 @@ tests:
           path: data["controller.yaml"]
           pattern: 'controlPlaneUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:8083'
 
-  - it: points new runtime revisions at the certificate's DNS name when controller.tls.runtimes is set
+  - it: points new runtime revisions at the TLS listener when config.runtimeDefaults.controlPlaneUrl names it
     template: controller-configmap.yaml
     set:
       controller.tls.enabled: true
-      controller.tls.runtimes: true
+      config.runtimeDefaults.controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444
     asserts:
       - matchRegex:
           path: data["controller.yaml"]
-          pattern: 'controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8443'
+          pattern: 'controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444'
 
-  - it: lets config.runtimeDefaults.controlPlaneUrl override the TLS runtime URL
-    template: controller-configmap.yaml
-    set:
-      controller.tls.enabled: true
-      controller.tls.runtimes: true
-      config.runtimeDefaults.controlPlaneUrl: https://controller.example.com
-    asserts:
-      - matchRegex:
-          path: data["controller.yaml"]
-          pattern: 'controlPlaneUrl: https://controller.example.com'
-
-  - it: rejects controller.tls.runtimes without the TLS listener
+  - it: rejects a TLS port that is also the plaintext port
     template: controller-deployment.yaml
     set:
-      controller.tls.runtimes: true
+      controller.tls.enabled: true
+      controller.tls.port: 8083
     asserts:
       - failedTemplate:
-          errorMessage: controller.tls.runtimes requires controller.tls.enabled
+          errorMessage: controller.tls.port must differ from the controller's plaintext port
+
+  - it: rejects a TLS port that is also the metrics port
+    template: controller-deployment.yaml
+    set:
+      controller.tls.enabled: true
+      controller.tls.port: 8443
+      controller.metrics.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.tls.port must differ from the metrics port in config.metrics.bindAddress
+
+  - it: serves TLS and metrics together on the default ports
+    template: controller-configmap.yaml
+    set:
+      controller.tls.enabled: true
+      controller.metrics.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :8444'
