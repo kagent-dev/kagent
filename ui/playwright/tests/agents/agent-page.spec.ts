@@ -651,10 +651,12 @@ test.describe(() => {
       await expect(list).toContainText("Daily cluster report");
       await expect(list).toContainText("Every day at 09:00");
       // The same columns the schedules page carries; the next run names the reader's zone.
-      for (const column of ["Name", "Schedule", "Time zone", "Status", "Next run (GMT+9)", "Prompt"]) {
+      for (const column of ["Name", "Schedule", "Status", "Next run (GMT+9)", "Prompt"]) {
         await expect(list.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
       }
-      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(5)");
+      // The zone sits under the cadence, abbreviated.
+      await expect(list.getByTestId("schedule-zone").first()).toHaveText("UTC");
+      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(4)");
       // Row 2 is the yearly schedule, Jan 1 at 06:00 UTC.
       for (const row of [0, 2]) {
         await expect(nextRuns.nth(row)).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, 6:00:00\sPM$/);

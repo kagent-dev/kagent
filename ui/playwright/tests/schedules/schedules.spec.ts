@@ -366,7 +366,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
 
     await page.getByTestId("schedule-back").click();
     await expect(rowNamed(RENAMED)).toHaveCount(1);
-    await expect(rowNamed(RENAMED)).toContainText("Europe/Berlin");
+    // The list abbreviates Europe/Berlin, as CET or CEST by season.
+    await expect(rowNamed(RENAMED).getByTestId("schedule-zone")).toHaveText(/^CES?T$/);
     // Renamed, not duplicated.
     await expect(rowNamed(CREATED)).toHaveCount(0);
     await expect(rows).toHaveCount(before);

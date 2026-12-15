@@ -27,7 +27,8 @@ import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { RowLink } from "@/components/table/RowLink";
 import { copyIdPath } from "@/components/table/copyFrom";
-import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
+import { scheduleDescription, zoneAbbreviation } from "@/components/scheduled-runs/scheduleTiming";
+import { ScheduleZone } from "@/components/scheduled-runs/ScheduleZone";
 import { linkStyles } from "@/components/common/linkStyles";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { buildPath, paths } from "@/router/routes";
@@ -96,7 +97,7 @@ export function ScheduledRunsPage() {
     (selectedNamespaces.length === 0 || selectedNamespaces.includes(row.agent?.namespace ?? "")) &&
     (selectedStatuses.length === 0 || selectedStatuses.includes(statusLabel(row))) &&
     matchesQuery(view.query, [row.config?.name, row.agent?.name, row.agent?.namespace,
-      row.config ? scheduleDescription(row.config.schedule) : undefined, row.config?.schedule, row.config?.timeZone || "UTC"]),
+      row.config ? scheduleDescription(row.config.schedule) : undefined, row.config?.schedule, row.config?.timeZone || "UTC", zoneAbbreviation(row.config?.timeZone || "UTC")]),
   ), [scheduledRuns, selectedNamespaces, selectedStatuses, view.query]);
 
   return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation."
@@ -137,9 +138,12 @@ export function ScheduledRunsPage() {
             render: (_, row) => row.agent?.name || "—" },
           { title: "Namespace", key: "namespace", ...sortBy("namespace", byText<ScheduledRun>((row) => row.agent?.namespace ?? "")),
             render: (_, row) => row.agent?.namespace || "—" },
-          { title: "Schedule", key: "schedule", render: (_, row) => row.config ? <ScheduleText cron={row.config.schedule} truncate /> : "—" },
-          { title: "Time zone", key: "zone", ...sortBy("zone", byText<ScheduledRun>((row) => row.config?.timeZone || "UTC")),
-            render: (_, row) => row.config?.timeZone || "UTC" },
+          { title: "Schedule", key: "schedule", ...sortBy("schedule", byText<ScheduledRun>((row) =>
+              row.config ? `${scheduleDescription(row.config.schedule)} ${row.config.timeZone || "UTC"}` : "")),
+            render: (_, row) => row.config ? <>
+              <ScheduleText cron={row.config.schedule} truncate />
+              <ScheduleZone timeZone={row.config.timeZone} />
+            </> : "—" },
           { title: "Status", key: "status", ...sortBy("status", byText<ScheduledRun>(statusLabel)),
             render: (_, row) => scheduleStatusTag(row) },
           { title: "Next execution", key: "next", ...sortBy("next", (a, b) => nextMillis(a) - nextMillis(b)),

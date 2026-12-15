@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSchedule, scheduleCron, scheduleDescription } from "./scheduleTiming";
+import { parseSchedule, scheduleCron, scheduleDescription, zoneAbbreviation } from "./scheduleTiming";
 
 describe("schedule controls", () => {
   it.each([
@@ -57,4 +57,22 @@ describe("schedule controls", () => {
       expect(scheduleDescription(cron)).toBe(`Custom: ${cron}`);
     },
   );
+});
+
+describe("zoneAbbreviation", () => {
+  const winter = new Date("2027-01-15T12:00:00Z");
+  const summer = new Date("2027-07-15T12:00:00Z");
+  it.each([
+    ["UTC", winter, "UTC"],
+    ["America/Los_Angeles", winter, "PST"],
+    ["America/Los_Angeles", summer, "PDT"],
+    ["Europe/Berlin", winter, "CET"],
+    ["Europe/Berlin", summer, "CEST"],
+    ["Europe/London", winter, "GMT"],
+    ["Europe/London", summer, "BST"],
+    ["Asia/Tokyo", winter, "Asia/Tokyo"], // Only an offset, so the IANA name.
+    ["Not/AZone", winter, "Not/AZone"],
+  ])("names %s", (zone, now, name) => {
+    expect(zoneAbbreviation(zone, now)).toBe(name);
+  });
 });
