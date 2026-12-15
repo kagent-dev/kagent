@@ -56,9 +56,11 @@ type Revision struct {
 	HarnessType HarnessType
 
 	// Image and Environment describe the runtime container.
-	Image       string
-	Command     []string
-	Args        []string
+	Image   string
+	Command []string
+	Args    []string
+	// ToolImages are mounted read-only next to the runtime image; see go/pkg/toolpath.
+	ToolImages  []ToolImage
 	Environment []corev1.EnvVar
 	CPU         string
 	Memory      string
@@ -89,6 +91,12 @@ type Revision struct {
 	// GoldenAccess grants repository access only during preparation. It is
 	// immutable and never contributes to an instance's live egress policy.
 	GoldenAccess *egress.Access
+}
+
+// ToolImage is one digest-pinned image volume of a revision.
+type ToolImage struct {
+	Name      string
+	Reference string
 }
 
 // Equals compares the Agent Card's contents without inspecting protobuf caches.
@@ -125,6 +133,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		Args                    []string                     `json:"args,omitempty"`
 		AddCapabilities         []string                     `json:"addCapabilities,omitempty"`
 		DropCapabilities        []string                     `json:"dropCapabilities,omitempty"`
+		ToolImages              []ToolImage                  `json:"toolImages,omitempty"`
 		Environment             []corev1.EnvVar              `json:"environment"`
 		ConfigJSON              json.RawMessage              `json:"config"`
 		SkillImages             []SkillImage                 `json:"skillImages,omitempty"`
@@ -144,7 +153,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		AgentName: r.AgentName, AgentUID: r.AgentUID, Namespace: r.Namespace,
 		CPU: r.CPU, Memory: r.Memory,
 		AddCapabilities: r.AddCapabilities, DropCapabilities: r.DropCapabilities,
-		Image: r.Image, Command: r.Command, Args: r.Args, Environment: r.Environment, ConfigJSON: r.ConfigJSON,
+		Image: r.Image, Command: r.Command, Args: r.Args, ToolImages: r.ToolImages, Environment: r.Environment, ConfigJSON: r.ConfigJSON,
 		SkillImages:    r.SkillImages,
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
