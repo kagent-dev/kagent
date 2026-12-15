@@ -4,7 +4,8 @@
 
 `Harness` describes how to run a class of agents. It selects exactly one runtime
 variant—kagent, Codex, Claude, or BYO—and contains workload image/command/args,
-literal environment values, WorkerPool configuration, and snapshot location.
+literal environment values, Linux capabilities, runtime CPU and memory limits,
+WorkerPool configuration, and snapshot location.
 Harness has no status subresource; compilation and runtime readiness are reported
 on each Agent that selects it.
 
@@ -16,7 +17,11 @@ Agent compilation rejects managed harness combinations without one.
 `Agent` pairs one template and one Harness. The required `template` field selects
 either `inline` for a complete embedded spec or `ref` for a local AgentTemplate.
 The required `harnessRef` selects a Harness in the Agent's namespace; Harness
-configuration cannot be embedded in an Agent. This boundary lets platform owners
+configuration cannot be embedded in an Agent. `harnessRef` and the type of a
+Harness (`kagent`, `codex`, `claude`, or `byo`) are immutable, so every revision
+of an Agent runs on the same kind of harness and an existing Session can be
+[upgraded](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision) to
+any of them. This boundary lets platform owners
 manage runtime policy independently from Agent authors. Inline template specs are
 complete values, not overrides. References, including those inside inline specs,
 resolve in the Agent's namespace. The reusable resources have no binding to each other. Child templates are selected
@@ -205,7 +210,9 @@ separate Agents or matching Harness references.
 A failed compile or apply retains the previous successful revision, which
 remains available for fresh Sessions during pending or failed edits. Initial
 creation requires a successful revision. Existing Sessions and creation retries
-keep their pinned revision. Explicit egress grants use current policies
+keep their pinned revision until a caller
+[upgrades the Session](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision).
+Explicit egress grants use current policies
 independently of runtime preparation.
 
 Harness compilers only translate inputs. The controller and Substrate adapter own
@@ -241,16 +248,20 @@ bootstrap version participate in revision identity; changing the URL creates new
 revisions and golden snapshots for affected agents. The controller creates the
 template, then atomically records its identity and publishes the bundle.
 The bootstrap service returns only the bundle bound to the authenticated actor's
-template. It uses a separate `kagent-bootstrap` JWT audience and requires no
-Session; this credential grants no user, TaskStore, or Memory authority.
+template. Golden initialization presents a separate `kagent-bootstrap` JWT
+audience, which requires no Session and grants no user, TaskStore, or Memory
+authority. The service also accepts the runtime audience, the only one normal
+Session egress mints, so an upgraded Session can fetch its new revision's bundle.
 
 During golden initialization, the runtime fetches and verifies the bundle, then
 atomically saves it at `/data/kagent/bootstrap/bundle.pb` before becoming ready.
 Transient failures, including a pending template binding, retry within the startup
 deadline. New Sessions and forks inherit the saved bundle through snapshots;
 process restarts and volume restores load it without contacting bootstrap.
-A corrupt or mismatched bundle fails startup. Existing Sessions keep their pinned
-configuration after Agent edits. Bundles are collected with their revisions once
+A corrupt bundle fails startup. An intact saved bundle of another revision means
+the Session was upgraded: the runtime fetches the bundle of its current template
+and replaces the saved one atomically. Existing Sessions otherwise keep their
+pinned configuration after Agent edits. Bundles are collected with their revisions once
 sources, runtimes, and checkpoints no longer retain them.
 
 Go ADK, Python ADK, Codex, Claude, and supported BYO images use this contract.
@@ -277,12 +288,49 @@ cluster-scoped SandboxConfig and provision compatible workers and runtime assets
 Selecting `microvm` does not install those prerequisites or configure a Kubernetes
 RuntimeClass. The standard configurations are `gvisor-default` and `microvm`.
 
-The central compiler also resolves operator-owned `runtimeDefaults.cpu` and
-`runtimeDefaults.memory` into each agent revision. Both limits are required by
-Substrate, default to 1 CPU and 1 GiB, and participate in the digest. The Substrate
+The central compiler also resolves each runtime's CPU and memory limits into the
+agent revision. `Harness.spec.resources.cpu` and `Harness.spec.resources.memory`
+override the operator-owned `runtimeDefaults.cpu` and `runtimeDefaults.memory`
+independently; an omitted limit uses the default, and admission rejects a
+non-positive one. Both limits are required by Substrate, default to 1 CPU and
+1 GiB, and participate in the digest, so changing a Harness limit prepares a new
+revision for its Agents while existing Sessions keep their pinned one. The Substrate
 adapter validates their quantities and emits ActorTemplate limits in CPU
 millicores and memory bytes for every harness, rounding positive fractions up
 to the next unit. Standalone sandbox limits remain under `sandboxes` configuration.
+
+`Harness.spec.securityContext.capabilities` adds and drops Linux capabilities
+for the runtime container, with the fields of a Kubernetes container's
+`securityContext.capabilities`:
+
+```yaml
+spec:
+  securityContext:
+    capabilities:
+      add: [SETUID, SETGID]
+```
+
+Admission accepts in `add` only the names Substrate allows a container to add,
+and refuses a repeated name or more than 64 names in either list, so a Harness
+with such a list is rejected when it is applied.
+
+The central compiler copies both lists into the revision, sorted and without
+repeats, so they participate in the digest and their order does not. A Harness
+without the field compiles to the revision it had before. Substrate applies
+`drop` first, then `add`, to the container's default set; `drop: [ALL]` with an
+`add` list gives exactly that list.
+
+What the runtime's process holds depends on the user its image runs as.
+Substrate writes the resulting capabilities into the container's bounding,
+effective and permitted sets. A process that runs as root, as a BYO image or a
+`workload.image` override may, therefore holds them itself: adding
+`DAC_OVERRIDE` or `SYS_CHROOT` gives that process the capability directly.
+
+The built-in runtimes run as a non-root user, so their process holds none of
+them. For it the capabilities are the bounding set: what a setuid-root program
+it starts can gain. Adding `SETUID` and `SETGID` is what lets `newuidmap` and
+`newgidmap` work, which a rootless container engine needs. This non-root
+behaviour was verified on the gVisor sandbox class only.
 
 Harness and SandboxTemplate snapshot locations require Substrate's
 `PerTemplateSnapshotLocation` preview gate; configuration bootstrap requires
@@ -332,7 +380,13 @@ against Substrate's 32,768-character limit. Configuration and Agent Card
 payloads use the separate [bootstrap bundle](#configuration-delivery) budget.
 The environment-value check counts Unicode code points after JSON encoding,
 including its escaping.
-Oversized values produce `Compatible=False` with reason
+ActorTemplate construction checks capabilities again at the Substrate boundary,
+and its error names the capability. An added capability must be one Substrate
+allows, which admission already enforces for a Harness applied with the current
+CRD. A dropped capability is checked for its spelling: upper case, without the
+`CAP_` prefix, and at most 64 of them. Whether it is a Linux capability is left
+to Substrate.
+Oversized values and refused capabilities produce `Compatible=False` with reason
 `ActorTemplateInvalid` before any Substrate call. A subsequent `InvalidArgument`
 from `CreateActorTemplate` is recorded as a terminal `ActorTemplateRejected`
 preparation failure. Its backend message is not copied into status because it

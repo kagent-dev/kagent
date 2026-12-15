@@ -772,3 +772,111 @@ func TestSendRecoversACrashDuringSuspension(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptedOpeningRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		initial, after, want     a2a.TaskState
+		optOut, disabled, denied bool
+		admittedTimeout          bool
+		reverts                  int
+	}{
+		{
+			name:    "Given a crashed Actor, when the caller replays the opening, assert that the replay returns the failed task",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1,
+		},
+		{
+			name:    "Given a revert that times out after crash admission, when the caller replays the opening, assert that the replay returns the stored failure",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateFailed, reverts: 1, admittedTimeout: true,
+		},
+		{
+			name:    "Given a healthy Actor, when the caller replays the opening, assert that the task remains submitted",
+			initial: a2a.TaskStateSubmitted, after: a2a.TaskStateSubmitted, want: a2a.TaskStateSubmitted, reverts: 1,
+		},
+		{
+			name:    "Given a caller without update permission, when they replay the opening, assert that the working task is returned without reverting",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, denied: true,
+		},
+		{
+			name:    "Given a working task, when the caller replays the opening with returnImmediately, assert that the snapshot is returned without a recovery check",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, optOut: true,
+		},
+		{
+			name:    "Given automatic recovery is disabled, when the caller replays the opening, assert that the working task is returned without a recovery check",
+			initial: a2a.TaskStateWorking, after: a2a.TaskStateFailed, want: a2a.TaskStateWorking, disabled: true,
+		},
+		{
+			name:    "Given a completed task, when the caller replays the opening, assert that the completed task is returned without a recovery check",
+			initial: a2a.TaskStateCompleted, after: a2a.TaskStateFailed, want: a2a.TaskStateCompleted,
+		},
+		{
+			name:    "Given a task awaiting authorization, when the caller replays the opening, assert that the task still requires authorization without a recovery check",
+			initial: a2a.TaskStateAuthRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateAuthRequired,
+		},
+		{
+			name:    "Given a task awaiting input, when the caller replays the opening, assert that the task still requires input without a recovery check",
+			initial: a2a.TaskStateInputRequired, after: a2a.TaskStateFailed, want: a2a.TaskStateInputRequired,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.NewString()
+			agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+			stored := &apiv1.Session{Id: id, ContextId: id, State: apiv1.RuntimeState_RUNTIME_STATE_READY, Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
+			tasks := &acceptedOpeningStore{interactionTestStore: &interactionTestStore{task: &a2a.Task{ID: "task", ContextID: id, Status: a2a.TaskStatus{State: tc.initial}}, dispatchErr: database.ErrMessageAccepted}}
+			workflow := &acceptedOpeningWorkflow{tasks: tasks, after: tc.after, admittedTimeout: tc.admittedTimeout}
+			policy := &verbAuthorizer{denied: auth.VerbUpdate}
+			if tc.denied {
+				policy.err = serviceerrors.NewPermissionDenied("denied", nil)
+			}
+			svc := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, policy, workflow), false, !tc.disabled)
+			req := &a2a.SendMessageRequest{Message: &a2a.Message{ID: "opening", ContextID: id}}
+			if tc.optOut {
+				req.Config = &a2a.SendMessageConfig{ReturnImmediately: true}
+			}
+			prepared, err := svc.PrepareSend(serviceTestContext("alice"), agent, req)
+			require.NoError(t, err)
+			require.Equal(t, uuid.Nil, prepared.DispatchID)
+			require.Equal(t, a2a.TaskID("task"), prepared.AcceptedTask.ID)
+			require.Equal(t, tc.want, prepared.AcceptedTask.Status.State)
+			require.Equal(t, tc.reverts, workflow.reverts)
+			require.Equal(t, []string{"opening"}, tasks.reservedIDs)
+		})
+	}
+}
+
+type acceptedOpeningStore struct{ *interactionTestStore }
+
+func (s *acceptedOpeningStore) GetSessionTaskByMessage(_ context.Context, sessionID, taskID, messageID string) (*a2a.Task, error) {
+	if sessionID != s.task.ContextID || messageID != "opening" || taskID != "" {
+		return nil, database.ErrNotFound
+	}
+	s.taskReads++
+	return s.task, nil
+}
+
+func (s *acceptedOpeningStore) GetSessionTask(ctx context.Context, sessionID, taskID string, historyLength *int) (*a2a.Task, error) {
+	if sessionID != s.task.ContextID || taskID != string(s.task.ID) {
+		return nil, database.ErrNotFound
+	}
+	return s.interactionTestStore.GetSessionTask(ctx, sessionID, taskID, historyLength)
+}
+
+type acceptedOpeningWorkflow struct {
+	serviceTestWorkflow
+	admittedTimeout bool
+	tasks           *acceptedOpeningStore
+	after           a2a.TaskState
+	reverts         int
+}
+
+func (w *acceptedOpeningWorkflow) Revert(_ context.Context, s *apiv1.Session) (*apiv1.Session, error) {
+	w.reverts++
+	task := *w.tasks.task
+	task.Status.State = w.after
+	w.tasks.task = &task
+	if w.admittedTimeout {
+		s.Operation = apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT
+		return nil, context.DeadlineExceeded
+	}
+	return s, nil
+}

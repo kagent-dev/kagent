@@ -51,6 +51,18 @@ func (c *SessionClient) DeleteSession(ctx context.Context, request *apiv1.Delete
 	return client.DeleteSession(callContext, request)
 }
 
+// UpgradeSession moves a Session to a newer revision of its Agent. A call that
+// fails with Unavailable may have left the upgrade pending; repeating it
+// continues the same upgrade.
+func (c *SessionClient) UpgradeSession(ctx context.Context, request *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error) {
+	client, callContext, cancel, err := c.client.sessionCall(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	return client.UpgradeSession(callContext, request)
+}
+
 func (c *baseClient) sessionCall(ctx context.Context) (apiv1.SessionServiceClient, context.Context, context.CancelFunc, error) {
 	connection, err := c.grpcConnection()
 	if err != nil {

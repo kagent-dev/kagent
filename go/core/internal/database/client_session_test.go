@@ -668,7 +668,7 @@ func sessionFixture(t *testing.T, client *Client, ctx context.Context, namespace
 	t.Helper()
 	revision := RuntimeRevision{
 		Revision: revisionID, Namespace: namespace,
-		AgentName: template, AgentUID: template + "-uid",
+		AgentName: template, AgentUID: template + "-uid", HarnessType: harness,
 
 		SourceSnapshot: []byte("{}"), AgentCard: &a2apb.AgentCard{}, EgressDestinations: []string{},
 		ActorTemplateAtespace: namespace, ActorTemplateName: revisionID + "-actor-template",

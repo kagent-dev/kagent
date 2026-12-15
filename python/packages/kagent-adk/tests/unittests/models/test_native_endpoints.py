@@ -136,7 +136,7 @@ def test_gemini_direct_keeps_provider_credentials(monkeypatch):
     with mock.patch("kagent.adk.models._gemini.Client") as client:
         _ = llm.api_client
     assert client.call_args.kwargs["api_key"] == "direct-provider-key"
-    assert client.call_args.kwargs["http_options"].api_version is None
+    assert client.call_args.kwargs["http_options"].api_version == "v1beta"
     assert client.call_args.kwargs["http_options"].base_url is None
 
 
@@ -271,6 +271,22 @@ async def test_gemini_custom_endpoint_uses_environment_proxy(native_gateway, mon
         proxy.shutdown()
         proxy.server_close()
         thread.join()
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [(None, "v1beta"), ("beta", "v1beta"), ("v1", "v1"), ("v1alpha", "v1alpha")],
+)
+def test_gemini_default_endpoint_api_version(monkeypatch, configured, expected):
+    monkeypatch.setenv("GOOGLE_API_KEY", "configured-key")
+    if configured is None:
+        monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_GENAI_API_VERSION", configured)
+    llm = _create_llm_from_model_config(ModelConfig(model="gemini-test", gemini=Gemini()))
+    with mock.patch("kagent.adk.models._gemini.Client") as client:
+        _ = llm.api_client
+    assert client.call_args.kwargs["http_options"].api_version == expected
 
 
 @pytest.mark.parametrize("base_url", [None, "https://models.example.com/v1"])

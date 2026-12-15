@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ToolBinding } from "./agentTemplates";
-import type { ToolServerResponse } from "./mcpServers";
-import { countTemplateTools, findToolServer, groupToolsByServer, indexToolServers } from "./templateToolCount";
+import type { ToolServerResponse, ToolsResponse } from "./mcpServers";
+import { agentToolServerKeys, countTemplateTools, findToolServer, groupToolsByServer, indexToolServers, toolsByName } from "./templateToolCount";
 
 const server = (ref: string, names: string[]): ToolServerResponse => ({
   ref,
@@ -90,5 +90,40 @@ describe("groupToolsByServer", () => {
         { ref: "ops/k8s", allTools: true, selected: [], total: 2 },
         { ref: "team/gone", allTools: false, selected: ["z"], total: undefined },
       ]);
+  });
+});
+
+describe("toolsByName", () => {
+  const tool = (id: string, server_name: string, extra: Partial<ToolsResponse> = {}): ToolsResponse => ({
+    id,
+    server_name,
+    group_kind: "RemoteMCPServer.api.kagent.dev",
+    created_at: "",
+    updated_at: "",
+    description: "",
+    ...extra,
+  });
+  const catalog = [
+    tool("get", "team/docs"),
+    tool("get", "ops/k8s"),
+    tool("get", "other/copy"),
+    tool("scale", "ops/k8s"),
+    tool("search", "team/docs"),
+    tool("search", "team/mirror"),
+    tool("old", "team/docs", { deleted_at: "2026-01-01" }),
+  ];
+
+  it("keeps only the agent's servers, so copies on other servers do not hide a tool", () => {
+    const keys = agentToolServerKeys([{ mcp: { server: { name: "k8s", namespace: "ops" }, tools: ["get"] } }], "team");
+    expect([...toolsByName(catalog, keys).keys()]).toEqual(["get", "scale"]);
+  });
+
+  it("drops a name two of the agent's servers list, and deleted tools", () => {
+    const keys = agentToolServerKeys(
+      [{ mcp: { server: { name: "docs" } } }, { mcp: { server: { name: "mirror" } } }, { mcp: { server: { name: "k8s", namespace: "ops" } } }],
+      "team",
+    );
+    const byName = toolsByName(catalog, keys);
+    expect([...byName.keys()].sort()).toEqual(["scale"]);
   });
 });

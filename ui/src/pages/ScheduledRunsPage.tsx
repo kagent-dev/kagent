@@ -19,7 +19,7 @@ import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { RowLink } from "@/components/table/RowLink";
 import { copyIdPath } from "@/components/table/copyFrom";
-import { scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
+import { localZoneName, scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
 import { linkStyles } from "@/components/common/linkStyles";
 import { buildPath, paths } from "@/router/routes";
 import { useUrlStateWriter } from "@/router/useUrlState";
@@ -61,7 +61,7 @@ export function ScheduledRunsPage() {
           { title: "Schedule", key: "schedule", render: (_, row) => row.config ? scheduleDescription(row.config.schedule) : "—" },
           { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
           { title: "Status", key: "status", render: (_, row) => scheduleStatusTag(row) },
-          { title: "Next execution (local)", key: "next", render: (_, row) => time(row.nextExecutionTime) },
+          { title: `Next execution (${localZoneName()})`, key: "next", render: (_, row) => time(row.nextExecutionTime) },
           // Last and untitled, as on every other list: a row's actions belong at the
           // end of it, past the data they act on.
           { title: actionsColumnTitle, key: "actions", width: 64, align: "center", render: (_, row) => (
@@ -203,7 +203,7 @@ function ScheduledRunDetails({ id }: { id: string }) {
         { key: "agent", label: "Agent", children: schedule.agent
           ? <Link to={buildPath(paths.agent, { namespace: schedule.agent.namespace, name: schedule.agent.name })}>
             {schedule.agent.namespace}/{schedule.agent.name}</Link> : "—" },
-        { key: "next", label: "Next execution (local)", children: time(schedule.nextExecutionTime) },
+        { key: "next", label: `Next execution (${localZoneName()})`, children: time(schedule.nextExecutionTime) },
         { key: "created", label: "Created", children: time(schedule.createdAt) },
         { key: "timeout", label: "Execution timeout", children: config.executionTimeout ? `${Number(config.executionTimeout.seconds) + config.executionTimeout.nanos / 1e9} seconds` : "15 minutes" },
         { key: "prompt", label: "Prompt", span: 2, children: <Typography.Paragraph css={{ whiteSpace: "pre-wrap", margin: 0 }}>{config.prompt}</Typography.Paragraph> },

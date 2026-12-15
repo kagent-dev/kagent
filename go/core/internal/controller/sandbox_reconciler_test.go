@@ -164,12 +164,12 @@ func newSandboxTestReconciler(t *testing.T, guestImage string) (*SandboxReconcil
 	opts := krt.NewOptionsBuilder(t.Context().Done(), "test-sandbox", nil)
 	template := sandboxTestTemplate()
 	pool := &atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "default"}}
-	templates := krt.NewStaticCollection(nil, []*kagentv1alpha3.SandboxTemplate{template}, opts.WithName("SandboxTemplates")...)
-	pools := krt.NewStaticCollection(nil, []*atev1.WorkerPool{pool}, opts.WithName("WorkerPools")...)
+	templates := krt.NewMutableCollection(nil, []*kagentv1alpha3.SandboxTemplate{template}, opts.WithName("SandboxTemplates")...)
+	pools := krt.NewMutableCollection(nil, []*atev1.WorkerPool{pool}, opts.WithName("WorkerPools")...)
 	store := &sandboxTestStore{}
 	actors := &sandboxTestActors{store: store, templates: map[string]*ateapipb.ActorTemplate{}}
 	reconciler := &SandboxReconciler{
-		collections: newSandboxCollections(Collections{SandboxTemplates: templates, WorkerPools: pools}, substrate.SandboxPolicy{GuestImage: guestImage, CPU: "1", Memory: "1Gi"}, opts),
+		collections: newSandboxCollections(Collections{SandboxTemplates: templates.AsCollection(), WorkerPools: pools.AsCollection()}, substrate.SandboxPolicy{GuestImage: guestImage, CPU: "1", Memory: "1Gi"}, opts),
 		store:       store, actors: actors, client: kagentfake.NewSimpleClientset(template.DeepCopy()).ApiV1alpha3(),
 		golden: defaultGoldenRetries,
 	}

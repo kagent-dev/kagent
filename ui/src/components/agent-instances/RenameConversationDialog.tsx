@@ -44,10 +44,8 @@ const { Paragraph } = Typography;
 /**
  * ## Why this is a dialog rather than a button
  *
- * Three surfaces offer this now — the conversations table, the rail's action menu, and
- * the details modal — and only the first of them is a button. A menu item and a row in a
- * modal have nothing to hang a button's tooltip on, so what they share is the dialog and
- * the write behind it. `RenameConversationButton` is the button-shaped wrapper.
+ * Three surfaces offer this — the conversations table's row menu, the rail's action
+ * menu, and the details modal — so what they share is the dialog and the write behind it.
  */
 export function RenameConversationDialog({
   instance,

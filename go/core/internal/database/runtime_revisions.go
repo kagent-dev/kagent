@@ -114,7 +114,8 @@ type RecordRevisionOptions struct {
 
 // RecordRuntimeRevision atomically stores immutable inputs and the golden
 // build's retry state and, when Ready, promotes the revision for its active
-// source if still desired. Existing inputs are preserved; actor UID, spec digest
+// source if still desired. Existing inputs are preserved, except that a harness
+// type is filled in for a revision recorded without one; actor UID, spec digest
 // and update time refresh. Stale reports cannot replace the last successful
 // revision. Deleting revisions return ErrObjectDeleting.
 // A supplied bootstrap bundle is published in the same transaction; conflicting
@@ -162,13 +163,14 @@ func (c *Client) RecordRuntimeRevision(ctx context.Context, revision RuntimeRevi
 			return err
 		}
 		result, err := tx.Exec(ctx, `
-			INSERT INTO agent_revision (revision, agent_name, agent_uid, agent_card, bootstrap_bundle)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO agent_revision (revision, agent_name, agent_uid, agent_card, bootstrap_bundle, harness_type)
+			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (revision) DO UPDATE SET
-			    bootstrap_bundle = COALESCE(agent_revision.bootstrap_bundle, EXCLUDED.bootstrap_bundle)
+			    bootstrap_bundle = COALESCE(agent_revision.bootstrap_bundle, EXCLUDED.bootstrap_bundle),
+			    harness_type = COALESCE(NULLIF(agent_revision.harness_type, ''), EXCLUDED.harness_type)
 			WHERE EXCLUDED.bootstrap_bundle IS NULL OR agent_revision.bootstrap_bundle IS NULL
 			    OR agent_revision.bootstrap_bundle = EXCLUDED.bootstrap_bundle
-		`, revision.Revision, revision.AgentName, revision.AgentUID, card, bundle)
+		`, revision.Revision, revision.AgentName, revision.AgentUID, card, bundle, revision.HarnessType)
 		if err != nil {
 			return fmt.Errorf("record agent revision: %w", err)
 		}
@@ -197,7 +199,7 @@ func (c *Client) RecordRuntimeRevision(ctx context.Context, revision RuntimeRevi
 // ErrNotFound if absent.
 func (c *Client) GetRuntimeRevision(ctx context.Context, revision string) (*RuntimeRevision, error) {
 	row, err := queryOne(ctx, c.db, `
-		SELECT revision, namespace, agent_name, agent_uid,
+		SELECT revision, namespace, agent_name, agent_uid, harness_type,
 		    source_snapshot, egress_destinations, token_passthrough_targets, credentials, actor_template_atespace, actor_template_name, actor_template_uid,
 		    actor_template_spec_digest, agent_card, deleted_at FROM agent_runtime_revision WHERE revision = $1
 	`, pgx.RowToStructByName[runtimeRevisionRow], revision)
@@ -264,7 +266,7 @@ func toRuntimeRevision(row runtimeRevisionRow) (*RuntimeRevision, error) {
 	}
 	return &RuntimeRevision{
 		Revision: row.Revision, Namespace: row.Namespace,
-		AgentName: row.AgentName, AgentUID: row.AgentUID,
+		AgentName: row.AgentName, AgentUID: row.AgentUID, HarnessType: row.HarnessType,
 		SourceSnapshot: row.SourceSnapshot, AgentCard: card,
 		EgressDestinations:      row.EgressDestinations,
 		TokenPassthroughTargets: targets,
@@ -315,7 +317,7 @@ func getAvailableRuntimeRevisionForUpdate(ctx context.Context, tx pgx.Tx, revisi
 		return runtimeRevisionRow{}, err
 	}
 	return queryOne(ctx, tx, `
-  SELECT revision, namespace, agent_name, agent_uid,
+  SELECT revision, namespace, agent_name, agent_uid, harness_type,
    source_snapshot, egress_destinations, token_passthrough_targets, credentials, actor_template_atespace, actor_template_name, actor_template_uid,
    actor_template_spec_digest, agent_card, deleted_at FROM agent_runtime_revision WHERE revision = $1
  `, pgx.RowToStructByName[runtimeRevisionRow], revision)
@@ -457,6 +459,7 @@ type runtimeRevisionRow struct {
 	Namespace               string
 	AgentName               string
 	AgentUID                string
+	HarnessType             string
 	SourceSnapshot          []byte
 	EgressDestinations      []string
 	TokenPassthroughTargets []egresspolicy.GatewayTarget

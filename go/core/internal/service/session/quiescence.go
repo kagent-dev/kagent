@@ -95,7 +95,7 @@ const quiesceAttemptTimeout = database.SessionQuiescenceLease - 30*time.Second
 // quiesceIdleSession serves post-turn and idle-report suspension alike.
 func (w *ActorWorkflow) quiesceIdleSession(ctx context.Context, work *database.SessionQuiescence) {
 	runtimeCtx, cancel := context.WithTimeout(substrate.WithCallerDeadline(ctx), quiesceAttemptTimeout)
-	snapshot, err := w.suspendRuntime(runtimeCtx, work.Session, work.TaskID != "")
+	snapshot, err := w.suspendRuntime(runtimeCtx, work.Session, work.UpgradeTarget, work.TaskID != "")
 	cancel()
 	if err != nil {
 		// Keep admission closed. Once the lease expires, a worker takes the

@@ -1,24 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { Tooltip } from "antd";
 import { useTheme } from "@emotion/react";
+import { usePageShortcuts, useShortcutBindings, withKeys } from "@/components/conversation/shortcuts";
+import { ShortcutsDialog } from "@/components/conversation/ShortcutsDialog";
 import {
   BookOpen,
   ExternalLink,
+  Keyboard,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
   Sun,
 } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useMatch } from "react-router-dom";
 import { env } from "@/env";
 import { aboutTab, paths } from "@/router/routes";
 import { useThemeMode } from "@/theme/useThemeMode";
-import { NAV_INSET } from "./navItems";
+import { DOCS_URL, NAV_INSET } from "./navItems";
 import { productVersion } from "./productVersion";
-
-/** Where the docs link points. The project's own documentation, not a deployment's. */
-const DOCS_URL = "https://kagent.dev/docs/kagent";
 
 // Module level, so remounts and StrictMode's double effects log the version once per page load.
 let versionLogged = false;
@@ -156,6 +156,16 @@ export function SidebarFooter({
 }) {
   const theme = useTheme();
   const { mode, toggle, canToggle } = useThemeMode();
+  const bindings = useShortcutBindings();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Every shortcut is a chat one, so the row and ? only exist on the chat pages.
+  const inConversation = useMatch(paths.agentConversation);
+  const inNewConversation = useMatch(paths.agentNewConversation);
+  const onChat = Boolean(inConversation ?? inNewConversation);
+  // Leaving the chat closes the list, so it doesn't reopen on the next chat page.
+  if (!onChat && shortcutsOpen) setShortcutsOpen(false);
+  const openShortcuts = onChat ? () => setShortcutsOpen(true) : undefined;
+  usePageShortcuts({ help: openShortcuts, helpWhileTyping: openShortcuts });
 
   // Same height and icon column as the nav rows above, in the muted text role.
   const row = {
@@ -265,6 +275,24 @@ export function SidebarFooter({
           )}
         </a>
       </Tooltip>
+
+      {onChat ? (
+        // The key shows in the tooltip, not as a chip on the row.
+        <Tooltip title={collapsed || bindings.help ? withKeys("Keyboard shortcuts", bindings.help) : undefined} placement="right">
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            data-testid="sidebar-shortcuts"
+            aria-label="Keyboard shortcuts"
+            aria-haspopup="dialog"
+            css={row}
+          >
+            <Keyboard size={16} aria-hidden />
+            {label("Keyboard shortcuts")}
+          </button>
+        </Tooltip>
+      ) : null}
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Only where there is another palette to switch to. An extension whose
           components can only be read on a dark page says so, and a toggle that

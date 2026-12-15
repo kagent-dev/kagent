@@ -84,14 +84,10 @@ func render(environ []string) (string, string) {
 	if skills := env["KAGENT_UI_BUILTIN_SKILLS"]; skills != "" {
 		fmt.Fprintf(&b, "  \"BUILTIN_SKILLS\": \"%s\",\n", jsonEscape(skills))
 	}
-	if version := env["KAGENT_UI_VERSION"]; version != "" {
-		fmt.Fprintf(&b, "  \"VERSION\": \"%s\",\n", jsonEscape(version))
-	}
-	if commit := env["KAGENT_UI_COMMIT"]; commit != "" {
-		fmt.Fprintf(&b, "  \"COMMIT\": \"%s\",\n", jsonEscape(commit))
-	}
-	if buildDate := env["KAGENT_UI_BUILD_DATE"]; buildDate != "" {
-		fmt.Fprintf(&b, "  \"BUILD_DATE\": \"%s\",\n", jsonEscape(buildDate))
+	for _, key := range []string{"INSTALL_NAMESPACE", "TOOL_SERVER", "HARNESS_WORKER_POOL", "HARNESS_SNAPSHOT_LOCATION", "RELEASE_NAME", "RELEASE_NAMESPACE", "CHART_VERSION", "CHART_REF", "ENABLE_TOOLS_HINT", "DOCS_URL", "SHOW_COMMUNITY_LINKS", "VERSION", "COMMIT", "BUILD_DATE"} {
+		if v := env["KAGENT_UI_"+key]; strings.TrimSpace(v) != "" {
+			fmt.Fprintf(&b, "  \"%s\": \"%s\",\n", key, jsonEscape(v))
+		}
 	}
 	for _, kv := range extensions {
 		name, value, _ := strings.Cut(kv, "=")

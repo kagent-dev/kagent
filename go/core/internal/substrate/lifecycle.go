@@ -21,6 +21,7 @@ type LifecycleClient interface {
 	EnsureActorEgressPolicy(context.Context, string, string, string) error
 	ResumeActor(context.Context, string, string) (*ateapipb.Actor, error)
 	RevertActor(context.Context, string, string) (*ateapipb.Actor, error)
+	UpdateActorTemplate(context.Context, *ateapipb.Actor, string, string) (*ateapipb.Actor, error)
 	SuspendActor(context.Context, string, string) (*ateapipb.Actor, error)
 	DeleteActor(context.Context, string, string, string) error
 }
@@ -67,17 +68,25 @@ func (t *ActorTransition) ActorUID() string {
 // PrepareActorTransition performs read-only checks before the store's durable
 // claim. It never adopts an existing Actor for an unissued creation.
 func PrepareActorTransition(ctx context.Context, actors LifecycleClient, binding ActorBinding, operation apiv1.RuntimeOperation, creation *ActorCreation) (*ActorTransition, error) {
-	return prepareActorTransition(ctx, actors, binding, operation, creation, false)
+	return prepareActorTransition(ctx, actors, binding, operation, creation, false, false)
 }
 
 // PrepareActorRetry resumes previously issued intent. Substrate serializes
 // lifecycle mutations with its Actor lease and resumes incomplete workflows.
 // The immutable runtime name and pinned template identify an existing creation.
 func PrepareActorRetry(ctx context.Context, actors LifecycleClient, binding ActorBinding, operation apiv1.RuntimeOperation, creation *ActorCreation) (*ActorTransition, error) {
-	return prepareActorTransition(ctx, actors, binding, operation, creation, true)
+	return prepareActorTransition(ctx, actors, binding, operation, creation, true, false)
 }
 
-func prepareActorTransition(ctx context.Context, actors LifecycleClient, binding ActorBinding, operation apiv1.RuntimeOperation, creation *ActorCreation, reconcile bool) (*ActorTransition, error) {
+// PrepareActorDeletion prepares deletion of an Actor whose template may differ
+// from the binding's: deletion can supersede an upgrade that already repointed
+// the Actor. Nothing here ties the Actor to its owner, so the caller must verify
+// the recorded UID before claiming.
+func PrepareActorDeletion(ctx context.Context, actors LifecycleClient, binding ActorBinding) (*ActorTransition, error) {
+	return prepareActorTransition(ctx, actors, binding, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, nil, false, true)
+}
+
+func prepareActorTransition(ctx context.Context, actors LifecycleClient, binding ActorBinding, operation apiv1.RuntimeOperation, creation *ActorCreation, reconcile, anyTemplate bool) (*ActorTransition, error) {
 	if operation < apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE || operation > apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE {
 		return nil, fmt.Errorf("invalid actor lifecycle operation %s", operation)
 	}
@@ -103,7 +112,7 @@ func prepareActorTransition(ctx context.Context, actors LifecycleClient, binding
 		if operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE && !reconcile {
 			return nil, fmt.Errorf("refuse to adopt existing Actor %s/%s while creation is still pending", binding.Atespace, binding.Name)
 		}
-		if !binding.Matches(actor) {
+		if !binding.sameActor(actor) || (!anyTemplate && !binding.onTemplate(actor)) {
 			return nil, fmt.Errorf("actor %s/%s identity or template changed", binding.Atespace, binding.Name)
 		}
 		if operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_RESUME || operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND {
@@ -236,8 +245,15 @@ func (t *ActorTransition) applyRevert(ctx context.Context, actors LifecycleClien
 
 // Matches checks that the actor belongs to the expected runtime and template.
 func (b ActorBinding) Matches(actor *ateapipb.Actor) bool {
-	return actor.GetMetadata().GetName() == b.Name && actor.GetMetadata().GetAtespace() == b.Atespace && actor.GetMetadata().GetUid() != "" &&
-		actor.GetActorTemplate().GetAtespace() == b.TemplateAtespace && actor.GetActorTemplate().GetName() == b.TemplateName
+	return b.sameActor(actor) && b.onTemplate(actor)
+}
+
+func (b ActorBinding) sameActor(actor *ateapipb.Actor) bool {
+	return actor.GetMetadata().GetName() == b.Name && actor.GetMetadata().GetAtespace() == b.Atespace && actor.GetMetadata().GetUid() != ""
+}
+
+func (b ActorBinding) onTemplate(actor *ateapipb.Actor) bool {
+	return actor.GetActorTemplate().GetAtespace() == b.TemplateAtespace && actor.GetActorTemplate().GetName() == b.TemplateName
 }
 
 func (t *ActorTransition) checkResult(actor *ateapipb.Actor, state ateapipb.ActorState) error {

@@ -28,4 +28,7 @@ enum RuntimeOperation {
   // Restores a crashed runtime to its last durable snapshot. Only a confirmed
   // crash admits it; the Session stays FAILED until it finishes.
   RUNTIME_OPERATION_REVERT = 6;
+  // Moves an idle Session to a newer revision of its Agent. The Session stays
+  // READY and refuses new turns until it finishes or rolls back.
+  RUNTIME_OPERATION_UPGRADE = 7;
 }

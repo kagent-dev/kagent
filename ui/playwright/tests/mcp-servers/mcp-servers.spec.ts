@@ -36,7 +36,7 @@ import { background } from "../../helpers/style";
  * most likely to be got wrong, so it is asserted explicitly.
  */
 
-const SEEDED = ["kagent-tool-server", "grafana-mcp", "warehouse-mcp"];
+const SEEDED = ["kagent-tool-server", "ticket-tracker", "grafana-mcp", "warehouse-mcp"];
 
 /** The one this journey registers and removes. */
 const CREATED = "browser-made-server";
@@ -65,7 +65,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     const builtIn = rowNamed(page, "kagent-tool-server");
     await expect(builtIn).toContainText("kagent");
     await expect(builtIn).toContainText("RemoteMCPServer");
-    await expect(builtIn).toContainText("3");
+    await expect(builtIn).toContainText("5");
 
     const remote = rowNamed(page, "grafana-mcp");
     await expect(remote).toContainText("platform");
@@ -81,11 +81,11 @@ test("mcp servers: a server is registered, read and deregistered", async ({
   });
 
   await test.step("3. the summary counts servers and tools together", async () => {
-    // 3 + 2 + 0 across three servers — a total the page computes, so worth pinning
+    // 5 + 2 + 2 + 0 across the servers — a total the page computes, so worth pinning
     // against the rows above rather than restating a constant.
     const summary = page.getByTestId("mcp-servers-summary");
-    await expect(summary).toContainText("3 servers");
-    await expect(summary).toContainText("5 tools");
+    await expect(summary).toContainText("4 servers");
+    await expect(summary).toContainText("9 tools");
   });
 
   await test.step("4. a click anywhere in a row unfolds its tools", async () => {
@@ -190,7 +190,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await loadPage(page, "/mcp-servers/kagent/kagent-tool-server?kind=RemoteMCPServer.api.kagent.dev", {
       title: "MCP Server: kagent-tool-server",
     });
-    await expect(tools).toHaveCount(3, { timeout: 30_000 });
+    await expect(tools).toHaveCount(5, { timeout: 30_000 });
   });
 
   await test.step("4e. typing filters at once, and the address keeps it", async () => {
@@ -217,7 +217,7 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await clear.click();
     await expect(input).toHaveValue("");
     await expect(exact).not.toBeChecked();
-    await expect(tools).toHaveCount(3);
+    await expect(tools).toHaveCount(5);
     await expect(clear).toBeDisabled();
   });
 
@@ -225,12 +225,16 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     await input.fill("events");
     await page.getByRole("tab", { name: "Referenced by" }).click();
     await expect(page).toHaveURL(/[?&]tab=referenced-by(&|$)/);
-    const referencedBy = page.getByTestId("mcp-server-users");
+    // Other templates reference this server too; these checks follow the one template's row.
+    const k8sAgentRow = page.getByTestId("mcp-server-users")
+      .getByRole("row")
+      .filter({ has: page.getByTestId("mcp-server-user-k8s-agent-7f3a91c") });
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/]);
+    const k8sAgentTools = k8sAgentRow.getByTestId("mcp-server-user-tool");
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/]);
     // Tools sit under the server they come from, and this server's group says so.
-    await expect(referencedBy.getByTestId("mcp-server-user-source-name")).toHaveText("kagent/kagent-tool-serverThis server");
-    await expect(referencedBy.getByTestId("mcp-server-user-source-toggle")).toHaveAttribute("aria-expanded", "true");
+    await expect(k8sAgentRow.getByTestId("mcp-server-user-source-name")).toHaveText("kagent/kagent-tool-serverThis server");
+    await expect(k8sAgentRow.getByTestId("mcp-server-user-source-toggle")).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("switch", { name: "Show all MCP servers" })).not.toBeChecked();
     await page.getByTestId("mcp-server-users-all-servers-hint").focus();
     await expect(page.getByRole("tooltip").filter({ hasText: "not just this MCP server's" })).toBeVisible();
@@ -238,15 +242,15 @@ test("mcp servers: a server is registered, read and deregistered", async ({
     // A template's name matches too, and keeps all its tools.
     await input.fill("k8s-agent");
     await expect(page.getByTestId("mcp-server-user-k8s-agent-7f3a91c")).toBeVisible();
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
 
     await clear.click();
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
-    await referencedBy.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_events/, /^k8s_get_pods/]);
+    await k8sAgentRow.getByTestId("tool-list-link").filter({ hasText: "k8s_get_pods" }).click();
     await expect(input).toHaveValue("k8s_get_pods");
     await expect(exact).toBeChecked();
     await expect(page.getByRole("tab", { name: "Referenced by" })).toHaveAttribute("aria-selected", "true");
-    await expect(referencedBy.getByTestId("mcp-server-user-tool")).toHaveText([/^k8s_get_pods/]);
+    await expect(k8sAgentTools).toHaveText([/^k8s_get_pods/]);
   });
 
   await test.step("4i. a tool in the tools list fills the box the same way", async () => {

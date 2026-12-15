@@ -51,6 +51,13 @@ export function scheduleCron(timing: ScheduleTiming): string {
   }
 }
 
+/** The browser's time zone as the locale abbreviates it today, such as "PST" or "GMT+1". */
+export function localZoneName(now = new Date()): string {
+  return new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+    .formatToParts(now)
+    .find((part) => part.type === "timeZoneName")?.value ?? "local";
+}
+
 export function scheduleDescription(cron: string): string {
   const timing = parseSchedule(cron);
   switch (timing.frequency) {
