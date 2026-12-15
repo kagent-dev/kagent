@@ -11,21 +11,24 @@ export const agentSurfaceRow = {
   "--agent-gutter-collapsed-pull": "2px",
 } as const;
 
+// A chat row sits as far under the header as its gutter icons sit from the panels.
+const CHAT_TOP = agentSurfaceRow.gap;
+
 /**
- * For a chat row: sidebars from 16px under the header down to the window's foot, where they
- * scroll, with 16px left at each end of the scroll. Their height subtracts 24px plus the foot.
+ * For a chat row: sidebars from `CHAT_TOP` under the header down to the window's foot, where
+ * they scroll with the same room at each end. Their height subtracts 24px plus the foot.
  */
 export const agentSurfaceToFoot = (headerHeight: number) => ({
-  "--agent-rail-sticky-top": `${headerHeight + 16}px`,
-  "--agent-surface-foot": "-8px",
-  "--agent-surface-scroll-end": "16px",
-  "--agent-surface-scroll-start": "16px",
-  marginBlockStart: -8,
+  "--agent-rail-sticky-top": `${headerHeight + CHAT_TOP}px`,
+  "--agent-surface-foot": `${CHAT_TOP - 24}px`,
+  "--agent-surface-scroll-end": `${CHAT_TOP}px`,
+  "--agent-surface-scroll-start": `${CHAT_TOP}px`,
+  marginBlockStart: CHAT_TOP - 24,
   marginBlockEnd: -24,
 }) as const;
 
-/** For a chat row's middle column: from the header edge, past the row's 16px top gap, to the window's foot. */
+/** For a chat row's middle column: from the header edge, past the row's top gap, to the window's foot. */
 export const agentSurfaceMain = (headerHeight: number) => ({
   height: `calc(100vh - ${headerHeight}px)`,
-  marginBlockStart: -16,
+  marginBlockStart: -CHAT_TOP,
 }) as const;
