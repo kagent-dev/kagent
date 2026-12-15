@@ -1,5 +1,7 @@
-import { Alert, Button, Card, Skeleton, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Descriptions, Skeleton, Space, Table, Tag, Typography } from "antd";
+import type { DescriptionsProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { durationLabel } from "@/components/form/duration";
 import { useTheme } from "@emotion/react";
 import { CircleCheck, CircleDashed, Copy, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -33,22 +35,100 @@ const { Text } = Typography;
 
 // region Helpers
 
-/** One table row per rule, or one for a destination without rules. The first row of each destination spans the rest. */
-interface RuleRow {
-  key: string;
-  origin: string;
-  rule?: EgressRule;
-  /** Rows the origin cell covers: the rule count on a destination's first row, 0 on the others. */
-  span: number;
+/** The CRD's token lifetime when `expirationSeconds` is unset. */
+const DEFAULT_LIFETIME_SECONDS = 900;
+
+/** One rule's fields, labelled as the form labels them. Secrets show only their name and key. */
+function RuleDetails({ rule, number, testId }: { rule: EgressRule; number: number; testId: string }) {
+  const theme = useTheme();
+  const mono = { fontFamily: theme.font.mono };
+  const credential = rule.secretKeyRef
+    ? egressCopy.auth.secret
+    : rule.actorJwt
+      ? egressCopy.auth.actorJwt
+      : rule.credentialProvider
+        ? egressCopy.auth.credentialProvider
+        : egressCopy.auth.none;
+  const lifetime = rule.actorJwt?.expirationSeconds;
+  const items: DescriptionsProps["items"] = [
+    { key: "credential", label: egressCopy.destinationColumns.credential, children: <Tag>{credential}</Tag> },
+    { key: "header", label: egressCopy.form.header, children: <Text css={mono}>{rule.header}</Text> },
+    // Quoted, so a trailing space stays visible.
+    { key: "prefix", label: egressCopy.form.prefix, children: rule.prefix ? <Text css={mono}>"{rule.prefix}"</Text> : "—" },
+    ...(rule.secretKeyRef
+      ? [
+          { key: "secretName", label: egressCopy.form.secretName, children: <Text css={mono}>{rule.secretKeyRef.name}</Text> },
+          { key: "secretKey", label: egressCopy.form.secretKey, children: <Text css={mono}>{rule.secretKeyRef.key}</Text> },
+        ]
+      : []),
+    ...(rule.credentialProvider
+      ? [
+          { key: "providerName", label: egressCopy.form.providerName, children: <Text css={mono}>{rule.credentialProvider.name}</Text> },
+          { key: "providerPath", label: egressCopy.form.providerPath, children: <Text css={mono}>{rule.credentialProvider.path}</Text> },
+        ]
+      : []),
+    ...(rule.actorJwt
+      ? [
+          {
+            key: "audiences",
+            label: egressCopy.form.audiences,
+            children: (
+              <Space size={4} wrap>
+                {rule.actorJwt.audiences.map((audience) => <Tag key={audience} css={mono}>{audience}</Tag>)}
+              </Space>
+            ),
+          },
+          {
+            key: "lifetime",
+            label: egressCopy.form.lifetime,
+            children:
+              lifetime === undefined
+                ? egressCopy.details.defaultLifetime(durationLabel(DEFAULT_LIFETIME_SECONDS))
+                : durationLabel(lifetime),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Descriptions
+      bordered
+      size="small"
+      column={1}
+      title={egressCopy.form.ruleTitle(number)}
+      items={items}
+      styles={{ label: { width: 180 } }}
+      data-testid={testId}
+    />
+  );
 }
 
-function ruleRows(destinations: readonly EgressDestination[]): RuleRow[] {
-  return destinations.flatMap((destination) => {
-    const { origin } = destination;
-    const rules = destinationRules(destination);
-    if (rules.length === 0) return [{ key: origin, origin, span: 1 }];
-    return rules.map((rule, index) => ({ key: `${origin}#${index}`, origin, rule, span: index === 0 ? rules.length : 0 }));
-  });
+function DestinationDetails({ destination, number }: { destination: EgressDestination; number: number }) {
+  const theme = useTheme();
+  const rules = destinationRules(destination);
+  const testId = `egress-policy-destination-${number - 1}`;
+  return (
+    <Card
+      size="small"
+      type="inner"
+      title={
+        <span css={{ display: "inline-flex", gap: theme.space(2), alignItems: "baseline", flexWrap: "wrap" }}>
+          {egressCopy.form.destinationTitle(number)}
+          <Text css={{ fontFamily: theme.font.mono, fontWeight: "normal" }}>{destination.origin}</Text>
+        </span>
+      }
+      data-testid={testId}
+    >
+      {rules.length === 0 ? (
+        <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noRules}</Text>
+      ) : (
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+          {rules.map((rule, index) => (
+            <RuleDetails key={index} rule={rule} number={index + 1} testId={`${testId}-rule-${index}`} />
+          ))}
+        </Space>
+      )}
+    </Card>
+  );
 }
 
 function AppliedStatus({ user }: { user: EgressPolicyUser }) {
@@ -90,63 +170,6 @@ export function EgressPolicyDetailsPage() {
       : undefined;
   const usersError = agents.error ?? sandboxTemplates.error;
   const mono = { fontFamily: theme.font.mono };
-
-  const destinationColumns: ColumnsType<RuleRow> = [
-    {
-      title: egressCopy.destinationColumns.origin,
-      key: "origin",
-      // The origin spans its destination's rules.
-      onCell: (row) => ({ rowSpan: row.span }),
-      render: (_, row) => <Text css={mono}>{row.origin}</Text>,
-    },
-    {
-      title: egressCopy.destinationColumns.header,
-      key: "header",
-      render: (_, row) => (row.rule ? <Text css={mono}>{row.rule.header}</Text> : "—"),
-    },
-    {
-      title: egressCopy.destinationColumns.prefix,
-      key: "prefix",
-      // Quoted, so a trailing space stays visible.
-      render: (_, row) => (row.rule?.prefix ? <Text css={mono}>"{row.rule.prefix}"</Text> : "—"),
-    },
-    {
-      title: egressCopy.destinationColumns.credential,
-      key: "credential",
-      render: (_, row) => {
-        const rule = row.rule;
-        if (rule?.secretKeyRef) {
-          return (
-            <Space size={4} wrap>
-              <Tag>{egressCopy.auth.secret}</Tag>
-              <Text css={mono}>
-                {rule.secretKeyRef.name}/{rule.secretKeyRef.key}
-              </Text>
-            </Space>
-          );
-        }
-        if (rule?.actorJwt) {
-          return (
-            <Space size={4} wrap>
-              <Tag>{egressCopy.auth.actorJwt}</Tag>
-              <Text css={mono}>{rule.actorJwt.audiences.join(", ")}</Text>
-            </Space>
-          );
-        }
-        if (rule?.credentialProvider) {
-          return (
-            <Space size={4} wrap>
-              <Tag>{egressCopy.auth.credentialProvider}</Tag>
-              <Text css={mono}>
-                {rule.credentialProvider.name}/{rule.credentialProvider.path}
-              </Text>
-            </Space>
-          );
-        }
-        return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noRules}</Text>;
-      },
-    },
-  ];
 
   const userColumns: ColumnsType<EgressPolicyUser> = [
     {
@@ -235,14 +258,11 @@ export function EgressPolicyDetailsPage() {
         {!missing && !policy.error ? (
           <Card title={egressCopy.details.destinations} data-testid="egress-policy-destinations">
             {policy.data ? (
-              <Table<RuleRow>
-                rowKey="key"
-                size="small"
-                columns={destinationColumns}
-                dataSource={ruleRows(policy.data.resource.spec.destinations)}
-                pagination={false}
-                scroll={{ x: "max-content" }}
-              />
+              <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+                {policy.data.resource.spec.destinations.map((destination, index) => (
+                  <DestinationDetails key={index} destination={destination} number={index + 1} />
+                ))}
+              </Space>
             ) : (
               <Skeleton active paragraph={{ rows: 3 }} data-testid="egress-policy-loading" />
             )}

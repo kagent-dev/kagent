@@ -60,11 +60,9 @@ export const egressCopy = {
     notFound: (ref: string) => `No policy named ${ref} was found. Someone may have deleted it.`,
     loadError: "Could not load this egress policy",
     noRules: "No rules",
+    defaultLifetime: (lifetime: string) => `${lifetime} (default)`,
   },
   destinationColumns: {
-    origin: "Origin",
-    header: "Header",
-    prefix: "Prefix",
     credential: "Credential",
   },
   usersColumns: {
