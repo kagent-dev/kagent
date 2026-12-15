@@ -2,12 +2,10 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from fastapi import FastAPI
 from opentelemetry import _logs, metrics, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.propagate import set_global_textmap
 from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.resources import OTELResourceDetector
@@ -20,6 +18,10 @@ from . import _defaults
 from ._conv import GEN_AI_AGENT_ID, GEN_AI_AGENT_NAME, KAGENT_RUNTIME, KagentRuntimeValues
 from ._profiles import COMMON_INSTRUMENTORS, Profile, profile_for
 from ._span_processor import KagentAttributesSpanProcessor
+
+if TYPE_CHECKING:
+    # kagent-core does not depend on fastapi; only FastAPI runtimes call the helpers below.
+    from fastapi import FastAPI
 
 logger = logging.getLogger(__name__)
 
@@ -205,9 +207,11 @@ def bootstrap(
     return _current
 
 
-def instrument_app(app: FastAPI, **providers: Any) -> None:
+def instrument_app(app: "FastAPI", **providers: Any) -> None:
     if not (signal_enabled("TRACES") or signal_enabled("METRICS")):
         return
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
     FastAPIInstrumentor.instrument_app(
         app,
         exclude_spans=["receive", "send"],
@@ -216,11 +220,11 @@ def instrument_app(app: FastAPI, **providers: Any) -> None:
     )
 
 
-def shutdown_lifespan(inner: Callable[[FastAPI], Any] | None = None):
+def shutdown_lifespan(inner: Callable[["FastAPI"], Any] | None = None):
     """Wrap a FastAPI lifespan so the providers shut down when the app stops."""
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(app: "FastAPI"):
         try:
             if inner is None:
                 yield
