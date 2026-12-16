@@ -13,6 +13,7 @@ import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
+import { TLSPassthroughTable } from "@/components/egress-policy-form/TLSPassthroughTable";
 import {
   apiClient,
   isNotFound,
@@ -244,6 +245,15 @@ export function EgressPolicyDetailsPage() {
             ) : (
               <Skeleton active paragraph={{ rows: 3 }} data-testid="egress-policy-loading" />
             )}
+          </Card>
+        ) : null}
+
+        {policy.data?.resource.spec.tlsPassthrough?.length ? (
+          <Card title={egressCopy.details.tlsPassthrough} data-testid="egress-policy-tls-passthrough">
+            <Text css={{ display: "block", marginBottom: theme.space(3), color: theme.color.textMuted }}>
+              {egressCopy.details.tlsPassthroughHelp}
+            </Text>
+            <TLSPassthroughTable entries={policy.data.resource.spec.tlsPassthrough} />
           </Card>
         ) : null}
 

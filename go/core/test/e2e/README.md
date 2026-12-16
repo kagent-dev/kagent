@@ -347,6 +347,12 @@ after resume and in a checkpoint fork. Runtime configuration stays on the same
 prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
+`TestSandboxEgressPolicyPassesTLSThrough` grants a `tlsPassthrough` entry to a
+destination whose certificate only the probe trusts, so a request that arrives
+was not decrypted by the gateway. From a sandbox it checks that the request is
+denied, then served, that a policy intercepting the same host and port reports
+`EgressGrantConflict` without breaking the passthrough, and that revocation
+denies again.
 
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and

@@ -52,6 +52,8 @@ export const egressCopy = {
     back: "Back to policies",
     edit: "Edit",
     destinations: "Destinations",
+    tlsPassthrough: "TLS passthrough",
+    tlsPassthroughHelp: "The gateway forwards TLS to these hosts without decrypting it. It adds no credential and sees no request.",
     usedBy: "Used by",
     usedByHelp: "Agents and sandbox templates in this namespace that list this policy.",
     usedByEmpty: "No agents or sandbox templates list this policy.",
@@ -66,6 +68,10 @@ export const egressCopy = {
     header: "Header",
     prefix: "Prefix",
     credential: "Credential",
+  },
+  passthroughColumns: {
+    hostnames: "Hostnames",
+    ports: "Ports",
   },
   usersColumns: {
     name: "Name",
@@ -95,6 +101,8 @@ export const egressCopy = {
     namespaceInvalid: "Choose a namespace made of lowercase letters, numbers and hyphens.",
     destinations: "Destinations",
     destinationsHelp: (max: number) => `Each destination allows one origin and all its paths. You can add up to ${max}.`,
+    tlsPassthrough: "TLS passthrough",
+    tlsPassthroughKept: "This policy also passes TLS through to these hosts. Saving keeps them as they are. To change them, edit the policy's YAML.",
     destinationTitle: (n: number) => `Destination ${n}`,
     removeDestination: (n: number) => `Remove destination ${n}`,
     addDestination: "Add destination",

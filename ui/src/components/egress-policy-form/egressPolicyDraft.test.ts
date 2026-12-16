@@ -58,6 +58,34 @@ describe("egress policy draft", () => {
     expect(resource.metadata.labels).toEqual({ team: "infra" });
   });
 
+  it("carries TLS passthrough through an edit unchanged", () => {
+    const tlsPassthrough = [{ hostnames: ["cache.example.com", "*.example.net"], ports: { numbers: [443, 8443] } }];
+    const mixed: EgressPolicy = { ...policy, resource: { ...policy.resource, spec: { ...policy.resource.spec, tlsPassthrough } } };
+    const draft = draftFromPolicy(mixed);
+    draft.destinations = draft.destinations.slice(0, 1);
+    expect(resourceFromDraft(draft, mixed.resource).spec).toEqual({
+      destinations: mixed.resource.spec.destinations.slice(0, 1),
+      tlsPassthrough,
+    });
+  });
+
+  it("opens a policy that only passes TLS through with no destination row and nothing to fix", () => {
+    const tlsPassthrough = [{ hostnames: ["cache.example.com"], ports: { numbers: [443] } }];
+    const only: EgressPolicy = { ...policy, resource: { ...policy.resource, spec: { destinations: [], tlsPassthrough } } };
+    const draft = draftFromPolicy(only);
+    expect(draft.destinations).toEqual([]);
+    expect(draftIssues(draft).count).toBe(0);
+    expect(draftFieldIssues(draft)).toEqual([]);
+    expect(resourceFromDraft(draft, only.resource).spec).toEqual({ destinations: [], tlsPassthrough });
+  });
+
+  it("counts each passed-through hostname and port towards the destination limit", () => {
+    const draft = draftFromPolicy(policy);
+    draft.tlsPassthrough = [{ hostnames: Array.from({ length: 31 }, (_, n) => `h${n}.example.com`), ports: { numbers: [443, 8443] } }];
+    expect(draftIssues(draft).policy).not.toEqual([]);
+    expect(draftFieldIssues(draft).map((issue) => issue.field)).toEqual(["destinations"]);
+  });
+
   it("drops an empty prefix and switches credential sources cleanly", () => {
     const draft = emptyPolicyDraft("kagent");
     draft.name = "new";

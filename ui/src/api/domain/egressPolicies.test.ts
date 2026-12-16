@@ -149,6 +149,19 @@ describe("specProblems", () => {
     expect(specProblems({ destinations: Array.from({ length: 65 }, (_, n) => origin(n)) })).not.toEqual([]);
     expect(specProblems({ destinations: [origin(1), origin(1)] })).toEqual(["https://h1.example.com is listed twice."]);
   });
+
+  it("counts each passed-through hostname and port as a destination", () => {
+    const origin = (n: number) => ({ origin: `https://h${n}.example.com` });
+    const entry = (hosts: number, ports: number) => ({
+      hostnames: Array.from({ length: hosts }, (_, n) => `t${n}.example.com`),
+      ports: { numbers: Array.from({ length: ports }, (_, n) => 8000 + n) },
+    });
+    expect(specProblems({ destinations: [], tlsPassthrough: [entry(1, 1)] })).toEqual([]);
+    expect(specProblems({ destinations: [], tlsPassthrough: [] })).not.toEqual([]);
+    const sixty = Array.from({ length: 60 }, (_, n) => origin(n));
+    expect(specProblems({ destinations: sixty, tlsPassthrough: [entry(2, 2)] })).toEqual([]);
+    expect(specProblems({ destinations: sixty, tlsPassthrough: [entry(2, 2), entry(1, 1)] })).not.toEqual([]);
+  });
 });
 
 describe("policyUsers", () => {

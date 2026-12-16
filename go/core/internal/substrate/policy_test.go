@@ -196,3 +196,43 @@ func TestGoldenPolicyComposesBootstrapAndGit(t *testing.T) {
 		require.Equal(t, []string{"kagent-bootstrap"}, policy.Rules[0].GetHttps().GetEffects().GetReplaceHeaders()[0].GetActorJwt().GetAudiences())
 	})
 }
+
+func TestActorPolicyPassesTLSThrough(t *testing.T) {
+	destinations := []string{"https://api.example.com", "tls://cache.example.com:8443", "tls://*.example.com:443"}
+	assertThatPassthroughRulesAreCompiled := func(t *testing.T, rules []*ateapipb.EgressRule) {
+		t.Helper()
+		require.Len(t, rules, 3)
+		require.Equal(t, []string{"api.example.com"}, rules[0].GetHttps().GetHostnames())
+		for i, want := range []struct {
+			hostname string
+			port     int32
+		}{{"*.example.com", 443}, {"cache.example.com", 8443}} {
+			rule := rules[i+1]
+			require.Nil(t, rule.GetHttps())
+			require.Nil(t, rule.GetHttp())
+			require.Equal(t, []string{want.hostname}, rule.GetTlsPassthrough().GetHostnames())
+			require.Equal(t, []int32{want.port}, rule.GetTlsPassthrough().GetPorts().GetNumbers())
+		}
+	}
+	t.Run("Given passthrough grants beside an HTTPS origin, when the actor policy is compiled, assert that each grant is a tls_passthrough rule on its hostname and port", func(t *testing.T) {
+		policy, err := ActorEgressPolicy("team", destinations, nil, testControlPlaneURL)
+		require.NoError(t, err)
+		assertThatPassthroughRulesAreCompiled(t, policy.Rules)
+	})
+	t.Run("Given a passthrough grant beside a credentialed origin, when the actor policy runs the compiler chain, assert that only the intercepted origin carries headers", func(t *testing.T) {
+		access := egress.Access{
+			Destinations: []string{"https://api.example.com:443", "tls://cache.example.com:443"},
+			Credentials:  []egress.Credential{{Origin: "https://api.example.com:443", Header: "x-api-key", URI: "ate-secret://k8s.io/default/team/auth/token"}},
+		}
+		policy, err := compileActorEgressPolicy(t.Context(), "team", access, testControlPlaneURL, nil)
+		require.NoError(t, err)
+		headers, err := policyHeaders(policy)
+		require.NoError(t, err)
+		require.Len(t, headers, 1)
+		require.NotNil(t, headers["https://api.example.com:443\x00x-api-key"])
+	})
+	t.Run("Given a passthrough grant on the control plane's host and port, when the actor policy is compiled, assert that the runtime keeps its intercepted origin", func(t *testing.T) {
+		_, err := ActorEgressPolicy("team", []string{testControlPlaneURL, "tls://kagent-controller.kagent.svc:8083"}, nil, testControlPlaneURL)
+		require.ErrorContains(t, err, "both intercepted and passed through")
+	})
+}
