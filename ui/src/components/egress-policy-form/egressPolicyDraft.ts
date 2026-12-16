@@ -10,6 +10,8 @@ import {
   type EgressDestination,
   type EgressPolicy,
   type EgressPolicyResource,
+  type EgressPolicySpec,
+  type EgressTLSPassthrough,
 } from "@/api/domain/egressPolicies";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { DEFAULT_NAMESPACE, isValidResourceName } from "@/components/common/resourceName";
@@ -43,6 +45,8 @@ export interface EgressPolicyDraft {
   name: string;
   namespace: string;
   destinations: DestinationDraft[];
+  /** Loaded and saved as it is: the form shows TLS passthrough but does not edit it. */
+  tlsPassthrough: EgressTLSPassthrough[];
 }
 
 // Rows and rules share one sequence, so an id never names both.
@@ -68,7 +72,7 @@ export function emptyDestination(): DestinationDraft {
 }
 
 export function emptyPolicyDraft(namespace = DEFAULT_NAMESPACE): EgressPolicyDraft {
-  return { name: "", namespace, destinations: [emptyDestination()] };
+  return { name: "", namespace, destinations: [emptyDestination()], tlsPassthrough: [] };
 }
 
 function ruleDraft(rule: EgressRule): RuleDraft {
@@ -95,6 +99,7 @@ export function draftFromPolicy(policy: EgressPolicy): EgressPolicyDraft {
       const rules = destinationRules(destination);
       return { ...emptyDestination(), origin: destination.origin, rules: rules.length ? rules.map(ruleDraft) : [emptyRule()] };
     }),
+    tlsPassthrough: policy.resource.spec.tlsPassthrough ?? [],
   };
 }
 
@@ -128,6 +133,12 @@ export function destinationFromDraft(row: DestinationDraft): EgressDestination {
   return rules.length ? { origin, rules } : { origin };
 }
 
+/** The spec a draft stands for. `tlsPassthrough` is left out when there is none, as the API returns it. */
+export function specFromDraft(draft: EgressPolicyDraft): EgressPolicySpec {
+  const destinations = draft.destinations.map(destinationFromDraft);
+  return draft.tlsPassthrough.length ? { destinations, tlsPassthrough: draft.tlsPassthrough } : { destinations };
+}
+
 /**
  * The resource to send. An edit keeps the loaded metadata, so `resourceVersion`
  * guards against overwriting someone else's change and the labels survive.
@@ -142,7 +153,7 @@ export function resourceFromDraft(
     apiVersion: KAGENT_API_VERSION,
     kind: "EgressPolicy",
     metadata: { ...existing?.metadata, name, namespace },
-    spec: { destinations: draft.destinations.map(destinationFromDraft) },
+    spec: specFromDraft(draft),
   };
 }
 
@@ -177,7 +188,7 @@ export function draftIssues(draft: EgressPolicyDraft): DraftIssues {
   else if (namespace.length > NAMESPACE_MAX || !isValidResourceName(namespace)) {
     policy.push(egressCopy.form.namespaceInvalid);
   }
-  const spec = { destinations: draft.destinations.map(destinationFromDraft) };
+  const spec = specFromDraft(draft);
   policy.push(...specProblems(spec));
 
   const destinations: Record<number, string[]> = {};
@@ -241,7 +252,7 @@ export function draftFieldIssues(draft: EgressPolicyDraft): FieldIssue[] {
   else if (namespace.length > NAMESPACE_MAX || !isValidResourceName(namespace)) {
     issues.push({ field: "namespace", message: egressCopy.form.namespaceInvalid });
   }
-  const spec = { destinations: draft.destinations.map(destinationFromDraft) };
+  const spec = specFromDraft(draft);
   for (const message of specProblems(spec)) issues.push({ field: "destinations", message });
   draft.destinations.forEach((row, index) => {
     const destination = spec.destinations[index];

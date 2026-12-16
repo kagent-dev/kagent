@@ -310,6 +310,22 @@ describe("edit egress policy page", () => {
     });
   });
 
+  it("shows TLS passthrough read-only and keeps it when the last destination is removed", async () => {
+    const tlsPassthrough = [{ hostnames: ["cache.example.com"], ports: { numbers: [443, 8443] } }];
+    mocks.policy = {
+      ...existing,
+      resource: { ...existing.resource, spec: { destinations: [{ origin: "https://api.github.com" }], tlsPassthrough } },
+    };
+    renderAt("/policies/egress/kagent/github/edit");
+    const kept = within(screen.getByTestId("egress-tls-passthrough"));
+    expect(kept.getByText("cache.example.com")).toBeInTheDocument();
+    expect(kept.getByText("443, 8443")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove destination 1" }));
+    fireEvent.click(screen.getByTestId("egress-form-submit"));
+    expect(await screen.findByText("Policy detail")).toBeInTheDocument();
+    expect(mocks.update.mock.calls[0][0].resource.spec).toEqual({ destinations: [], tlsPassthrough });
+  });
+
   it("guards unsaved edits", async () => {
     renderAt("/policies/egress/kagent/github/edit");
     type("egress-destination-0-origin", "https://changed.example.com");
