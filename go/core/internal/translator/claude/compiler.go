@@ -135,7 +135,6 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			SkillImages:     skills.Images,
 			Environment:     environment,
 			ConfigJSON:      configJSON, AgentCard: card,
-			WorkerPoolName:          harness.Spec.Substrate.WorkerPoolRef.Name,
 			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},

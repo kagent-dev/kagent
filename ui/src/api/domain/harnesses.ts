@@ -88,7 +88,7 @@ export interface HarnessSpec {
   /** Optional for the built-in adapters, which default to this release's image; BYO needs an image and a command. */
   workload?: { image?: string; command?: string[]; args?: string[] };
   substrate: {
-    workerPoolRef: { name: string };
+    workerPoolRef: { name: string; namespace?: string };
     snapshotPolicy: { location: string };
   };
   env?: { name: string; value?: string }[];

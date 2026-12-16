@@ -30,7 +30,7 @@ func TestWorkspaceSecretUpdatesPreservePreparedAgent(t *testing.T) {
 		runtime := harness("team-a", "kagent", nil)
 		runtime.Spec.Kagent = &kagentv1alpha3.KagentHarness{}
 		runtime.Spec.Workload.Image = new("example.com/kagent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-		runtime.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}}
+		runtime.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: kagentv1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}}
 		agent := testAgent(behavior, runtime)
 		agent.Spec.Workspace = &kagentv1alpha3.WorkspaceSpec{Repositories: []kagentv1alpha3.GitWorkspaceSource{{
 			URL: "https://github.com/org/private.git", Ref: "main",
