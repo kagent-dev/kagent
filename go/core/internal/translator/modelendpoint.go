@@ -27,8 +27,7 @@ func ModelEndpoint(resolved *ResolvedModelConfig) (string, int) {
 }
 
 // hostPort returns the host and port of a URL, with its scheme's default port
-// when it names none. A value with no scheme is read as HTTP, which is how a
-// bare Ollama host is used.
+// when it names none. A value with no scheme is read as HTTP.
 func hostPort(raw string) (string, int) {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "://") {
