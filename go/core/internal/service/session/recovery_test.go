@@ -846,12 +846,11 @@ func TestAcceptedOpeningRecovery(t *testing.T) {
 
 type acceptedOpeningStore struct{ *interactionTestStore }
 
-func (s *acceptedOpeningStore) GetSessionTaskByMessage(_ context.Context, sessionID, taskID, messageID string) (*a2a.Task, error) {
-	if sessionID != s.task.ContextID || messageID != "opening" || taskID != "" {
-		return nil, database.ErrNotFound
+func (s *acceptedOpeningStore) GetAcceptedMessage(_ context.Context, sessionID, messageID string) (string, *a2a.Message, error) {
+	if sessionID != s.task.ContextID || messageID != "opening" {
+		return "", nil, database.ErrNotFound
 	}
-	s.taskReads++
-	return s.task, nil
+	return string(s.task.ID), &a2a.Message{ID: "opening", ContextID: sessionID}, nil
 }
 
 func (s *acceptedOpeningStore) GetSessionTask(ctx context.Context, sessionID, taskID string, historyLength *int) (*a2a.Task, error) {

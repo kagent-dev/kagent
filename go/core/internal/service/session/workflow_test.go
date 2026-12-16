@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -98,6 +99,62 @@ func TestActorWorkflowLifecycle(t *testing.T) {
 	if deleted.GetState() != apiv1.RuntimeState_RUNTIME_STATE_DELETED || len(actors.actors) != 0 {
 		t.Fatalf("deleted session = %+v, actors = %v", deleted, actors.actors)
 	}
+}
+
+func TestPrepareSendRetriesAcrossSettlement(t *testing.T) {
+	store, session := lifecycleFixture(t)
+	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	session, err := workflow.Create(t.Context(), session)
+	require.NoError(t, err)
+	service := NewInteractionService(store, nil, NewService(store, serviceTestAuthorizer{}, workflow), false, false)
+	agent := types.NamespacedName{Namespace: session.Agent.Ref.Namespace, Name: session.Agent.Ref.Name}
+	messageID := uuid.NewString()
+	request := func(text string) *a2a.SendMessageRequest {
+		message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(text))
+		message.ID, message.ContextID = messageID, session.ContextId
+		return &a2a.SendMessageRequest{Message: message}
+	}
+	ctx := serviceTestContext(session.Creator)
+	original := request("hello")
+	first, err := service.PrepareSend(ctx, agent, original)
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, first.DispatchID)
+	task := a2a.NewSubmittedTask(original.Message, original.Message)
+	task.Status.State = a2a.TaskStateCompleted
+	digest := sha256.Sum256([]byte("completed"))
+	version, err := store.CreateRuntimeTask(ctx, session.Id, digest[:], task, first.DispatchID.String())
+	require.NoError(t, err)
+
+	t.Run("Given an unpublished opening, when the caller retries it, assert that the public task is returned without dispatch or pending history", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("hello"))
+		require.NoError(t, err)
+		require.Equal(t, uuid.Nil, replay.DispatchID)
+		require.NotNil(t, replay.AcceptedTask)
+		require.Equal(t, task.ID, replay.AcceptedTask.ID)
+		require.Empty(t, replay.AcceptedTask.History)
+	})
+	t.Run("Given an unpublished opening, when different text reuses its ID, assert that the send is rejected", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("changed"))
+		require.ErrorIs(t, err, a2a.ErrInvalidRequest)
+		require.Nil(t, replay)
+	})
+
+	require.NoError(t, store.SettleSessionTask(ctx, session.Id, string(task.ID), version))
+
+	t.Run("Given a settled task, when the opening is repeated, assert that the completed task is returned without dispatch", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("hello"))
+		require.NoError(t, err)
+		require.Equal(t, uuid.Nil, replay.DispatchID)
+		require.NotNil(t, replay.AcceptedTask)
+		require.Equal(t, task.ID, replay.AcceptedTask.ID)
+		require.Equal(t, a2a.TaskStateCompleted, replay.AcceptedTask.Status.State)
+	})
+	t.Run("Given a settled task, when different text reuses the opening ID, assert that the send is rejected", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("changed"))
+		require.ErrorIs(t, err, a2a.ErrInvalidRequest)
+		require.Nil(t, replay)
+	})
 }
 
 func TestActorWorkflowRejectsReplacedRuntime(t *testing.T) {

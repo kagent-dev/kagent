@@ -59,11 +59,11 @@ func TestSandboxKRTInformerQueueAndRestartCleanup(t *testing.T) {
 		runtimeClient, err := apiclient.New(config)
 		require.NoError(t, err)
 		options := krt.NewOptionsBuilder(ctx.Done(), "sandbox-integration", nil)
-		pools := krt.NewStaticCollection(nil, []*atev1.WorkerPool{pool}, options.WithName("WorkerPools")...)
+		pools := krt.NewMutableCollection(nil, []*atev1.WorkerPool{pool}, options.WithName("WorkerPools")...)
 		runtime := &Runtime{Client: runtimeClient, Options: options, Collections: Collections{
 			EgressPolicies:   typedCollection[*kagentv1alpha3.EgressPolicy](runtimeClient, []string{"team-a"}, "EgressPolicies", options),
 			Secrets:          typedCollection[*corev1.Secret](runtimeClient, []string{"team-a"}, "Secrets", options),
-			SandboxTemplates: typedCollection[*kagentv1alpha3.SandboxTemplate](runtimeClient, []string{"team-a"}, "SandboxTemplates", options), WorkerPools: pools,
+			SandboxTemplates: typedCollection[*kagentv1alpha3.SandboxTemplate](runtimeClient, []string{"team-a"}, "SandboxTemplates", options), WorkerPools: pools.AsCollection(),
 		}}
 		reconciler, err := NewSandboxReconciler(config, runtime, store, actors, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("b", 64), CPU: "1", Memory: "1Gi"})
 		require.NoError(t, err)
