@@ -52,12 +52,12 @@ func New(t *testing.T) *Issuer {
 	return i
 }
 
-func (i *Issuer) SetKey(t *testing.T, publicKey any, kid string) {
+func (i *Issuer) SetKey(t *testing.T, publicKey *ecdsa.PublicKey, kid string) {
 	t.Helper()
 	key, err := jwk.New(publicKey)
 	require.NoError(t, err)
 	require.NoError(t, key.Set(jwk.KeyIDKey, kid))
-	require.NoError(t, key.Set(jwk.AlgorithmKey, "ES256"))
+	require.NoError(t, key.Set(jwk.AlgorithmKey, signingMethod(publicKey.Curve).Alg()))
 	require.NoError(t, key.Set(jwk.KeyUsageKey, "sig"))
 	set := jwk.NewSet()
 	set.Add(key)
@@ -77,9 +77,16 @@ func (i *Issuer) Claims(atespace, name, uid string) jwt.MapClaims {
 
 func (i *Issuer) Token(t *testing.T, claims jwt.Claims) string {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	token := jwt.NewWithClaims(signingMethod(i.Key.Curve), claims)
 	token.Header["kid"] = "test-key"
 	raw, err := token.SignedString(i.Key)
 	require.NoError(t, err)
 	return raw
+}
+
+func signingMethod(curve elliptic.Curve) jwt.SigningMethod {
+	if curve == elliptic.P384() {
+		return jwt.SigningMethodES384
+	}
+	return jwt.SigningMethodES256
 }
