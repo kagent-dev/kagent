@@ -37,7 +37,7 @@ func TestLargeADKConfigurationBootstrap(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := result.BootstrapBundle(id)
 			require.NoError(t, err)
-			template, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle)
+			template, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle, "")
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, len(bundle.ConfigJson)+len(bundle.AgentCardJson), scenario.minimumBytes)
 			require.LessOrEqual(t, len(bundle.ConfigJson)+len(bundle.AgentCardJson), bootstrap.MaxPayloadBytes)

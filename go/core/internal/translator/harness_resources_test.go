@@ -78,7 +78,7 @@ func compileHarnessRuntime(t *testing.T, resources *v1alpha3.HarnessResources) (
 	require.NoError(t, err)
 	bundle, err := result.BootstrapBundle(revisionID)
 	require.NoError(t, err)
-	actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle)
+	actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle, "")
 	require.NoError(t, err)
 	return revisionID, actorTemplate
 }

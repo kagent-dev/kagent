@@ -199,7 +199,7 @@ func TestGoldenPolicyComposesBootstrapAndGit(t *testing.T) {
 	})
 }
 
-func TestControlPlaneAlias(t *testing.T) {
+func TestControlPlaneAliasRule(t *testing.T) {
 	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
 	const controlPlane = "https://" + shortName + ":8443"
 	hostnames := func(rules []*ateapipb.EgressRule) (https, http []string) {
@@ -223,7 +223,7 @@ func TestControlPlaneAlias(t *testing.T) {
 	})
 
 	t.Run("Given a control plane named by its .svc name, when the bootstrap policy is compiled, assert that the cluster-domain name is allowed", func(t *testing.T) {
-		policy, err := bootstrapEgressPolicy("team", controlPlane, fullName, nil)
+		policy, err := bootstrapEgressPolicy("team", controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
 		https, _ := hostnames(policy.GetRules())
 		require.Equal(t, []string{shortName, fullName}, https)
@@ -250,7 +250,7 @@ func TestControlPlaneAlias(t *testing.T) {
 		for i := range rules {
 			rules[i] = &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{fmt.Sprintf("host-%d.example.com", i)}}}
 		}
-		_, err := withControlPlaneAlias(rules, controlPlane, fullName)
+		_, err := withControlPlaneAlias(rules, controlPlane, "cluster.local")
 		require.ErrorContains(t, err, "exceeds 256 rules")
 	})
 
@@ -337,4 +337,22 @@ func TestActorPolicyFollowsControlPlaneHost(t *testing.T) {
 		}, tls, "cluster.local", nil)
 		require.ErrorContains(t, err, "reserved for Actor JWTs")
 	})
+}
+
+func TestControlPlaneAlias(t *testing.T) {
+	scenarios := []struct {
+		name, controlPlaneURL, clusterDomain, alias string
+	}{
+		{"Given a control plane named by its .svc name, when its alias is derived, assert that it is the cluster-domain name", "https://kagent-controller.kagent.svc:8443", "cluster.local", "kagent-controller.kagent.svc.cluster.local"},
+		{"Given a cluster domain in mixed case with dots around it, when the alias is derived, assert that it is a lowercase DNS name", "https://kagent-controller.kagent.svc:8443", ".Cluster.Local.", "kagent-controller.kagent.svc.cluster.local"},
+		{"Given a control plane named by its full cluster name, when its alias is derived, assert that there is none", "http://kagent-controller.kagent.svc.cluster.local:8083", "cluster.local", ""},
+		{"Given a control plane outside the cluster, when its alias is derived, assert that there is none", "https://controller.example", "cluster.local", ""},
+		{"Given no cluster domain, when the alias is derived, assert that there is none", "https://kagent-controller.kagent.svc:8443", "", ""},
+		{"Given an unparseable control-plane URL, when the alias is derived, assert that there is none", "kagent-controller.kagent.svc", "cluster.local", ""},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			require.Equal(t, scenario.alias, controlPlaneAlias(scenario.controlPlaneURL, scenario.clusterDomain))
+		})
+	}
 }

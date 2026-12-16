@@ -84,11 +84,14 @@ tests:
             PrivateDNSName: kagent
             service.beta.kubernetes.io/aws-load-balancer-type: nlb-ip
 
-  - it: should use one controller port for users and actors
+  - it: should use one plaintext controller port for users and actors, beside the TLS port
     asserts:
       - lengthEqual:
           path: spec.ports
-          count: 1
+          count: 2
+      - equal:
+          path: spec.ports[0].name
+          value: controller
 
   - it: should leave IP-family fields unset by default
     asserts:
@@ -175,15 +178,7 @@ tests:
       - notExists:
           path: spec.ipFamilyPolicy
 
-  - it: should not expose a TLS port by default
-    asserts:
-      - lengthEqual:
-          path: spec.ports
-          count: 1
-
-  - it: should expose the TLS port beside the plaintext port when controller TLS is enabled
-    set:
-      controller.tls.enabled: true
+  - it: should expose the TLS port beside the plaintext port by default
     asserts:
       - equal:
           path: spec.ports[0].port

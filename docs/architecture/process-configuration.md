@@ -174,17 +174,17 @@ control-plane URL it was compiled with. Existing sessions keep calling that URL
 until their Agent is recompiled, so both listeners must serve during a switch
 to HTTPS, and switching back is a URL change.
 
-In Helm, `controller.tls.enabled` turns the listener on. The chart mounts a
-Substrate ServiceDNS pod certificate for
-`<fullname>-controller.<namespace>.svc`, opens `controller.tls.port` (8444) on
-the pod and the Service, and leaves `runtimeDefaults.controlPlaneUrl` alone. The port
-must differ from the plaintext port and the metrics port; the chart rejects a
-clash. The certificate needs Substrate's pod certificate controller and
-ServiceDNS signer.
+The Helm chart always sets `server.tls`. It mounts a Substrate ServiceDNS pod
+certificate for `<fullname>-controller.<namespace>.svc` in the controller,
+serves TLS on `controller.tls.port` (8444), and opens that port on the pod and
+the Service. It leaves `runtimeDefaults.controlPlaneUrl` on the plaintext
+listener. The port must differ from the plaintext port and the metrics port; the
+chart rejects a clash. The certificate needs Substrate's pod certificate
+controller and ServiceDNS signer.
 Setting `config.runtimeDefaults.controlPlaneUrl` to
-`https://<fullname>-controller.<namespace>.svc:<port>` then compiles new runtime
-revisions against the TLS port. The host has no cluster
-domain because the ServiceDNS signer issues the certificate for that name only.
+`https://<fullname>-controller.<namespace>.svc:<port>` compiles new runtime
+revisions against the TLS port. The host has no cluster domain because the
+ServiceDNS signer issues the certificate for that name only.
 
 Changing `runtimeDefaults.controlPlaneUrl` between listeners of the same
 controller Service does not interrupt existing Sessions. A Session's runtime
@@ -194,8 +194,8 @@ host, whatever its scheme or port. `<service>.<namespace>.svc` and
 `<service>.<namespace>.svc.<clusterDomain>` count as the same host. A Session
 built with the plaintext URL therefore keeps using plaintext after runtimes
 switch to HTTPS, and one built with the HTTPS URL keeps using the TLS port after
-a switch back, so keep the TLS listener enabled while such Sessions exist. The
-change produces a new revision for every Agent; each Session reports it as
+a switch back. The change produces a new revision for every Agent; each Session
+reports it as
 `available_revision`, and
 [`kagent session upgrade`](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
 moves the Session onto the new URL. Moving the control plane to a different host
@@ -211,9 +211,11 @@ for the same host under `runtimeDefaults.clusterDomain` (`global.clusterDomain`
 in Helm, default `cluster.local`). Only the control-plane rule is paired; other
 destinations still need full names. The paired rule carries no credentials: the
 runtime still connects with the short name, which is the name on the certificate
-and on the rule that injects the Actor JWT. The paired name is part of the
-revision digest, so changing the cluster domain produces new revisions instead of
-changing the egress policy of existing ones.
+and on the rule that injects the Actor JWT. The paired name is derived from the
+cluster domain each time an egress policy is built; it is not part of the
+revision. Set the cluster domain once: after it changes, an Agent whose
+control-plane URL is a `.svc` name no longer matches its immutable ActorTemplate
+and reports `ActorTemplateConflict`.
 
 A runtime never connects to the controller directly. The Substrate egress
 gateway terminates the runtime's TLS with its interception certificate, which

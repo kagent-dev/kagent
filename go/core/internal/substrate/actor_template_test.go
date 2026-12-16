@@ -32,7 +32,7 @@ func TestActorTemplateSkillVolumeLimit(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			actor, err := ActorTemplateForRevision(spec, id, bundle)
+			actor, err := ActorTemplateForRevision(spec, id, bundle, "")
 			if count > 29 {
 				require.ErrorContains(t, err, "33 volumes and 33 container mounts")
 				require.ErrorContains(t, err, "at most 32 volumes and 32 mounts per container")
@@ -73,7 +73,7 @@ func TestActorTemplateForRevision(t *testing.T) {
 	}
 	bundle, err := spec.BootstrapBundle(revisionID)
 	require.NoError(t, err)
-	template, err := ActorTemplateForRevision(spec, revisionID, bundle)
+	template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestActorTemplateStampsTheRevisionOnTheResource(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(revisionID)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, revisionID, bundle)
+			template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
 			require.NoError(t, err)
 			require.Equal(t, test.environment, spec.Environment, "stamping the revision must not change the compiled revision")
 			for _, variable := range template.GetContainers()[0].Env {
@@ -220,7 +220,7 @@ func TestActorTemplateEnvironmentValueSize(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, id, bundle)
+			template, err := ActorTemplateForRevision(spec, id, bundle, "")
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, template)
@@ -284,7 +284,7 @@ func TestActorTemplateContainerCapabilities(t *testing.T) {
 		require.NoError(t, err)
 		bundle, err := spec.BootstrapBundle(revisionID)
 		require.NoError(t, err)
-		return ActorTemplateForRevision(spec, revisionID, bundle)
+		return ActorTemplateForRevision(spec, revisionID, bundle, "")
 	}
 
 	for _, scenario := range []struct {
@@ -370,6 +370,39 @@ func TestActorTemplateContainerCapabilities(t *testing.T) {
 
 		require.ErrorContains(t, err, "65 capabilities are dropped; Substrate supports at most 64")
 		require.Nil(t, template)
+	})
+}
+
+func TestActorTemplatePreparationEgressNamesTheControlPlane(t *testing.T) {
+	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
+	preparationHTTPSHosts := func(t *testing.T, clusterDomain string) []string {
+		t.Helper()
+		spec := &translator.Revision{ControlPlaneURL: "https://" + shortName + ":8444", CPU: "1", Memory: "1Gi",
+			Namespace: "agents", AgentName: "helper",
+			Image:          "agent.example/image@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			WorkerPoolName: "default", SnapshotLocation: "snapshots",
+			ConfigJSON: []byte(`{"instruction":"help"}`), AgentCard: &a2apb.AgentCard{Name: "helper", Version: "v1", Capabilities: &a2apb.AgentCapabilities{},
+				SupportedInterfaces: []*a2apb.AgentInterface{{Url: "http://127.0.0.1:80", ProtocolBinding: "GRPC", ProtocolVersion: "1.0"}}, DefaultInputModes: []string{"text"}, DefaultOutputModes: []string{"text"}},
+		}
+		revisionID, err := spec.Digest()
+		require.NoError(t, err)
+		bundle, err := spec.BootstrapBundle(revisionID)
+		require.NoError(t, err)
+		template, err := ActorTemplateForRevision(spec, revisionID, bundle, clusterDomain)
+		require.NoError(t, err)
+		var hosts []string
+		for _, rule := range template.GetGoldenEgressPolicy().GetRules() {
+			hosts = append(hosts, rule.GetHttps().GetHostnames()...)
+		}
+		return hosts
+	}
+
+	t.Run("Given a control plane named by its .svc name, when its ActorTemplate is built for a cluster domain, assert that preparation egress also allows the name under that domain", func(t *testing.T) {
+		require.Equal(t, []string{shortName, fullName}, preparationHTTPSHosts(t, "cluster.local"))
+	})
+
+	t.Run("Given a control plane named by its .svc name, when its ActorTemplate is built without a cluster domain, assert that preparation egress allows only the .svc name", func(t *testing.T) {
+		require.Equal(t, []string{shortName}, preparationHTTPSHosts(t, ""))
 	})
 }
 

@@ -320,10 +320,8 @@ tests:
           path: data["controller.yaml"]
           pattern: 'issuer: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:'
 
-  - it: keeps runtimes on the plaintext URL when controller TLS is only enabled
+  - it: serves TLS beside the plaintext port by default and keeps runtimes on the plaintext URL
     template: controller-configmap.yaml
-    set:
-      controller.tls.enabled: true
     asserts:
       - matchRegex:
           path: data["controller.yaml"]
@@ -338,17 +336,24 @@ tests:
   - it: points new runtime revisions at the TLS listener when config.runtimeDefaults.controlPlaneUrl names it
     template: controller-configmap.yaml
     set:
-      controller.tls.enabled: true
       config.runtimeDefaults.controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444
     asserts:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444'
 
+  - it: binds the TLS listener to controller.tls.port
+    template: controller-configmap.yaml
+    set:
+      controller.tls.port: 9444
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :9444'
+
   - it: rejects a TLS port that is also the plaintext port
     template: controller-deployment.yaml
     set:
-      controller.tls.enabled: true
       controller.tls.port: 8083
     asserts:
       - failedTemplate:
@@ -357,7 +362,6 @@ tests:
   - it: rejects a TLS port that is also the metrics port
     template: controller-deployment.yaml
     set:
-      controller.tls.enabled: true
       controller.tls.port: 8443
       controller.metrics.enabled: true
     asserts:
@@ -367,7 +371,6 @@ tests:
   - it: serves TLS and metrics together on the default ports
     template: controller-configmap.yaml
     set:
-      controller.tls.enabled: true
       controller.metrics.enabled: true
     asserts:
       - matchRegex:

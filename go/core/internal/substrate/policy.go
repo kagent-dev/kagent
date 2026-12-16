@@ -13,7 +13,6 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/egress"
-	"github.com/kagent-dev/kagent/go/core/internal/translator"
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 )
 
@@ -170,7 +169,7 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 		if !onControlPlane(origin) {
 			continue
 		}
-		policy.Rules, err = withControlPlaneAlias(policy.Rules, origin, translator.ControlPlaneAlias(origin, clusterDomain))
+		policy.Rules, err = withControlPlaneAlias(policy.Rules, origin, clusterDomain)
 		if err != nil {
 			return nil, err
 		}
@@ -178,13 +177,33 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 	return policy, nil
 }
 
-// withControlPlaneAlias appends a rule allowing alias, the cluster-domain name
-// of a control plane addressed as <service>.<namespace>.svc.
+// controlPlaneAlias returns <service>.<namespace>.svc.<clusterDomain> for a
+// control plane addressed as <service>.<namespace>.svc, and "" for any other.
+//
+// Cluster DNS answers only the full name, and an actor reaches the short one by
+// search-domain expansion. The sandbox DNS relay denies every name the egress
+// policy does not list, so the policy must list the full name too.
+func controlPlaneAlias(controlPlaneURL, clusterDomain string) string {
+	clusterDomain = strings.ToLower(strings.Trim(clusterDomain, "."))
+	u, err := egress.ParseOrigin(controlPlaneURL)
+	if err != nil || clusterDomain == "" {
+		return ""
+	}
+	host := u.Hostname()
+	if !strings.HasSuffix(host, ".svc") || strings.HasPrefix(host, "*") {
+		return ""
+	}
+	return host + "." + clusterDomain
+}
+
+// withControlPlaneAlias appends a rule allowing the cluster-domain name of a
+// control plane addressed as <service>.<namespace>.svc.
 //
 // The rule exists so the name resolves: the actor still connects with the short
 // name, which carries the Actor JWT rule. It therefore carries no effects, and
 // is skipped when the policy already names the alias.
-func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, alias string) ([]*ateapipb.EgressRule, error) {
+func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, clusterDomain string) ([]*ateapipb.EgressRule, error) {
+	alias := controlPlaneAlias(controlPlaneURL, clusterDomain)
 	if alias == "" {
 		return rules, nil
 	}
@@ -244,7 +263,7 @@ func policyHeaders(policy *ateapipb.EgressPolicy) (map[string]*ateapipb.Credenti
 
 // bootstrapEgressPolicy combines the bootstrap binding with preparation-only
 // access. Runtime grants and invoking-user credentials do not enter a golden.
-func bootstrapEgressPolicy(atespace, controlPlaneURL, controlPlaneAlias string, preparation *egress.Access) (*ateapipb.EgressPolicyTemplate, error) {
+func bootstrapEgressPolicy(atespace, controlPlaneURL, clusterDomain string, preparation *egress.Access) (*ateapipb.EgressPolicyTemplate, error) {
 	u, err := egress.ParseOrigin(controlPlaneURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid bootstrap control-plane origin: %w", err)
@@ -266,7 +285,7 @@ func bootstrapEgressPolicy(atespace, controlPlaneURL, controlPlaneAlias string, 
 	if err != nil {
 		return nil, err
 	}
-	policy.Rules, err = withControlPlaneAlias(policy.Rules, controlPlaneURL, controlPlaneAlias)
+	policy.Rules, err = withControlPlaneAlias(policy.Rules, controlPlaneURL, clusterDomain)
 	if err != nil {
 		return nil, err
 	}

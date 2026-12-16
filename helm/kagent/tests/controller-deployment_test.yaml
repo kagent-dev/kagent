@@ -422,7 +422,7 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.template.spec.containers[0].ports
-          count: 1
+          count: 2
       - notContains:
           path: spec.template.spec.containers[0].ports
           content:
@@ -467,24 +467,8 @@ tests:
             containerPort: 9443
             protocol: TCP
 
-  - it: should not mount a serving certificate by default
+  - it: should mount a ServiceDNS serving certificate and open the TLS port by default
     template: controller-deployment.yaml
-    asserts:
-      - notContains:
-          path: spec.template.spec.volumes
-          any: true
-          content:
-            name: controller-tls
-      - notContains:
-          path: spec.template.spec.containers[0].ports
-          any: true
-          content:
-            name: https
-
-  - it: should mount a ServiceDNS serving certificate and open the TLS port when controller TLS is enabled
-    template: controller-deployment.yaml
-    set:
-      controller.tls.enabled: true
     asserts:
       - contains:
           path: spec.template.spec.volumes

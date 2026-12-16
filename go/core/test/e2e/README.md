@@ -45,13 +45,13 @@ passes, and the Actor is suspended rather than crashed. CI sets
 `drainTimeout: 5s`; for local runs, install with the same value, or the test
 waits for the 1200s default and times out.
 
-`TestExclusiveControlPlaneURLChange` creates a Session per harness, then
-changes `runtimeDefaults.controlPlaneUrl` in controller config to another URL for
-the same controller: the Service name with the cluster domain added or removed,
-on the plaintext port. Each Session must report the resulting revision as
-available and still complete a turn on the revision it was built with, without
-an upgrade. The harness cases share the one controller rollout, and the original
-config is restored afterward.
+`TestExclusiveControlPlaneTLSOptIn` covers the opt-in to HTTPS: the suite
+installs with runtimes on the plaintext control-plane URL. It creates a Session
+per harness on that URL, then points `runtimeDefaults.controlPlaneUrl` at the
+controller's TLS listener. Each Session must report the resulting revision as
+available, complete a turn on the revision it was built with, and after an
+upgrade complete a turn on the HTTPS revision. The harness cases share the
+rollout, and the original config is restored afterward.
 
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
@@ -223,16 +223,13 @@ CI runs separate gVisor and Cloud Hypervisor jobs in parallel on Blacksmith.
 The Cloud Hypervisor job first checks that `/dev/kvm` can create a VM, then
 mounts it into Kind and installs Substrate's pinned microVM assets and
 `SandboxConfig`. A runner without nested KVM fails that job before image builds.
-The Cloud Hypervisor jobs also set `controller.tls.enabled` and an HTTPS
-`config.runtimeDefaults.controlPlaneUrl`, so every runtime there calls the
-control plane over the TLS listener. The gVisor jobs keep the release default of plaintext.
 Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 `e2e-logs-gvisor-concurrent` or `e2e-logs-microvm-exclusive`.
 
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-rc.4 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.5 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
