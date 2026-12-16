@@ -357,3 +357,53 @@ type controllerHumanSession struct{}
 func (controllerHumanSession) Principal() auth.Principal {
 	return auth.Principal{ID: "owner", Claims: map[string]any{"control_plane": true}}
 }
+
+type deadlineControllerStore struct {
+	controllerStore
+	execution *apiv1.ScheduledRunExecution
+}
+
+func (s deadlineControllerStore) LeaseScheduledRunExecutions(context.Context, int) ([]database.LeasedScheduledRunExecution, error) {
+	return []database.LeasedScheduledRunExecution{{Execution: s.execution}}, nil
+}
+
+func (s deadlineControllerStore) GetSession(context.Context, string, string) (*apiv1.Session, error) {
+	return &apiv1.Session{Id: s.execution.SessionId, State: apiv1.RuntimeState_RUNTIME_STATE_READY, Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE}, nil
+}
+
+func (deadlineControllerStore) ClaimScheduledRunDispatch(context.Context, database.ScheduledRunExecutionLease) error {
+	return nil
+}
+
+func (deadlineControllerStore) UpdateScheduledRunExecution(context.Context, database.ScheduledRunExecutionLease, database.ScheduledRunExecutionProgress) error {
+	return nil
+}
+
+type deadlineControllerGateway struct {
+	a2asrv.RequestHandler
+	deadline time.Time
+}
+
+func (*deadlineControllerGateway) ListTasks(context.Context, *a2atype.ListTasksRequest) (*a2atype.ListTasksResponse, error) {
+	return &a2atype.ListTasksResponse{}, nil
+}
+
+func (g *deadlineControllerGateway) SendStreamingMessage(ctx context.Context, _ *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
+	return func(yield func(a2atype.Event, error) bool) {
+		g.deadline, _ = ctx.Deadline()
+		yield(&a2atype.Task{ID: "task", Status: a2atype.TaskStatus{State: a2atype.TaskStateCompleted}}, nil)
+	}
+}
+
+func TestScheduledRunAttemptAllowsSlowActorResume(t *testing.T) {
+	execution := &apiv1.ScheduledRunExecution{
+		Id: "execution", SessionId: "session", Creator: "owner",
+		Deadline: timestamppb.New(time.Now().Add(10 * time.Minute)),
+	}
+	store := deadlineControllerStore{execution: execution}
+	gateway := &deadlineControllerGateway{}
+	controller := NewController(store, nil, gateway, time.Second)
+	require.NoError(t, controller.tick(t.Context()))
+	remaining := time.Until(gateway.deadline)
+	require.Greater(t, remaining, 30*time.Second, "scheduled actor create/resume must get the lifecycle budget, not the 10s attempt timeout")
+}

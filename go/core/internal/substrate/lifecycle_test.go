@@ -63,6 +63,9 @@ func (a *transitionActors) ResumeActor(context.Context, string, string) (*ateapi
 
 func (a *transitionActors) SuspendActor(context.Context, string, string) (*ateapipb.Actor, error) {
 	a.calls = append(a.calls, "suspend")
+	if a.actor.Status.State == ateapipb.ActorState_ACTOR_STATE_RESUMING {
+		return nil, status.Error(codes.FailedPrecondition, "MarkSuspending prerequisite not met (got: ACTOR_STATE_RESUMING, want ACTOR_STATE_RUNNING)")
+	}
 	a.actor.Status.State = ateapipb.ActorState_ACTOR_STATE_SUSPENDED
 	a.actor.Status.Snapshots = []*ateapipb.Snapshot{{Generation: 1, Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/data"}}}}
 	if a.suspendSnapshot != nil {
@@ -231,6 +234,32 @@ func TestActorDeletionDoesNotSuspend(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, ApplyActorTransition(t.Context(), actors, transition))
 			require.Empty(t, actors.calls, "a missing Actor already satisfies deletion")
+		})
+	}
+}
+
+func TestActorSuspensionResumesInterruptedResume(t *testing.T) {
+	for _, state := range []ateapipb.ActorState{
+		ateapipb.ActorState_ACTOR_STATE_RESUMING,
+		ateapipb.ActorState_ACTOR_STATE_RUNNING,
+		ateapipb.ActorState_ACTOR_STATE_SUSPENDED,
+	} {
+		t.Run("Given an actor in "+state.String()+", when suspend runs, assert that a canceled resume is completed first", func(t *testing.T) {
+			actors := &transitionActors{}
+			_, err := actors.CreateActor(t.Context(), "team", "instance", "team", "revision")
+			require.NoError(t, err)
+			actors.actor.Status.State = state
+			actors.calls = nil
+			transition, err := PrepareActorTransition(t.Context(), actors, ActorBinding{Revision: "revision", Atespace: "team", Name: "instance", TemplateAtespace: "team", TemplateName: "revision"}, apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, nil)
+			require.NoError(t, err)
+			require.NoError(t, ApplyActorTransition(t.Context(), actors, transition))
+			want := []string{"suspend"}
+			if state == ateapipb.ActorState_ACTOR_STATE_RESUMING {
+				want = []string{"resume", "suspend"}
+			}
+			require.Equal(t, want, actors.calls)
+			require.Equal(t, ateapipb.ActorState_ACTOR_STATE_SUSPENDED, actors.actor.Status.State)
+			require.Equal(t, "actor-uid", actors.actor.Metadata.Uid)
 		})
 	}
 }

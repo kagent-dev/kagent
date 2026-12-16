@@ -200,9 +200,19 @@ func ApplyActorTransition(ctx context.Context, actors LifecycleClient, transitio
 			err = transition.checkResult(actor, ateapipb.ActorState_ACTOR_STATE_RUNNING)
 		}
 	case apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND:
-		actor, err = actors.SuspendActor(ctx, binding.Atespace, binding.Name)
+		if actor.GetStatus().GetState() == ateapipb.ActorState_ACTOR_STATE_RESUMING {
+			// Substrate refuses suspension while a canceled resume left the Actor
+			// RESUMING. Finish the reentrant resume before suspending.
+			actor, err = actors.ResumeActor(ctx, binding.Atespace, binding.Name)
+			if err == nil {
+				err = transition.checkResult(actor, ateapipb.ActorState_ACTOR_STATE_RUNNING)
+			}
+		}
 		if err == nil {
-			err = transition.checkResult(actor, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+			actor, err = actors.SuspendActor(ctx, binding.Atespace, binding.Name)
+			if err == nil {
+				err = transition.checkResult(actor, ateapipb.ActorState_ACTOR_STATE_SUSPENDED)
+			}
 		}
 		if err == nil {
 			snapshot := LatestActorSnapshot(actor)

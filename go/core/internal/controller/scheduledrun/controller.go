@@ -78,8 +78,10 @@ func (c *Controller) tick(ctx context.Context) error {
 	var wg sync.WaitGroup
 	for _, lease := range leases {
 		wg.Go(func() {
-			// Leave room in the 30-second lease for persisting the result.
-			attemptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			// Actor creation and resume can outlast a short attempt timeout on slow
+			// workers. Durable store claims fence retries if the lease expires before
+			// the outcome is persisted.
+			attemptCtx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
 			err := c.reconcile(attemptCtx, lease)
 			cancel()
 			if err != nil && ctx.Err() == nil {
