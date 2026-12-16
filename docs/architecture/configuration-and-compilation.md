@@ -393,19 +393,10 @@ moving to another pool prepares a new revision, while references without a
 namespace keep their digests.
 
 A controller that watches all namespaces finds a pool in any namespace. With
-`kubernetes.watchNamespaces` set, it watches WorkerPools only there and in
-`substrate.workerPoolNamespaces` (Helm `config.substrate.workerPoolNamespaces`),
-and the Helm chart grants read-only access to `workerpools` through a Role in
-each listed namespace outside `rbac.namespaces`. A pool outside that scope
-reports `WorkerPoolNotFound`.
-
-```yaml
-# Controller configuration for a namespaced installation
-kubernetes:
-  watchNamespaces: [team-a]
-substrate:
-  workerPoolNamespaces: [kagent-workers]
-```
+`kubernetes.watchNamespaces` set, it watches WorkerPools only in those
+namespaces, so the pool's namespace must be in that list (and in the Helm
+chart's `rbac.namespaces`). A pool outside that scope reports
+`WorkerPoolNotFound`.
 
 Substrate and persistence failures during preparation report
 `Ready=False` with reason `RuntimePreparationFailed`, rather than remaining
