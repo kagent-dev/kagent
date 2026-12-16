@@ -389,7 +389,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 			return fmt.Errorf("failed to add session summary worker: %w", err)
 		}
 	}
-	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake, summaryWake)
+	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake, summaryWake, cfg.GetSessions().GetIncrementalArtifactSaves())
 	if err := manager.Add(sessionWorkflow); err != nil {
 		return fmt.Errorf("register idle session worker: %w", err)
 	}

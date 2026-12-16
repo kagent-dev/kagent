@@ -49,7 +49,7 @@ func TestUnresolvedPoolReleasesAbandonedRevision(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(pool.Close)
 			store := database.NewClient(pool, "public")
-			collections, harnesses := newPreparationTestCollections(t, "gvisor")
+			collections, inputs := newPreparationTestCollections(t, "gvisor")
 			initial := collections.Reconciliations.List()[0]
 			templates := &fakeActorTemplates{template: proto.CloneOf(initial.Target.ActorTemplate)}
 			templates.template.Metadata.Uid = "gvisor-uid"
@@ -59,9 +59,9 @@ func TestUnresolvedPoolReleasesAbandonedRevision(t *testing.T) {
 			reconciler := &Reconciler{collections: collections, templates: templates, store: store, golden: defaultGoldenRetries}
 			require.NoError(t, reconciler.reconcileAgent(ctx, initial.ResourceName()))
 
-			updatedHarness := harnesses.List()[0].DeepCopy()
+			updatedHarness := inputs.Harnesses.List()[0].DeepCopy()
 			updatedHarness.Spec.Substrate.WorkerPoolRef.Name = "microvm"
-			harnesses.UpdateObject(updatedHarness)
+			inputs.Harnesses.UpdateObject(updatedHarness)
 			waitFor(t, func() bool {
 				return collections.Reconciliations.GetKey(initial.ResourceName()).Target.RevisionID != initial.Target.RevisionID
 			})
@@ -82,7 +82,7 @@ func TestUnresolvedPoolReleasesAbandonedRevision(t *testing.T) {
 
 			updatedHarness = updatedHarness.DeepCopy()
 			updatedHarness.Spec.Substrate.WorkerPoolRef.Name = "missing"
-			harnesses.UpdateObject(updatedHarness)
+			inputs.Harnesses.UpdateObject(updatedHarness)
 			waitFor(t, func() bool {
 				state := collections.Reconciliations.GetKey(initial.ResourceName())
 				return state.CompilationFailure != nil && state.CompilationFailure.Reason == "WorkerPoolNotFound"
@@ -126,7 +126,7 @@ func TestUnresolvedPoolReleasesAbandonedRevision(t *testing.T) {
 
 			updatedHarness = updatedHarness.DeepCopy()
 			updatedHarness.Spec.Substrate.WorkerPoolRef.Name = "microvm"
-			harnesses.UpdateObject(updatedHarness)
+			inputs.Harnesses.UpdateObject(updatedHarness)
 			waitFor(t, func() bool {
 				state := collections.Reconciliations.GetKey(initial.ResourceName())
 				return state.Target != nil && state.PreparationFailure == nil && state.Target.RevisionID == preparing.Target.RevisionID
@@ -208,7 +208,7 @@ func TestPreparationErrorsPublishStatusAndRecover(t *testing.T) {
 }
 
 func TestPreparationRevisionIsolation(t *testing.T) {
-	collections, harnesses := newPreparationTestCollections(t, "microvm")
+	collections, inputs := newPreparationTestCollections(t, "microvm")
 	initial := collections.Reconciliations.List()[0]
 	templates := &fakeActorTemplates{createErr: status.Error(codes.FailedPrecondition, "runtime prerequisites unavailable")}
 	reconciler := &Reconciler{collections: collections, templates: templates, store: &fakeRuntimeRevisionStore{}}
@@ -217,9 +217,9 @@ func TestPreparationRevisionIsolation(t *testing.T) {
 		return collections.Reconciliations.GetKey(initial.ResourceName()).PreparationFailure != nil
 	})
 
-	updatedHarness := harnesses.List()[0].DeepCopy()
+	updatedHarness := inputs.Harnesses.List()[0].DeepCopy()
 	updatedHarness.Spec.Workload.Args = []string{"changed"}
-	harnesses.UpdateObject(updatedHarness)
+	inputs.Harnesses.UpdateObject(updatedHarness)
 	waitFor(t, func() bool {
 		state := collections.Reconciliations.GetKey(initial.ResourceName())
 		return state.Target.RevisionID != initial.Target.RevisionID && state.PreparationFailure == nil
@@ -229,7 +229,7 @@ func TestPreparationRevisionIsolation(t *testing.T) {
 	observation := collections.AgentRuntimeObservations.GetKey(initial.ResourceName())
 	require.NotEqual(t, initial.Target.RevisionID, observation.RevisionID)
 	require.Nil(t, observation.Failure, "a new revision must not inherit an older preparation failure")
-	harnesses.DeleteObject("team-a/byo")
+	inputs.Harnesses.DeleteObject("team-a/byo")
 	waitFor(t, func() bool {
 		return collections.Reconciliations.GetKey(initial.ResourceName()).CompilationFailure != nil
 	})
@@ -387,7 +387,7 @@ func (p *preparationTestBackend) RetireAgentIdentities(ctx context.Context, name
 
 func TestPreparationDesiredChangesBypassBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		collections, harnesses := newPreparationTestCollections(t, "microvm")
+		collections, inputs := newPreparationTestCollections(t, "microvm")
 		initial := collections.Reconciliations.List()[0]
 		templates := &fakeActorTemplates{createErr: status.Error(codes.FailedPrecondition, "missing config")}
 		store := &fakeRuntimeRevisionStore{}
@@ -401,20 +401,20 @@ func TestPreparationDesiredChangesBypassBackoff(t *testing.T) {
 		require.Equal(t, 4, store.pairCalls)
 		published, err := r.status.Agents(initial.Agent.Namespace).Get(t.Context(), initial.Agent.Name, metav1.GetOptions{})
 		require.NoError(t, err)
-		agents := collections.Agents.(krt.StaticCollection[*kagentv1alpha3.Agent])
+		agents := inputs.Agents
 		agents.UpdateObject(published)
 		synctest.Wait()
 		require.Equal(t, 4, store.pairCalls, "status feedback must not bypass backoff")
 		templates.createErr = nil
-		updated := harnesses.List()[0].DeepCopy()
+		updated := inputs.Harnesses.List()[0].DeepCopy()
 		updated.Spec.Workload.Args = []string{"changed"}
-		harnesses.UpdateObject(updated)
+		inputs.Harnesses.UpdateObject(updated)
 		synctest.Wait()
 		require.Equal(t, 5, store.pairCalls, "a new desired revision must prepare immediately")
 		require.NotEqual(t, initial.Target.RevisionID.String(), store.pair.DesiredRevision)
 		require.Nil(t, collections.Reconciliations.GetKey(initial.ResourceName()).PreparationFailure)
 
-		harnesses.DeleteObject("team-a/byo")
+		inputs.Harnesses.DeleteObject("team-a/byo")
 		synctest.Wait()
 		require.Empty(t, store.pair.DesiredRevision, "unresolved inputs must clear the desired runtime immediately")
 		require.Empty(t, collections.AgentRuntimeObservations.List())
@@ -430,7 +430,7 @@ func TestPreparationTerminalFailures(t *testing.T) {
 	for _, reason := range []string{"ActorTemplateRejected", "ActorTemplateConflict"} {
 		t.Run(reason, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				collections, harnesses := newPreparationTestCollections(t, "microvm")
+				collections, inputs := newPreparationTestCollections(t, "microvm")
 				initial := collections.Reconciliations.List()[0]
 				templates := &fakeActorTemplates{}
 				switch reason {
@@ -472,9 +472,9 @@ func TestPreparationTerminalFailures(t *testing.T) {
 				templates.getErr = nil
 
 				templates.createErr, templates.template = nil, nil
-				updated := harnesses.List()[0].DeepCopy()
+				updated := inputs.Harnesses.List()[0].DeepCopy()
 				updated.Spec.Workload.Args = []string{"changed"}
-				harnesses.UpdateObject(updated)
+				inputs.Harnesses.UpdateObject(updated)
 				synctest.Wait()
 				require.Equal(t, 4, store.pairCalls)
 				require.NotNil(t, templates.template, "a changed revision must prepare without the old failure")
@@ -487,11 +487,11 @@ func TestPreparationTerminalFailures(t *testing.T) {
 }
 
 func TestInvalidActorTemplateHasNoCompiledTarget(t *testing.T) {
-	collections, harnesses := newPreparationTestCollections(t, "microvm")
+	collections, inputs := newPreparationTestCollections(t, "microvm")
 	initial := collections.Reconciliations.List()[0]
-	updated := harnesses.List()[0].DeepCopy()
+	updated := inputs.Harnesses.List()[0].DeepCopy()
 	updated.Spec.Env = []kagentv1alpha3.RuntimeEnvVar{{Name: "EXTRA", Value: strings.Repeat("x", 32769)}}
-	harnesses.UpdateObject(updated)
+	inputs.Harnesses.UpdateObject(updated)
 	waitFor(t, func() bool {
 		return collections.Reconciliations.GetKey(initial.ResourceName()).CompilationFailure != nil
 	})
@@ -513,7 +513,16 @@ func TestInvalidActorTemplateHasNoCompiledTarget(t *testing.T) {
 	require.Equal(t, "ActorTemplateInvalid", compatible.Reason)
 }
 
-func newPreparationTestCollections(t *testing.T, workerPool string) (Collections, krt.StaticCollection[*kagentv1alpha3.Harness]) {
+// preparationTestInputs holds writable handles to the fixture's input
+// collections. krt.Collection is read-only, so tests change inputs through
+// these handles.
+type preparationTestInputs struct {
+	Agents         krt.StaticCollection[*kagentv1alpha3.Agent]
+	EgressPolicies krt.StaticCollection[*kagentv1alpha3.EgressPolicy]
+	Harnesses      krt.StaticCollection[*kagentv1alpha3.Harness]
+}
+
+func newPreparationTestCollections(t *testing.T, workerPool string) (Collections, preparationTestInputs) {
 	t.Helper()
 	template := &kagentv1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "assistant", UID: "template-uid"}}
 	return newPreparationTestCollectionsFor(t, workerPool, template)
@@ -521,7 +530,7 @@ func newPreparationTestCollections(t *testing.T, workerPool string) (Collections
 
 // newPreparationTestCollectionsFor prepares template on a BYO Harness with extra
 // mock objects, such as the RemoteMCPServers the template references.
-func newPreparationTestCollectionsFor(t *testing.T, workerPool string, template *kagentv1alpha3.AgentTemplate, extra ...any) (Collections, krt.StaticCollection[*kagentv1alpha3.Harness]) {
+func newPreparationTestCollectionsFor(t *testing.T, workerPool string, template *kagentv1alpha3.AgentTemplate, extra ...any) (Collections, preparationTestInputs) {
 	t.Helper()
 	opts := krt.NewOptionsBuilder(t.Context().Done(), "test-preparation", nil)
 	runtimeHarness := harness("team-a", "byo", nil)
@@ -532,36 +541,40 @@ func newPreparationTestCollectionsFor(t *testing.T, workerPool string, template 
 	runtimeHarness.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{
 		WorkerPoolRef: corev1.LocalObjectReference{Name: workerPool}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"},
 	}
-	harnesses := krt.NewStaticCollection(nil, []*kagentv1alpha3.Harness{runtimeHarness}, opts.WithName("Harnesses")...)
+	inputs := preparationTestInputs{
+		Agents:         krt.NewMutableCollection(nil, []*kagentv1alpha3.Agent{testAgent(template, runtimeHarness)}, opts.WithName("Agents")...),
+		EgressPolicies: krt.NewMutableCollection[*kagentv1alpha3.EgressPolicy](nil, nil, opts.WithName("EgressPolicies")...),
+		Harnesses:      krt.NewMutableCollection(nil, []*kagentv1alpha3.Harness{runtimeHarness}, opts.WithName("Harnesses")...),
+	}
 	mock := krttest.NewMock(t, append([]any{
 		template,
 		&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "gvisor"}, Spec: atev1.WorkerPoolSpec{SandboxClasses: []atev1.WorkerPoolSandboxClass{{Name: atev1.SandboxClassGvisor}}}},
 		&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "microvm"}, Spec: atev1.WorkerPoolSpec{SandboxClasses: []atev1.WorkerPoolSandboxClass{{Name: atev1.SandboxClassMicroVM}}}},
 	}, extra...))
 	collections := Collections{
-		EgressPolicies:           krt.NewStaticCollection[*kagentv1alpha3.EgressPolicy](nil, nil, opts.WithName("EgressPolicies")...),
+		EgressPolicies:           inputs.EgressPolicies.AsCollection(),
 		AgentTemplates:           krttest.GetMockCollection[*kagentv1alpha3.AgentTemplate](mock),
-		Harnesses:                harnesses,
+		Harnesses:                inputs.Harnesses.AsCollection(),
 		ResolvedModelConfigs:     krttest.GetMockCollection[translator.ResolvedModelConfig](mock),
 		RemoteMCPServers:         krttest.GetMockCollection[*kagentv1alpha3.RemoteMCPServer](mock),
 		ConfigMaps:               krttest.GetMockCollection[*corev1.ConfigMap](mock),
 		Secrets:                  krttest.GetMockCollection[*corev1.Secret](mock),
 		WorkerPools:              krttest.GetMockCollection[*atev1.WorkerPool](mock),
-		AgentRuntimeObservations: krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
+		AgentRuntimeObservations: krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
 		ModelConfigStatuses:      krttest.GetMockCollection[krt.ObjectWithStatus[*kagentv1alpha3.ModelConfig, kagentv1alpha3.ModelConfigStatus]](mock),
 	}
-	collections.Agents = krt.NewStaticCollection(nil, []*kagentv1alpha3.Agent{testAgent(template, runtimeHarness)}, opts.WithName("Agents")...)
+	collections.Agents = inputs.Agents.AsCollection()
 	collections.Reconciliations = newAgentReconciliations(collections.Agents, translator.Collections{
 		Harnesses: collections.Harnesses, AgentTemplates: collections.AgentTemplates, ResolvedModelConfigs: collections.ResolvedModelConfigs,
 		RemoteMCPServers: collections.RemoteMCPServers, ConfigMaps: collections.ConfigMaps,
 		Secrets: collections.Secrets, WorkerPools: collections.WorkerPools, EgressPolicies: collections.EgressPolicies,
-	}, collections.AgentRuntimeObservations, opts, testRuntimeDefaults(), nil)
+	}, collections.AgentRuntimeObservations.AsCollection(), opts, testRuntimeDefaults(), nil)
 	collections.AgentStatuses = newAgentStatuses(collections.Agents, collections.Reconciliations, opts)
 	waitFor(t, func() bool {
 		states := collections.Reconciliations.List()
 		return len(states) == 1 && states[0].CompilationFailure == nil && states[0].Target != nil
 	})
-	return collections, harnesses
+	return collections, inputs
 }
 
 func (p *preparationTestBackend) ListRuntimeEgressSourceTargets(ctx context.Context, source database.RuntimeEgressSource, after string, limit int) ([]database.RuntimeEgressTarget, error) {

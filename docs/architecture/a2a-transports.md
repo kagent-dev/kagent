@@ -16,9 +16,22 @@ the standard A2A `tenant` field (`namespace/name`), advertised only on the card'
 gRPC interface. If an HTTP request supplies a tenant, it must match its URL.
 The message `contextId` is the Session ID;
 omitting both context and task IDs creates a new conversation. Retrying that first
-message with the same message ID reuses the conversation. Task-only requests resolve
+message as the same authenticated creator on the same Agent with the same
+`messageId` reuses the conversation. Task-only requests resolve
 the conversation from the globally unique task ID.
 There is no deployment-wide Agent Card because the gateway serves multiple agents.
+
+For `SendMessage` and `SendStreamingMessage`, use a fresh `messageId` for each
+new task and keep it if you retry after a lost response. This applies whenever
+`taskId` is omitted, including when you supply an existing `contextId`. Once the
+opening message is saved, retrying it in that conversation returns or follows
+the original task instead of running the input again, even after the task ends.
+If you reuse that `messageId` with different message content, the gateway returns
+an invalid request error instead of replaying the original task.
+There is no fixed retry window: the ID is recognized while the message remains
+in that conversation’s history. The two-minute dispatch timeout limits an
+attempt to save the first input, not how long a saved ID is recognized.
+Messages that supply a `taskId` continue a task and do not have this retry guarantee.
 
 Cards and JSON-RPC calls require the same authentication as the core API. A
 validated `X-Share-Token` supplements the authenticated user's access to its

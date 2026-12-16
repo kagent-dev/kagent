@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -40,6 +41,10 @@ type Store struct {
 	client       *controllerclient.Client
 	identityPath string
 	budget       time.Duration
+	// incrementalArtifactSaves is what the controller's most recent response
+	// said about accepting an artifact update without its task. It starts
+	// false, which every controller accepts.
+	incrementalArtifactSaves atomic.Bool
 }
 
 var _ sdktaskstore.Store = (*Store)(nil)
@@ -107,6 +112,7 @@ func (s *Store) Create(ctx context.Context, task *a2a.Task) (sdktaskstore.TaskVe
 		recordSaveFailure(ctx)
 		return 0, sdkError(err)
 	}
+	s.incrementalArtifactSaves.Store(response.IncrementalArtifactSaves)
 	recordSave(ctx, task, response.Version)
 	return sdktaskstore.TaskVersion(response.Version), nil
 }
@@ -114,10 +120,6 @@ func (s *Store) Create(ctx context.Context, task *a2a.Task) (sdktaskstore.TaskVe
 func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) (sdktaskstore.TaskVersion, error) {
 	if executionFailed(ctx) {
 		return 0, fmt.Errorf("previous task persistence failed")
-	}
-	task, err := pbconv.ToProtoTask(update.Task)
-	if err != nil {
-		return 0, err
 	}
 	event, err := pbconv.ToProtoStreamResponse(update.Event)
 	if err != nil {
@@ -127,7 +129,18 @@ func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) 
 	if err != nil {
 		return 0, err
 	}
-	request := &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: id, Task: task, Event: event, ExpectedVersion: int64(update.PrevVersion)}
+	request := &runtimev1.TaskStoreServiceUpdateTaskRequest{SessionId: id, Event: event, ExpectedVersion: int64(update.PrevVersion)}
+	// A controller that reports incremental artifact saves applies an artifact
+	// update to the task it has stored, so each streamed chunk costs its own
+	// size rather than the size of everything the task has accumulated. Any
+	// other update, and every update to a controller that does not report them,
+	// sends the task.
+	if _, ok := update.Event.(*a2a.TaskArtifactUpdateEvent); !ok || !s.incrementalArtifactSaves.Load() {
+		request.Task, err = pbconv.ToProtoTask(update.Task)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if state, ok := ctx.Value(executionKey{}).(*execution); ok {
 		request.DispatchId = state.dispatchID
 		// a2a-go cancels its writer when an executor fails. Finish any in-flight
@@ -145,6 +158,7 @@ func (s *Store) Update(ctx context.Context, update *sdktaskstore.UpdateRequest) 
 		recordSaveFailure(ctx)
 		return 0, sdkError(err)
 	}
+	s.incrementalArtifactSaves.Store(response.IncrementalArtifactSaves)
 	recordSave(ctx, update.Task, response.Version)
 	return sdktaskstore.TaskVersion(response.Version), nil
 }
@@ -163,6 +177,7 @@ func (s *Store) Get(ctx context.Context, taskID a2a.TaskID) (*sdktaskstore.Store
 	if err != nil {
 		return nil, sdkError(err)
 	}
+	s.incrementalArtifactSaves.Store(response.IncrementalArtifactSaves)
 	current, err := fromStored(response.Stored)
 	if err != nil {
 		return nil, err

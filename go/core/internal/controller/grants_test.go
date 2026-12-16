@@ -37,16 +37,16 @@ func TestAgentEgressErrorsDoNotBlockCompilation(t *testing.T) {
 		{name: "missing secret", destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com", Authentication: &v1alpha3.EgressRule{Header: "Authorization", SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "missing"}, Key: "token"}}}}, condition: v1alpha3.AgentConditionEgressPoliciesApplied, reason: v1alpha3.EgressPoliciesReasonInvalidEgressPolicy},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			collections, _ := newPreparationTestCollections(t, "gvisor")
+			collections, inputs := newPreparationTestCollections(t, "gvisor")
 			if test.destinations != nil {
-				collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy]).UpdateObject(&v1alpha3.EgressPolicy{
+				inputs.EgressPolicies.UpdateObject(&v1alpha3.EgressPolicy{
 					ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "access"},
 					Spec:       v1alpha3.EgressPolicySpec{Destinations: test.destinations},
 				})
 			}
 			agent := collections.Agents.List()[0].DeepCopy()
 			agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "access"}}
-			collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
+			inputs.Agents.UpdateObject(agent)
 			waitFor(t, func() bool {
 				observed := collections.AgentStatuses.GetKey("team-a/assistant")
 				return observed != nil && meta.IsStatusConditionFalse(observed.Status.Conditions, test.condition)
@@ -64,7 +64,7 @@ func TestAgentEgressErrorsDoNotBlockCompilation(t *testing.T) {
 
 func TestAgentGrantChangesReconcileWithoutRuntimeChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		collections, harnesses := newPreparationTestCollections(t, "gvisor")
+		collections, inputs := newPreparationTestCollections(t, "gvisor")
 		initial := collections.Reconciliations.List()[0]
 		template := proto.CloneOf(initial.Target.ActorTemplate)
 		template.Metadata.Uid = "prepared"
@@ -80,10 +80,10 @@ func TestAgentGrantChangesReconcileWithoutRuntimeChange(t *testing.T) {
 		require.Empty(t, store.retired, "startup must preserve a matching live Agent")
 		store.sources = nil
 		policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "access"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com"}}}}
-		collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy]).UpdateObject(policy)
+		inputs.EgressPolicies.UpdateObject(policy)
 		agent := initial.Agent.DeepCopy()
 		agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
-		collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
+		inputs.Agents.UpdateObject(agent)
 		synctest.Wait()
 		backend.inspect(func() {
 			require.Equal(t, initial.Target.RevisionID.String(), store.pair.DesiredRevision)
@@ -91,7 +91,7 @@ func TestAgentGrantChangesReconcileWithoutRuntimeChange(t *testing.T) {
 		})
 		require.Equal(t, []database.RuntimeEgressSource{{Kind: database.RuntimeEgressAgent, Namespace: "team-a", Name: "assistant"}}, store.sources)
 		store.sources = nil
-		harnesses.DeleteObject("team-a/byo")
+		inputs.Harnesses.DeleteObject("team-a/byo")
 		synctest.Wait()
 		backend.inspect(func() {
 			require.Empty(t, store.pair.DesiredRevision)
@@ -99,7 +99,7 @@ func TestAgentGrantChangesReconcileWithoutRuntimeChange(t *testing.T) {
 		})
 		require.Len(t, store.sources, 1, "every preparation reapplies grants, including unchanged grants")
 		store.sources = nil
-		collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy]).DeleteObject("team-a/access")
+		inputs.EgressPolicies.DeleteObject("team-a/access")
 		synctest.Wait()
 		backend.inspect(func() {
 			require.Empty(t, store.pair.DesiredRevision)
@@ -113,7 +113,7 @@ func TestAgentGrantsSurviveUnrelatedCompilationFailure(t *testing.T) {
 	for _, missing := range []string{"Harness", "AgentTemplate", "WorkerPool"} {
 		t.Run(missing, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				collections, harnesses := newPreparationTestCollections(t, "gvisor")
+				collections, inputs := newPreparationTestCollections(t, "gvisor")
 				agent := collections.Agents.List()[0].DeepCopy()
 				agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "access"}}
 				switch missing {
@@ -122,11 +122,11 @@ func TestAgentGrantsSurviveUnrelatedCompilationFailure(t *testing.T) {
 				case "AgentTemplate":
 					agent.Spec.Template = v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: "missing"}}
 				case "WorkerPool":
-					harness := harnesses.List()[0].DeepCopy()
+					harness := inputs.Harnesses.List()[0].DeepCopy()
 					harness.Spec.Substrate.WorkerPoolRef.Name = "missing"
-					harnesses.UpdateObject(harness)
+					inputs.Harnesses.UpdateObject(harness)
 				}
-				collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
+				inputs.Agents.UpdateObject(agent)
 				synctest.Wait()
 				store := &fakeRuntimeRevisionStore{}
 				backend := &preparationTestBackend{templates: &fakeActorTemplates{}, store: store}
@@ -138,7 +138,7 @@ func TestAgentGrantsSurviveUnrelatedCompilationFailure(t *testing.T) {
 				synctest.Wait()
 				store.sources = nil
 
-				policies := collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy])
+				policies := inputs.EgressPolicies
 				policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "access"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com"}}}}
 				policies.UpdateObject(policy)
 				synctest.Wait()
@@ -177,13 +177,13 @@ func TestAgentGrantsSurviveUnrelatedCompilationFailure(t *testing.T) {
 }
 
 func TestAgentGrantWriteFailureAndRetirementApplyActors(t *testing.T) {
-	collections, _ := newPreparationTestCollections(t, "gvisor")
+	collections, inputs := newPreparationTestCollections(t, "gvisor")
 	state := collections.Reconciliations.List()[0]
 	store := &fakeRuntimeRevisionStore{pairErr: errors.New("response lost")}
 	r := &Reconciler{collections: collections, store: store, status: kagentfake.NewSimpleClientset(state.Agent.DeepCopy()).ApiV1alpha3()}
 	require.ErrorIs(t, r.reconcileAgent(t.Context(), state.ResourceName()), store.pairErr)
 	require.Empty(t, store.sources, "a failed write retries preparation before applying actors")
-	collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).DeleteObject(state.ResourceName())
+	inputs.Agents.DeleteObject(state.ResourceName())
 	waitFor(t, func() bool { return collections.Reconciliations.GetKey(state.ResourceName()) == nil })
 	require.NoError(t, r.reconcileAgent(t.Context(), state.ResourceName()))
 	require.Equal(t, []database.RuntimeEgressSource{{Kind: database.RuntimeEgressAgent, Namespace: "team-a", Name: "assistant"}}, store.sources)
@@ -195,10 +195,10 @@ func TestAgentStartupRecoversOfflineDeletions(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				collections, _ := newPreparationTestCollections(t, "gvisor")
+				collections, inputs := newPreparationTestCollections(t, "gvisor")
 				collections.watchNamespaces = namespaces
 				// Delete before registering handlers: no KRT event can recover it.
-				collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).DeleteObject("team-a/assistant")
+				inputs.Agents.DeleteObject("team-a/assistant")
 				synctest.Wait()
 				sources := []database.RuntimeEgressSource{
 					{Kind: database.RuntimeEgressAgent, Namespace: "team-a", Name: "assistant"},
@@ -248,12 +248,12 @@ func TestSandboxGrantsSurviveUnrelatedCompilationFailure(t *testing.T) {
 	template := sandboxTestTemplate()
 	template.Finalizers = []string{sandboxPreparationFinalizer}
 	template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "access"}}
-	templates := krt.NewStaticCollection(nil, []*v1alpha3.SandboxTemplate{template}, opts.WithName("Templates")...)
+	templates := krt.NewMutableCollection(nil, []*v1alpha3.SandboxTemplate{template}, opts.WithName("Templates")...)
 	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "access"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: "https://tickets.example.com"}}}}
-	policies := krt.NewStaticCollection(nil, []*v1alpha3.EgressPolicy{policy}, opts.WithName("Policies")...)
+	policies := krt.NewMutableCollection(nil, []*v1alpha3.EgressPolicy{policy}, opts.WithName("Policies")...)
 	pools := krt.NewStaticCollection[*atev1.WorkerPool](nil, nil, opts.WithName("Pools")...)
 	store := &sandboxTestStore{}
-	s := &SandboxReconciler{collections: newSandboxCollections(Collections{SandboxTemplates: templates, WorkerPools: pools, EgressPolicies: policies}, substrate.SandboxPolicy{}, opts), store: store, client: kagentfake.NewSimpleClientset(template.DeepCopy()).ApiV1alpha3()}
+	s := &SandboxReconciler{collections: newSandboxCollections(Collections{SandboxTemplates: templates.AsCollection(), WorkerPools: pools, EgressPolicies: policies.AsCollection()}, substrate.SandboxPolicy{}, opts), store: store, client: kagentfake.NewSimpleClientset(template.DeepCopy()).ApiV1alpha3()}
 	waitFor(t, func() bool { return s.collections.states.GetKey("team-a/scratch") != nil })
 	require.NoError(t, s.reconcile(t.Context(), "team-a/scratch"))
 	require.Nil(t, s.collections.states.GetKey("team-a/scratch").DesiredActorTemplate, "missing WorkerPool prevents runtime compilation")
@@ -290,14 +290,14 @@ func TestPreparationReplaysAndRetriesUnchangedGrants(t *testing.T) {
 				var actorStub *actorEgressStub
 				switch kind {
 				case "agent":
-					collections, harnesses := newPreparationTestCollections(t, "gvisor")
+					collections, inputs := newPreparationTestCollections(t, "gvisor")
 					agent := collections.Agents.List()[0].DeepCopy()
 					agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "access"}}
-					collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy]).UpdateObject(&v1alpha3.EgressPolicy{
+					inputs.EgressPolicies.UpdateObject(&v1alpha3.EgressPolicy{
 						ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "access"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: grants.Destinations[0]}}},
 					})
-					collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
-					harnesses.DeleteObject("team-a/byo")
+					inputs.Agents.UpdateObject(agent)
+					inputs.Harnesses.DeleteObject("team-a/byo")
 					synctest.Wait()
 					store := &fakeRuntimeRevisionStore{pair: &database.AgentDefinition{EgressGrant: grants}, egressTargetStoreStub: egressTargetStoreStub{targets: []database.RuntimeEgressTarget{target}}}
 					actors := &fakeActorTemplates{}
@@ -313,7 +313,7 @@ func TestPreparationReplaysAndRetriesUnchangedGrants(t *testing.T) {
 					states := krt.NewStaticCollection(nil, []sandboxReconciliation{{Template: template, EgressGrant: grants}}, opts.WithName("states")...)
 					store := &sandboxTestStore{desired: database.SandboxTemplateDefinition{EgressGrant: grants}, egressTargetStoreStub: egressTargetStoreStub{targets: []database.RuntimeEgressTarget{target}}}
 					actors := &sandboxTestActors{}
-					s := &SandboxReconciler{collections: sandboxCollections{states: states, observations: krt.NewStaticCollection[sandboxRuntimeObservation](nil, nil, opts.WithName("observations")...)}, store: store, actors: actors, client: kagentfake.NewSimpleClientset(template.DeepCopy()).ApiV1alpha3()}
+					s := &SandboxReconciler{collections: sandboxCollections{states: states, observations: krt.NewMutableCollection[sandboxRuntimeObservation](nil, nil, opts.WithName("observations")...)}, store: store, actors: actors, client: kagentfake.NewSimpleClientset(template.DeepCopy()).ApiV1alpha3()}
 					start = s.Start
 					persisted = func() egress.Access { store.mu.Lock(); defer store.mu.Unlock(); return store.desired.EgressGrant }
 					actorStub = &actors.actorEgressStub

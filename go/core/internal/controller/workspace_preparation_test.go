@@ -37,23 +37,23 @@ func TestWorkspaceSecretUpdatesPreservePreparedAgent(t *testing.T) {
 			CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "repo"}, Key: "authorization"},
 		}}}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "repo"}, Data: map[string][]byte{"authorization": []byte("invalid-token")}}
-		secrets := krt.NewStaticCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
-		agents := krt.NewStaticCollection(nil, []*kagentv1alpha3.Agent{agent}, opts.WithName("Agents")...)
+		secrets := krt.NewMutableCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
+		agents := krt.NewMutableCollection(nil, []*kagentv1alpha3.Agent{agent}, opts.WithName("Agents")...)
 		mock := krttest.NewMock(t, []any{
 			behavior, runtime,
 			&atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "default"}},
 			&kagentv1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "model"}, Spec: kagentv1alpha3.ModelConfigSpec{Provider: kagentv1alpha3.ModelProviderOpenAI, Model: "gpt-5"}},
 		})
 		configMaps := krttest.GetMockCollection[*corev1.ConfigMap](mock)
-		_, models := newModelConfigReconciliations(krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock), configMaps, secrets, opts)
-		observations := krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("Observations")...)
-		states := newAgentReconciliations(agents, translator.Collections{
+		_, models := newModelConfigReconciliations(krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock), configMaps, secrets.AsCollection(), opts)
+		observations := krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("Observations")...)
+		states := newAgentReconciliations(agents.AsCollection(), translator.Collections{
 			AgentTemplates:       krttest.GetMockCollection[*kagentv1alpha3.AgentTemplate](mock),
 			Harnesses:            krttest.GetMockCollection[*kagentv1alpha3.Harness](mock),
-			ResolvedModelConfigs: models, ConfigMaps: configMaps, Secrets: secrets,
+			ResolvedModelConfigs: models, ConfigMaps: configMaps, Secrets: secrets.AsCollection(),
 			WorkerPools:      krttest.GetMockCollection[*atev1.WorkerPool](mock),
 			RemoteMCPServers: krttest.GetMockCollection[*kagentv1alpha3.RemoteMCPServer](mock),
-		}, observations, opts, testRuntimeDefaults(), nil)
+		}, observations.AsCollection(), opts, testRuntimeDefaults(), nil)
 		synctest.Wait()
 		initial := states.GetKey("team-a/assistant")
 		require.NotNil(t, initial)
@@ -100,10 +100,10 @@ func TestWorkspaceSecretUpdatesPreservePreparedSandbox(t *testing.T) {
 			CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "git"}, Key: "authorization"},
 		}}}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "git"}, Data: map[string][]byte{"authorization": []byte("old")}}
-		secrets := krt.NewStaticCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
-		templates := krt.NewStaticCollection(nil, []*kagentv1alpha3.SandboxTemplate{template}, opts.WithName("Templates")...)
+		secrets := krt.NewMutableCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
+		templates := krt.NewMutableCollection(nil, []*kagentv1alpha3.SandboxTemplate{template}, opts.WithName("Templates")...)
 		pools := krt.NewStaticCollection(nil, []*atev1.WorkerPool{{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "default"}}}, opts.WithName("Pools")...)
-		states := newSandboxCollections(Collections{SandboxTemplates: templates, Secrets: secrets, WorkerPools: pools}, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("a", 64), CPU: "1", Memory: "1Gi"}, opts)
+		states := newSandboxCollections(Collections{SandboxTemplates: templates.AsCollection(), Secrets: secrets.AsCollection(), WorkerPools: pools}, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("a", 64), CPU: "1", Memory: "1Gi"}, opts)
 		synctest.Wait()
 		initial := states.states.GetKey(template.Namespace + "/" + template.Name)
 		require.NotNil(t, initial)

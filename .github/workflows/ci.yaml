@@ -152,6 +152,9 @@ jobs:
           config:
             sessions:
               automaticRecovery: true
+              # Save streamed artifact chunks without the task in the gVisor
+              # jobs, so both settings run against the real runtimes.
+              incrementalArtifactSaves: ${{ matrix.sandbox_class == 'gvisor' }}
             push:
               # Exercise prepublication with a 35s wait, including the fixed 30s buffer.
               signingKeyActivationDelay: 5s
@@ -670,7 +673,7 @@ jobs:
 
       # The test builds its fake kagent binaries with Go.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go/go.mod
           cache: false

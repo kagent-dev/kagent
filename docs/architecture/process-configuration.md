@@ -128,6 +128,16 @@ key Secret itself; agents never see the key. Only the OpenAI, Anthropic, Gemini,
 and Ollama providers are supported, without token passthrough. The chart renders
 it only when set. See [Session summaries](session-summaries.md).
 
+`sessions.incrementalArtifactSaves` lets runtimes save a streamed artifact update
+without its task; see [Durable ordering](a2a-gateway.md#durable-ordering). It
+defaults to false and the chart renders it only when set. Releases that predate
+it reject such a save and cannot read a task that still has updates to apply, so
+enable it only once every controller replica runs a release with the setting,
+and before rolling back to a release without it, disable it and let running
+turns finish. The controller reports the setting in its TaskStore responses, so
+it applies to running sessions from their next save, without a new runtime
+revision.
+
 The controller connects with two logins. `database.owner` applies migrations at
 startup; `database.readWrite` serves every runtime query. Each assumes its `role`
 after connecting. Set `database.skipMigrations: true` when migrations are applied

@@ -37,12 +37,12 @@ func TestModelConfigReconciliationTracksSecret(t *testing.T) {
 	}
 	mock := krttest.NewMock(t, []any{modelConfig})
 	modelConfigs := krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock)
-	secrets := krt.NewStaticCollection(nil, []*corev1.Secret{{
+	secrets := krt.NewMutableCollection(nil, []*corev1.Secret{{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "credentials"},
 		Data:       map[string][]byte{"key": []byte("before")},
 	}}, opts.WithName("Secrets")...)
 	configMaps := krttest.GetMockCollection[*corev1.ConfigMap](mock)
-	reconciliations, _ := newModelConfigReconciliations(modelConfigs, configMaps, secrets, opts)
+	reconciliations, _ := newModelConfigReconciliations(modelConfigs, configMaps, secrets.AsCollection(), opts)
 
 	waitFor(t, func() bool { return len(reconciliations.List()) == 1 })
 	initial := reconciliations.List()[0].Status
@@ -77,9 +77,9 @@ func TestModelConfigReconciliationTracksFoundryEndpoint(t *testing.T) {
 		},
 	}
 	mock := krttest.NewMock(t, []any{model})
-	configMaps := krt.NewStaticCollection[*corev1.ConfigMap](nil, nil, opts.WithName("ConfigMaps")...)
+	configMaps := krt.NewMutableCollection[*corev1.ConfigMap](nil, nil, opts.WithName("ConfigMaps")...)
 	_, resolved := newModelConfigReconciliations(
-		krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock), configMaps,
+		krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock), configMaps.AsCollection(),
 		krttest.GetMockCollection[*corev1.Secret](mock), opts,
 	)
 	waitFor(t, func() bool {

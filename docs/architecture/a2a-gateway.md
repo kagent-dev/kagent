@@ -71,6 +71,17 @@ flowchart LR
 ## Durable ordering
 
 The SDK creates a task through CreateTask and applies versioned UpdateTask saves.
+With `sessions.incrementalArtifactSaves` enabled, a save that only adds, extends,
+or replaces one artifact carries that artifact update without the task, and the
+controller applies it to the task it stored. A streamed chunk then costs its own
+size on the wire, not the size of the task. Every other save carries the complete
+task, which the controller checks against the result of applying the event to
+its stored copy. The controller reports the setting in each CreateTask, GetTask,
+and UpdateTask response, and a runtime omits the task only while the last
+response it received reported it. A controller that predates the setting never
+reports it, so runtimes send it the complete task on every save. The controller
+accepts a save without the task whatever the setting, because a runtime may act
+on a response from before the setting was disabled.
 Native work waits for the initial active task save, so lifecycle operations cannot
 miss an execution that has already started. Immutable storage mutation receipts
 allow lost save responses to be retried without duplicating history. Both SDKs persist intermediate updates
@@ -196,9 +207,31 @@ the conversation. Dispatch checks its persisted input under the session lock;
 an accepted message returns its task (or subscribes to ongoing work) without a
 second execution. A retry may still fail while creation or lifecycle work is in
 progress; keep the same message ID to retry it. A new message ID starts a new
-conversation. Continuation sends do not gain this guarantee: once context/task IDs
-are known, use GetTask or SubscribeToTask after an ambiguous response. Storage RPC
-retries remain internal to the runtime adapter and have a separate guarantee.
+conversation. Replaying an accepted task-opening message in an existing context
+also reuses its task. Messages that specify a task ID continue that task and do
+not gain this guarantee; use GetTask or SubscribeToTask after an ambiguous response.
+Storage RPC retries remain internal to the runtime adapter and have a separate
+guarantee.
+
+For an accepted opening, blocking unary SendMessage waits up to 30 seconds for a
+published terminal, input-required, or auth-required result. If the task is still
+working or its events remain unpublished, expiry returns a JSON-RPC internal error
+(`-32603`, reason `KAGENT_REPLAY_WAIT_EXPIRED`), not a successful task snapshot.
+The `ErrorInfo` metadata includes `taskId` so clients can call `GetTask` even if
+they lost the original response. The timeout does not cancel the turn or dispatch
+the accepted input again.
+A shorter caller deadline still applies. New sends have no replay wait budget.
+
+With automatic recovery enabled, a unary or streaming replay of an active task without
+`returnImmediately: true` first
+attempts the existing authorized recovery check once. A healthy Actor is left
+alone; after a confirmed crash the gateway reads the stored outcome. If the
+caller cannot revert the Session, the ordinary replay wait still applies. The
+recovery attempt (10 seconds, plus a status read of up to 5 seconds on error)
+precedes the completion wait; an admitted recovery can outlive the caller.
+Immediate unary replays skip the check and return the saved snapshot. Streaming
+replays never inherit the unary completion deadline.
+
 
 The scheduler records its single dispatch attempt before sending, using a message
 ID prefixed with `scheduled-run/`. After an uncertain send it only looks for the

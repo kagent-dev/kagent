@@ -82,7 +82,7 @@ job.
 Names and recaps already live in the session's `data` blob (`Session.name`,
 `Session.recap` in `sessions.proto`), so reads need no new fields. Work state goes in
 a new side table, so the `session` table and the `session_record` view stay as
-they are. Migration `000007_session_summary_work.sql` adds it.
+they are. Migration `000008_session_summary_work.sql` adds it.
 
 | Column | Purpose |
 | --- | --- |

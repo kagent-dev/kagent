@@ -16,6 +16,7 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
@@ -85,6 +86,68 @@ func TestPrepareSendStampsInboundTimeline(t *testing.T) {
 	}
 }
 
+func TestPrepareSendRetriesAcceptedOpening(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		withContext bool
+	}{{"with context", true}, {"without context", false}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Run("Given an accepted opening, when the caller repeats it, assert that only the saved task is returned", func(t *testing.T) {
+				prepared, task, err := retryAcceptedOpening(t, scenario.withContext, "hello")
+				require.NoError(t, err)
+				require.Equal(t, task.ContextID, prepared.Session.ContextId)
+				require.Equal(t, task, prepared.AcceptedTask)
+				require.Equal(t, uuid.Nil, prepared.DispatchID)
+			})
+			t.Run("Given an accepted opening, when the caller changes its text under the same ID, assert that the retry is rejected", func(t *testing.T) {
+				prepared, _, err := retryAcceptedOpening(t, scenario.withContext, "different")
+				require.ErrorIs(t, err, a2atype.ErrInvalidRequest)
+				require.Nil(t, prepared)
+			})
+		})
+	}
+}
+
+func retryAcceptedOpening(t *testing.T, withContext bool, retryText string) (*PreparedSend, *a2atype.Task, error) {
+	t.Helper()
+	ctx := serviceTestContext("alice")
+	agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+	store := &retrySessionStore{serviceTestStore: &serviceTestStore{}}
+	tasks := &interactionTestStore{}
+	service := NewInteractionService(tasks, retryAgentService{}, NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}), false, false)
+	original := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
+	first, err := service.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: original})
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, first.DispatchID)
+	require.NotEmpty(t, original.ContextID)
+	tasks.task = a2atype.NewSubmittedTask(original, original)
+	tasks.dispatchErr = database.ErrMessageAccepted
+	retry := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(retryText))
+	retry.ID = original.ID
+	if withContext {
+		retry.ContextID = original.ContextID
+	}
+	prepared, err := service.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: retry})
+	return prepared, tasks.task, err
+}
+
+type retrySessionStore struct{ *serviceTestStore }
+
+func (s *retrySessionStore) CreateSession(ctx context.Context, session *apiv1.Session, requestID string) (*apiv1.Session, bool, error) {
+	if s.getResult != nil && requestID == s.requestID {
+		return s.getResult, false, nil
+	}
+	session.ContextId = session.Id
+	s.getResult = session
+	return s.serviceTestStore.CreateSession(ctx, session, requestID)
+}
+
+type retryAgentService struct{}
+
+func (retryAgentService) Get(context.Context, types.NamespacedName) (*v1alpha3.Agent, error) {
+	return &v1alpha3.Agent{}, nil
+}
+
 func TestPrepareSendReservesTaskOpeningMessages(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -129,6 +192,15 @@ func (s *interactionTestStore) ListAgentTasks(context.Context, []string, string,
 func (s *interactionTestStore) GetSettledSessionTask(context.Context, string, string, *int) (*a2atype.Task, error) {
 	s.taskReads++
 	return s.task, nil
+}
+
+func (s *interactionTestStore) GetAcceptedMessage(_ context.Context, _, messageID string) (string, *a2atype.Message, error) {
+	for _, message := range s.task.History {
+		if message.ID == messageID {
+			return string(s.task.ID), message, nil
+		}
+	}
+	return "", nil, database.ErrNotFound
 }
 
 func (s *interactionTestStore) GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error) {
