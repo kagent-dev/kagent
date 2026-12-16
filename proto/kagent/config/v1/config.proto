@@ -238,8 +238,6 @@ message SubstrateConfig {
     uri: true
     pattern: "^https://[^/?#]+"
   }];
-  reserved 6;
-  reserved "worker_pool_namespaces";
 }
 
 message SessionsConfig {
