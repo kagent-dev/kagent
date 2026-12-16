@@ -86,7 +86,9 @@ send, the same Actor must return to `SUSPENDED`: the controller finishes the
 interrupted resume and the runtime reports its idle wakeup. Two more cases retry
 immediately after a cancellation, once just after readiness and once during the
 restore while resume recovery may hold the Actor, and each must produce exactly
-one completed turn. The
+one completed turn. A refused retry is sent again only after the Actor leaves
+`RESUMING`, because a live send makes resume recovery yield and a restore slower
+than the router's parking budget would never finish. The
 BYO test agent's opt-in `--block-message-id` holds only the selected message
 before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
 local runs, install with the same value, or the suspension waits exceed the
