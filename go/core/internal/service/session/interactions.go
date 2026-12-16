@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
@@ -24,6 +23,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/kubename"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
@@ -794,7 +794,7 @@ func decodeTaskPageToken(token string) (string, error) {
 // A missing Agent must never turn a task list into an unfiltered Session query.
 // Direct service callers receive the same validation as transport callers.
 func validateInteractionAgent(agent types.NamespacedName) error {
-	if len(validation.IsDNS1123Label(agent.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(agent.Name)) != 0 {
+	if kubename.ValidateNamespaced(agent.Namespace, agent.Name) != nil {
 		return a2atype.NewError(a2atype.ErrInvalidRequest, "Agent namespace and name are required and must be valid")
 	}
 	return nil
