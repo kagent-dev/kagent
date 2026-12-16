@@ -245,7 +245,8 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	}
 	defer db.Close()
 	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema(),
-		database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration()))
+		database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration()),
+		database.WithLocalCluster(cfg.GetKubernetes().GetClusterName()))
 	pushSigner, err := sessionsvc.NewPushJWTSigner(ctx, store, sessionsvc.PushJWTSignerConfig{
 		PrivateKeyFile:         cfg.GetPush().GetSigningPrivateKeyFile(),
 		PreviousPrivateKeyFile: cfg.GetPush().GetPreviousSigningPrivateKeyFile(),

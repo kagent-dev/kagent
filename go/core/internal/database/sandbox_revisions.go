@@ -35,17 +35,17 @@ func (c *Client) UpsertSandboxTemplateDefinition(ctx context.Context, definition
 		return fmt.Errorf("validate source grants: %w", err)
 	}
 	return c.withTx(ctx, func(tx pgx.Tx) error {
-		if err := retireSandboxTemplateIdentities(ctx, tx, definition.Namespace, definition.SandboxTemplateName, definition.SandboxTemplateUID); err != nil {
+		if err := retireSandboxTemplateIdentities(ctx, tx, c.localCluster, definition.Namespace, definition.SandboxTemplateName, definition.SandboxTemplateUID); err != nil {
 			return err
 		}
 		if err := execSQL(ctx, tx, `
-			INSERT INTO sandbox_template_definition (namespace, sandbox_template_name, sandbox_template_uid, desired_revision, grant_destinations, grant_credentials)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO sandbox_template_definition (namespace, sandbox_template_name, sandbox_template_uid, desired_revision, grant_destinations, grant_credentials, cluster)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (namespace, sandbox_template_uid) DO UPDATE SET
-			    sandbox_template_name = EXCLUDED.sandbox_template_name, desired_revision = EXCLUDED.desired_revision,
+			    sandbox_template_name = EXCLUDED.sandbox_template_name, desired_revision = EXCLUDED.desired_revision, cluster = EXCLUDED.cluster,
 			    grant_destinations = EXCLUDED.grant_destinations, grant_credentials = EXCLUDED.grant_credentials,
 			    retired_at = NULL, updated_at = NOW()
-		`, definition.Namespace, definition.SandboxTemplateName, definition.SandboxTemplateUID, definition.DesiredRevision, grants.Destinations, grants.Credentials); err != nil {
+		`, definition.Namespace, definition.SandboxTemplateName, definition.SandboxTemplateUID, definition.DesiredRevision, grants.Destinations, grants.Credentials, c.localCluster); err != nil {
 			return err
 		}
 
@@ -80,20 +80,23 @@ func (c *Client) GetSandboxEgressGrant(ctx context.Context, namespace, uid strin
 	return decodeEgressGrant(grants, err)
 }
 
-// RetireSandboxTemplateIdentities retires active identities at this source name.
-// Missing/already-retired identities are a no-op; retained actors lose live grants.
+// RetireSandboxTemplateIdentities retires this cluster's active identities at
+// this source name. Missing/already-retired identities are a no-op; retained
+// actors lose live grants.
 func (c *Client) RetireSandboxTemplateIdentities(ctx context.Context, namespace, name string) error {
-	return retireSandboxTemplateIdentities(ctx, c.db, namespace, name, "")
+	return retireSandboxTemplateIdentities(ctx, c.db, c.localCluster, namespace, name, "")
 }
 
 // retireSandboxTemplateIdentities shares retirement with definition preparation
-// in the caller's transaction. An empty retainedUID retires all active identities.
-func retireSandboxTemplateIdentities(ctx context.Context, db dbExecutor, namespace, name, retainedUID string) error {
+// in the caller's transaction. An empty retainedUID retires all of the
+// cluster's active identities.
+func retireSandboxTemplateIdentities(ctx context.Context, db dbExecutor, cluster, namespace, name, retainedUID string) error {
 	return execSQL(ctx, db, `
 		UPDATE sandbox_template_definition SET retired_at = NOW(), updated_at = NOW()
 		WHERE namespace = $1 AND sandbox_template_name = $2 AND retired_at IS NULL
 		  AND sandbox_template_uid IS DISTINCT FROM NULLIF($3, '')
-	`, namespace, name, retainedUID)
+		  AND cluster IN ($4, '')
+	`, namespace, name, retainedUID, cluster)
 }
 
 // RecordSandboxRevision atomically stores immutable inputs and the golden

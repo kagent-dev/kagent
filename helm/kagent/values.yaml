@@ -145,6 +145,8 @@ config:
   # catalog. Keys: release, kagent, claude, codex. Empty images disable defaults.
   # global.imageRegistry rewrites both packaged defaults and overrides set here.
   harnessImages: {}
+  # Leave kubernetes.clusterName unset unless multiple clusters share this database.
+  # Then give each a distinct, stable name.
   kubernetes: {}
   server:
     auth:

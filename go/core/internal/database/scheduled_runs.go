@@ -438,7 +438,7 @@ func (c *Client) ReserveScheduledRunExecutionSession(ctx context.Context, id uui
 		if err != nil {
 			return err
 		}
-		session, err := insertSession(ctx, tx, &apiv1.Session{
+		session, err := insertSession(ctx, tx, c.localCluster, &apiv1.Session{
 			Id: sessionID.String(), Creator: creator,
 			Agent: &apiv1.AgentProvenance{Ref: proto.CloneOf(schedule.Agent)},
 		}, "scheduled-run/"+id.String())

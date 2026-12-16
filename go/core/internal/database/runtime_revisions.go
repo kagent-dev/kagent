@@ -19,26 +19,26 @@ import (
 
 // UpsertAgentDefinition records the desired runtime revision for a
 // Kubernetes Agent identity. Updating an existing definition revives it if retired and
-// preserves its latest successful revision. It atomically retires older identities
-// at the same names and rejects revisions whose deletion has started. Grants
-// are canonicalized before writing; errors may include an uncertain commit outcome.
+// preserves its latest successful revision. It atomically retires this cluster's
+// older identities at the same name and rejects revisions whose deletion has
+// started. Grants are canonicalized before writing; errors may include an uncertain commit outcome.
 func (c *Client) UpsertAgentDefinition(ctx context.Context, definition AgentDefinition) error {
 	grants, err := canonicalStoredGrants(definition.EgressGrant)
 	if err != nil {
 		return fmt.Errorf("validate source grants: %w", err)
 	}
 	return c.withTx(ctx, func(tx pgx.Tx) error {
-		if err := retireAgentIdentities(ctx, tx, definition.Namespace, definition.AgentName, definition.AgentUID); err != nil {
+		if err := retireAgentIdentities(ctx, tx, c.localCluster, definition.Namespace, definition.AgentName, definition.AgentUID); err != nil {
 			return err
 		}
 		if err := execSQL(ctx, tx, `
-			INSERT INTO agent_definition (namespace, agent_name, agent_uid, desired_revision, grant_destinations, grant_credentials)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO agent_definition (namespace, agent_name, agent_uid, desired_revision, grant_destinations, grant_credentials, cluster)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (namespace, agent_uid) DO UPDATE SET
-			    agent_name = EXCLUDED.agent_name, desired_revision = EXCLUDED.desired_revision,
+			    agent_name = EXCLUDED.agent_name, desired_revision = EXCLUDED.desired_revision, cluster = EXCLUDED.cluster,
 			    grant_destinations = EXCLUDED.grant_destinations, grant_credentials = EXCLUDED.grant_credentials,
 			    retired_at = NULL, updated_at = NOW()
-		`, definition.Namespace, definition.AgentName, definition.AgentUID, definition.DesiredRevision, grants.Destinations, grants.Credentials); err != nil {
+		`, definition.Namespace, definition.AgentName, definition.AgentUID, definition.DesiredRevision, grants.Destinations, grants.Credentials, c.localCluster); err != nil {
 			return err
 		}
 
@@ -276,23 +276,24 @@ func toRuntimeRevision(row runtimeRevisionRow) (*RuntimeRevision, error) {
 	}, nil
 }
 
-// RetireAgentIdentities retires identities at the given namespace/Agent name.
-// Existing sessions retain their pinned revisions. Missing and already-retired
-// identities are a no-op.
+// RetireAgentIdentities retires this cluster's identities at the given
+// namespace/Agent name. Existing sessions retain their pinned revisions.
+// Missing and already-retired identities are a no-op.
 func (c *Client) RetireAgentIdentities(ctx context.Context, namespace, name string) error {
-	return retireAgentIdentities(ctx, c.db, namespace, name, "")
+	return retireAgentIdentities(ctx, c.db, c.localCluster, namespace, name, "")
 }
 
 // retireAgentIdentities uses the caller's executor so retirement can commit
 // atomically with definition preparation. An empty
-// retainedUID retires every active identity at this source name.
-func retireAgentIdentities(ctx context.Context, db dbExecutor, namespace, name, retainedUID string) error {
+// retainedUID retires every active identity of the cluster at this source name.
+func retireAgentIdentities(ctx context.Context, db dbExecutor, cluster, namespace, name, retainedUID string) error {
 	return execSQL(ctx, db, `
 		UPDATE agent_definition
 		SET retired_at = NOW(), updated_at = NOW()
 		WHERE namespace = $1 AND agent_name = $2
 		  AND retired_at IS NULL AND agent_uid IS DISTINCT FROM NULLIF($3, '')
-	`, namespace, name, retainedUID)
+		  AND cluster IN ($4, '')
+	`, namespace, name, retainedUID, cluster)
 }
 
 // ListUnreferencedRuntimeRevisions lists revisions unused by active Agents,

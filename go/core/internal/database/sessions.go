@@ -78,7 +78,7 @@ func (c *Client) CreateSession(ctx context.Context, request *apiv1.Session, requ
 
 	var row sessionRow
 	err = c.withTx(ctx, func(tx pgx.Tx) error {
-		row, err = insertSession(ctx, tx, request, requestID)
+		row, err = insertSession(ctx, tx, c.localCluster, request, requestID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -107,8 +107,8 @@ func (c *Client) CreateSession(ctx context.Context, request *apiv1.Session, requ
 // a transaction so the history and session commit together. A missing prepared target
 // returns ErrNotFound; a duplicate creator/requestID returns pgx.ErrNoRows for the caller
 // to resolve.
-func insertSession(ctx context.Context, db pgx.Tx, request *apiv1.Session, requestID string) (sessionRow, error) {
-	revision, err := getLatestSuccessfulRevisionForUpdate(ctx, db, request.GetAgent())
+func insertSession(ctx context.Context, db pgx.Tx, cluster string, request *apiv1.Session, requestID string) (sessionRow, error) {
+	revision, err := getLatestSuccessfulRevisionForUpdate(ctx, db, cluster, request.GetAgent())
 	if err != nil {
 		return sessionRow{}, err
 	}
@@ -116,15 +116,17 @@ func insertSession(ctx context.Context, db pgx.Tx, request *apiv1.Session, reque
 }
 
 // getLatestSuccessfulRevisionForUpdate locks the active Agent definition so the
-// selected revision stays latest until the caller's transaction ends.
-func getLatestSuccessfulRevisionForUpdate(ctx context.Context, db pgx.Tx, agent *apiv1.AgentProvenance) (string, error) {
+// selected revision stays latest until the caller's transaction ends. A UID names
+// the definition in any cluster; without one, only this cluster's qualifies.
+func getLatestSuccessfulRevisionForUpdate(ctx context.Context, db pgx.Tx, cluster string, agent *apiv1.AgentProvenance) (string, error) {
 	revision, err := queryOne(ctx, db, `
 		SELECT p.latest_successful_revision FROM agent_definition p
 		WHERE p.namespace = $1 AND p.agent_name = $2 AND p.retired_at IS NULL
-		    AND ($3::text = '' OR p.agent_uid = $3)
+		    AND (p.agent_uid = $3 OR ($3::text = '' AND p.cluster IN ($4, '')))
 		    AND p.latest_successful_revision IS NOT NULL
+		ORDER BY p.cluster DESC LIMIT 1
 		FOR UPDATE OF p
-	`, pgx.RowTo[string], agent.GetRef().GetNamespace(), agent.GetRef().GetName(), agent.GetUid())
+	`, pgx.RowTo[string], agent.GetRef().GetNamespace(), agent.GetRef().GetName(), agent.GetUid(), cluster)
 	if err != nil {
 		return "", fmt.Errorf("get latest prepared runtime revision: %w", notFoundOr(err))
 	}

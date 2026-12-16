@@ -15,6 +15,9 @@ import (
 type Client struct {
 	db                   retryingPool
 	vectorCosineOperator string
+	// localCluster is the cluster this process runs in. It is empty unless
+	// multiple clusters share this database.
+	localCluster string
 }
 
 // ClientOption configures a Client built by NewClient.
@@ -25,6 +28,12 @@ type ClientOption func(*Client)
 // credentials are not retried. Zero makes one attempt.
 func WithConnectRetry(timeout time.Duration) ClientOption {
 	return func(c *Client) { c.db.retryFor = timeout }
+}
+
+// WithLocalCluster sets the local cluster's name. Definitions stored without a
+// name count as local.
+func WithLocalCluster(name string) ClientOption {
+	return func(c *Client) { c.localCluster = name }
 }
 
 // NewClient wraps an existing PostgreSQL pool without connecting or migrating. The caller

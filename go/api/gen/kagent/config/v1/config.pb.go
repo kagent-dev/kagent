@@ -741,8 +741,11 @@ type KubernetesConfig struct {
 	Namespace       *string                `protobuf:"bytes,1,opt,name=namespace,proto3,oneof" json:"namespace,omitempty"`
 	WatchNamespaces []string               `protobuf:"bytes,2,rep,name=watch_namespaces,json=watchNamespaces,proto3" json:"watch_namespaces,omitempty"`
 	LeaderElection  *bool                  `protobuf:"varint,3,opt,name=leader_election,json=leaderElection,proto3,oneof" json:"leader_election,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Name of the local cluster. Leave empty unless multiple clusters share this
+	// database. Each then needs a distinct, stable name.
+	ClusterName   string `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KubernetesConfig) Reset() {
@@ -794,6 +797,13 @@ func (x *KubernetesConfig) GetLeaderElection() bool {
 		return *x.LeaderElection
 	}
 	return false
+}
+
+func (x *KubernetesConfig) GetClusterName() string {
+	if x != nil {
+		return x.ClusterName
+	}
+	return ""
 }
 
 type ControllerServerConfig struct {
@@ -2284,11 +2294,12 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\arelease\x18\x01 \x01(\tR\arelease\x12?\n" +
 	"\x06kagent\x18\x02 \x01(\tB'\xbaH$r\"2 ^$|^[^\\s@]+@sha256:[a-f0-9]{64}$R\x06kagent\x12?\n" +
 	"\x06claude\x18\x03 \x01(\tB'\xbaH$r\"2 ^$|^[^\\s@]+@sha256:[a-f0-9]{64}$R\x06claude\x12=\n" +
-	"\x05codex\x18\x04 \x01(\tB'\xbaH$r\"2 ^$|^[^\\s@]+@sha256:[a-f0-9]{64}$R\x05codex\"\xc7\x01\n" +
+	"\x05codex\x18\x04 \x01(\tB'\xbaH$r\"2 ^$|^[^\\s@]+@sha256:[a-f0-9]{64}$R\x05codex\"\xea\x01\n" +
 	"\x10KubernetesConfig\x12*\n" +
 	"\tnamespace\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\tnamespace\x88\x01\x01\x127\n" +
 	"\x10watch_namespaces\x18\x02 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\x0fwatchNamespaces\x12,\n" +
-	"\x0fleader_election\x18\x03 \x01(\bH\x01R\x0eleaderElection\x88\x01\x01B\f\n" +
+	"\x0fleader_election\x18\x03 \x01(\bH\x01R\x0eleaderElection\x88\x01\x01\x12!\n" +
+	"\fcluster_name\x18\x04 \x01(\tR\vclusterNameB\f\n" +
 	"\n" +
 	"_namespaceB\x12\n" +
 	"\x10_leader_election\"\xbf\x01\n" +

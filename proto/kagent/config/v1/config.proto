@@ -147,6 +147,9 @@ message KubernetesConfig {
   optional string namespace = 1 [(buf.validate.field).string.min_len = 1];
   repeated string watch_namespaces = 2 [(buf.validate.field).repeated.items.string.min_len = 1];
   optional bool leader_election = 3;
+  // Name of the local cluster. Leave empty unless multiple clusters share this
+  // database. Each then needs a distinct, stable name.
+  string cluster_name = 4;
 }
 
 message ControllerServerConfig {

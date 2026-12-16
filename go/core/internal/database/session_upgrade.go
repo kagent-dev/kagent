@@ -64,7 +64,7 @@ func (c *Client) BeginSessionUpgrade(ctx context.Context, sessionID string) (*Se
 		if !LifecycleIdle(session) {
 			return fmt.Errorf("session lifecycle operation in progress: %w", ErrConflict)
 		}
-		target, err := getLatestSuccessfulRevisionForUpdate(ctx, tx, session.GetAgent())
+		target, err := getLatestSuccessfulRevisionForUpdate(ctx, tx, c.localCluster, session.GetAgent())
 		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("agent has no ready revision to upgrade to: %w", ErrFailedPrecondition)
 		}
