@@ -140,7 +140,7 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 	id := session.Id
 	listener := bufconn.Listen(DefaultMaxMessageSize)
 	pushWake := make(chan struct{}, 1)
-	tasks := taskstore.NewService(store, nil, pushWake)
+	tasks := taskstore.NewService(store, nil, pushWake, true)
 	issuer := jwttest.New(t)
 	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
 	require.NoError(t, err)
@@ -764,6 +764,10 @@ func createTaskStoreSession(t *testing.T, store *database.Client) *apiv1.Session
 type healthyRuntimeWorkflow struct{}
 
 func (healthyRuntimeWorkflow) Create(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	return session, nil
+}
+
+func (healthyRuntimeWorkflow) Upgrade(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
 	return session, nil
 }
 

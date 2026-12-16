@@ -16,7 +16,12 @@ from kagent.runtime.v1 import task_store_pb2 as storepb
 from kagent.runtime.v1 import task_store_pb2_grpc as storerpc
 
 from kagent.core._grpc import AsyncControllerClient
-from kagent.core.a2a._task_store import KAgentRequestHandler, KAgentTaskStore
+from kagent.core.a2a._task_store import (
+    RUNTIME_DRAIN_ABORTED_MESSAGE,
+    RUNTIME_DRAINING_REASON,
+    KAgentRequestHandler,
+    KAgentTaskStore,
+)
 
 IDLE_TIMEOUT = 300.0
 
@@ -27,6 +32,8 @@ class Storage(storerpc.TaskStoreServiceServicer):
         self.task = None
         self.version = 0
         self.receipts = {}
+        # Every committed create and update request, in order.
+        self.updates = []
         self.lose_save = True
         self.reject_saves = False
         self.reject_updates = False
@@ -39,18 +46,26 @@ class Storage(storerpc.TaskStoreServiceServicer):
         self.creation_release.set()
         self.dispatch_ids = []
         self.idle_reports = []
+        self.idle_error = None
+        # What every response reports about accepting an artifact update without its task.
+        self.incremental_artifact_saves = False
 
     async def CreateTask(self, request, context):
         assert request.session_id == self.session_id
         version = await self._save(request, 0, context)
         self.creation_committed.set()
         await self.creation_release.wait()
-        return storepb.TaskStoreServiceCreateTaskResponse(version=version)
+        return storepb.TaskStoreServiceCreateTaskResponse(
+            version=version, incremental_artifact_saves=self.incremental_artifact_saves
+        )
 
     async def GetTask(self, request, context):
         if self.task is None or request.task_id != self.task.id:
             await context.abort(grpc.StatusCode.NOT_FOUND, "absent")
-        return storepb.TaskStoreServiceGetTaskResponse(stored=storepb.StoredTask(task=self.task, version=self.version))
+        return storepb.TaskStoreServiceGetTaskResponse(
+            stored=storepb.StoredTask(task=self.task, version=self.version),
+            incremental_artifact_saves=self.incremental_artifact_saves,
+        )
 
     async def UpdateTask(self, request, context):
         self.update_started.set()
@@ -58,7 +73,8 @@ class Storage(storerpc.TaskStoreServiceServicer):
         if self.reject_updates:
             await context.abort(grpc.StatusCode.UNAVAILABLE, "update outage")
         return storepb.TaskStoreServiceUpdateTaskResponse(
-            version=await self._save(request, request.expected_version, context)
+            version=await self._save(request, request.expected_version, context),
+            incremental_artifact_saves=self.incremental_artifact_saves,
         )
 
     async def _save(self, request, key, context):
@@ -74,14 +90,30 @@ class Storage(storerpc.TaskStoreServiceServicer):
             return version
         if key != self.version:
             await context.abort(grpc.StatusCode.ABORTED, "stale save")
-        self.task = a2a.Task()
-        self.task.CopyFrom(request.task)
+        if request.HasField("task"):
+            self.task = a2a.Task()
+            self.task.CopyFrom(request.task)
+        else:
+            self._apply(request.event.artifact_update)
+        self.updates.append(request)
         self.version += 1
         self.receipts[key] = payload, self.version
         if self.lose_save:
             self.lose_save = False
             await context.abort(grpc.StatusCode.UNAVAILABLE, "response lost after commit")
         return self.version
+
+    def _apply(self, update):
+        """Apply an artifact update the way the controller does."""
+        assert (update.task_id, update.context_id) == (self.task.id, self.task.context_id)
+        stored = next((a for a in self.task.artifacts if a.artifact_id == update.artifact.artifact_id), None)
+        if update.append:
+            assert stored is not None, "append to an artifact that was never stored"
+            stored.parts.extend(update.artifact.parts)
+        elif stored is None:
+            self.task.artifacts.append(update.artifact)
+        else:
+            stored.CopyFrom(update.artifact)
 
     async def SettleTask(self, request, context):
         assert request.version <= self.version
@@ -91,6 +123,8 @@ class Storage(storerpc.TaskStoreServiceServicer):
     async def ReportIdle(self, request, context):
         assert dict(context.invocation_metadata())["authorization"] == "Bearer placeholder"
         self.idle_reports.append(request.session_id)
+        if self.idle_error is not None:
+            await context.abort(self.idle_error, "session gone")
         return storepb.TaskStoreServiceReportIdleResponse()
 
 
@@ -515,3 +549,237 @@ async def test_non_blocking_send_keeps_timer_paused_during_execution(idle_runtim
     await eventually(lambda: service.settlements == [service.version])
     await clock.advance(10 * IDLE_TIMEOUT)
     assert service.idle_reports == []
+
+
+async def test_drain_refuses_sends_and_waits_for_the_turn(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    drain = asyncio.create_task(store.drain(3600))
+    await eventually(lambda: store.draining)
+
+    with pytest.raises(UnsupportedOperationError) as refusal:
+        await handler.on_message_send(send("late"), ServerCallContext())
+    assert refusal.value.message == RUNTIME_DRAINING_REASON
+    with pytest.raises(TaskNotFoundError):
+        # CancelTask stays admitted while draining.
+        await handler.on_cancel_task(a2a.CancelTaskRequest(id=str(uuid4())), ServerCallContext())
+    await asyncio.sleep(0.05)
+    assert service.idle_reports == []
+    assert not drain.done()
+    runner.release.set()
+    async with asyncio.timeout(5):
+        result = await turn
+        accepted = await drain
+    assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert accepted
+
+
+async def test_drain_deadline_fails_the_turn_with_the_drain_message(runtime):
+    service, store, runner, handler = runtime
+    turn = asyncio.create_task(handler.on_message_send(send("turn"), ServerCallContext()))
+    await eventually(lambda: runner.calls == 1)
+
+    async with asyncio.timeout(5):
+        accepted = await store.drain(0.05)
+        result = await turn
+
+    assert runner.stopped.is_set(), "the native run must be canceled"
+    assert result.status.state == a2a.TASK_STATE_FAILED
+    assert result.status.message.parts[0].text == RUNTIME_DRAIN_ABORTED_MESSAGE
+    assert service.task.status.state == a2a.TASK_STATE_FAILED
+    assert service.settlements == [service.version]
+    assert service.idle_reports == [service.session_id]
+    assert accepted
+
+
+@pytest.mark.parametrize(
+    "code", [grpc.StatusCode.NOT_FOUND, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.INVALID_ARGUMENT]
+)
+async def test_drain_reports_that_nothing_will_suspend_the_runtime(runtime, code):
+    service, store, _, _ = runtime
+    service.idle_error = code
+
+    async with asyncio.timeout(5):
+        accepted = await store.drain(3600)
+
+    assert not accepted
+    assert service.idle_reports == [service.session_id]
+
+
+async def test_runtime_without_session_identity_has_no_session(runtime, tmp_path):
+    _, store, _, _ = runtime
+    store.identity_path = tmp_path / "missing"
+
+    assert not await store.has_session()
+
+
+@pytest.fixture
+async def streaming(runtime):
+    """A working task holding a large tool result, stored by a controller that
+    reports incremental artifact saves, and the context that saved it."""
+    service, store, _, _ = runtime
+    service.incremental_artifact_saves = True
+    context = ServerCallContext()
+    task = a2a.Task(
+        id="task",
+        context_id=service.session_id,
+        status=a2a.TaskStatus(state=a2a.TASK_STATE_WORKING),
+        artifacts=[a2a.Artifact(artifact_id="tool-result", parts=[a2a.Part(text="x" * (1 << 20))])],
+    )
+    await store.save(task, context)
+    service.updates.clear()
+    return service, store, context, task
+
+
+async def test_new_artifact_is_saved_without_the_task(streaming):
+    service, store, context, task = streaming
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert not request.HasField("task")
+    assert not request.event.artifact_update.append
+    assert request.event.artifact_update.artifact == task.artifacts[1]
+    assert request.ByteSize() < 1024
+    assert service.task == task
+
+
+async def test_streamed_chunk_is_saved_as_an_append_of_only_the_new_parts(streaming):
+    service, store, context, task = streaming
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+    await store.save(task, context)
+    service.updates.clear()
+    task.artifacts[1].parts.append(a2a.Part(text="next words"))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert not request.HasField("task")
+    assert request.event.artifact_update.append
+    assert [part.text for part in request.event.artifact_update.artifact.parts] == ["next words"]
+    assert service.task == task
+
+
+async def test_rewritten_artifact_is_saved_as_a_replacement(streaming):
+    service, store, context, task = streaming
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first")]))
+    await store.save(task, context)
+    service.updates.clear()
+    del task.artifacts[1].parts[:]
+    task.artifacts[1].parts.append(a2a.Part(text="first words, complete"))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert not request.HasField("task")
+    assert not request.event.artifact_update.append
+    assert service.task == task
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda task: setattr(task.status, "state", a2a.TASK_STATE_COMPLETED), id="status change"),
+        pytest.param(
+            lambda task: task.history.append(a2a.Message(message_id="reply", role=a2a.ROLE_USER)), id="new message"
+        ),
+        pytest.param(lambda task: task.metadata.update({"k": "v"}), id="metadata change"),
+        pytest.param(
+            lambda task: (
+                task.artifacts.append(a2a.Artifact(artifact_id="a", parts=[a2a.Part(text="a")])),
+                task.artifacts.append(a2a.Artifact(artifact_id="b", parts=[a2a.Part(text="b")])),
+            ),
+            id="two new artifacts",
+        ),
+        pytest.param(
+            lambda task: (
+                task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="a")])),
+                setattr(task.status, "state", a2a.TASK_STATE_COMPLETED),
+            ),
+            id="artifact with status change",
+        ),
+        pytest.param(lambda task: task.artifacts.pop(), id="removed artifact"),
+        pytest.param(lambda task: None, id="no change"),
+    ],
+)
+async def test_change_one_artifact_update_cannot_express_is_saved_with_the_task(streaming, change):
+    service, store, context, task = streaming
+    change(task)
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert request.task == task
+    assert service.task == task
+
+
+async def test_chunk_is_saved_with_the_task_when_the_controller_does_not_report_incremental_saves(runtime):
+    service, store, _, _ = runtime
+    context = ServerCallContext()
+    task = a2a.Task(id="task", context_id=service.session_id, status=a2a.TaskStatus(state=a2a.TASK_STATE_WORKING))
+    await store.save(task, context)
+    service.updates.clear()
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert request.task == task
+    assert not request.HasField("event")
+
+
+async def test_no_copy_of_the_task_is_kept_when_the_controller_does_not_report_incremental_saves(runtime):
+    service, store, _, _ = runtime
+    context = ServerCallContext()
+    task = a2a.Task(id="task", context_id=service.session_id, status=a2a.TaskStatus(state=a2a.TASK_STATE_WORKING))
+    await store.save(task, context)
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+
+    await store.save(task, context)
+
+    assert not store._saved(context)
+
+
+async def test_chunk_is_saved_with_the_task_once_the_controller_stops_reporting_incremental_saves(streaming):
+    service, store, context, task = streaming
+    service.incremental_artifact_saves = False
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+    await store.save(task, context)
+    service.updates.clear()
+    task.artifacts[1].parts.append(a2a.Part(text="next words"))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert request.task == task
+    assert service.task == task
+
+
+async def test_task_read_by_another_request_is_saved_without_the_task(streaming):
+    service, store, _, _ = streaming
+    context = ServerCallContext()
+    task = await store.get("task", context)
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+
+    await store.save(task, context)
+
+    (request,) = service.updates
+    assert not request.HasField("task")
+    assert service.task == task
+
+
+async def test_lost_response_to_an_artifact_save_is_retried_without_applying_it_twice(streaming):
+    service, store, context, task = streaming
+    task.artifacts.append(a2a.Artifact(artifact_id="answer", parts=[a2a.Part(text="first words")]))
+    await store.save(task, context)
+    service.lose_save = True
+    task.artifacts[1].parts.append(a2a.Part(text="next words"))
+
+    await store.save(task, context)
+
+    assert service.task == task

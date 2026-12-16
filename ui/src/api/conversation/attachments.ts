@@ -161,6 +161,11 @@ export function handOffFirstMessage(conversationId: string, message: FirstMessag
   handedOff.set(conversationId, message);
 }
 
+/** Reads a handed-off message without taking it, so the page can show it before sending. */
+export function peekFirstMessage(conversationId: string): FirstMessage | undefined {
+  return handedOff.get(conversationId);
+}
+
 export function takeFirstMessage(conversationId: string): FirstMessage | undefined {
   const message = handedOff.get(conversationId);
   handedOff.delete(conversationId);

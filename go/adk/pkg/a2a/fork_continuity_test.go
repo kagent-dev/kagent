@@ -31,7 +31,7 @@ func TestKAgentExecutorForkRetainsConversation(t *testing.T) {
 				Name: "memory-agent",
 				Run: func(ic adkagent.InvocationContext) iter.Seq2[*adksession.Event, error] {
 					return func(yield func(*adksession.Event, error) bool) {
-						require.Equal(t, "conversation", ic.Session().ID())
+						require.Equal(t, wantContext, ic.Session().ID())
 						require.Equal(t, wantContext, ContextIDFromContext(ic))
 						require.Equal(t, "conversation", ic.Session().UserID())
 						// The runner appends this turn's input before invoking the agent.

@@ -72,7 +72,7 @@ type sandboxRuntimeObservation struct {
 func (s sandboxRuntimeObservation) ResourceName() string { return s.Key }
 
 func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, opts krt.OptionsBuilder) sandboxCollections {
-	observations := krt.NewStaticCollection[sandboxRuntimeObservation](nil, nil, opts.WithName("SandboxRuntimeObservations")...)
+	observations := krt.NewMutableCollection[sandboxRuntimeObservation](nil, nil, opts.WithName("SandboxRuntimeObservations")...)
 	states := krt.NewCollection(inputs.SandboxTemplates, func(ctx krt.HandlerContext, template *kagentv1alpha3.SandboxTemplate) *sandboxReconciliation {
 		state := &sandboxReconciliation{Template: template}
 		if !template.DeletionTimestamp.IsZero() {
@@ -97,7 +97,7 @@ func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, o
 				state.Failure = &ReconciliationFailure{Reason: sandboxPreparationFailed, Message: sandboxPreparationFailureMessage}
 			}
 		}
-		observation := krt.FetchOne(ctx, observations, krt.FilterKey(state.ResourceName()))
+		observation := krt.FetchOne(ctx, observations.AsCollection(), krt.FilterKey(state.ResourceName()))
 		if observation == nil || observation.RevisionID != state.desiredRevision() {
 			return state
 		}

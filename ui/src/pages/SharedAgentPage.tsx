@@ -2,6 +2,7 @@ import { Alert, Skeleton, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ConversationTranscript } from "@/components/conversation/ConversationTranscript";
 import { useAgentInstanceShareToken } from "@/api/shareToken";
 import { useAgentInstance } from "@/api";
@@ -54,6 +55,7 @@ export function SharedAgentPage() {
   return (
     <PageFrame
       title={id ? `Conversation ${shortInstanceId(id)}` : "Shared conversation"}
+      icon={resourceIcons.agent}
       description="A conversation with an agent, shared with you to read."
     >
       {/* Said on the page, not only in the URL. A reader who was sent a link has no

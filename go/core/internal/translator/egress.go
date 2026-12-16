@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,7 +9,6 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	v1alpha3 "github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -32,13 +32,13 @@ type EgressGrantResolution struct {
 // CompileEgressPolicies resolves each same-namespace policy independently.
 // KRT tracks policy and Secret dependencies. An unresolved policy contributes
 // no grants, without removing grants supplied by the remaining policies.
-func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, namespace string, refs []corev1.LocalObjectReference) EgressGrantResolution {
-	return compileEgressPolicies(namespace, refs, func(name string) (*v1alpha3.EgressPolicy, error) {
-		policy := krt.FetchOne(ctx, collections.EgressPolicies, krt.FilterKey(namespace+"/"+name))
-		if policy == nil {
-			return nil, apierrors.NewNotFound(schema.GroupResource{Group: "api.kagent.dev", Resource: "egresspolicies"}, name)
+func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, namespace string, refs []v1alpha3.EgressPolicyReference) EgressGrantResolution {
+	return compileEgressPolicies(namespace, refs, func(ref v1alpha3.EgressPolicyReference) (*v1alpha3.EgressPolicy, error) {
+		policy, err := fetchEgressPolicy(ctx, collections, namespace, ref)
+		if err == nil && policy == nil {
+			err = apierrors.NewNotFound(v1alpha3.GroupVersion.WithResource("egresspolicies").GroupResource(), ref.Name)
 		}
-		return *policy, nil
+		return policy, err
 	}, func(name string) (*corev1.Secret, error) {
 		secret := krt.FetchOne(ctx, collections.Secrets, krt.FilterKey(namespace+"/"+name))
 		if secret == nil {
@@ -48,7 +48,7 @@ func CompileEgressPolicies(ctx krt.HandlerContext, collections Collections, name
 	})
 }
 
-func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference, getPolicy func(string) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
+func compileEgressPolicies(namespace string, refs []v1alpha3.EgressPolicyReference, getPolicy func(v1alpha3.EgressPolicyReference) (*v1alpha3.EgressPolicy, error), getSecret func(string) (*corev1.Secret, error)) EgressGrantResolution {
 	var result EgressGrantResolution
 	var invalidRefs string
 	if len(refs) > 16 {
@@ -67,10 +67,13 @@ func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference,
 			result.Issues = append(result.Issues, issue)
 			continue
 		}
-		policy, err := getPolicy(ref.Name)
+		policy, err := getPolicy(ref)
 		if err != nil || !policy.DeletionTimestamp.IsZero() {
-			if err == nil || apierrors.IsNotFound(err) {
+			switch {
+			case err == nil || apierrors.IsNotFound(err):
 				issue.Reason = v1alpha3.EgressPoliciesReasonNotFound
+			case errors.Is(err, ErrInvalidKind):
+				issue.Reason = v1alpha3.EgressPoliciesReasonInvalidKind
 			}
 			issue.Message = "EgressPolicy is being deleted"
 			if err != nil {
@@ -92,6 +95,7 @@ func compileEgressPolicies(namespace string, refs []corev1.LocalObjectReference,
 	return result
 }
 
+// compileEgressPolicy resolves one policy.
 func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSecret func(string) (*corev1.Secret, error)) (egress.Access, error) {
 	if len(policy.Spec.Destinations) == 0 || len(policy.Spec.Destinations) > 64 {
 		return egress.Access{}, NewValidationError("requires 1 to 64 destinations")
@@ -104,41 +108,75 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 			return egress.Access{}, err
 		}
 		destinations = append(destinations, origin.String())
-		auth := destination.Authentication
-		if auth == nil {
+		rules, err := destinationRules(destination)
+		if err != nil {
+			return egress.Access{}, err
+		}
+		if len(rules) == 0 {
 			continue
 		}
 		if strings.Contains(origin.Host, "*") {
-			return egress.Access{}, NewValidationError("authentication requires an exact HTTP(S) origin")
+			return egress.Access{}, NewValidationError("rules require an exact HTTP(S) origin")
 		}
-		if (auth.SecretKeyRef == nil) == (auth.ActorJWT == nil) {
-			return egress.Access{}, NewValidationError("authentication requires exactly one secretKeyRef or actorJwt")
-		}
-		binding := egress.Credential{Origin: origin.String(), Header: auth.Header}
-		if auth.Prefix != nil {
-			binding.Prefix = *auth.Prefix
-		}
-		if auth.ActorJWT != nil {
-			binding.ActorJWT = actorJWTSource(auth.ActorJWT)
+		for _, rule := range rules {
+			sources := 0
+			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil} {
+				if set {
+					sources++
+				}
+			}
+			if sources != 1 {
+				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt or credentialProvider")
+			}
+			binding := egress.Credential{Origin: origin.String(), Header: rule.Header}
+			if rule.Prefix != nil {
+				binding.Prefix = *rule.Prefix
+			}
+			if rule.ActorJWT != nil {
+				binding.ActorJWT = actorJWTSource(rule.ActorJWT)
+				credentials = append(credentials, binding)
+				continue
+			}
+			if provider := rule.CredentialProvider; provider != nil {
+				uri, err := egress.ProviderCredentialURI(provider.Name, namespace, provider.Path)
+				if err != nil {
+					return egress.Access{}, NewValidationError("%s", err.Error())
+				}
+				binding.URI = uri
+				credentials = append(credentials, binding)
+				continue
+			}
+			secret := rule.SecretKeyRef
+			if secret.Name == "" || secret.Key == "" || (secret.Optional != nil && *secret.Optional) {
+				return egress.Access{}, NewValidationError("requires a non-optional Secret name and key")
+			}
+			binding.URI = secretURI(namespace, secret.Name, secret.Key)
+			if _, err := egress.CanonicalCredentials([]egress.Credential{binding}); err != nil {
+				return egress.Access{}, err
+			}
+			found, err := getSecret(secret.Name)
+			if err != nil {
+				return egress.Access{}, fmt.Errorf("resolve Secret %q: %w", secret.Name, err)
+			}
+			if _, ok := found.Data[secret.Key]; !ok {
+				return egress.Access{}, NewValidationError("Secret %q is missing key %q", secret.Name, secret.Key)
+			}
 			credentials = append(credentials, binding)
-			continue
 		}
-		secret := auth.SecretKeyRef
-		if secret.Name == "" || secret.Key == "" || (secret.Optional != nil && *secret.Optional) {
-			return egress.Access{}, NewValidationError("requires a non-optional Secret name and key")
-		}
-		binding.URI = secretURI(namespace, secret.Name, secret.Key)
-		if _, err := egress.CanonicalCredentials([]egress.Credential{binding}); err != nil {
-			return egress.Access{}, err
-		}
-		found, err := getSecret(secret.Name)
-		if err != nil {
-			return egress.Access{}, fmt.Errorf("resolve Secret %q: %w", secret.Name, err)
-		}
-		if _, ok := found.Data[secret.Key]; !ok {
-			return egress.Access{}, NewValidationError("Secret %q is missing key %q", secret.Name, secret.Key)
-		}
-		credentials = append(credentials, binding)
 	}
 	return egress.CanonicalAccess(destinations, credentials, nil)
+}
+
+// destinationRules returns a destination's rules, reading the deprecated
+// single rule when Rules is unset. Setting both fails closed.
+func destinationRules(destination v1alpha3.EgressDestination) ([]v1alpha3.EgressRule, error) {
+	single := destination.Authentication //nolint:staticcheck // SA1019: compatibility read of the deprecated field
+	switch {
+	case single != nil && len(destination.Rules) > 0:
+		return nil, NewValidationError("set rules or the deprecated authentication, not both")
+	case single != nil:
+		return []v1alpha3.EgressRule{*single}, nil
+	default:
+		return destination.Rules, nil
+	}
 }

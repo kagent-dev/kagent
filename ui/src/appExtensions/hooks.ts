@@ -14,6 +14,7 @@ import {
   extensionSlotComponents,
   extensionRowActions,
   extensionTableColumns,
+  extensionAgentPageTabs,
   extensionAgentRailItems,
   extensionAgentRailOverrides,
 } from "./selectors";
@@ -29,6 +30,7 @@ import type {
   AppExtensionConfig,
   ExtensionAgentLinks,
   ExtensionConversationPartRenderers,
+  ExtensionAgentPageTabContribution,
   ExtensionAgentRailItemContribution,
   ExtensionNavItemContribution,
   ExtensionRouteContribution,
@@ -72,6 +74,12 @@ export function useExtensionNavItems(): readonly ExtensionNavItemContribution[] 
 export function useExtensionAgentRailItems(): readonly ExtensionAgentRailItemContribution[] {
   const extensions = useAppExtensions();
   return useMemo(() => extensionAgentRailItems(extensions), [extensions]);
+}
+
+/** Agent page tabs from every extension, in `order`. */
+export function useExtensionAgentPageTabs(): readonly ExtensionAgentPageTabContribution[] {
+  const extensions = useAppExtensions();
+  return useMemo(() => extensionAgentPageTabs(extensions), [extensions]);
 }
 
 /** Every extension's changes to the rail entries the application ships. */

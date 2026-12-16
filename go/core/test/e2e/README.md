@@ -38,6 +38,17 @@ runtime and sandbox tools.
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
 
+CI sets `config.sessions.incrementalArtifactSaves: true` in the gVisor jobs and
+leaves it off in the microVM jobs, so every test that streams runs with artifact
+chunks saved both with and without their task. No test requires either value.
+
+`TestExclusiveSessionTurnDrainsOnWorkerShutdown` deletes a worker with its normal grace
+period during a turn whose model call never returns. The runtime must drain:
+the turn fails with the drain message once `config.runtimeDefaults.drainTimeout`
+passes, and the Actor is suspended rather than crashed. CI sets
+`drainTimeout: 5s`; for local runs, install with the same value, or the test
+waits for the 1200s default and times out.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
@@ -214,7 +225,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-alpha1 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.1 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
@@ -331,6 +342,12 @@ after resume and in a checkpoint fork. Runtime configuration stays on the same
 prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
+
+`TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
+first turn, waits for the Session to report the new revision as available, and
+upgrades it. It checks that the Session keeps its Actor on the new revision's
+template, and its mock model answers the next turn only when the request carries
+both the new prompt and the answer from before the upgrade.
 
 `TestEgressPolicyCredentialDelivery` runs the same skill on every harness against
 an HTTP server that rejects requests unless both Authorization (with a Bearer

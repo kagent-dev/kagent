@@ -92,7 +92,7 @@ test("app shell: chrome, navigation entries, and where creation lives", async ({
 
     for (const { route, title, testId, form } of creates) {
       await loadPage(page, route, { title });
-      // The agents page puts its three creates behind one "Create" button.
+      // The agents page puts its three creates behind one "New" button.
       if (route === routes.agents) {
         await expect(page.getByTestId("agents-create")).toBeVisible();
         await page.getByTestId("agents-create").click();

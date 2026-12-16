@@ -12,12 +12,13 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useLocation, useNavigate, useParams, useSearchParams, type Blocker } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams, type Blocker } from "react-router-dom";
 import { useTheme } from "@emotion/react";
-import { Pencil } from "lucide-react";
+import { Copy, Pencil, X } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { AgentTemplateForm } from "@/components/agent-template-form/AgentTemplateForm";
 import { hasUnshownSpecFields } from "@/components/agent-template-form/unshownFields";
 import {
@@ -35,7 +36,7 @@ import { toastSaved } from "@/components/form/saveToast";
 import { UnsavedChangesModal } from "@/components/form/UnsavedChangesModal";
 import { useSubmitValidation } from "@/components/form/useSubmitValidation";
 import { useUnsavedChangesGuard } from "@/components/form/useUnsavedChangesGuard";
-import { agentTemplatesTab } from "@/router/routes";
+import { agentTemplatesTab, paths } from "@/router/routes";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import {
@@ -335,7 +336,7 @@ export function AgentTemplateDetailsPage() {
       }}
     />
     <PageFrame
-      title={name ? `Agent template ${name}` : "Agent template"}
+      title={name ? `Agent Template: ${name}` : "Agent Template"}
       icon={resourceIcons.template}
       description={
         namespace && !missing
@@ -343,39 +344,39 @@ export function AgentTemplateDetailsPage() {
           : undefined
       }
       actions={
-        <Space size={8}>
-          {template.data && !isEditing ? (
-            <Button
-              icon={<Pencil size={14} />}
-              onClick={() => setEditingRef(ref)}
-              data-testid="template-edit"
-            >
-              Edit
-            </Button>
-          ) : null}
-          {/*
-            In the header rather than at the foot of the page.
-
-            It used to sit below a rule under the form, which put a destructive action
-            somewhere a reader only reaches by scrolling past everything else — and made
-            it read as a footnote rather than as one of this page's actions. Outlined for
-            the same reason: a text button next to "Edit" and "Back" reads as a link, and
-            a link is what people click while meaning to navigate.
-
-            More prominent means the confirmation is doing more work than before, so the
-            measured consequence it carries matters more, not less — see the description
-            below, which is read off a delete actually performed against a cluster.
-          */}
+        <Space size={8} wrap>
           {template.data ? (
-            <DeleteResourceButton
-            kind="agent template"
-            name={template.data.name}
-            onDelete={remove}
-            onDeleted={afterDelete}
-            label="Delete template"
-            outlined
-            description="Agents referencing this template cannot prepare new configuration until it is restored or replaced. Existing conversations and last successful revisions are retained."
-            />
+            <>
+              {/* Outlined: a text button beside Edit reads as a link, and links get clicked while meaning to navigate. */}
+              <DeleteResourceButton
+                kind="agent template"
+                name={template.data.name}
+                onDelete={remove}
+                onDeleted={afterDelete}
+                label="Delete"
+                outlined
+                description="Agents referencing this template cannot prepare new configuration until it is restored or replaced. Existing conversations and last successful revisions are retained."
+              />
+              <Link to={copyPath(paths.agentTemplateNew, template.data)}>
+                <Button icon={<Copy size={14} />} data-testid="template-copy">
+                  New agent template from this
+                </Button>
+              </Link>
+              {isEditing ? (
+                <Button icon={<X size={14} />} onClick={stopEditing} data-testid="template-header-cancel">
+                  Cancel
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  icon={<Pencil size={14} />}
+                  onClick={() => setEditingRef(ref)}
+                  data-testid="template-edit"
+                >
+                  Edit
+                </Button>
+              )}
+            </>
           ) : null}
         </Space>
       }

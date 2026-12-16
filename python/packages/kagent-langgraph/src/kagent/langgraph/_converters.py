@@ -30,6 +30,19 @@ from langchain_core.messages import (
 )
 
 
+def _message_text(message: AIMessage) -> str:
+    """The message's text, also when its content is a list of content blocks.
+
+    Models with ``output_version="v1"``, the OpenAI Responses API, Anthropic and
+    Gemini (after a tool call) return ``[{"type": "reasoning", ...}, {"type": "text", ...}]``;
+    only the text blocks are shown to the user.
+    """
+    if isinstance(message.content, str):
+        return message.content
+    text = message.text  # a str property in langchain-core 1.x (also callable), a method in 0.3
+    return str(text) if isinstance(text, str) else str(text() or "")
+
+
 async def _convert_langgraph_event_to_a2a(
     langgraph_event: dict[str, Any],
     task_id: str,
@@ -70,8 +83,9 @@ async def _convert_langgraph_event_to_a2a(
             if isinstance(message, AIMessage):
                 # Handle AI messages (assistant responses)
                 a2a_message = Message(message_id=str(uuid.uuid4()), role=Role.ROLE_AGENT, parts=[])
-                if message.content and isinstance(message.content, str) and message.content.strip():
-                    a2a_message.parts.append(Part(text=message.content))
+                text = _message_text(message)
+                if text.strip():
+                    a2a_message.parts.append(Part(text=text))
 
                 # Handle tool calls in AI messages
                 if hasattr(message, "tool_calls") and message.tool_calls:

@@ -92,8 +92,10 @@ type RuntimeEgressTarget struct {
 }
 
 // ListRuntimeEgressSourceTargets pages allocated instances across a source's UIDs
-// in ID order, excluding deletions and unissued creations. Invalid sources return
-// an error; a missing source yields an empty page.
+// in ID order, excluding deletions and unissued creations. A Session being
+// upgraded is listed under its target revision, whose template its Actor moves
+// to; the upgrade applies the final policy itself on either outcome. Invalid
+// sources return an error; a missing source yields an empty page.
 func (c *Client) ListRuntimeEgressSourceTargets(ctx context.Context, source RuntimeEgressSource, afterID string, limit int) ([]RuntimeEgressTarget, error) {
 	if source.Namespace == "" || source.Name == "" {
 		return nil, fmt.Errorf("runtime egress source requires namespace and name")
@@ -101,11 +103,11 @@ func (c *Client) ListRuntimeEgressSourceTargets(ctx context.Context, source Runt
 	switch source.Kind {
 	case RuntimeEgressAgent:
 		return queryMany(ctx, c.db, `
-  SELECT i.id::text AS id, i.prepared_revision AS revision, r.namespace,
+  SELECT i.id::text AS id, r.revision, r.namespace,
     r.actor_template_atespace AS atespace, r.actor_template_name AS template_name,
     COALESCE(s.actor_uid, '') AS actor_uid
   FROM runtime_instance i
-  JOIN runtime_revision r ON r.revision = i.prepared_revision
+  JOIN runtime_revision r ON r.revision = COALESCE(i.target_revision, i.prepared_revision)
   JOIN agent_revision a ON a.revision = r.revision
   JOIN session s ON s.id = i.id
   WHERE i.kind = 'agent' AND r.kind = 'agent' AND r.namespace = $1 AND a.agent_name = $2

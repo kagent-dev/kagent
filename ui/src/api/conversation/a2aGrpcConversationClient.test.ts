@@ -116,6 +116,12 @@ async function turn(
     service(A2AService, {
       sendStreamingMessage: async function* () {
         for (const frame of frames) yield frame as never;
+        // The gateway always ends a turn on a settled task; a stream without one is cut short.
+        const last = frames.at(-1) as { payload?: { value?: { status?: { state?: TaskState } } } } | undefined;
+        const state = last?.payload?.value?.status?.state;
+        if (state === undefined || state === TaskState.WORKING || state === TaskState.SUBMITTED) {
+          yield statusFrame({ state: TaskState.COMPLETED }) as never;
+        }
       },
     });
   });
@@ -460,6 +466,47 @@ describe("A2AGrpcConversationClient.send", () => {
       },
     });
   });
+
+  it.each([TaskState.INPUT_REQUIRED, TaskState.AUTH_REQUIRED])(
+    "keeps a URL elicitation out of the message transcript in state %s",
+    async (state) => {
+      const events = await turn([
+        statusFrame({
+          state,
+          message: {
+            messageId: "url-request",
+            role: Role.AGENT,
+            parts: [text("github asks: Sign in https://gateway.example/start")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_request",
+                id: "confirm-1",
+                server: "github",
+                message: "Sign in",
+                url: "https://gateway.example/start",
+              },
+            },
+          },
+        }),
+      ]);
+
+      expect(transcript(events)).toEqual([]);
+      expect(events).toContainEqual({
+        type: "status",
+        state: "input_required",
+        taskId: "task-1",
+        awaiting: {
+          kind: "url_elicitation",
+          taskId: "task-1",
+          requestId: "confirm-1",
+          server: "github",
+          message: "Sign in",
+          url: "https://gateway.example/start",
+        },
+      });
+    },
+  );
 
   it("does not let echoed fallback text replace a locally rendered decision", async () => {
     const events = await turn(
@@ -908,7 +955,7 @@ describe("A2AGrpcConversationClient.send", () => {
     const states = events
       .filter((event) => event.type === "status")
       .map((event) => (event.type === "status" ? event.state : ""));
-    expect(states).toContain("failed");
+    expect(states.at(-1)).toBe("failed");
   });
 
   it("routes to the Agent tenant and selects the Session by contextId", async () => {
@@ -1066,6 +1113,55 @@ describe("A2AGrpcConversationClient.history", () => {
             },
           },
         ],
+      }),
+    ]);
+  });
+
+  it("replays a completed URL elicitation as the reader's answer without the request's protocol text", async () => {
+    serveTasks([
+      {
+        id: "task-1",
+        contextId: CONVERSATION.id,
+        status: { state: TaskState.COMPLETED, timestamp: { seconds: 1767225600n } },
+        history: [
+          {
+            messageId: "request",
+            role: Role.AGENT,
+            parts: [text("github asks: Sign in https://gateway.example/start")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_request",
+                id: "confirm-1",
+                server: "github",
+                url: "https://gateway.example/start",
+              },
+            },
+          },
+          {
+            messageId: "response",
+            role: Role.USER,
+            parts: [text("Finished at the link from github")],
+            extensions: ["https://kagent.dev/extensions/hitl/v1"],
+            metadata: {
+              "https://kagent.dev/extensions/hitl/v1": {
+                type: "url_elicitation_response",
+                id: "confirm-1",
+                action: "accept",
+              },
+            },
+          },
+        ],
+        artifacts: [],
+      },
+    ]);
+
+    const { messages } = await new A2AGrpcConversationClient().history(CONVERSATION);
+    expect(messages).toEqual([
+      expect.objectContaining({
+        id: "response",
+        role: "user",
+        parts: [{ kind: "text", text: "Finished at the link from github" }],
       }),
     ]);
   });
@@ -1890,6 +1986,20 @@ describe("A2AGrpcConversationClient.send, when the stream breaks", () => {
     expect(transcript(events).map(textOf)).toContain("checkout is out of memory");
   });
 
+  it("follows the task when the stream closes cleanly before it settles", async () => {
+    const { events, error, subscribed } = await run(
+      async function* () {
+        yield statusFrame({});
+      },
+      async function* () {
+        yield completed;
+      },
+    );
+    expect(error).toBeUndefined();
+    expect(subscribed).toEqual([{ tenant: CONVERSATION.agent, id: "task-1" }]);
+    expect(events.at(-1)).toMatchObject({ type: "status", state: "completed", taskId: "task-1" });
+  });
+
   it("does not re-attach before the stream has named a task", async () => {
     const { error, subscribed } = await run(async function* () {
       yield* [];
@@ -1966,6 +2076,35 @@ describe("A2AGrpcConversationClient.send, when the stream breaks", () => {
     expect(events.at(-1)).toMatchObject({ type: "status", state: "completed", taskId: "task-1" });
   });
 
+  it("gives up on a task stuck in working whose re-attached streams close cleanly", async () => {
+    const { error, subscribed } = await run(
+      async function* () {
+        yield statusFrame({});
+      },
+      async function* () {
+        yield snapshot;
+        await new Promise((resolve) => setTimeout(resolve, 15_000));
+      },
+    );
+    expect(error).toBeDefined();
+    expect(subscribed).toHaveLength(20);
+  });
+
+  it("ends the turn when the stream closes cleanly after a message reply", async () => {
+    const { events, error, subscribed } = await run(async function* () {
+      yield statusFrame({});
+      yield {
+        payload: {
+          case: "message" as const,
+          value: { messageId: "m-1", role: Role.AGENT, parts: [text("done")] },
+        },
+      };
+    });
+    expect(error).toBeUndefined();
+    expect(subscribed).toEqual([]);
+    expect(transcript(events).map(textOf)).toContain("done");
+  });
+
   it("starts counting again after a re-attach that brought news", async () => {
     const { events, error, subscribed } = await run(
       async function* () {
@@ -2019,6 +2158,7 @@ describe("A2AGrpcConversationClient.send, when the stream breaks", () => {
           },
         };
         yield chunk(" gamma", { append: true });
+        yield statusFrame({ state: TaskState.COMPLETED });
       },
     );
     expect(error).toBeUndefined();
@@ -2062,6 +2202,7 @@ describe("A2AGrpcConversationClient.send, when the stream breaks", () => {
         }
         yield withReply("alpha", " beta", " gamma");
         yield chunk(" delta", { append: true });
+        yield statusFrame({ state: TaskState.COMPLETED });
       },
     );
     expect(error).toBeUndefined();
@@ -2290,5 +2431,43 @@ describe("A2AGrpcConversationClient.send, when the gateway did not accept the me
     }, stop.signal);
     expect(error).toMatchObject({ name: "AbortError" });
     expect(requests).toHaveLength(2);
+  });
+});
+
+describe("a conversation opened mid-reply", () => {
+  it("reports the running task and follows it without sending a message", async () => {
+    let sends = 0;
+    const subscribed: string[] = [];
+    serve(({ service }) => {
+      service(A2AService, {
+        listTasks: () => ({
+          tasks: [
+            { id: "task-1", contextId: CONVERSATION.id, status: { state: TaskState.COMPLETED } },
+            { id: "task-2", contextId: CONVERSATION.id, status: { state: TaskState.WORKING } },
+          ],
+          nextPageToken: "",
+        }) as never,
+        sendStreamingMessage: () => {
+          sends += 1;
+          return (async function* () {})();
+        },
+        subscribeToTask: async function* (request) {
+          subscribed.push(request.id);
+          yield statusFrame({ taskId: request.id, state: TaskState.COMPLETED }) as never;
+        },
+      });
+    });
+    const client = new A2AGrpcConversationClient();
+
+    const history = await client.history(CONVERSATION);
+    const events: ConversationEvent[] = [];
+    for await (const event of client.send({ conversation: CONVERSATION, text: "", attachTo: history.runningTaskId })) {
+      events.push(event);
+    }
+
+    expect(history.runningTaskId).toBe("task-2");
+    expect(subscribed).toEqual(["task-2"]);
+    expect(sends).toBe(0);
+    expect(events.at(-1)).toMatchObject({ type: "status", state: "completed", taskId: "task-2" });
   });
 });

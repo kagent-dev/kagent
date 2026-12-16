@@ -96,13 +96,59 @@ func TestDeleteSessionForce(t *testing.T) {
 	require.True(t, force)
 }
 
+func TestUpgradeSession(t *testing.T) {
+	t.Run("Given a Session, when it is upgraded, assert that the request names it and the upgraded Session is printed", func(t *testing.T) {
+		client := &lifecycleSessionClient{upgradeSession: testSession()}
+		var output bytes.Buffer
+
+		err := upgradeSession(t.Context(), client, &UpgradeCfg{SessionID: testSessionID}, clioutput.FormatTable, &output)
+
+		require.NoError(t, err)
+		assert.Equal(t, &apiv1.UpgradeSessionRequest{SessionId: testSessionID}, client.upgradeRequest)
+		assert.Contains(t, output.String(), testSessionID)
+	})
+
+	for _, test := range []struct {
+		name string
+		code codes.Code
+		hint string
+	}{
+		{name: "an upgrade interrupted by a runtime outage", code: codes.Unavailable, hint: "run the command again to continue it"},
+		{name: "a Session owned by other lifecycle work", code: codes.Aborted, hint: "retry once it finishes"},
+		{name: "a Session with a turn waiting for input", code: codes.FailedPrecondition, hint: "answer or cancel it first"},
+	} {
+		t.Run("Given "+test.name+", when it is upgraded, assert that the error keeps its code and says what to do next", func(t *testing.T) {
+			client := &lifecycleSessionClient{upgradeErr: status.Error(test.code, "session has a turn waiting for input or approval; answer or cancel it first")}
+
+			err := upgradeSession(t.Context(), client, &UpgradeCfg{SessionID: testSessionID}, clioutput.FormatTable, &bytes.Buffer{})
+
+			require.ErrorContains(t, err, test.hint)
+			assert.Equal(t, test.code, status.Code(err))
+		})
+	}
+
+	t.Run("Given a Session with a newer Agent revision available, when it is listed, assert that the table abbreviates the revision to upgrade to", func(t *testing.T) {
+		session := testSession()
+		session.AvailableRevision = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		var output bytes.Buffer
+
+		require.NoError(t, writeSessionsTable(&output, []*apiv1.Session{session}, ""))
+
+		assert.Contains(t, output.String(), "0123456789ab")
+		assert.NotContains(t, output.String(), "0123456789abc")
+	})
+}
+
 type lifecycleSessionClient struct {
-	createSession *apiv1.Session
-	deleteSession *apiv1.Session
-	createRequest *apiv1.CreateSessionRequest
-	deleteRequest *apiv1.DeleteSessionRequest
-	createErr     error
-	deleteErr     error
+	upgradeSession *apiv1.Session
+	upgradeRequest *apiv1.UpgradeSessionRequest
+	upgradeErr     error
+	createSession  *apiv1.Session
+	deleteSession  *apiv1.Session
+	createRequest  *apiv1.CreateSessionRequest
+	deleteRequest  *apiv1.DeleteSessionRequest
+	createErr      error
+	deleteErr      error
 }
 
 func (c *lifecycleSessionClient) CreateSession(
@@ -125,4 +171,15 @@ func (c *lifecycleSessionClient) DeleteSession(
 		return nil, c.deleteErr
 	}
 	return &apiv1.DeleteSessionResponse{Session: c.deleteSession}, nil
+}
+
+func (c *lifecycleSessionClient) UpgradeSession(
+	_ context.Context,
+	request *apiv1.UpgradeSessionRequest,
+) (*apiv1.UpgradeSessionResponse, error) {
+	c.upgradeRequest = request
+	if c.upgradeErr != nil {
+		return nil, c.upgradeErr
+	}
+	return &apiv1.UpgradeSessionResponse{Session: c.upgradeSession}, nil
 }

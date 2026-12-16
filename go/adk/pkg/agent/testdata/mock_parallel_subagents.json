@@ -1,0 +1,138 @@
+{
+  "openai": [
+    {
+      "match": {
+        "match_type": "contains",
+        "message": { "role": "user", "content": "private rollout plan" }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "id": "review-a",
+                  "type": "function",
+                  "function": {
+                    "name": "reviewer",
+                    "arguments": "{\"request\": \"review rollout\"}"
+                  }
+                },
+                {
+                  "id": "review-b",
+                  "type": "function",
+                  "function": {
+                    "name": "reviewer",
+                    "arguments": "{\"request\": \"review rollback\"}"
+                  }
+                },
+                {
+                  "id": "estimate",
+                  "type": "function",
+                  "function": {
+                    "name": "estimator",
+                    "arguments": "{\"request\": \"estimate downtime\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": { "role": "user", "content": "review rollout" }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "add a readiness check"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": { "role": "user", "content": "review rollback" }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "keep the old release"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": { "role": "user", "content": "estimate downtime" }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "two minutes" },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "tool",
+          "content": "",
+          "tool_call_id": "unused-by-contains"
+        }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "The review is complete."
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": { "role": "user", "content": "Who is handling this?" }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "The coordinator is handling this."
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    }
+  ]
+}

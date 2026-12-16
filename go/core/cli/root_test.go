@@ -133,7 +133,7 @@ func TestRootCommandV2CatalogAndLifecycleContract(t *testing.T) {
 	for _, command := range sessionCmd.Commands() {
 		sessionCommands = append(sessionCommands, command.Name())
 	}
-	assert.ElementsMatch(t, []string{"create", "list", "get", "delete", "push"}, sessionCommands)
+	assert.ElementsMatch(t, []string{"create", "list", "get", "upgrade", "delete", "push"}, sessionCommands)
 	for _, operation := range []string{"create", "get", "list", "delete"} {
 		_, _, err := rootCmd.Find([]string{"agent", "session", "push", operation})
 		assert.NoError(t, err)

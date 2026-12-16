@@ -1,11 +1,18 @@
-import { useNavigate } from "react-router-dom";
+import { Skeleton } from "antd";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { isApiError, isNotFound } from "@/api/ApiError";
+import { invoke } from "@/api/operations";
+import { useApiResource } from "@/api/hooks/useApiResource";
 import { BackLink } from "@/components/form/BackLink";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ScheduledRunForm } from "@/components/scheduled-runs/ScheduledRunForm";
+import { CopyNotice } from "@/components/table/CopyNotice";
+import { useMountedBlank } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 
 /**
- * Create a schedule.
+ * Create a schedule, blank or as a copy of `?from=<schedule id>`.
  *
  * The fields live in `ScheduledRunForm`, shared with the edit page. This page owns
  * only where the reader goes afterwards: the new schedule, which is the one thing a
@@ -13,18 +20,50 @@ import { buildPath, paths } from "@/router/routes";
  */
 export function ScheduledRunNewPage() {
   const navigate = useNavigate();
+  const from = useSearchParams()[0].get("from") || undefined;
+  const source = useApiResource(from ? ["scheduledRuns.get", from] : null, () =>
+    invoke("scheduledRuns.get", { scheduledRunId: from ?? "" }),
+  );
+  const run = source.data?.scheduledRun;
+  // The read also returns deleted schedules, which are not there to copy.
+  const copyOf = run?.deletedAt ? undefined : run;
+  // A malformed id fails validation (400) rather than the lookup, but means the same to the reader.
+  const notFound =
+    isNotFound(source.error) ||
+    (isApiError(source.error) && source.error.status === 400) ||
+    (Boolean(source.data) && !copyOf);
+  const waiting = Boolean(from) && !source.error && !source.data;
+  const mountedBlank = useMountedBlank(from, !waiting, Boolean(copyOf));
 
   return (
     <>
       <BackLink to={paths.scheduledRuns} resource="Schedules" />
       <PageFrame
         title="New schedule"
+        icon={resourceIcons.schedule}
         description="Run an agent automatically. Each execution starts a new conversation."
       >
-        <ScheduledRunForm
-          cancelTo={paths.scheduledRuns}
-          onSaved={(saved) => void navigate(buildPath(paths.scheduledRun, { id: saved.id }))}
-        />
+        {from && (
+          <CopyNotice
+            kind="schedule"
+            from={{ name: copyOf?.config?.name || from }}
+            notFound={notFound}
+            error={source.error?.message}
+            loaded={Boolean(copyOf)}
+            mountedBlank={mountedBlank}
+            testId="schedule-copy"
+          />
+        )}
+        {waiting ? (
+          <Skeleton active paragraph={{ rows: 8 }} />
+        ) : (
+          <ScheduledRunForm
+            key={from ?? "new"}
+            copyOf={copyOf}
+            cancelTo={paths.scheduledRuns}
+            onSaved={(saved) => void navigate(buildPath(paths.scheduledRun, { id: saved.id }))}
+          />
+        )}
       </PageFrame>
     </>
   );

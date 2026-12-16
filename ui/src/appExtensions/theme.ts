@@ -119,7 +119,7 @@ export function resolveAntdTheme(
   mode: ThemeMode = "dark",
 ): ThemeConfig {
   const resolved = resolveAppTheme(themes, mode);
-  const antdTheme = antdThemeFor(mode);
+  const antdTheme = antdThemeFor(mode, resolved.color);
 
   const base: ThemeConfig = {
     ...antdTheme,
@@ -130,7 +130,7 @@ export function resolveAntdTheme(
       colorTextBase: resolved.color.text,
       colorBorder: resolved.color.border,
       colorBgContainer: resolved.color.bgElevated,
-      colorBgElevated: resolved.color.bgElevated,
+      colorBgElevated: resolved.color.bgOverlay,
       colorSuccess: resolved.color.success,
       colorWarning: resolved.color.warning,
       colorError: resolved.color.danger,

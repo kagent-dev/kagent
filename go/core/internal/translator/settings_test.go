@@ -36,3 +36,20 @@ func TestRuntimeEnvironmentIdleTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeEnvironmentDrainTimeout(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    []corev1.EnvVar
+	}{
+		{name: "Given no drain timeout default, when runtime environment is built, assert that the runtime keeps its own default"},
+		{name: "Given a twenty minute drain timeout default, when runtime environment is built, assert that the runtime receives it", timeout: durationpb.New(20 * time.Minute), want: []corev1.EnvVar{{Name: env.RuntimeDrainTimeout.Name(), Value: "1200s"}}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			got := translator.RuntimeEnvironment(&configv1.RuntimeDefaultsConfig{DrainTimeout: scenario.timeout})
+
+			require.Equal(t, scenario.want, got)
+		})
+	}
+}

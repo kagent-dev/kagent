@@ -210,7 +210,33 @@ kagent records `gen_ai.invoke_agent.duration` with every invoke_agent span it op
 
 The packaged Python runtimes export outbound HTTP metrics from httpx and the GenAI client metrics of their instrumentations. The Python gRPC server instrumentation records no metrics.
 
-Go and Python logs are single-line JSON. Records inside a span carry `trace_id`, `span_id` and `trace_flags`, and an exception's stack trace stays in one `exception.stacktrace` field. Neither bridges logs to OTLP.
+Go and Python logs are single-line JSON. Records inside a span carry `trace_id`, `span_id` and `trace_flags`, and an exception's stack trace stays in one `exception.stacktrace` field. kagent's processes can also send their logs over OTLP, as the next section describes.
+
+### Exporting kagent's own logs
+
+Set `bridgeLogs: true` under `config.telemetry` for the controller, or under `config.runtimeDefaults.telemetry` for the runtimes, to also send kagent's own logs over OTLP. It takes effect only when the process has a logs exporter, from `logs` or from `OTEL_LOGS_EXPORTER`, and the records share that exporter with the GenAI events. `OTEL_LOGS_EXPORTER` keeps its meaning and does not turn the bridge on. Stdout logging stays on and unchanged.
+
+```yaml
+config:
+  telemetry:
+    logs:
+      endpoint: http://controller-collector:4317
+    bridgeLogs: true
+```
+
+Each record carries `SeverityNumber` and `SeverityText` (`DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17), its timestamp, the `TraceId` and `SpanId` of the span it was logged in, the message as its body and its fields as attributes. In Go the instrumentation scope is `github.com/kagent-dev/kagent/go/pkg/logging`, with the schema URL of the other kagent scopes. In Python it is the name of the logger that wrote the record, such as `kagent.adk.cli` or `httpx`, without a schema URL, and a logged exception becomes `exception.type`, `exception.message` and `exception.stacktrace`. Records below the configured logging level are dropped, as on stdout. Go code in the same process can call `Providers.LogsBridged` to decide whether to bridge its own loggers.
+
+When the bridge is on, stop collecting the same processes' stdout, for example with an `exclude` in the Collector's `filelog` receiver, or every record arrives twice. The Python runtimes write their logs to stderr, which is in the same container log file, so the same `exclude` covers them. Keep collecting stdout for processes that do not bridge.
+
+- The bridge covers the controller, the Go ADK runtime, the Claude Code and Codex harness runtimes, and the Python runtimes. A BYO image on `kagent-core` gets it when it calls `bootstrap` with its runtime config. A LangGraph, CrewAI or OpenAI Agents app built with `tracing=False` never calls `bootstrap`, so it does not bridge.
+- A process writes a few records before its telemetry starts, such as the Python runtimes' records from loading the agent. Those go only to stdout.
+- In Python the bridge is a handler on the root logger, so the logs of libraries such as httpx, a2a-sdk and google-adk are bridged too, at the configured level. A logger that does not propagate to the root logger is not bridged, and neither is anything logged after code replaces the root handlers, for example with `logging.basicConfig(force=True)`.
+- A runtime that Substrate checkpoints into its golden snapshot right after startup has not exported its startup records yet, so those go only to stdout. The session runtime started from that snapshot writes and exports its own.
+- The Go ADK session store logs through GORM's default logger, which writes straight to stdout, so lines such as `record not found` are not bridged.
+- The output of the Claude Code and Codex CLIs is not included, only the harness runtime's own logs.
+- The controller's Kubernetes client libraries log through klog, which is not bridged.
+- The Go ADK writes its own errors with Go's standard `log` package, so they arrive as `INFO` without trace context until [google/adk-go#2921](https://github.com/google/adk-go/issues/2921) is fixed.
+- Errors from the OpenTelemetry SDK itself, such as a failed export, go only to stdout, so a failed export is never exported again. In Python this covers every `opentelemetry.*` logger and every record logged while an export runs, such as urllib3's request line for OTLP over HTTP at `debug`.
 
 ## Conventions and versioning
 
@@ -222,7 +248,7 @@ Each A2A `SendMessage` or `SendStreamingMessage` request opens one span in the i
 
 For a native harness, Claude Code or Codex, nothing does: the native runtime emits no agent invocation, and kagent's harness runtime writes the model and tool spans. The request span is therefore the GenAI conventions' `invoke_agent` operation, named `invoke_agent <gen_ai.agent.name>`, and it is the anchor consumers should read.
 
-For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
+For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The Go ADK also opens an `invoke_workflow <root agent>` span around every run, which parents the root `invoke_agent` span and carries the same `gen_ai.conversation.id`. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
 
 `a2a.request` stays separate from the SERVER span because it can end and export before a quiescent event leaves the process. The gateway may suspend the Actor on that event while the SERVER span is still open.
 
@@ -232,7 +258,7 @@ The provider and model on this span let a consumer attribute a turn to its model
 
 The runtime resource carries `service.name` and `service.namespace` from the compiled agent identity, plus `kagent.runtime`, `gen_ai.provider.name`, `gen_ai.request.model` and the agent identity as the GenAI conventions' `gen_ai.main_agent` entity: `gen_ai.main_agent.name` and `gen_ai.main_agent.id`. The conventions keep `gen_ai.agent.*` for the agent a span invokes, which in a process with sub-agents is not always the main one. The harness adapters merge the agent identity, `kagent.runtime`, `service.namespace` and `kagent.genai.producer=runtime` into `OTEL_RESOURCE_ATTRIBUTES` for the native child process, so its spans report the same agent and namespace while keeping its own `service.name`. They leave out the provider and model, because Claude Code copies resource attributes onto every span and a consumer would count each one as a model call. Conversation, task, and user identity never appear on a resource, since one runtime process serves many of each.
 
-The Go ADK stamps `gen_ai.conversation.id`, `a2a.task.id` and a trusted `user.id` on the spans beneath the request span. `user.id` is the user ID the gateway forwards in `x-user-id`. Hashing it is an operator decision. Earlier releases sent it as `enduser.id`, which semantic conventions v1.45.0 deprecated. Claude Code spans carry their own `user.id`, a hash of the Claude account, so read the trusted user from the invocation span.
+The Go ADK stamps `gen_ai.conversation.id`, `a2a.task.id` and a trusted `user.id` on the spans beneath the request span. In both ADK runtimes `gen_ai.conversation.id` is always the A2A context ID, including on `invoke_workflow`, `generate_content` and `compact_events` spans. With the actor-local session store, the ADK session reports that context ID while storage keeps a private key, so the ADK records the public ID wherever it reports the session. `user.id` is the user ID the gateway forwards in `x-user-id`. Hashing it is an operator decision. Earlier releases sent it as `enduser.id`, which semantic conventions v1.45.0 deprecated. Claude Code spans carry their own `user.id`, a hash of the Claude account, so read the trusted user from the invocation span.
 
 The Python runtimes open the same span in the scope `kagent.core.a2a`, from the request handler every `kagent.*` package builds, with the same names, attributes and completion rules. `a2a.request` belongs to the Python ADK and OpenAI Agents, which emit their own `invoke_agent`, and `invoke_agent <agent>` to LangGraph, CrewAI and BYO images. The a2a-sdk runs every request of a task on one long-lived producer, so execution takes its request's span from the call context rather than from the ambient context. The span flushes before a quiescent event leaves the Python runtime over gRPC. Python keeps `kagent.runtime` on the resource only.
 

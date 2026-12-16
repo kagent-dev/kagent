@@ -74,7 +74,7 @@ function renderPanel(
           <Route path="/agents/:namespace/:name" element={<LocationState />} />
           <Route path="/agent-templates/:namespace/:name" element={<LocationState />} />
           <Route path="/harnesses/:namespace/:name" element={<LocationState />} />
-          <Route path="/models/:namespace/:name/edit" element={<LocationState />} />
+          <Route path="/models/:namespace/:name" element={<LocationState />} />
           <Route path="/mcp-servers/:namespace/:name" element={<LocationState />} />
         </Routes>
       </MemoryRouter>
@@ -175,7 +175,7 @@ describe("AgentContextPanel", () => {
 
   it.each([
     ["conversation-agent-context-harness", "/harnesses/kagent/runner"],
-    ["conversation-agent-context-model", "/models/shared/gpt/edit"],
+    ["conversation-agent-context-model", "/models/shared/gpt"],
     ["conversation-agent-context-server", "/mcp-servers/kagent/tools?kind=RemoteMCPServer.api.kagent.dev"],
   ])("opens %s at %s with a way back to this conversation", async (testId, path) => {
     renderPanel(

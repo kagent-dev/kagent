@@ -1,35 +1,35 @@
-import { isPermissionDenied } from "@/api/ApiError";
-import { ReadError } from "@/components/common/ReadError";
-import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { RefreshButton } from "@/components/table/RefreshButton";
-import { Skeleton, Space, Table, Tag, Typography } from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { useTheme } from "@emotion/react";
 import {
+  apiClient, useAgentsAcrossNamespaces,
   useHarnessesAcrossNamespaces,
   useInvalidateAgentTemplates,
   useNamespaces,
   type Harness,
 } from "@/api";
-import { apiClient, useAgentsAcrossNamespaces } from "@/api";
-import { FilterBar } from "@/components/table/FilterBar";
-import { useListView } from "@/components/table/useListView";
-import { matchesQuery } from "@/components/table/listTable";
-import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { isPermissionDenied } from "@/api/ApiError";
+import { ReadError } from "@/components/common/ReadError";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
+import { FilterBar } from "@/components/table/FilterBar";
+import { matchesQuery } from "@/components/table/listTable";
+import { RefreshButton } from "@/components/table/RefreshButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { useListView } from "@/components/table/useListView";
 import { buildPath, paths } from "@/router/routes";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
 import { backLinkState } from "@/router/backLink";
+import { useTheme } from "@emotion/react";
+import { Skeleton, Space, Table, Tag, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { useMemo } from "react";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
+import { QuickstartEmptyState } from "./QuickstartEmptyState";
 
 /** The filters this tab offers, which `useListView` keeps in the URL. */
 const FILTER_IDS = ["ns"] as const;
 
-
-function describeLoss(count: number): string {
-  return `${count} Agent(s) directly reference this Harness. They cannot prepare updated configuration until it is restored or replaced. Their last successful revisions and existing conversations are retained.`;
-}
 
 const { Text } = Typography;
 
@@ -48,6 +48,10 @@ export function HarnessesTab() {
   const selectedNamespaces = view.selected("ns");
 
   const rows = harnesses.data ?? [];
+  // Only a successful, unfiltered read can say there are none. With no namespaces to read
+  // the read never starts, and the namespace list alone answers.
+  const listed = harnesses.data !== undefined || (!namespaceDenied && namespaces.data?.length === 0);
+  const showEmpty = !loadFailure && listed && !view.isNarrowed && rows.length === 0;
   const filtered = useMemo(
     () =>
       rows
@@ -112,9 +116,9 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 56,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
         <RowActionsMenu
           kind="harness"
@@ -127,7 +131,7 @@ export function HarnessesTab() {
             onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
             },
-            description: agents.error || !agents.data ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length),
+            description: harnessDeleteWarning(agents.error || !agents.data ? undefined : referenced(row).length),
           }}
         />
       ),
@@ -179,17 +183,25 @@ export function HarnessesTab() {
         />
       ) : null}
 
-      {harnesses.isLoading ? (
+      {namespaces.isLoading || harnesses.isLoading ? (
         <Skeleton active paragraph={{ rows: 4 }} data-testid="harnesses-loading" />
+      ) : showEmpty ? (
+        <QuickstartEmptyState
+          testId="harnesses-empty"
+          icon={resourceIcons.harness}
+          title="No harnesses yet"
+          description="Create the example harness with the Quickstart."
+        />
       ) : (
         <Table<Harness>
           data-testid="harnesses-table"
           rowKey={(row) => row.ref}
           columns={columns}
           dataSource={loadFailure ? [] : filtered}
-          locale={loadFailure ? { emptyText: " " } : undefined}
+          locale={{
+            emptyText: loadFailure || !view.isNarrowed ? " " : "No harnesses match those filters.",
+          }}
           pagination={false}
-          size="small"
           onRow={() => linkRow()}
         />
       )}

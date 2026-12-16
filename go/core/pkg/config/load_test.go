@@ -35,6 +35,11 @@ func TestControllerConfig(t *testing.T) {
 		{"runtime idle timeout", "runtimeDefaults: {idleTimeout: 1s}", false},
 		{"negative runtime idle timeout", "runtimeDefaults: {idleTimeout: -1s}", true},
 		{"subsecond runtime idle timeout", "runtimeDefaults: {idleTimeout: 500ms}", true},
+		{"minimum runtime drain timeout", "runtimeDefaults: {drainTimeout: 1s}", false},
+		{"maximum runtime drain timeout", "runtimeDefaults: {drainTimeout: 1500s}", false},
+		{"zero runtime drain timeout", "runtimeDefaults: {drainTimeout: 0s}", true},
+		{"subsecond runtime drain timeout", "runtimeDefaults: {drainTimeout: 500ms}", true},
+		{"runtime drain timeout past the worker drain budget", "runtimeDefaults: {drainTimeout: 1501s}", true},
 		{"null", "logging: null", false},
 		{"type", "kubernetes: {leaderElection: 'false'}", true},
 		{"alias", "logging: &log {level: info}\nruntimeDefaults: {logging: *log}", false},
@@ -180,6 +185,24 @@ func TestExplicitEmptyStringFailsSchemaValidation(t *testing.T) {
 	require.Error(t, config.Validate(cfg))
 }
 
+func TestInlineChartValues(t *testing.T) {
+	for _, component := range []string{"kagent", "substrate", "podCertificate", "atelet"} {
+		t.Run(component, func(t *testing.T) {
+			for _, values := range []string{"{}", "{enabled: false, replicas: 0, args: [], nested: {key: value}}", "[]", "'replicas: 2'"} {
+				cfg := &configv1.CLIConfig{}
+				err := config.Decode([]byte("install: {"+component+": {values: "+values+"}}"), cfg)
+				if values == "[]" || values == "'replicas: 2'" {
+					require.Error(t, err)
+					continue
+				}
+				require.NoError(t, err)
+				config.DefaultCLI(cfg)
+				require.NoError(t, config.Validate(cfg))
+			}
+		})
+	}
+}
+
 func setLogins(cfg *configv1.ControllerConfig) {
 	cfg.Database.Owner = &configv1.DatabaseLoginConfig{UrlFile: "owner-url", Role: "kagent_owner"}
 	cfg.Database.ReadWrite = &configv1.DatabaseLoginConfig{UrlFile: "readwrite-url", Role: "kagent_readwrite"}
@@ -232,6 +255,7 @@ func TestDefaultingUsesProtoPresence(t *testing.T) {
 			require.Equal(t, tc.idleTTL, cfg.GetSessions().GetIdleTtl().AsDuration())
 			require.Equal(t, tc.limit, cfg.GetRuntimeDefaults().MaxContentLength)
 			require.Equal(t, tc.runtimeIdle, cfg.GetRuntimeDefaults().GetIdleTimeout().AsDuration())
+			require.Equal(t, 20*time.Minute, cfg.GetRuntimeDefaults().GetDrainTimeout().AsDuration())
 			require.Zero(t, cfg.GetDatabase().GetPool().GetMinConns())
 			require.Zero(t, cfg.GetSessions().GetShareMaxTtl().AsDuration())
 		})
@@ -261,6 +285,26 @@ telemetry:
 	require.Equal(t, int32(16), cfg.GetDatabase().GetPool().GetMinConns())
 	require.Equal(t, int32(32), cfg.GetDatabase().GetPool().GetMaxConns())
 	require.Equal(t, map[string]string{"123": "off"}, cfg.GetTelemetry().GetResourceAttributes())
+}
+
+func TestSessionIncrementalArtifactSaves(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"omitted", "{}", false},
+		{"disabled", "sessions: {incrementalArtifactSaves: false}", false},
+		{"enabled", "sessions: {incrementalArtifactSaves: true}", true},
+	} {
+		t.Run("Given controller config with incremental artifact saves "+scenario.name+", when it loads, assert that the setting is preserved", func(t *testing.T) {
+			cfg := &configv1.ControllerConfig{}
+			require.NoError(t, config.Decode([]byte(scenario.input), cfg))
+			config.DefaultController(cfg)
+			setLogins(cfg)
+			require.NoError(t, config.Validate(cfg))
+			require.Equal(t, scenario.want, cfg.GetSessions().GetIncrementalArtifactSaves())
+		})
+	}
 }
 
 func TestYAMLConfigReadsOnlyFirstDocument(t *testing.T) {

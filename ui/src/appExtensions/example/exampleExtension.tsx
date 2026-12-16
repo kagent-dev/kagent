@@ -1,4 +1,5 @@
 import { css } from "@emotion/react";
+import { Puzzle } from "lucide-react";
 import type { AppExtensionConfig } from "@/appExtensions";
 import { ExamplePage } from "./ExamplePage";
 import { ExampleNavItem } from "./ExampleNavItem";
@@ -10,6 +11,7 @@ import { exampleEditInWindowAction } from "./exampleRowActions";
 import { EXAMPLE_PATH } from "./paths";
 import {
   ExampleAgentBadge,
+  ExampleAgentPageTab,
   ExampleAgentsHeaderAction,
   ExampleBanner,
   ExampleDashboardCard,
@@ -41,6 +43,17 @@ export const exampleAppExtension: AppExtensionConfig = {
   // is what `order` is for. `agentRailOverrides` would change those two.
   agentRailItems: [
     { key: "exampleRail", order: 150, path: EXAMPLE_PATH, Component: ExampleRailItem },
+  ],
+
+  // A tab on the agent page, after Overview (100), Conversations (200) and Schedules (300).
+  agentPageTabs: [
+    {
+      key: "example",
+      order: 400,
+      label: "Example",
+      icon: <Puzzle size={14} aria-hidden />,
+      Component: ExampleAgentPageTab,
+    },
   ],
 
   // Retargets the rail's "Agent Details" for a distribution serving that surface

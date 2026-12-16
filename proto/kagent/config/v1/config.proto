@@ -4,6 +4,7 @@ package kagent.config.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
 
 option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1";
 
@@ -97,6 +98,9 @@ message ChartConfig {
   optional string repository = 1 [(buf.validate.field).string.min_len = 1];
   optional string version = 2 [(buf.validate.field).string.min_len = 1];
   repeated string values_files = 3 [(buf.validate.field).repeated.items.string.min_len = 1];
+  // Inline chart values override values_files, but not installer-generated --set
+  // values.
+  google.protobuf.Struct values = 4;
 }
 
 // ControllerConfig configures one controller process. Runtime defaults are
@@ -257,6 +261,11 @@ message SessionsConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // Let runtimes save a streamed artifact update without its task, and store it
+  // as its event alone. Disabled by default: enable it only once every
+  // controller replica runs a release with this setting, and disable it and let
+  // running turns finish before rolling back to a release without it.
+  bool incremental_artifact_saves = 6;
 }
 
 message GatewayConfig {
@@ -366,6 +375,9 @@ message TelemetryConfig {
     lte: 65536
   }];
   bool openai_native_tracing = 8;
+  // Also send the process's own logs to the logs exporter, with severity and
+  // trace context. It has no effect without a logs exporter. Stdout logs stay on.
+  bool bridge_logs = 9;
 }
 
 message OTLPConfig {
@@ -412,6 +424,13 @@ message RuntimeDefaultsConfig {
     id: "runtime_defaults.idle_timeout"
     message: "idle_timeout must be zero or at least 1s"
     expression: "this == duration('0s') || this >= duration('1s')"
+  }];
+  // How long a session runtime that receives SIGTERM keeps running its
+  // in-flight turn before it fails the turn. It must end before the worker's
+  // own shutdown budget, so the runtime can still be suspended.
+  google.protobuf.Duration drain_timeout = 11 [(buf.validate.field).duration = {
+    gte: {seconds: 1}
+    lte: {seconds: 1500}
   }];
 }
 

@@ -6,6 +6,7 @@ import { apiClient, type AgentInstanceShare } from "@/api";
 import { withBasePath } from "@/env";
 import { buildPath, paths } from "@/router/routes";
 import { copyText } from "@/components/common/copyText";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 
 const { Text } = Typography;
 
@@ -221,7 +222,7 @@ export function ShareDialog({
               ),
             },
             {
-              title: "",
+              title: actionsColumnTitle,
               key: "actions",
               width: 48,
               render: (_, share) => (

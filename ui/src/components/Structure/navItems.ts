@@ -1,16 +1,14 @@
-import {
-  CalendarClock,
-  Boxes,
-  LayoutDashboard,
-  MessageSquareText,
-  ShieldCheck,
-} from "lucide-react";
+import { Boxes, LayoutDashboard, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { resourceIcons } from "@/components/common/resourceIcons";
+import { envTrimmed } from "@/env";
 import { paths } from "@/router/routes";
 
 /** Where every rail icon's left edge sits, from the row's inset: the same expanded and collapsed. */
 export const NAV_INSET = 18;
+
+/** Where the docs links point, from the `KAGENT_UI_DOCS_URL` setting. */
+export const DOCS_URL = envTrimmed("DOCS_URL");
 
 export interface NavItem {
   /** Stable identifier; also the antd Menu key. */
@@ -52,7 +50,7 @@ export const coreNavItems: NavItem[] = [
     icon: resourceIcons.agent,
     order: 200,
   },
-  { key: "scheduledRuns", label: "Schedules", path: paths.scheduledRuns, icon: CalendarClock, order: 275 },
+  { key: "scheduledRuns", label: "Schedules", path: paths.scheduledRuns, icon: resourceIcons.schedule, order: 275 },
   
   { key: "models", label: "Models", path: paths.models, icon: resourceIcons.model, order: 300 },
   {
@@ -73,7 +71,7 @@ export const coreNavItems: NavItem[] = [
     key: "prompts",
     label: "Prompts",
     path: paths.prompts,
-    icon: MessageSquareText,
+    icon: resourceIcons.prompt,
     order: 500,
   },
   {

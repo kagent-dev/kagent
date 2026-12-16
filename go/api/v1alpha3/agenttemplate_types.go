@@ -18,7 +18,7 @@ package v1alpha3
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -70,6 +70,23 @@ type MCPToolBinding struct {
 	RequireApproval bool `json:"requireApproval,omitempty"`
 }
 
+// SubAgentMode selects how the parent invokes the subagent.
+// +kubebuilder:validation:Enum=Handoff;AsTool
+type SubAgentMode string
+
+const (
+	// SubAgentModeHandoff hands the conversation to the subagent in the
+	// parent's Session. The parent transfers control and the subagent answers in
+	// the same history. It is the default.
+	SubAgentModeHandoff SubAgentMode = "Handoff"
+	// SubAgentModeAsTool calls the subagent as a tool in an ADK session of its
+	// own, seeded with a copy of the parent's state. The subagent never sees the
+	// parent's history, parallel calls cannot interfere, its state writes are not
+	// copied back, and it cannot pause for human input, so its MCP tools cannot
+	// require approval. An MCP URL elicitation fails the call.
+	SubAgentModeAsTool SubAgentMode = "AsTool"
+)
+
 // SubAgentToolBinding exposes a same-namespace AgentTemplate as a logical tool.
 type SubAgentToolBinding struct {
 	// +kubebuilder:validation:MinLength=1
@@ -83,6 +100,13 @@ type SubAgentToolBinding struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != ''",message="templateRef.name must not be empty"
 	// +required
 	TemplateRef *corev1.LocalObjectReference `json:"templateRef"`
+	// Mode selects how the parent runs the subagent. Omitting it selects Handoff.
+	// AsTool returns each call's result to the parent from a fresh in-memory ADK
+	// session in the same Actor. An MCP request for URL elicitation fails the
+	// call. The Go ADK implements this mode. BYO images
+	// must implement the binding themselves.
+	// +optional
+	Mode SubAgentMode `json:"mode,omitempty"`
 
 	// Deferred until Dedicated subagents can create and invoke their own Session.
 	// AgentRef *corev1.LocalObjectReference `json:"agentRef,omitempty"`

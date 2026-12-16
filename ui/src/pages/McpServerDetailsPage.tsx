@@ -1,23 +1,26 @@
-import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Modal, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, type InputRef } from "antd";
+import { useMemo, useState } from "react";
+import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { Info, Plus, Search } from "lucide-react";
-import { useLocation, useParams, useSearchParams, type To } from "react-router-dom";
+import { Copy, FilterX, Info, Search } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams, type To } from "react-router-dom";
+import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { copyPath } from "@/components/table/copyFrom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { BackButton } from "@/components/common/BackButton";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { DataPill } from "@/components/form/DataPill";
-import { ToolList, type ToolListItem } from "@/components/mcp/ToolList";
+import { Highlighted, ToolList, type ToolListItem } from "@/components/mcp/ToolList";
 import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { readToolSearch, toolMatches, writeToolSearch, type ToolSearch } from "@/components/mcp/toolSearch";
 import { groupToolsByServer, indexToolServers, type ServerToolGroup } from "@/api/domain/templateToolCount";
 import {
+  apiClient,
   findToolServer,
   parseRef,
   useAgentTemplatesAcrossNamespaces,
+  useInvalidateMcpServers,
   useMcpServers,
   type AgentTemplate,
 } from "@/api";
@@ -51,7 +54,7 @@ interface ReferenceRow {
 /**
  * One MCP server, its tools and the templates that use them. There is no get for a tool
  * server, so it is found in the list. `?kind=` picks one when two kinds share a name.
- * `?q=` (repeatable) and `?exact=1` search the tools; `?tab=referenced-by` opens the Referenced by tab.
+ * `?q=` and `?exact=1` search the tools and templates; `?tab=referenced-by` opens the Referenced by tab.
  */
 export function McpServerDetailsPage() {
   const theme = useTheme();
@@ -60,6 +63,8 @@ export function McpServerDetailsPage() {
   const back = useGoBack({ to: paths.mcpServers, label: "MCP servers" });
   const [searchParams, setSearchParams] = useSearchParams();
   const servers = useMcpServers();
+  const navigate = useNavigate();
+  const invalidateServers = useInvalidateMcpServers();
   const kind = searchParams.get(MCP_SERVER_KIND_PARAM);
   const server = servers.data && findToolServer(servers.data, `${namespace}/${name}`, kind);
   const missing = Boolean(servers.data) && !server;
@@ -67,35 +72,30 @@ export function McpServerDetailsPage() {
   const serversByRef = useMemo(() => indexToolServers(servers.data ?? []), [servers.data]);
 
   const search = readToolSearch(searchParams);
-  const [draft, setDraft] = useState("");
-  const input = useRef<InputRef>(null);
-  // What is typed filters at once; Enter or + keeps it as a term in the address.
-  // An exact search holds one term, so what is typed replaces it.
-  const withDraft = (term: string): ToolSearch => ({ ...search, terms: search.exact ? [term] : [...search.terms, term] });
-  const live: ToolSearch = draft.trim() ? withDraft(draft.trim()) : search;
+  // One search term, in the box and the address. A clicked tool name lands in the box too.
+  const urlTerm = search.terms[0] ?? "";
+  const [text, setText] = useState(urlTerm);
+  const [seenTerm, setSeenTerm] = useState(urlTerm);
+  if (seenTerm !== urlTerm) {
+    setSeenTerm(urlTerm);
+    if (urlTerm !== text.trim()) setText(urlTerm);
+  }
+  const live: ToolSearch = { terms: text.trim() ? [text.trim()] : [], exact: search.exact };
   const highlight = live.exact ? [] : live.terms;
   // Replaced, keeping the state that says where Back leads.
   const navigation = { replace: true, state: location.state as unknown };
   const setSearch = (next: ToolSearch) => setSearchParams((current) => writeToolSearch(current, next), navigation);
-  const addDraft = () => {
-    if (!draft.trim()) return;
-    setSearch(withDraft(draft.trim()));
-    setDraft("");
+  const onTextChange = (value: string) => {
+    setText(value);
+    setSearch({ terms: value.trim() ? [value.trim()] : [], exact: search.exact });
   };
-  const [confirmExact, setConfirmExact] = useState(false);
-  const startExact = () => setSearch({ terms: [], exact: true });
-  const onExactChange = (checked: boolean) => {
-    if (!checked) setSearch({ ...search, exact: false });
-    else if (search.terms.length) setConfirmExact(true);
-    else startExact();
+  const clearFilters = () => {
+    setText("");
+    setSearch({ terms: [], exact: false });
   };
   // A tool's name searches for exactly that tool, on whichever tab it was clicked.
   const toolTo = (tool: ToolListItem) => ({ search: `?${writeToolSearch(searchParams, { terms: [tool.name], exact: true })}` });
   const linkState = location.state as BackLinkState | undefined;
-  const onSelectTool = () => {
-    setDraft("");
-    input.current?.focus();
-  };
 
   const tab = searchParams.get(TAB_PARAM) === REFERENCED_BY ? REFERENCED_BY : "tools";
   const [allServers, setAllServers] = useState(false);
@@ -108,7 +108,9 @@ export function McpServerDetailsPage() {
     const own = groups.find((group) => group.ref === server?.ref && group.groupKind === server?.groupKind);
     if (!own) return [];
     const ownTools = own.allTools ? discovered : named(own.selected, discovered);
-    if (live.terms.length && !ownTools.some((tool) => toolMatches(tool, live))) return [];
+    // A template whose name matches keeps all its tools.
+    const nameMatches = live.terms.length > 0 && toolMatches({ name: template.name }, live);
+    if (live.terms.length && !nameMatches && !ownTools.some((tool) => toolMatches(tool, live))) return [];
     const subAgents = bindings.flatMap(({ subAgent }) => (subAgent ? [subAgent] : []));
     // A sub-agent tool opens the template it calls, which lives in this template's namespace.
     const subAgentTo = (tool: ToolListItem) => {
@@ -143,9 +145,9 @@ export function McpServerDetailsPage() {
           ]),
     ];
     const matching = sources
-      .map((source) => ({ ...source, tools: source.tools.filter((tool) => toolMatches(tool, live)) }))
+      .map((source) => (nameMatches ? source : { ...source, tools: source.tools.filter((tool) => toolMatches(tool, live)) }))
       // A search hides the sources it finds nothing in.
-      .filter((source) => source.own || !live.terms.length || source.tools.length);
+      .filter((source) => source.own || !live.terms.length || nameMatches || source.tools.length);
     return [{ template, sources: matching }];
   });
   // Only this server's tools start open; a search opens every source it finds tools in.
@@ -163,70 +165,32 @@ export function McpServerDetailsPage() {
   const searchBar = (
     <div data-testid="mcp-server-search" css={{ display: "grid", gap: theme.space(2) }}>
       <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(3) }}>
-        <Space.Compact css={{ width: "100%", maxWidth: 420 }}>
-          <Input
-            ref={input}
-            allowClear
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onPressEnter={addDraft}
-            placeholder="Search tools"
-            aria-label="Search this server's tools by name or description"
-            data-testid="mcp-server-search-input"
-            prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
-          />
-          {search.exact ? null : (
-            <Tooltip title="Add as a filter">
-              <Button
-                icon={<Plus size={14} aria-hidden />}
-                aria-label="Add as a filter"
-                disabled={!draft.trim()}
-                onClick={addDraft}
-                data-testid="mcp-server-search-add"
-              />
-            </Tooltip>
-          )}
-        </Space.Compact>
+        <Input
+          allowClear
+          value={text}
+          onChange={(event) => onTextChange(event.target.value)}
+          css={{ width: "100%", maxWidth: 420 }}
+          placeholder="Search tools and templates"
+          aria-label="Search this server's tools and the templates that use it"
+          data-testid="mcp-server-search-input"
+          prefix={<Search size={14} color={theme.color.textMuted} aria-hidden />}
+        />
         <Checkbox
           checked={search.exact}
-          onChange={(event) => onExactChange(event.target.checked)}
+          onChange={(event) => setSearch({ terms: live.terms, exact: event.target.checked })}
           data-testid="mcp-server-search-exact"
         >
-          Exact tool name
+          Exact name
         </Checkbox>
+        <Button
+          icon={<FilterX size={14} aria-hidden />}
+          disabled={!live.terms.length && !search.exact}
+          onClick={clearFilters}
+          data-testid="mcp-server-search-clear"
+        >
+          Clear filters
+        </Button>
       </div>
-      <Modal
-        open={confirmExact}
-        title={`Clear ${search.terms.length} ${search.terms.length === 1 ? "filter" : "filters"}?`}
-        okText="Clear"
-        onOk={() => {
-          startExact();
-          setConfirmExact(false);
-        }}
-        onCancel={() => setConfirmExact(false)}
-        modalRender={(dialog) => <div data-testid="mcp-server-exact-confirm">{dialog}</div>}
-      >
-        <Typography.Paragraph css={{ margin: 0 }}>An exact tool name search looks for one tool at a time.</Typography.Paragraph>
-      </Modal>
-      {search.terms.length ? (
-        <div css={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: theme.space(1) }}>
-          {search.terms.map((term) => (
-            <DataPill
-              key={term}
-              onRemove={() => setSearch({ ...search, terms: search.terms.filter((other) => other !== term) })}
-              removeLabel={`Remove filter ${term}`}
-              data-testid="mcp-server-search-term"
-            >
-              {term}
-            </DataPill>
-          ))}
-          {search.terms.length > 1 ? (
-            <Button type="link" size="small" onClick={() => setSearch({ ...search, terms: [] })} data-testid="mcp-server-search-clear">
-              Clear all
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 
@@ -235,7 +199,21 @@ export function McpServerDetailsPage() {
   ) : !matchingTools.length ? (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} data-testid="mcp-server-tools-no-match" description="No tools match this search." />
   ) : (
-    <ToolList tools={matchingTools} highlight={highlight} toolTo={toolTo} linkState={linkState} onSelect={onSelectTool} />
+    <ToolList
+      columns
+      tools={matchingTools}
+      highlight={highlight}
+      toolTo={toolTo}
+      linkState={linkState}
+      // The list is this tab's content, so it sits on a table-like surface.
+      css={{
+        "--tool-list-inset": theme.space(4),
+        background: theme.color.bgElevated,
+        border: `1px solid ${theme.color.border}`,
+        borderRadius: theme.radius.lg,
+        overflow: "hidden",
+      }}
+    />
   );
 
   const referencedByTab = (
@@ -275,7 +253,7 @@ export function McpServerDetailsPage() {
         <Skeleton active paragraph={{ rows: 2 }} title={false} />
       ) : references.length === 0 ? (
         <Text css={{ color: theme.color.textMuted }}>
-          {live.terms.length ? "No templates use a tool that matches this search." : "No templates in this namespace use it."}
+          {live.terms.length ? "No templates match this search." : "No templates in this namespace use it."}
         </Text>
       ) : (
         <Table<ReferenceRow>
@@ -300,7 +278,7 @@ export function McpServerDetailsPage() {
                   icon={resourceIcons.template}
                   data-testid={`mcp-server-user-${template.name}`}
                 >
-                  {template.name}
+                  <Highlighted text={template.name} terms={highlight} />
                 </ResourceLink>
               ),
             },
@@ -350,7 +328,6 @@ export function McpServerDetailsPage() {
                           // This server's tools narrow the search here; the rest open their own page.
                           toolTo={source.toolTo}
                           linkState={source.own ? linkState : backLinkState(location, "MCP server")}
-                          onSelect={source.own ? onSelectTool : undefined}
                           itemTestId="mcp-server-user-tool"
                         />
                       ) : (
@@ -369,12 +346,31 @@ export function McpServerDetailsPage() {
 
   return (
     <PageFrame
-      title={name ? `MCP server ${name}` : "MCP server"}
+      title={name ? `MCP Server: ${name}` : "MCP Server"}
       icon={resourceIcons.mcpServer}
-      description={namespace && !missing ? `A tool server agents can call, in the ${namespace} namespace.` : undefined}
       actions={
         <Space size={8} wrap>
           <BackButton back={back} testId="mcp-server-back" />
+          {server && namespace && name ? (
+            <>
+              <DeleteResourceButton
+                kind="MCP server"
+                name={name}
+                outlined
+                label="Delete"
+                onDelete={() => apiClient.mcpServers.remove(namespace, name)}
+                onDeleted={async () => {
+                  await invalidateServers().catch(() => {});
+                  await navigate(paths.mcpServers);
+                }}
+              />
+              <Link to={copyPath(paths.mcpServerNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="mcp-server-copy">
+                  New MCP server from this
+                </Button>
+              </Link>
+            </>
+          ) : null}
           <RefreshButton onRefresh={servers.refresh} what="MCP server" loading={servers.isLoading} disabled={missing} iconOnly />
         </Space>
       }
@@ -409,6 +405,7 @@ export function McpServerDetailsPage() {
               styles={{ label: { width: 180 } }}
               data-testid="mcp-server-details"
               items={[
+                { key: "namespace", label: "Namespace", children: namespace },
                 { key: "kind", label: "Kind", children: <Tag>{server.groupKind.split(".")[0] || server.groupKind}</Tag> },
               ]}
             />

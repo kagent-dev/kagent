@@ -2,14 +2,7 @@ import { Fragment, cloneElement, isValidElement, useId, type ReactElement, type 
 import { Checkbox, Form, Radio, Segmented, type FormItemProps } from "antd";
 import { useTheme } from "@emotion/react";
 
-const visuallyHidden = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  whiteSpace: "nowrap",
-} as const;
+import { visuallyHidden } from "@/theme/visuallyHidden";
 
 interface FieldLabelProps {
   children: ReactNode;

@@ -32,7 +32,7 @@ func (n namespaceDemand) ResourceName() string { return n.Agent }
 // leaves. Updating the returned KRT collection triggers dependent policy checks
 // with the latest namespace labels or observation error.
 func newReferenceNamespaces(client kube.Client, agents krt.Collection[*v1alpha3.Agent], inputs translator.Collections, opts krt.OptionsBuilder) krt.Collection[translator.NamespaceObservation] {
-	observations := krt.NewStaticCollection[translator.NamespaceObservation](nil, nil, opts.WithName("ReferenceNamespaces")...)
+	observations := krt.NewMutableCollection[translator.NamespaceObservation](nil, nil, opts.WithName("ReferenceNamespaces")...)
 	demands := krt.NewCollection(agents, func(ctx krt.HandlerContext, agent *v1alpha3.Agent) *namespaceDemand {
 		if !translator.AgentNeedsNamespace(ctx, inputs, agent) {
 			return nil
@@ -81,7 +81,7 @@ func newReferenceNamespaces(client kube.Client, agents krt.Collection[*v1alpha3.
 			}
 		}
 	})
-	return observations
+	return observations.AsCollection()
 }
 
 // observeReferenceNamespace maintains observation until canceled. List/watch

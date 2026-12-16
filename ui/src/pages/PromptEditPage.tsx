@@ -1,6 +1,7 @@
 import { Alert, Button, Skeleton, Space } from "antd";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { BackLink } from "@/components/form/BackLink";
 import { toastSaved } from "@/components/form/saveToast";
 import { PromptForm } from "@/components/prompts/PromptForm";
@@ -68,6 +69,7 @@ export function PromptEditPage() {
     <BackLink to={paths.prompts} resource="Prompts" />
     <PageFrame
       title={name ? `Edit ${name}` : "Edit prompt library"}
+      icon={resourceIcons.prompt}
       description={
         missing ? undefined : "Replaces this library's fragments with what you save."
       }

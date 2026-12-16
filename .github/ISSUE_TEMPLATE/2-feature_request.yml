@@ -1,7 +1,8 @@
 name: 🚀 Feature Request
 description: Suggest an idea or enhancement for this project
 title: "[FEATURE] "
-labels: []
+labels:
+  - needs_design
 type: Feature
 assignees: []
 

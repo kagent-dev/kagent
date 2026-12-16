@@ -14,12 +14,15 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 // runtimeDrainTimeout bounds the wait for a terminal stream to finish exporting
 // its request telemetry before the gateway closes the observation connection.
 const runtimeDrainTimeout = 2 * time.Second
+
+const blockingReplayWait = 30 * time.Second
 
 func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
 	if req == nil {
@@ -62,9 +65,11 @@ func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, re
 }
 
 func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, req *a2atype.SendMessageRequest) (result a2atype.SendMessageResult, err error) {
+	var immediate bool
 	var historyLength *int
 	if req != nil && req.Config != nil {
 		historyLength = req.Config.HistoryLength
+		immediate = req.Config.ReturnImmediately
 	}
 	prepared, err := g.interactions.PrepareSend(ctx, agent, req)
 	if err != nil {
@@ -72,10 +77,23 @@ func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, r
 	}
 	session, dispatchID := prepared.Session, prepared.DispatchID
 	if task := prepared.AcceptedTask; task != nil {
-		if req.Config != nil && req.Config.ReturnImmediately {
+		if immediate {
 			return task, nil
 		}
-		return g.awaitTaskCompletion(ctx, agent, req.Message, task.ID, historyLength)
+		waitCtx, cancel := context.WithTimeoutCause(ctx, blockingReplayWait, errReplayWaitExpired)
+		defer cancel()
+		stored, err := g.awaitTaskCompletion(waitCtx, agent, req.Message, task.ID, historyLength)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && context.Cause(waitCtx) == errReplayWaitExpired {
+				return nil, a2atype.NewError(a2atype.ErrInternalError, "message was accepted but the blocking replay wait expired; check the task for its result").
+					WithErrorInfoMeta(map[string]string{
+						"reason": "KAGENT_REPLAY_WAIT_EXPIRED",
+						"taskId": string(task.ID),
+					})
+			}
+			return nil, err
+		}
+		return stored, nil
 	}
 	ctx = a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
 	// A local dial failure starts no RPC, so it cannot interrupt a resume.
@@ -204,10 +222,24 @@ func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, me
 	revoked, err := g.interactions.RevokeSend(ctx, agent, message, id, deliveryFailed)
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "release runtime dispatch", "session_id", message.ContextID, "error", err)
-	} else if revoked && sendErr != nil && a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError) {
-		return g.interactions.RecoverRejectedSend(ctx, agent, message)
+	} else if revoked && sendErr != nil {
+		switch {
+		case runtimeDraining(sendErr):
+			// The runtime is healthy and will be suspended, so the retry resumes
+			// it on another worker. Recovery would revert a healthy session.
+			return sessionsvc.ErrSendNotAccepted
+		case a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError):
+			return g.interactions.RecoverRejectedSend(ctx, agent, message)
+		}
 	}
 	return sendErr
+}
+
+// runtimeDraining reports whether err is a runtime's refusal of a send that
+// arrived while it drained for shutdown.
+func runtimeDraining(err error) bool {
+	refusal, ok := errors.AsType[*a2atype.Error](err)
+	return ok && errors.Is(err, a2atype.ErrUnsupportedOperation) && refusal.Message == apia2a.RuntimeDrainingReason
 }
 
 // observe owns only this observer's actor connection. Disconnecting cannot
@@ -311,6 +343,8 @@ func (g *Gateway) dial(ctx context.Context, session *apiv1.Session) (*a2aclient.
 	}
 	return client, nil
 }
+
+var errReplayWaitExpired = errors.New("blocking replay wait expired")
 
 func (g *Gateway) awaitTaskCompletion(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, taskID a2atype.TaskID, historyLength *int) (*a2atype.Task, error) {
 	timer := time.NewTicker(50 * time.Millisecond)

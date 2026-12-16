@@ -289,6 +289,123 @@ func TestIdleMonitorReportLoop(t *testing.T) {
 	})
 }
 
+func TestIdleMonitorInactive(t *testing.T) {
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+
+	t.Run("Given a monitor without requests, when the runtime asks whether it is inactive, assert that it already is", func(t *testing.T) {
+		require.True(t, closed(newIdleFixture(t, testIdleTimeout).monitor.Inactive()))
+		var monitor *IdleMonitor
+		require.True(t, closed(monitor.Inactive()), "a nil monitor has no work")
+	})
+
+	t.Run("Given a disabled idle timer, when a request runs and ends, assert that inactivity follows its end and no timer is armed", func(t *testing.T) {
+		idle := newIdleFixture(t, 0)
+		activity := idle.monitor.Begin()
+		inactive := idle.monitor.Inactive()
+		require.False(t, closed(inactive), "a disabled timer still counts admitted work")
+
+		activity.End()
+
+		require.True(t, closed(inactive))
+		require.Zero(t, idle.clock.pending())
+	})
+
+	t.Run("Given overlapping requests, when they end, assert that inactivity follows only the last", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		send, cancel := idle.monitor.Begin(), idle.monitor.Begin()
+		inactive := idle.monitor.Inactive()
+
+		send.End()
+		require.False(t, closed(inactive))
+		cancel.End()
+
+		require.True(t, closed(inactive))
+	})
+}
+
+func TestIdleMonitorReportNow(t *testing.T) {
+	for _, scenario := range []struct {
+		code     codes.Code
+		accepted bool
+	}{
+		{code: codes.OK, accepted: true},
+		{code: codes.NotFound},
+		{code: codes.PermissionDenied},
+		{code: codes.Unauthenticated},
+	} {
+		t.Run("Given a disabled idle timer, when the runtime reports now and ReportIdle returns "+scenario.code.String()+", assert that it reports once and whether the report was accepted", func(t *testing.T) {
+			idle := newIdleFixture(t, 0)
+			idle.respond(func(int, time.Duration) error { return status.Error(scenario.code, "response") })
+
+			accepted := idle.monitor.ReportNow(t.Context())
+
+			require.Equal(t, scenario.accepted, accepted)
+			require.Len(t, idle.reports(), 1)
+			require.Equal(t, []string{idle.session}, idle.sessions())
+		})
+	}
+
+	t.Run("Given a busy session, when the runtime reports now, assert that it retries after a backoff until accepted", func(t *testing.T) {
+		idle := newIdleFixture(t, 0)
+		idle.respond(func(attempt int, _ time.Duration) error {
+			if attempt == 1 {
+				return status.Error(codes.FailedPrecondition, "turn active")
+			}
+			return nil
+		})
+		accepted := make(chan bool, 1)
+
+		go func() { accepted <- idle.monitor.ReportNow(t.Context()) }()
+
+		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
+		idle.clock.Advance(firstIdleReportDelay)
+		require.True(t, receive(t, accepted))
+		reports := idle.reports()
+		require.Len(t, reports, 2)
+		require.GreaterOrEqual(t, reports[1]-reports[0], firstIdleReportDelay/2)
+	})
+
+	t.Run("Given a retrying report, when its context ends, assert that it stops without the report accepted", func(t *testing.T) {
+		idle := newIdleFixture(t, 0)
+		idle.respond(func(int, time.Duration) error { return status.Error(codes.Unavailable, "controller restarting") })
+		ctx, stop := context.WithCancel(t.Context())
+		accepted := make(chan bool, 1)
+		go func() { accepted <- idle.monitor.ReportNow(ctx) }()
+		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
+
+		stop()
+
+		require.False(t, receive(t, accepted))
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given an armed idle countdown, when the runtime reports now, assert that the countdown does not report again", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		idle.monitor.OnReady()
+
+		require.True(t, idle.monitor.ReportNow(t.Context()))
+
+		idle.clock.Advance(time.Hour)
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given no session identity, when the runtime reports now, assert that it is not accepted and nothing is reported", func(t *testing.T) {
+		idle := newIdleFixture(t, 0)
+		idle.writeIdentity(nil)
+
+		require.False(t, idle.monitor.ReportNow(t.Context()))
+
+		require.Empty(t, idle.reports())
+	})
+}
+
 func TestStoreReportIdle(t *testing.T) {
 	t.Run("Given a session runtime, when it reports idle, assert that the controller receives its session with actor placeholder auth", func(t *testing.T) {
 		var got *runtimev1.TaskStoreServiceReportIdleRequest

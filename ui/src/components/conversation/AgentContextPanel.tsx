@@ -214,7 +214,7 @@ export function AgentContextPanel({
               <ResourceLink
                 mono
                 css={linkCss}
-                to={refPath(paths.modelEdit, spec.modelConfig)}
+                to={refPath(paths.modelDetail, spec.modelConfig)}
                 state={back}
                 icon={resourceIcons.model}
                 data-testid="conversation-agent-context-model"

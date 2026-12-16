@@ -121,6 +121,16 @@ release that predates the setting can still read the default config. Explicit
 `RevertSession` calls remain available with either value. The setting does not
 change migrations or stored data.
 
+`sessions.incrementalArtifactSaves` lets runtimes save a streamed artifact update
+without its task; see [Durable ordering](a2a-gateway.md#durable-ordering). It
+defaults to false and the chart renders it only when set. Releases that predate
+it reject such a save and cannot read a task that still has updates to apply, so
+enable it only once every controller replica runs a release with the setting,
+and before rolling back to a release without it, disable it and let running
+turns finish. The controller reports the setting in its TaskStore responses, so
+it applies to running sessions from their next save, without a new runtime
+revision.
+
 The controller connects with two logins. `database.owner` applies migrations at
 startup; `database.readWrite` serves every runtime query. Each assumes its `role`
 after connecting. Set `database.skipMigrations: true` when migrations are applied
@@ -288,7 +298,7 @@ Runtimes ignore unknown fields in the compiled configuration (Python logs a
 warning), so a newer controller can add settings that a pinned image predates. Runtime images
 built before that change reject unknown fields, so a setting those images must
 tolerate is passed as an environment variable instead. These transitional
-variables, currently `KAGENT_IDLE_TIMEOUT`, are listed in
+variables, currently `KAGENT_IDLE_TIMEOUT` and `KAGENT_DRAIN_TIMEOUT`, are listed in
 `go/core/pkg/env/runtime.go` and `kagent/core/_runtime_env.py`, and move to typed
 fields once supported images ignore unknown fields. The controller config itself
 stays strict, so typos in operator-written settings fail at startup.

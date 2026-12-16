@@ -16,9 +16,7 @@ const { Text } = Typography;
 /**
  * One conversation's record, as rows.
  *
- * Extracted so the page and the modal that replaced its entry in the rail render the
- * same thing. Two copies of a record drift, and the one nobody opens is the one that
- * stops showing a field the controller started sending.
+ * Rendered by `ConversationDetailsModal`, which adds what the Agent contributes.
  */
 export function instanceFields(
   data: AgentInstance,

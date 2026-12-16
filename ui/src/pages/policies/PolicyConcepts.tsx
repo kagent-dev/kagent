@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Card } from "antd";
+import { Card, Typography } from "antd";
+import { ExternalLink } from "lucide-react";
 import { useTheme, type Theme } from "@emotion/react";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { FlowArrow, MergeArrow } from "@/pages/agents/AgentConcepts";
@@ -52,6 +53,20 @@ export function PolicyConcepts() {
       <p css={lineStyle(theme)}>{copy.what}</p>
       <p css={lineStyle(theme)}>{copy.credential}</p>
       <p css={lineStyle(theme)}>{copy.noPolicyNeeded}</p>
+      <p css={lineStyle(theme)}>
+        {copy.sandboxTemplateHow}{" "}
+        <Typography.Link
+          href={copy.sandboxTemplateDocs.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${copy.sandboxTemplateDocs.label} (opens in a new tab)`}
+          data-testid="policy-concepts-sandbox-docs"
+          css={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
+        >
+          {copy.sandboxTemplateDocs.label}
+          <ExternalLink size={12} aria-hidden />
+        </Typography.Link>
+      </p>
 
       {/* The label stands in for the boxes, which repeat the sentences above as a picture. */}
       <div

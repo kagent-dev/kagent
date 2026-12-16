@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -110,6 +111,40 @@ func TestCanonicalCredentialsExternalProvider(t *testing.T) {
 			got, err := CanonicalCredentials([]Credential{binding})
 			require.NoError(t, err)
 			require.Equal(t, []Credential{binding}, got)
+		})
+	}
+}
+
+func TestProviderCredentialURI(t *testing.T) {
+	t.Run("Given an external provider, when a URI is built for a namespace and path, assert that the namespace is the first path segment", func(t *testing.T) {
+		uri, err := ProviderCredentialURI("github-app.example.com", "team-a", "my-org/token")
+		require.NoError(t, err)
+		require.Equal(t, "ate-secret://github-app.example.com/team-a/my-org/token", uri)
+		_, err = CanonicalCredentials([]Credential{{Origin: "https://api.github.com", Header: "Authorization", URI: uri}})
+		require.NoError(t, err)
+	})
+	for _, scenario := range []struct{ name, provider, namespace, path string }{
+		{"the Kubernetes Secret provider", "k8s.io", "team-a", "default/team-b/auth/token"},
+		{"the kagent domain", "kagent.dev", "team-a", "token"},
+		{"a kagent subdomain", "caller-token.kagent.dev", "team-a", "token"},
+		{"an uppercase provider", "Provider.example.com", "team-a", "token"},
+		{"a provider with a port", "provider.example.com:443", "team-a", "token"},
+		{"a provider with a path", "provider.example.com/team-b", "team-a", "token"},
+		{"an invalid namespace", "provider.example.com", "team-a/other", "token"},
+		{"an empty path", "provider.example.com", "team-a", ""},
+		{"a parent segment", "provider.example.com", "team-a", "../team-b/token"},
+		{"a dot segment", "provider.example.com", "team-a", "./token"},
+		{"a leading slash", "provider.example.com", "team-a", "/token"},
+		{"a trailing slash", "provider.example.com", "team-a", "token/"},
+		{"a percent escape", "provider.example.com", "team-a", "%2e%2e/token"},
+		{"a query", "provider.example.com", "team-a", "token?x=1"},
+		{"a fragment", "provider.example.com", "team-a", "token#x"},
+		{"an overlong path", "provider.example.com", "team-a", strings.Repeat("a", 513)},
+	} {
+		t.Run("Given an external provider request, when a URI is built with "+scenario.name+", assert that it is refused", func(t *testing.T) {
+			uri, err := ProviderCredentialURI(scenario.provider, scenario.namespace, scenario.path)
+			require.Error(t, err)
+			require.Empty(t, uri)
 		})
 	}
 }

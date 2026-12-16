@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ThemeProvider } from "@emotion/react";
 import { ConfigProvider } from "antd";
+import { themeFor } from "@/theme/theme";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AppExtensionsProvider, type AppExtensionConfig, type ExtensionRowAction } from "@/appExtensions";
@@ -13,6 +15,7 @@ function Where() {
 
 function renderMenu(onDelete = vi.fn().mockResolvedValue(undefined), extensions: AppExtensionConfig[] = []) {
   render(
+    <ThemeProvider theme={themeFor("light")}>
     <ConfigProvider theme={{ token: { motion: false } }}>
       <AppExtensionsProvider extensions={extensions}>
         <MemoryRouter>
@@ -29,7 +32,8 @@ function renderMenu(onDelete = vi.fn().mockResolvedValue(undefined), extensions:
           </Routes>
         </MemoryRouter>
       </AppExtensionsProvider>
-    </ConfigProvider>,
+    </ConfigProvider>
+    </ThemeProvider>,
   );
   fireEvent.click(screen.getByTestId("row-actions-ns/web"));
   return onDelete;
@@ -123,6 +127,36 @@ describe("RowActionsMenu", () => {
   it("leaves an action out of a row it is not visible for", async () => {
     renderMenu(undefined, [action({ visible: ({ name }) => name !== "web" })]);
     await screen.findByTestId("row-edit-ns/web");
+    expect(screen.queryByText("Trace")).not.toBeInTheDocument();
+  });
+
+  it("serves a kind with no extension menu, no edit and extra link items", async () => {
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+    <ConfigProvider theme={{ token: { motion: false } }}>
+        <AppExtensionsProvider extensions={[action()]}>
+          <MemoryRouter>
+            <RowActionsMenu
+              kind="MCP server"
+              namespace="ns"
+              name="tools"
+              copyTo={copyPath("/mcp-servers/new", { namespace: "ns", name: "tools" })}
+              links={[{ key: "tools", label: "View tools", icon: null, to: { pathname: "/mcp-servers/ns/tools", search: "?kind=K" }, testId: "row-tools" }]}
+              remove={{ onDelete: vi.fn(), onDeleted: () => {} }}
+            />
+            <Routes>
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
+        </AppExtensionsProvider>
+      </ConfigProvider>
+    </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByTestId("row-actions-ns/tools"));
+    fireEvent.click(await screen.findByTestId("row-tools-ns/tools"));
+    expect(screen.getByTestId("where")).toHaveTextContent("/mcp-servers/ns/tools?kind=K");
+    fireEvent.click(screen.getByTestId("row-actions-ns/tools"));
+    expect(screen.queryByTestId("row-edit-ns/tools")).not.toBeInTheDocument();
     expect(screen.queryByText("Trace")).not.toBeInTheDocument();
   });
 

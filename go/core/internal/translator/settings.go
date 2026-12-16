@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
@@ -48,14 +49,30 @@ func RuntimeConfig(cfg *configv1.RuntimeDefaultsConfig, name, namespace string) 
 
 // RuntimeEnvironment returns the transitional runtime settings that are passed
 // as environment variables rather than typed config fields, so runtime images
-// built before them still start. A zero idle timeout is omitted.
+// built before them still start. A zero idle timeout and an unset drain timeout
+// are omitted.
 // TODO(remove-legacy): see go/core/pkg/env/runtime.go; removable in release v1.2.x.
 func RuntimeEnvironment(cfg *configv1.RuntimeDefaultsConfig) []corev1.EnvVar {
-	idle := cfg.GetIdleTimeout().AsDuration()
-	if idle <= 0 {
-		return nil
+	var environment []corev1.EnvVar
+	if idle := cfg.GetIdleTimeout().AsDuration(); idle > 0 {
+		environment = append(environment, corev1.EnvVar{Name: env.RuntimeIdleTimeout.Name(), Value: durationEnvValue(idle)})
 	}
-	return []corev1.EnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: strconv.FormatFloat(idle.Seconds(), 'f', -1, 64) + "s"}}
+	if cfg.GetDrainTimeout() != nil {
+		environment = append(environment, corev1.EnvVar{Name: env.RuntimeDrainTimeout.Name(), Value: durationEnvValue(cfg.GetDrainTimeout().AsDuration())})
+	}
+	return environment
+}
+
+// durationEnvValue formats d in seconds as a Go duration, keeping sub-second precision.
+func durationEnvValue(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
+}
+
+// controllerRuntimeEnvironment maps each controller-owned runtime env name to
+// the config field that sets it.
+var controllerRuntimeEnvironment = map[string]string{
+	env.RuntimeIdleTimeout.Name():  "config.runtimeDefaults.idleTimeout",
+	env.RuntimeDrainTimeout.Name(): "config.runtimeDefaults.drainTimeout",
 }
 
 // ValidateHarnessEnvironment rejects Harness env entries that would override a
@@ -63,8 +80,8 @@ func RuntimeEnvironment(cfg *configv1.RuntimeDefaultsConfig) []corev1.EnvVar {
 // TODO(remove-legacy): see go/core/pkg/env/runtime.go; removable in release v1.2.x.
 func ValidateHarnessEnvironment(harness *HarnessConfiguration) error {
 	for _, variable := range harness.Spec.Env {
-		if variable.Name == env.RuntimeIdleTimeout.Name() {
-			return NewValidationError("Harness env %q is set by the controller from config.runtimeDefaults.idleTimeout", variable.Name)
+		if field, ok := controllerRuntimeEnvironment[variable.Name]; ok {
+			return NewValidationError("Harness env %q is set by the controller from %s", variable.Name, field)
 		}
 	}
 	return nil

@@ -39,7 +39,7 @@ export const paths = {
    * UUID, and the router is given this one first.
    */
   agentsUnmapped: "/agents/unmapped",
-  /** One conversation's record, addressed by UUID. */
+  /** Redirects to the conversation with its details dialog open; it was a page of the record. */
   agentDetail: "/agents/:id",
   /*
    * The conversation with one agent.
@@ -50,6 +50,8 @@ export const paths = {
    * second instance rather than a second session under this one.
    */
   agentConversation: "/agents/:id/conversation",
+  /** First steps for an empty install. A static segment, so it outranks `agentDetail`'s `/agents/:id`. */
+  quickstart: "/agents/quickstart",
 
   /*
    * Agent templates: the behaviour half an agent is cut from.
@@ -81,6 +83,7 @@ export const paths = {
 
   models: "/models",
   modelNew: "/models/new",
+  modelDetail: "/models/:namespace/:name",
   modelEdit: "/models/:namespace/:name/edit",
 
   mcpServers: "/mcp-servers",
@@ -135,6 +138,51 @@ export const harnessesTab = `${paths.agents}?tab=harnesses`;
 /** The egress tab of the policies page. */
 export const egressPoliciesTab = `${paths.policies}?tab=egress`;
 
+/**
+ * On a conversation, opens its Conversation details dialog.
+ *
+ * In the address rather than in component or history state, so a reload, Back, a
+ * back link and the old `/agents/:id` redirect all agree with what is on screen.
+ */
+export const CONVERSATION_DETAILS_PARAM = "details";
+
+/**
+ * Query parameters that follow a reader from page to page: the mock backend's scenario
+ * (`MOCK_SCENARIO_PARAM`, which this module does not import so that routing never pulls
+ * in the mock layer).
+ */
+export const STICKY_QUERY_PARAMS: readonly string[] = ["mock"];
+
+/** An address split into the parts `<Navigate>` and `navigate` take; it may carry a query. */
+function splitHref(href: string): { pathname: string; search: string; hash: string } {
+  const url = new URL(href, "http://app.invalid");
+  return { pathname: url.pathname, search: url.search, hash: url.hash };
+}
+
+/**
+ * Where to send a reader to see one conversation's details.
+ *
+ * `own` is the app's conversation address, whose page opens the dialog from `?details`.
+ * A distribution that serves the conversation elsewhere (`served`) gets its address back
+ * unchanged: nothing there reads that parameter, and its query is its own. Otherwise
+ * `search` is merged into `own`'s query — only the `keep` parameters, when given — and
+ * `details` is set.
+ */
+export function conversationDetailsTo(
+  own: string,
+  search = "",
+  { served, keep }: { served?: string; keep?: readonly string[] } = {},
+) {
+  if (served && served !== own) return splitHref(served);
+  const to = splitHref(own);
+  const params = new URLSearchParams(to.search);
+  new URLSearchParams(search).forEach((value, key) => {
+    if (!keep || keep.includes(key)) params.set(key, value);
+  });
+  params.set(CONVERSATION_DETAILS_PARAM, "");
+  return { ...to, search: `?${params}` };
+}
+
 /** The query parameter naming an MCP server's kind on its details page. */
 export const MCP_SERVER_KIND_PARAM = "kind";
 
@@ -148,6 +196,12 @@ export function mcpServerTo(server: { namespace: string; name: string; groupKind
     pathname: buildPath(paths.mcpServer, server),
     search: `?${tool ? writeToolSearch(search, { terms: [tool], exact: true }) : search}`,
   };
+}
+
+/** A tool server's details page, open on its Referenced by tab and searched to `template` when given. */
+export function mcpServerReferencesTo(server: { namespace: string; name: string; groupKind: string }, template?: string) {
+  const to = mcpServerTo(server, template);
+  return { ...to, search: `${to.search}&tab=referenced-by` };
 }
 
 export function buildPath(

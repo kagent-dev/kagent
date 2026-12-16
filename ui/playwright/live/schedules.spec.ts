@@ -10,7 +10,7 @@ test("live: schedule configuration persists through the browser and controller",
   let detailURL: string | undefined;
   try {
     await loadLive(page, "/schedules");
-    await page.getByRole("button", { name: "New Schedule", exact: true }).click();
+    await page.getByRole("button", { name: "New schedule", exact: true }).click();
     await page.getByTestId("schedule-agent").click();
     // Whichever agent the fleet offers, rather than `kagent/smoke on kagent` by name:
     // #2422 split an agent into a template and a harness, and the form appends a
@@ -36,7 +36,7 @@ test("live: schedule configuration persists through the browser and controller",
     await page.getByTestId("schedule-timeout").fill("90.001");
     await page.getByTestId("schedule-enabled").uncheck();
     await page.getByTestId("schedule-submit").click();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `Schedule: ${name}`, exact: true })).toBeVisible();
     detailURL = page.url();
     await page.reload();
     await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeEnabled();

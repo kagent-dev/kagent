@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Button, Modal, Space, Tabs } from "antd";
 import { useTheme } from "@emotion/react";
-import { Plus } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Plus, Rocket } from "lucide-react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { backLinkState } from "@/router/backLink";
+import { paths } from "@/router/routes";
 import { CreateOptionRow, ExtensionSlot } from "@/appExtensions";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { AgentsTab } from "@/pages/AgentsPage";
 import { AgentTemplatesTab } from "@/pages/AgentTemplatesPage";
 import { AgentConcepts } from "./AgentConcepts";
@@ -30,6 +33,7 @@ type TabKey = (typeof TABS)[number];
 export function AgentsLandingPage() {
   const theme = useTheme();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const [creating, setCreating] = useState(false);
 
   /*
@@ -50,6 +54,7 @@ export function AgentsLandingPage() {
   return (
     <PageFrame
       title="Agents"
+      icon={resourceIcons.agent}
       /* No blurb: the cards below say the same thing and say it better, and a
          description repeating them costs a line above a table people came to read. */
       actions={
@@ -72,7 +77,7 @@ export function AgentsLandingPage() {
             data-testid="agents-create"
             onClick={() => setCreating(true)}
           >
-            Create
+            New
           </Button>
         </Space>
       }
@@ -80,16 +85,27 @@ export function AgentsLandingPage() {
       <AgentConcepts />
 
       <Modal
-        title="Create"
+        title="New"
         open={creating}
         footer={null}
         onCancel={() => setCreating(false)}
+        // Opens and closes in place, without the zoom and fade.
+        transitionName=""
+        maskTransitionName=""
       >
         <div css={{ display: "grid", gap: theme.space(2) }}>
-          {Object.values(CREATE_OPTIONS).map(({ kind, to, description, testId }) => (
-            <CreateOptionRow key={kind} title={kind} to={to} description={description} testId={testId} />
+          {Object.values(CREATE_OPTIONS).map(({ kind, to, description, testId, icon: Icon }) => (
+            <CreateOptionRow key={kind} title={kind} to={to} description={description} testId={testId} icon={<Icon size={16} />} />
           ))}
           <ExtensionSlot id="app_agents_agentsList_createModal_options" />
+          <CreateOptionRow
+            title="Quickstart"
+            to={paths.quickstart}
+            state={backLinkState(location, "Agents")}
+            description="An interactive guide for creating agents."
+            testId="agents-create-quickstart"
+            icon={<Rocket size={16} />}
+          />
         </div>
       </Modal>
 
@@ -110,16 +126,19 @@ export function AgentsLandingPage() {
           {
             key: "agents",
             label: "Agents",
+            icon: <resourceIcons.agent size={14} aria-hidden />,
             children: <AgentsTab />,
           },
           {
             key: "templates",
             label: "Templates",
+            icon: <resourceIcons.template size={14} aria-hidden />,
             children: <AgentTemplatesTab />,
           },
           {
             key: "harnesses",
             label: "Harnesses",
+            icon: <resourceIcons.harness size={14} aria-hidden />,
             children: <HarnessesTab />,
           },
         ]}

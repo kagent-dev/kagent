@@ -7,6 +7,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
@@ -27,6 +28,8 @@ import {
 import { agentNewConversationUrl } from "@/components/agent/agentUrl";
 import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { FilterBar } from "@/components/table/FilterBar";
+import { Bot } from "lucide-react";
+import { QuickstartEmptyState } from "@/pages/agents/QuickstartEmptyState";
 import { useListView } from "@/components/table/useListView";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
@@ -85,6 +88,10 @@ export function AgentsTab() {
   }, [conversations.data]);
 
   const agents = useMemo(() => definitions.data ?? [], [definitions.data]);
+  // Only a complete, unfiltered read can say there are none; the namespace list must land
+  // first, since the read over no namespaces answers empty at once.
+  const showEmpty = !loadFailure && (namespaces.data !== undefined || namespaceDenied) &&
+    definitions.data !== undefined && !view.isNarrowed && agents.length === 0;
 
   const refreshThisTab = async () => {
     await Promise.all([definitions.refresh(), templates.refresh(), conversations.refresh()]);
@@ -199,7 +206,8 @@ export function AgentsTab() {
       {
         title: conversations.widerReadRefused !== undefined ? "Your conversations" : "Visible conversations",
         key: "conversations",
-        width: 140,
+        width: 190,
+        onHeaderCell: () => ({ style: { whiteSpace: "nowrap" } }),
         sorter: byNumber<Agent>((row) => conversationCounts.get(row.ref) ?? 0),
         sortOrder: sortOrderFor(view, "conversations"),
         render: (_, row) => {
@@ -220,9 +228,9 @@ export function AgentsTab() {
         },
       },
       {
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
-        width: 56,
+        width: 64, align: "center",
         render: (_, row) => (
           <RowActionsMenu
             kind="agent"
@@ -322,28 +330,31 @@ export function AgentsTab() {
         }
       />
 
-      <Table<Agent>
-        data-testid="agents-table"
-        rowKey={(row) => row.ref}
-        columns={columns}
-        dataSource={loadFailure ? [] : filtered}
-        // Held for the templates too: their descriptions grow rows, and a late
-        // shift moves a row out from under the pointer mid-click.
-        loading={definitions.isLoading || templates.isLoading}
-        onChange={listTableChange<Agent>(view)}
-        pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-        scroll={{ x: 960 }}
-        locale={{
-          emptyText: loadFailure
-            ? " "
-            : view.isNarrowed
-              ? "No agents match those filters."
-              : definitions.data
-                ? "No agents yet. Create one to pair a template with a harness."
-                : " ",
-        }}
-        onRow={(row) => (agentNewConversationUrl(row) ? linkRow() : {})}
-      />
+      {showEmpty ? (
+        <QuickstartEmptyState
+          testId="agents-empty"
+          icon={Bot}
+          title="No agents yet"
+          description="Create agents with the Quickstart."
+        />
+      ) : (
+        <Table<Agent>
+          data-testid="agents-table"
+          rowKey={(row) => row.ref}
+          columns={columns}
+          dataSource={loadFailure ? [] : filtered}
+          // Held for the templates too: their descriptions grow rows, and a late
+          // shift moves a row out from under the pointer mid-click.
+          loading={definitions.isLoading || templates.isLoading}
+          onChange={listTableChange<Agent>(view)}
+          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+          scroll={{ x: 960 }}
+          locale={{
+            emptyText: !loadFailure && view.isNarrowed ? "No agents match those filters." : " ",
+          }}
+          onRow={(row) => (agentNewConversationUrl(row) ? linkRow() : {})}
+        />
+      )}
     </Space>
   );
 }

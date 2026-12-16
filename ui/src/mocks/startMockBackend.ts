@@ -31,7 +31,9 @@ import {
 export async function startMockBackend(): Promise<void> {
   setApiTransport(mockTransport);
 
-  if (!window.environmentVariables?.BUILTIN_SKILLS) {
+  // `?skills=off` plays an install without the chart's skills catalog.
+  const skillsOff = new URLSearchParams(window.location.search).get("skills") === "off";
+  if (!window.environmentVariables?.BUILTIN_SKILLS && !skillsOff) {
     window.environmentVariables = {
       ...window.environmentVariables,
       BUILTIN_SKILLS: JSON.stringify(mockBuiltinSkills),

@@ -71,7 +71,10 @@ export function AppSidebar() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const extensionNavItems = useExtensionNavItems();
-  const [collapsed, setCollapsed] = useState(false);
+  // Starts at antd's `lg` breakpoint, so a narrow window doesn't open expanded and animate shut.
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 991.98px)").matches,
+  );
   const navOverrides = useExtensionNavOverrides();
 
   // Core and extension entries interleave by `order`, so consecutive core items

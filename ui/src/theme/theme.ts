@@ -39,9 +39,19 @@ const darkColor = {
   bgElevated: "#17151d",
   surfaceCard: "linear-gradient(180deg, #1b1824 0%, #16141d 100%)",
   surfaceNav: "linear-gradient(180deg, #1a1722 0%, #141219 100%)",
-  border: "#322c3d",
+  // Separators: 1.9:1 on the page, 1.66:1 on a card.
+  border: "#433c50",
+  // A label cell or header strip: a neutral step over whatever surface it sits on.
+  surfaceSubtle: "rgba(249, 250, 251, 0.1)",
+  // An expanded row's content: sunk below its row, and darker than the row but not the page.
+  surfaceRecessed: "#0f0d14",
+  // Menus, popups and dialogs: a step above cards (1.2:1 on a table), ringed at 2:1 against it and 2.4:1 on a table.
+  bgOverlay: "#2a2535",
+  borderOverlay: "#575068",
+  shadowOverlay: "0 12px 32px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4)",
   text: "#f9fafb",
-  textMuted: "#9ca3af",
+  // 4.8:1 on a pressed row.
+  textMuted: "#a7adb9",
   success: "#22c55e",
   warning: "#f59e0b",
   // Not the value the previous design system carried for "destructive". That
@@ -94,7 +104,7 @@ const darkColor = {
   /**
    * The border of something you can act on — an input, a select, a picker.
    *
-   * `border` is for separating surfaces, and at 1.35:1 against this page it is right for
+   * `border` is for separating surfaces, and at under 2:1 against this page it is right for
    * a card's edge and too quiet for a control: a search field read as a faint smudge
    * rather than as a box to type in. Non-text contrast wants 3:1 for a component
    * boundary, which this clears.
@@ -115,9 +125,9 @@ const darkColor = {
   navActivePressBg: "rgba(139, 92, 246, 0.36)",
   navMuted: "#a9a5b4",
   navFocus: "rgba(249, 250, 251, 0.6)",
-  // Rows, list items and option cards: a greyed lavender, hover at half the press.
-  rowHoverBg: "rgba(140, 120, 190, 0.12)",
-  rowPressBg: "rgba(140, 120, 190, 0.24)",
+  // Rows, list items and option cards: a greyed lavender, hover at half the press (1.25:1 on a resting row).
+  rowHoverBg: "rgba(140, 120, 190, 0.18)",
+  rowPressBg: "rgba(140, 120, 190, 0.36)",
   // A search match: 9.5:1 text on the mark, which stands out 9.8:1 from an elevated surface.
   markBg: "#c4b5fd",
   markText: "#151927",
@@ -133,11 +143,19 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   bgElevated: "#ffffff",
   surfaceCard: "linear-gradient(180deg, #ffffff 0%, #faf9fd 100%)",
   surfaceNav: "linear-gradient(180deg, #fbfafd 0%, #f2f0f7 100%)",
-  border: "#ddd7e7",
+  // 1.65:1 on the page, 1.6:1 on the nav.
+  border: "#c6bed3",
+  surfaceSubtle: "rgba(21, 25, 39, 0.05)",
+  // Sunk below its white row: a neutral grey, so it never reads as the lavender row hover.
+  surfaceRecessed: "#eeeef1",
+  // White on the page, so the shadow does the lifting and the ring stays quiet (1.5:1).
+  bgOverlay: "#ffffff",
+  borderOverlay: "#d6d0e0",
+  shadowOverlay: "0 12px 32px rgba(21, 25, 39, 0.14), 0 2px 6px rgba(21, 25, 39, 0.08)",
   // The wordmark's own dark, so type and logo agree rather than nearly agreeing.
   text: "#151927",
-  // Dark enough to keep 4.5:1 on a pressed row's tint.
-  textMuted: "#625c6e",
+  // 4.8:1 on a pressed row.
+  textMuted: "#575163",
   success: "#15803d",
   warning: "#b45309",
   // Darker than the dark theme's red for the same reason that one is not the old
@@ -165,7 +183,7 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   accentBorder: "#ddd6fe",
   accentText: "#6d28d9",
   /*
-   * Same intent on a white page, where `border` measured 1.4:1.
+   * Same intent on a white page, where `border` sits under 2:1.
    *
    * Darkened once since: at `#9490a6` it cleared 3:1 on white by four hundredths and
    * fell to 2.85:1 on any surface a shade off it — a panel, a card, a product skin's
@@ -186,9 +204,9 @@ const lightColor: Record<keyof typeof darkColor, string> = {
   navActivePressBg: "rgba(109, 40, 217, 0.2)",
   navMuted: "#5f5a6b",
   navFocus: "rgba(21, 25, 39, 0.55)",
-  // Lighter than the dark theme's: a stronger press pulls muted text under 4.5:1.
-  rowHoverBg: "rgba(140, 120, 190, 0.1)",
-  rowPressBg: "rgba(140, 120, 190, 0.2)",
+  // 1.25:1 hover on a white row.
+  rowHoverBg: "rgba(140, 120, 190, 0.2)",
+  rowPressBg: "rgba(140, 120, 190, 0.4)",
   // 12.6:1 text on the mark.
   markBg: "#ddd6fe",
   markText: "#151927",
@@ -245,15 +263,21 @@ export function halfway(rest: string, pressed: string): string {
  * puts this value straight into `background-color`, which cannot take a gradient.
  * Components that want the gradient reach for the token themselves.
  */
-export function antdThemeFor(mode: ThemeMode): ThemeConfig {
-  const color = mode === "light" ? lightColor : darkColor;
-
+export function antdThemeFor(
+  mode: ThemeMode,
+  color: AppTheme["color"] = mode === "light" ? lightColor : darkColor,
+): ThemeConfig {
   return {
     token: {
       colorPrimary: color.primary,
       colorBgBase: color.bg,
       colorTextBase: color.text,
       colorBorder: color.border,
+      // antd derives these from the page colour, which put card, table and descriptions edges near 1.2:1.
+      colorBorderSecondary: color.border,
+      colorSplit: color.border,
+      colorBorderDisabled: color.border,
+      colorFillAlter: color.surfaceSubtle,
       colorSuccess: color.success,
       colorWarning: color.warning,
       colorError: color.danger,
@@ -268,13 +292,19 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
       colorErrorBg: color.dangerBg,
       colorErrorBorder: color.dangerBorder,
       colorErrorText: color.dangerText,
+      colorInfoBg: color.infoBg,
+      colorInfoBorder: color.infoBorder,
+      colorInfoText: color.infoText,
       // Anything the library draws as a link takes the readable purple, not the fill.
       colorLink: color.primaryText,
       colorLinkHover: color.primaryText,
       borderRadius: tokens.radius.md,
       fontFamily: tokens.font.body,
       colorBgContainer: color.bgElevated,
-      colorBgElevated: color.bgElevated,
+      // Floating surfaces: menus, popups, pickers, dialogs and notices. The ring rides in the shadow so nothing shifts.
+      colorBgElevated: color.bgOverlay,
+      boxShadow: overlayShadow(color),
+      boxShadowSecondary: overlayShadow(color),
     },
     components: {
       Layout: {
@@ -291,6 +321,8 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
       },
       // Empty states in selects, lists and panels: muted, but readable.
       Empty: { colorTextDescription: color.textMuted },
+      // A plain tag takes the data pill's fill; antd's vanished on the light page.
+      Tag: { defaultBg: `${color.text}14` },
       // Menu and option rows hover with the row tint; pressed is `rowPressBg`, in GlobalStyles.
       Dropdown: { controlItemBgHover: color.rowHoverBg },
       /*
@@ -367,7 +399,10 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
             }
           : {}),
       },
+      // An empty box is a control boundary, so it takes the 3:1 field edge, disabled included.
+      Checkbox: { colorBorder: color.borderStrong },
       Radio: {
+        colorBorder: color.borderStrong,
         /*
          * The selected option's label and border are the brand colour used as ink, and
          * antd takes that from `colorPrimary` — which is the fill. On the dark theme the
@@ -410,7 +445,7 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
         darkItemHoverBg: color.navHoverBg,
         darkItemSelectedBg: color.navActiveBg,
         darkItemSelectedColor: color.navActiveText,
-        darkPopupBg: color.bgElevated,
+        darkPopupBg: color.bgOverlay,
         itemColor: color.navText,
         itemHoverColor: color.navHoverText,
         itemHoverBg: color.navHoverBg,
@@ -431,6 +466,11 @@ export function antdThemeFor(mode: ThemeMode): ThemeConfig {
       },
     },
   };
+}
+
+/** A floating surface's 1px ring plus its drop shadow, as one box-shadow. */
+export function overlayShadow(color: Record<keyof typeof darkColor, string>): string {
+  return `0 0 0 1px ${color.borderOverlay}, ${color.shadowOverlay}`;
 }
 
 /**

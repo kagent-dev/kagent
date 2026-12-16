@@ -27,11 +27,36 @@ type SessionQuiescence struct {
 	State      a2a.TaskState
 	Version    int64
 	ExecutorID uuid.UUID
+	// UpgradeTarget is the revision of a pending upgrade with no attempt in
+	// flight. Its Actor may be on either the Session's revision or this one.
+	UpgradeTarget string
+}
+
+// idleSuspendable reports whether idle suspension may act on a READY Session:
+// no lifecycle operation owns it, or an upgrade is pending with no attempt in
+// flight. An upgrade attempt that died can leave the Actor running, and nothing
+// else suspends it until a caller repeats the upgrade.
+func idleSuspendable(ctx context.Context, db dbExecutor, session sessionRow) (bool, error) {
+	if session.State != apiv1.RuntimeState_RUNTIME_STATE_READY.String() {
+		return false, nil
+	}
+	switch session.Operation {
+	case apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE.String():
+		return true, nil
+	case apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE.String():
+		return queryOne(ctx, db, `
+			SELECT executor_expires_at IS NULL OR executor_expires_at <= clock_timestamp()
+			FROM runtime_instance WHERE id = $1
+		`, pgx.RowTo[bool], session.ID)
+	default:
+		return false, nil
+	}
 }
 
 // ReportSessionIdle records that the runtime woke without receiving work. It
 // returns nil once suspension is durably requested, including when it already
-// was. ErrConflict means a lifecycle operation owns the session; ErrFailedPrecondition
+// was. ErrConflict means a lifecycle operation owns the session, except an
+// upgrade with no attempt in flight; ErrFailedPrecondition
 // means a dispatch, a turn without a saved result, or a checkpoint is still in
 // progress. Both are retryable while the runtime stays idle.
 //
@@ -48,7 +73,11 @@ func (c *Client) ReportSessionIdle(ctx context.Context, sessionID string) error 
 		if session.State == apiv1.RuntimeState_RUNTIME_STATE_DELETED.String() {
 			return ErrNotFound
 		}
-		if session.State != apiv1.RuntimeState_RUNTIME_STATE_READY.String() || session.Operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE.String() {
+		suspendable, err := idleSuspendable(ctx, tx, session)
+		if err != nil {
+			return err
+		}
+		if !suspendable {
 			return fmt.Errorf("session lifecycle operation in progress: %w", ErrConflict)
 		}
 		type admission struct {
@@ -119,6 +148,9 @@ func (c *Client) HasPendingSessionQuiescence(ctx context.Context) (bool, error) 
 // older controller. The claim is mirrored onto a pending task boundary so older
 // controllers keep admission closed. ErrNotFound means no claimable work.
 //
+// A Session whose upgrade is pending with no attempt in flight is claimable:
+// the suspension leaves the upgrade as it is for the next attempt to continue.
+//
 // TODO(remove-legacy): see mirrorQuiescenceClaim; removable in release v1.2.x.
 func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence, error) {
 	for {
@@ -135,7 +167,9 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 				  )
 				  AND (s.quiescence_executor_id IS NULL OR s.quiescence_executor_expires_at <= clock_timestamp())
 				  AND i.state = 'RUNTIME_STATE_READY'
-				  AND i.operation = 'RUNTIME_OPERATION_NONE'
+				  AND (i.operation = 'RUNTIME_OPERATION_NONE' OR (i.operation = 'RUNTIME_OPERATION_UPGRADE'
+				      AND EXISTS (SELECT 1 FROM runtime_instance r WHERE r.id = i.id
+				          AND (r.executor_expires_at IS NULL OR r.executor_expires_at <= clock_timestamp()))))
 				  AND (i.dispatch_expires_at IS NULL OR i.dispatch_expires_at <= clock_timestamp())
 				  AND NOT EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = i.id AND state = 'CREATING')
 				  AND NOT EXISTS (SELECT 1 FROM session_task_event WHERE history_id = i.history_id AND NOT published)
@@ -152,7 +186,11 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 			if err != nil {
 				return err
 			}
-			if session.State != apiv1.RuntimeState_RUNTIME_STATE_READY.String() || session.Operation != apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE.String() {
+			suspendable, err := idleSuspendable(ctx, tx, session)
+			if err != nil {
+				return err
+			}
+			if !suspendable {
 				return ErrNotFound
 			}
 			type eligibility struct {
@@ -193,6 +231,11 @@ func (c *Client) ClaimSessionQuiescence(ctx context.Context) (*SessionQuiescence
 				return err
 			}
 			work := &SessionQuiescence{Session: value, ExecutorID: uuid.New()}
+			if session.Operation == apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE.String() {
+				if work.UpgradeTarget, err = sessionUpgradeTarget(ctx, tx, session.ID); err != nil {
+					return err
+				}
+			}
 			if err := latestSettledBoundary(ctx, tx, session, work); err != nil {
 				return err
 			}
@@ -273,7 +316,9 @@ func isSettledTaskState(state a2a.TaskState) bool {
 
 // FinishSessionQuiescence records a suspension outcome and releases the claim
 // in one transaction. A durable snapshot updates the latest settled task boundary,
-// so checkpoints and reverts restore the suspended state. A late finish of a
+// so checkpoints and reverts restore the suspended state. A suspension claimed
+// under a pending upgrade records no snapshot, because the runtime that took it
+// may not be the Session's revision. A late finish of a
 // claim that was taken over or retired is a no-op, and ErrNotFound means the
 // session is gone.
 func (c *Client) FinishSessionQuiescence(ctx context.Context, work *SessionQuiescence, snapshot *SessionTaskSnapshot) error {
@@ -301,7 +346,7 @@ func (c *Client) FinishSessionQuiescence(ctx context.Context, work *SessionQuies
 			// Recovery, deletion, a newer turn, or a takeover retired this claim.
 			return nil
 		}
-		if work.TaskID != "" {
+		if work.TaskID != "" && work.UpgradeTarget == "" {
 			if err := recordQuiescenceSnapshot(ctx, tx, session, work, snapshot); err != nil {
 				return err
 			}

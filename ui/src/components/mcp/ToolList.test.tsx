@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { ThemeProvider } from "@emotion/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { themeFor } from "@/theme/theme";
 import { ToolList } from "./ToolList";
 
@@ -39,15 +39,13 @@ describe("ToolList", () => {
     expect(screen.getByTestId("tool-list-item").textContent).toContain("No description reported.");
   });
 
-  it("links each name and reports which one was followed", async () => {
-    const onSelect = vi.fn();
+  it("links each name to its search", async () => {
     render(
       <ThemeProvider theme={themeFor("dark")}>
         <MemoryRouter>
           <ToolList
             tools={[{ name: "get_pods", description: "Lists pods." }]}
             toolTo={(tool) => `?q=${tool.name}`}
-            onSelect={onSelect}
             highlight={["pods"]}
           />
           <Search />
@@ -56,7 +54,6 @@ describe("ToolList", () => {
     );
     expect(screen.getAllByText("pods", { selector: "mark" })).toHaveLength(2);
     await userEvent.click(screen.getByTestId("tool-list-link"));
-    expect(onSelect).toHaveBeenCalledWith("get_pods");
     expect(screen.getByTestId("search").textContent).toBe("?q=get_pods");
   });
 });

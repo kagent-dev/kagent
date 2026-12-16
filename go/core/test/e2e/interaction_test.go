@@ -33,7 +33,7 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -48,7 +48,7 @@ import (
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
-//go:embed mocks/invoke_agent.json mocks/invoke_golang_hitl_ask_user.json mocks/invoke_mcp_agent.json mocks/invoke_shared_agent.json mocks/invoke_structured_output.json mocks/invoke_native_ask_user.json
+//go:embed mocks/invoke_agent.json mocks/invoke_golang_hitl_ask_user.json mocks/invoke_mcp_agent.json mocks/invoke_shared_agent.json mocks/invoke_called_agent.json mocks/invoke_structured_output.json mocks/invoke_native_ask_user.json
 //go:embed mocks/invoke_mounted_skills.json mocks/invoke_egress_skill.json
 var interactionMocks embed.FS
 
@@ -883,7 +883,7 @@ func newSharedInteractionFixture(t *testing.T, harness testHarness, target strin
 		model := harness.createModel(t, kube, reachableModelURL(t, startMockLLMConfig(t, cfg)), nil)
 		root, child = createClaudeLocalAgentTemplates(t, kube, model, "CLAUDE_LOCAL_SPECIALIST_INSTRUCTION")
 	} else {
-		root, child = createSharedInteractionTemplates(t, harness, startSharedInteractionMock(t))
+		root, child = createLocalSubagentTemplates(t, harness, startSharedInteractionMock(t), "")
 	}
 	return &sharedInteractionFixture{
 		interactionFixture: newInteractionFixtureForTemplate(t, harness, target, root),
@@ -1239,7 +1239,7 @@ func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alp
 	return template.Name, toolName
 }
 
-func createSharedInteractionTemplates(t *testing.T, harness testHarness, modelURL string) (string, string) {
+func createLocalSubagentTemplates(t *testing.T, harness testHarness, modelURL string, mode v1alpha3.SubAgentMode) (string, string) {
 	t.Helper()
 	kube := interactionKubeClient(t)
 	rootModel := harness.createModel(t, kube, modelURL, map[string]string{"X-Kagent-E2E-Agent": "root"})
@@ -1266,7 +1266,7 @@ func createSharedInteractionTemplates(t *testing.T, harness testHarness, modelUR
 			Description:  "Shared agent interaction E2E fixture",
 			SystemPrompt: "Delegate every request to the specialist.",
 			Tools: []v1alpha3.ToolBinding{{SubAgent: &v1alpha3.SubAgentToolBinding{
-				Name: "specialist", Description: "Handles specialist requests",
+				Name: "specialist", Description: "Handles specialist requests", Mode: mode,
 				TemplateRef: &corev1.LocalObjectReference{Name: child.Name},
 			}}},
 		},
@@ -1581,6 +1581,11 @@ func TestAgentA2ACreatesConversation(t *testing.T) {
 		retry := send(initialID)
 		if retry.ContextId != first.ContextId || retry.Id != first.Id {
 			t.Fatalf("retry created another task/conversation: %v vs %v", first, retry)
+		}
+		_, changed := newMessageRequest(t, "What is 3+3?")
+		changed.Tenant, changed.Message.MessageId = fixture.tenant, initialID
+		if _, err := fixture.client.SendMessage(fixture.ctx, changed); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("reused opening ID with changed text: got %v, want %s", err, codes.InvalidArgument)
 		}
 		second := send(uuid.NewString())
 		cleanup(second.ContextId)

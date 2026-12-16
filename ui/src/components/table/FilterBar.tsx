@@ -65,6 +65,8 @@ export interface FilterBarProps {
     /** For screen readers, since the placeholder disappears once typing starts. */
     label: string;
   };
+  /** Controls right after the filters, that act on the rows they narrow. */
+  afterFilters?: ReactNode;
   /** The end of the control row — the "3 of 12" summary, and where it comes from. */
   trailing?: ReactNode;
   /** Prefix for this bar's test ids, so two bars on one page stay distinguishable. */
@@ -80,6 +82,7 @@ export function FilterBar({
   filters,
   view,
   search,
+  afterFilters,
   trailing,
   testId,
 }: FilterBarProps) {
@@ -158,6 +161,8 @@ export function FilterBar({
             />
           </div>
         ))}
+
+        {afterFilters}
 
         {/* Pushed to the row's right edge, so the summary and Refresh sit at its end. */}
         {trailing ? <div css={{ marginInlineStart: "auto" }}>{trailing}</div> : null}

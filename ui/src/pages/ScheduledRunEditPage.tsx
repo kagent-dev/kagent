@@ -5,6 +5,7 @@ import { BackLink } from "@/components/form/BackLink";
 import { invoke } from "@/api/operations";
 import { useApiResource } from "@/api/hooks/useApiResource";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ScheduledRunForm } from "@/components/scheduled-runs/ScheduledRunForm";
 import { buildPath, paths } from "@/router/routes";
 
@@ -47,6 +48,7 @@ export function ScheduledRunEditPage() {
     <BackLink to={paths.scheduledRuns} resource="Schedules" />
     <PageFrame
       title={schedule?.config?.name ? `Edit ${schedule.config.name}` : "Edit schedule"}
+      icon={resourceIcons.schedule}
       description="Changes take effect from the next firing. Executions already accepted continue."
     >
       <Space orientation="vertical" size="middle" css={{ display: "flex" }}>

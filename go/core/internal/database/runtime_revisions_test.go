@@ -583,6 +583,35 @@ func TestRuntimeRevisionPersistsCredentialBindings(t *testing.T) {
 	require.Equal(t, got.Credentials, unchanged.Credentials, "revision credentials are immutable")
 }
 
+func TestRuntimeRevisionHarnessType(t *testing.T) {
+	record := func(t *testing.T, client *Client, harness string) string {
+		t.Helper()
+		revision := RuntimeRevision{Revision: "harness-revision", Namespace: "team", AgentName: "agent", AgentUID: "agent", HarnessType: harness,
+			SourceSnapshot: []byte("{}"), AgentCard: &a2apb.AgentCard{}, EgressDestinations: []string{}, ActorTemplateAtespace: "team", ActorTemplateName: "runtime"}
+		require.NoError(t, recordErr(client.RecordRuntimeRevision(t.Context(), revision, RecordRevisionOptions{})))
+		got, err := client.GetRuntimeRevision(t.Context(), revision.Revision)
+		require.NoError(t, err)
+		return got.HarnessType
+	}
+
+	t.Run("Given a revision recorded without a harness, when it is observed again with one, assert that the harness is stored", func(t *testing.T) {
+		client := NewClient(setupTestDB(t), "public")
+		require.Empty(t, record(t, client, ""))
+
+		stored := record(t, client, "codex")
+
+		require.Equal(t, "codex", stored)
+	})
+
+	t.Run("Given a revision recorded with a harness, when it is observed again with another or none, assert that the harness is unchanged", func(t *testing.T) {
+		client := NewClient(setupTestDB(t), "public")
+		require.Equal(t, "codex", record(t, client, "codex"))
+
+		require.Equal(t, "codex", record(t, client, "claude"))
+		require.Equal(t, "codex", record(t, client, ""))
+	})
+}
+
 func TestRuntimeRevisionRejectsMalformedStoredCredentials(t *testing.T) {
 	revision, err := toRuntimeRevision(runtimeRevisionRow{
 		Revision: "bad-revision",

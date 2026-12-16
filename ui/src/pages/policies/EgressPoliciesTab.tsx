@@ -1,15 +1,16 @@
 import { useMemo } from "react";
 import { Alert, Button, Space, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Pencil } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { Link } from "react-router-dom";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyPath } from "@/components/table/copyFrom";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
 import { byNumber, byText, listTableChange, matchesQuery, paginationFor, sortOrderFor } from "@/components/table/listTable";
-import { linkInk } from "@/components/common/linkStyles";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import {
   apiClient,
@@ -91,12 +92,12 @@ export function EgressPoliciesTab() {
       sorter: byText<PolicyRow>((row) => row.policy.name),
       sortOrder: sortOrderFor(view, "name"),
       render: (_, row) => (
-        <Link
+        <RowLink
           to={buildPath(paths.egressPolicyDetail, { namespace: row.policy.namespace, name: row.policy.name })}
-          css={{ fontFamily: theme.font.mono, ...linkInk(theme) }}
+          data-testid={`egress-policy-link-${row.policy.name}`}
         >
           {row.policy.name}
-        </Link>
+        </RowLink>
       ),
     },
     {
@@ -123,28 +124,22 @@ export function EgressPoliciesTab() {
         row.usedBy === undefined ? <Text css={{ color: theme.color.textMuted }}>—</Text> : row.usedBy,
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 76,
+      width: 64, align: "center",
       render: (_, row) => (
-        <Space size={0}>
-          <Link to={buildPath(paths.egressPolicyEdit, { namespace: row.policy.namespace, name: row.policy.name })}>
-            <Button
-              type="text"
-              size="small"
-              icon={<Pencil size={14} />}
-              data-testid={`edit-${row.policy.name}`}
-              aria-label={`Edit ${egressCopy.kind} ${row.policy.name}`}
-            />
-          </Link>
-          <DeleteResourceButton
-            kind={egressCopy.kind}
-            name={row.policy.ref}
-            description={egressCopy.deleteWarning(row.usedBy)}
-            onDelete={() => apiClient.egressPolicies.remove(row.policy.namespace, row.policy.name)}
-            onDeleted={invalidate}
-          />
-        </Space>
+        <RowActionsMenu
+          kind={egressCopy.kind}
+          namespace={row.policy.namespace}
+          name={row.policy.name}
+          editTo={buildPath(paths.egressPolicyEdit, { namespace: row.policy.namespace, name: row.policy.name })}
+          copyTo={copyPath(paths.egressPolicyNew, row.policy)}
+          remove={{
+            description: egressCopy.deleteWarning(row.usedBy),
+            onDelete: () => apiClient.egressPolicies.remove(row.policy.namespace, row.policy.name),
+            onDeleted: invalidate,
+          }}
+        />
       ),
     },
   ];
@@ -189,6 +184,7 @@ export function EgressPoliciesTab() {
         locale={{
           emptyText: policies.isEmpty ? egressCopy.list.empty : view.isNarrowed ? egressCopy.list.noMatch : " ",
         }}
+        onRow={() => linkRow()}
       />
     </Space>
   );

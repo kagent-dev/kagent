@@ -68,6 +68,27 @@ func TestRevisionDigestExcludesProvenance(t *testing.T) {
 	}
 }
 
+// Recording the harness must not rename the revisions existing Sessions run on.
+func TestRevisionDigestExcludesHarnessType(t *testing.T) {
+	t.Run("Given a compiled revision, when its harness type is set, assert that its identity is unchanged", func(t *testing.T) {
+		revision := &Revision{Namespace: "agents", AgentName: "helper"}
+		without, err := revision.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		revision.HarnessType = HarnessTypeCodex
+		with, err := revision.Digest()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if without != with {
+			t.Fatal("harness type altered runtime revision identity")
+		}
+	})
+}
+
 func TestRevisionDigestIncludesConfig(t *testing.T) {
 	revision := &Revision{Namespace: "agents", AgentName: "helper", ConfigJSON: []byte(`{"version":5,"runtime_telemetry":{"capture_content":false}}`)}
 	first, err := revision.Digest()
@@ -117,6 +138,43 @@ func TestRevisionDigestIncludesCommand(t *testing.T) {
 	if first == second {
 		t.Fatal("command change did not change runtime revision")
 	}
+}
+
+func TestRevisionDigestIncludesCapabilities(t *testing.T) {
+	without, err := (&Revision{CPU: "1", Memory: "1Gi"}).Digest()
+	require.NoError(t, err)
+
+	for _, scenario := range []struct {
+		name     string
+		revision Revision
+	}{
+		{name: "adds a capability", revision: Revision{CPU: "1", Memory: "1Gi", AddCapabilities: []string{"SETUID"}}},
+		{name: "drops a capability", revision: Revision{CPU: "1", Memory: "1Gi", DropCapabilities: []string{"SETUID"}}},
+	} {
+		t.Run("Given a revision without capabilities, when it "+scenario.name+", assert that its digest changes", func(t *testing.T) {
+			digest, err := scenario.revision.Digest()
+
+			require.NoError(t, err)
+			require.NotEqual(t, without, digest)
+		})
+	}
+
+	t.Run("Given a revision that adds a capability, when another drops the same one, assert that their digests differ", func(t *testing.T) {
+		added, err := (&Revision{CPU: "1", Memory: "1Gi", AddCapabilities: []string{"SETUID"}}).Digest()
+		require.NoError(t, err)
+
+		dropped, err := (&Revision{CPU: "1", Memory: "1Gi", DropCapabilities: []string{"SETUID"}}).Digest()
+
+		require.NoError(t, err)
+		require.NotEqual(t, added, dropped)
+	})
+
+	t.Run("Given a revision without capabilities, when its capability lists are empty, assert that its digest is unchanged", func(t *testing.T) {
+		digest, err := (&Revision{CPU: "1", Memory: "1Gi", AddCapabilities: []string{}, DropCapabilities: []string{}}).Digest()
+
+		require.NoError(t, err)
+		require.Equal(t, without, digest, "revisions made before the field existed must keep their digest")
+	})
 }
 
 func TestRevisionDigestIncludesBinaryAgentCard(t *testing.T) {

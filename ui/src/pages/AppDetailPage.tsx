@@ -3,6 +3,7 @@ import { DataPill } from "@/components/form/DataPill";
 import { useTheme } from "@emotion/react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { inlineLink } from "@/components/common/linkStyles";
 import { ToolList } from "@/components/mcp/ToolList";
 import { BackButton } from "@/components/common/BackButton";
@@ -78,7 +79,8 @@ export function AppDetailPage() {
 
   return (
     <PageFrame
-      title={appName || "App"}
+      title={appName ? `App: ${appName}` : "App"}
+      icon={resourceIcons.mcpServer}
       description={match ? `Tool on ${match.server.ref}` : "MCP app detail."}
       actions={
         <Space size={8}>

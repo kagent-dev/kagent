@@ -116,6 +116,9 @@ func (d *ProcessDriver) Args(turn runtime.Turn) []string {
 		"--include-partial-messages",
 		"--strict-mcp-config",
 		"--dangerously-skip-permissions",
+		// Claude Code otherwise records the first request's system prompt and replays
+		// it on every resume, so an upgraded Session would keep its old instructions.
+		"--system-prompt-snapshot", "off",
 	}
 	if d.config.ApprovalBroker != nil {
 		args = append(args,
