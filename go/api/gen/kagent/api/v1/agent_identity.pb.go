@@ -142,8 +142,10 @@ type ResolveAgentIdentityResponse struct {
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Immutable runtime revision pinned to that Session.
 	RuntimeRevision string `protobuf:"bytes,3,opt,name=runtime_revision,json=runtimeRevision,proto3" json:"runtime_revision,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Creator of the bound Session.
+	SessionCreator string `protobuf:"bytes,4,opt,name=session_creator,json=sessionCreator,proto3" json:"session_creator,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ResolveAgentIdentityResponse) Reset() {
@@ -197,6 +199,13 @@ func (x *ResolveAgentIdentityResponse) GetRuntimeRevision() string {
 	return ""
 }
 
+func (x *ResolveAgentIdentityResponse) GetSessionCreator() string {
+	if x != nil {
+		return x.SessionCreator
+	}
+	return ""
+}
+
 var File_kagent_api_v1_agent_identity_proto protoreflect.FileDescriptor
 
 const file_kagent_api_v1_agent_identity_proto_rawDesc = "" +
@@ -214,12 +223,13 @@ const file_kagent_api_v1_agent_identity_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
 	"\x10AnnotationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9c\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc5\x01\n" +
 	"\x1cResolveAgentIdentityResponse\x122\n" +
 	"\x05agent\x18\x01 \x01(\v2\x1c.kagent.api.v1.AgentIdentityR\x05agent\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12)\n" +
-	"\x10runtime_revision\x18\x03 \x01(\tR\x0fruntimeRevision2\x87\x01\n" +
+	"\x10runtime_revision\x18\x03 \x01(\tR\x0fruntimeRevision\x12'\n" +
+	"\x0fsession_creator\x18\x04 \x01(\tR\x0esessionCreator2\x87\x01\n" +
 	"\x14AgentIdentityService\x12o\n" +
 	"\x14ResolveAgentIdentity\x12*.kagent.api.v1.ResolveAgentIdentityRequest\x1a+.kagent.api.v1.ResolveAgentIdentityResponseB=Z;github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1b\x06proto3"
 
