@@ -15,6 +15,7 @@
   - [Tips to get started](#tips-to-get-started)
 - [Requirements for PRs](#requirements-for-prs)
   - [DCO](#dco)
+  - [PR descriptions](#pr-descriptions)
   - [Testing](#testing)
     - [Unit Tests](#unit-tests)
     - [End-to-End (E2E) Tests](#end-to-end-e2e-tests)
@@ -90,7 +91,7 @@ There are two labels:
 
 "Design" doesn't mean you need to write a design doc. For most issues, a few sentences on the issue explaining what you want to change and how is plenty. For bigger changes we may ask for more, see [Large changes](#large-changes-features-refactors). If you already have an approach in mind, put it in the issue when you open it, since that's what we need in order to move it to `ready_for_pr`.
 
-When you open the PR, link the issue in the description (for example, `Fixes #1234`).
+When you open the PR, link the issue in the description. Use `Fixes #1234` if the PR fully resolves the issue, so it closes on merge, or `Part of #1234` if it doesn't, so the issue stays open.
 
 This doesn't apply to:
 
@@ -166,6 +167,17 @@ If you forget to sign off on a commit, your PR will be flagged and blocked from 
 ```shell
 git rebase --signoff main
 ```
+
+### PR descriptions
+
+GitHub's web form fills in [the PR template](.github/pull_request_template.md); when opening a PR from the command line, copy its sections. CI checks that these sections are present:
+
+- **Motivation**: the problem and why it matters, in a few sentences.
+- **Changes**: what the change does and how, as concise bullets. Describe behavior, not file-by-file edits.
+- **Release notes**: user-facing changes, breaking changes, or upgrade steps, as concise bullets. Write `None` if there are none.
+- **Testing**: new or changed tests, and any manual verification.
+
+**Review notes** is optional. If you use an AI agent, self-review the branch with the [`pr-review` skill](.agents/skills/pr-review/SKILL.md) before requesting review, and fix what it finds. Use **Reviewer focus** to point reviewers at the parts that need human judgment, and **Intentional trade-offs** to list deliberate choices so reviewers don't raise them again.
 
 ### Testing
 
@@ -248,7 +260,7 @@ Also backport, case by case:
 ### Code review guidelines
 
 Code can be reviewed by anyone! Even if you are not a maintainer, please feel free to add your comments.
-All code must be reviewed by at least one [maintainer](https://github.com/kagent-dev/community/blob/main/MAINTAINERS.md) before merging. Key requirements:
+All code must be reviewed by at least one [maintainer](https://github.com/kagent-dev/community/blob/main/MAINTAINERS.md) before merging. AI-assisted reviews use the [`pr-review` skill](.agents/skills/pr-review/SKILL.md), so every review ranks findings on the same priority scale and uses the same comment format. Key requirements:
 
 1. **Code Style**
 
