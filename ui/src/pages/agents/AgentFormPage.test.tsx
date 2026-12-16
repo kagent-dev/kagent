@@ -12,12 +12,17 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   success: vi.fn(),
+  egressPolicies: [] as { name: string }[],
   agent: {
     namespace: "kagent",
     name: "helper",
     resource: {
       metadata: { namespace: "kagent", name: "helper", resourceVersion: "3" },
-      spec: { template: { ref: { name: "shared-brain" } }, harnessRef: { name: "kagent-default" } },
+      spec: {
+        template: { ref: { name: "shared-brain" } },
+        harnessRef: { name: "kagent-default" },
+        egressPolicyRefs: undefined as { group?: string; kind?: string; name: string }[] | undefined,
+      },
     },
   },
 }));
@@ -32,7 +37,7 @@ vi.mock("@/api", async (importOriginal) => ({
     namespace && name ? { data: mocks.agent, error: undefined } : { data: undefined, error: undefined },
   useAgentTemplates: () => list([{ name: "shared-brain", modelConfigRef: "kagent/default-model-config" }, { name: "other" }]),
   useHarnesses: () => list([{ name: "kagent-default", runtime: "kagent" }, { name: "fast-lane", runtime: "codex" }]),
-  useNamespaceEgressPolicies: () => list([]),
+  useNamespaceEgressPolicies: () => list(mocks.egressPolicies),
   useInvalidateAgents: () => () => Promise.resolve(),
   useModel: () => ({ data: undefined, error: undefined }),
   useModels: () => list([]),
@@ -69,7 +74,11 @@ function choose(testId: string, option: string) {
   fireEvent.click(screen.getByTitle(option));
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.agent.resource.spec.egressPolicyRefs = undefined;
+  mocks.egressPolicies = [];
+});
 
 afterEach(() => vi.useRealTimers());
 
@@ -219,5 +228,30 @@ describe("agent edit form", () => {
       },
     });
     expect(mocks.success).toHaveBeenCalledWith("Saved agent helper");
+  });
+
+  // A ref to another kind must not show as, or turn into, a same-named EgressPolicy.
+  it("keeps a reference to another kind out of the policy picker and saves it unchanged", async () => {
+    const grant = { group: "example.com", kind: "Grant", name: "search" };
+    const registries = { group: "api.kagent.dev", kind: "EgressPolicy", name: "registries" };
+    mocks.agent.resource.spec.egressPolicyRefs = [grant, registries];
+    mocks.egressPolicies = [{ name: "search" }, { name: "registries" }, { name: "tickets" }];
+    mocks.update.mockImplementation(async (input: { name: string }) => ({ name: input.name }));
+    renderAt("/agents/kagent/helper/edit");
+    const picker = screen.getByTestId("agent-form-egress-refs");
+    expect(within(picker).getByTitle("registries")).toBeInTheDocument();
+    expect(within(picker).queryByTitle("search")).not.toBeInTheDocument();
+
+    choose("agent-form-egress-refs", "tickets");
+    // Names are unique across kinds, so the same-named EgressPolicy cannot be picked.
+    expect(screen.getByTitle("search")).toHaveClass("ant-select-item-option-disabled");
+    fireEvent.click(screen.getByTestId("agent-form-submit"));
+
+    expect(await screen.findByText("Agent list")).toBeInTheDocument();
+    expect(mocks.update.mock.calls[0][0].resource.spec.egressPolicyRefs).toEqual([
+      registries,
+      { name: "tickets" },
+      grant,
+    ]);
   });
 });

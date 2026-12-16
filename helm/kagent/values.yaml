@@ -92,16 +92,6 @@ securityContext:
 # runAsUser: 1000
 
 # ==============================================================================
-# CORE KAGENT COMPONENTS
-# ==============================================================================
-
-# -- Node taints which will be tolerated for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-tolerations: []
-
-# -- Node labels to match for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-nodeSelector: {}
-
-# ==============================================================================
 # DATABASE CONFIGURATION
 # ==============================================================================
 
@@ -204,6 +194,12 @@ config:
     # another message. It is off by default and not rendered, so the default config
     # stays readable by releases that predate the setting.
     # automaticRecovery: false
+    # Set incrementalArtifactSaves: true to let runtimes save a streamed artifact
+    # update without resending its task, and to store it without rewriting the
+    # task. Enable it only once every controller replica runs a release with the
+    # setting. Before rolling back to a release without it, disable it and let
+    # running turns finish. It is off by default and not rendered.
+    # incrementalArtifactSaves: false
     idleTtl: 604800s
     shareMaxTtl: 0s
   sandboxes:
@@ -224,7 +220,8 @@ config:
     secure: true
   telemetry: {}
   runtimeDefaults:
-    # Limits for each agent runtime; Substrate requires both.
+    # Default limits for each agent runtime; a Harness overrides them with
+    # spec.resources. Substrate requires both.
     cpu: "1"
     memory: 1Gi
     # Set idleTimeout to suspend a session runtime that wakes without receiving
@@ -748,7 +745,7 @@ providers:
   annotations: {}
   openAI:
     provider: OpenAI
-    model: "gpt-5-mini"
+    model: "gpt-6.1-terra"
     apiKeySecretRef: kagent-openai
     apiKeySecretKey: OPENAI_API_KEY
     # Provider options rendered into spec.openAI of the generated ModelConfig.

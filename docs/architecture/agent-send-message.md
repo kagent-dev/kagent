@@ -83,9 +83,9 @@ Actor from being suspended before the runtime first saves the task. If the
 reservation is released first, that save fails, so a message the client was
 told failed never runs later.
 
-**Sending the same message again is safe.** Session creation and saved tasks
-are keyed by the message ID, so a retry returns the saved task instead of
-running the turn twice or creating a second conversation.
+**Retrying a task-opening message does not start another turn.** Once the
+opening message is saved, the gateway recognizes its ID in the conversation's
+history. See the [A2A transport guide](a2a-transports.md) for the client retry contract.
 
 **Actors are suspended between turns.** An idle Session costs no compute. The
 router resumes the Actor when the next message arrives, so callers never manage
@@ -142,7 +142,7 @@ before the agent runs.
 ### Client disconnects
 
 The turn keeps running, and the gateway still releases the reservation. Sending
-the same message again returns the saved task.
+the same task-opening message again follows the saved task rather than starting another.
 
 ### Uncertain suspension
 

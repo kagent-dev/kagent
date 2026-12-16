@@ -1,6 +1,7 @@
 package translator_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -107,4 +108,24 @@ func TestCompilerPreservesSharedRuntimeTelemetry(t *testing.T) {
 	want.Provider, want.Model = "openai", "gpt-4"
 	actual := compiled.RuntimeTelemetry(tracing.RuntimeADKGo, "assistant", "team", v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4"})
 	require.Equal(t, want, actual)
+}
+
+func TestRuntimesReceiveTheLogBridgeSwitch(t *testing.T) {
+	t.Run("Given runtimeDefaults.telemetry.bridgeLogs, when an agent is compiled, assert that the harness runtime JSON and the ADK runtime config carry it", func(t *testing.T) {
+		cfg := &configv1.ControllerConfig{}
+		config.DefaultController(cfg)
+		cfg.RuntimeDefaults.Telemetry.Logs = &configv1.OTLPConfig{Endpoint: "http://collector:4317"}
+		cfg.RuntimeDefaults.Telemetry.BridgeLogs = true
+
+		compiled, err := translator.TelemetryConfigFromSettings(cfg.GetRuntimeDefaults().GetTelemetry())
+		require.NoError(t, err)
+		runtimeJSON, err := json.Marshal(compiled.RuntimeTelemetry(tracing.RuntimeClaude, "assistant", "team", v1alpha3.ModelConfigSpec{}))
+		require.NoError(t, err)
+		var harness tracing.RuntimeTelemetry
+		require.NoError(t, json.Unmarshal(runtimeJSON, &harness))
+		require.True(t, harness.ExporterConfig().BridgeLogs, string(runtimeJSON))
+
+		adk := translator.RuntimeConfig(cfg.GetRuntimeDefaults(), "assistant", "team")
+		require.True(t, config.RuntimeTelemetry(adk.GetTelemetry()).ExporterConfig().BridgeLogs)
+	})
 }

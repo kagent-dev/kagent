@@ -185,6 +185,24 @@ func TestExplicitEmptyStringFailsSchemaValidation(t *testing.T) {
 	require.Error(t, config.Validate(cfg))
 }
 
+func TestInlineChartValues(t *testing.T) {
+	for _, component := range []string{"kagent", "substrate", "podCertificate", "atelet"} {
+		t.Run(component, func(t *testing.T) {
+			for _, values := range []string{"{}", "{enabled: false, replicas: 0, args: [], nested: {key: value}}", "[]", "'replicas: 2'"} {
+				cfg := &configv1.CLIConfig{}
+				err := config.Decode([]byte("install: {"+component+": {values: "+values+"}}"), cfg)
+				if values == "[]" || values == "'replicas: 2'" {
+					require.Error(t, err)
+					continue
+				}
+				require.NoError(t, err)
+				config.DefaultCLI(cfg)
+				require.NoError(t, config.Validate(cfg))
+			}
+		})
+	}
+}
+
 func setLogins(cfg *configv1.ControllerConfig) {
 	cfg.Database.Owner = &configv1.DatabaseLoginConfig{UrlFile: "owner-url", Role: "kagent_owner"}
 	cfg.Database.ReadWrite = &configv1.DatabaseLoginConfig{UrlFile: "readwrite-url", Role: "kagent_readwrite"}
@@ -267,6 +285,26 @@ telemetry:
 	require.Equal(t, int32(16), cfg.GetDatabase().GetPool().GetMinConns())
 	require.Equal(t, int32(32), cfg.GetDatabase().GetPool().GetMaxConns())
 	require.Equal(t, map[string]string{"123": "off"}, cfg.GetTelemetry().GetResourceAttributes())
+}
+
+func TestSessionIncrementalArtifactSaves(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"omitted", "{}", false},
+		{"disabled", "sessions: {incrementalArtifactSaves: false}", false},
+		{"enabled", "sessions: {incrementalArtifactSaves: true}", true},
+	} {
+		t.Run("Given controller config with incremental artifact saves "+scenario.name+", when it loads, assert that the setting is preserved", func(t *testing.T) {
+			cfg := &configv1.ControllerConfig{}
+			require.NoError(t, config.Decode([]byte(scenario.input), cfg))
+			config.DefaultController(cfg)
+			setLogins(cfg)
+			require.NoError(t, config.Validate(cfg))
+			require.Equal(t, scenario.want, cfg.GetSessions().GetIncrementalArtifactSaves())
+		})
+	}
 }
 
 func TestYAMLConfigReadsOnlyFirstDocument(t *testing.T) {

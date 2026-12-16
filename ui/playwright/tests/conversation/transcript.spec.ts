@@ -88,18 +88,21 @@ test("conversation: history, sending, streaming, and tool rendering", async ({ p
   });
 
   await test.step("3. its history is already loaded", async () => {
-    // The seeded conversation: a question, a tool call, its result, an answer.
-    await expect(messages).toHaveCount(4);
+    // The seeded conversation: a question, a tool call with its result, an answer.
+    await expect(messages).toHaveCount(3);
     // The rail marks which conversation is open — this one.
     await expect(
       page.getByTestId(`rail-conversation-${instances.ready}`),
     ).toHaveAttribute("data-active", "true");
   });
 
-  await test.step("4. a tool call and its result render as themselves, not as JSON blobs", async () => {
+  await test.step("4. a tool call and its result read as one line, with the JSON one click away", async () => {
     const call = page.getByTestId("conversation-tool-call");
     await expect(call).toHaveCount(1);
     await expect(call).toHaveAttribute("data-tool-name", "k8s_get_events");
+    await expect(call).toHaveAttribute("data-status", "done");
+    await expect(call.getByTestId("conversation-tool-args")).toHaveCount(0);
+    await call.getByRole("button", { name: /Show details/ }).click();
 
     /*
      * Reported as a defect: the payload's properties changed places while the reader
@@ -110,16 +113,17 @@ test("conversation: history, sending, streaming, and tool rendering", async ({ p
      * The fixture supplies `resource` before `namespace` precisely so this asserts
      * the sort rather than the order it was handed.
      */
-    const payload = call.getByTestId("conversation-tool-payload");
+    const payload = call.getByTestId("conversation-tool-args");
     const printed = (await payload.textContent()) ?? "";
     expect(
       printed.indexOf('"namespace"'),
       "a tool's payload should read in a fixed order, whatever order it arrived in",
     ).toBeLessThan(printed.indexOf('"resource"'));
 
-    const result = page.getByTestId("conversation-tool-result");
+    const result = call.getByTestId("conversation-tool-result");
     await expect(result).toHaveCount(1);
     await expect(result).toContainText("liveness probe failed");
+    await call.getByRole("button", { name: /Hide details/ }).click();
   });
 
   await test.step("5. messages are attributed to who said them", async () => {
@@ -157,10 +161,12 @@ test("conversation: history, sending, streaming, and tool rendering", async ({ p
   });
 
   await test.step("9. the turn's tool call and result arrive", async () => {
-    await expect(page.getByTestId("conversation-tool-call")).toHaveCount(2);
-    await expect(
-      page.getByTestId("conversation-tool-result").last(),
-    ).toContainText("3 pods running in kagent");
+    const call = page.getByTestId("conversation-tool-call");
+    await expect(call).toHaveCount(2);
+    await expect(call.last()).toHaveAttribute("data-status", "done");
+    await call.last().getByRole("button", { name: /Show details/ }).click();
+    await expect(call.last().getByTestId("conversation-tool-result")).toContainText("3 pods running in kagent");
+    await call.last().getByRole("button", { name: /Hide details/ }).click();
   });
 
   await test.step("10. the streamed reply lands exactly once", async () => {
@@ -203,11 +209,11 @@ test("conversation: history, sending, streaming, and tool rendering", async ({ p
     // the same messages, saying the same things, in the same order. A count would
     // pass on a transcript that had lost the questions and gained two replies.
     const before = await messages.allInnerTexts();
-    // Twelve: the seeded four, plus four for each turn driven above — the
-    // question, the tool call, its result and the reply. Stated as a number rather
+    // Nine: the seeded three, plus three for each turn driven above — the
+    // question, the tool call with its result, and the reply. Stated as a number rather
     // than read from the page, so a transcript that quietly lost the questions
     // cannot define its own expectation.
-    expect(before.length, "the seeded four plus four for each of two turns").toBe(12);
+    expect(before.length, "the seeded three plus three for each of two turns").toBe(9);
 
     await page.reload();
     await expect(page.getByTestId("conversation-input")).toBeVisible();
@@ -322,7 +328,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
   const button = page.getByTestId("conversation-scroll-bottom");
 
   await test.step("1. at the foot, there is nothing to offer", async () => {
-    await expect(button).toHaveCount(0);
+    await expect(button).toBeHidden();
   });
 
   await test.step("2. scrolling up offers the way back", async () => {
@@ -330,7 +336,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
     await expect(button).toBeVisible({ timeout: 10_000 });
   });
 
-  await test.step("3. and it takes them there", async () => {
+  await test.step("3. and it takes them there, ready to reply", async () => {
     await button.click();
     /*
      * The button going is the assertion, not a scroll offset.
@@ -340,7 +346,8 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
      * thing a reader sees. Measuring the offset instead reads a moving target: a
      * transcript that re-reads itself on a timer changes height under the assertion.
      */
-    await expect(button).toHaveCount(0, { timeout: 10_000 });
+    await expect(button).toBeHidden({ timeout: 10_000 });
+    await expect(page.getByTestId("conversation-input")).toBeFocused();
   });
 
   await test.step("4. and a transcript still growing does not take it away", async () => {
@@ -354,7 +361,7 @@ test("conversation: leaving the foot of a conversation offers a way back to it",
       node.dispatchEvent(new Event("scroll"));
     });
 
-    await expect(button).toHaveCount(0);
+    await expect(button).toBeHidden();
   });
 });
 
@@ -406,7 +413,7 @@ test("conversation: an agent's Markdown renders as elements, not as characters",
   await loadPage(page, AGENT_CONVERSATION);
   // The seeded history, before typing: sending early would race the load rather than
   // the render, and the assertion below is about the render.
-  await expect(page.getByTestId("conversation-message")).toHaveCount(4);
+  await expect(page.getByTestId("conversation-message")).toHaveCount(3);
 
   // Taken before the message is sent, so the wait below is about this turn.
   const turn = await beginTurn(page);
@@ -444,7 +451,7 @@ test("conversation: an agent's Markdown renders as elements, not as characters",
  */
 test("conversation: a mermaid block renders as a diagram, not as source text", async ({ page }) => {
   await loadPage(page, AGENT_CONVERSATION);
-  await expect(page.getByTestId("conversation-message")).toHaveCount(4);
+  await expect(page.getByTestId("conversation-message")).toHaveCount(3);
 
   // The seeded reply's diagram, rendered to an SVG by mermaid.
   const diagram = page.getByTestId("conversation-mermaid");

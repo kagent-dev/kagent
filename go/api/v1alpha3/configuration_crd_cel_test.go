@@ -26,8 +26,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -329,6 +330,148 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("Given a Harness that adds and drops capabilities, when it is created, assert that both lists are stored", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities", HarnessSpec{
+			Kagent: &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{
+				Add: []corev1.Capability{"SETUID", "SETGID"}, Drop: []corev1.Capability{"ALL"},
+			}},
+		})
+		want := harness.Spec.SecurityContext.DeepCopy()
+
+		require.NoError(t, cl.Create(ctx, harness))
+
+		stored := &Harness{}
+		require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(harness), stored))
+		require.Equal(t, want, stored.Spec.SecurityContext)
+	})
+
+	manyCapabilities := make([]corev1.Capability, 65)
+	for i := range manyCapabilities {
+		manyCapabilities[i] = corev1.Capability(fmt.Sprintf("NAME_%d", i))
+	}
+	for _, scenario := range []struct {
+		name, id     string
+		capabilities HarnessCapabilities
+		want         string
+	}{
+		{
+			name: "adds a capability Substrate does not allow", id: "add-not-allowed",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "NET_ADMIN"}},
+			want:         `Unsupported value: "NET_ADMIN"`,
+		},
+		{
+			name: "adds ALL", id: "add-all",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"ALL"}},
+			want:         `Unsupported value: "ALL"`,
+		},
+		{
+			name: "adds a capability twice", id: "add-twice",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETUID"}},
+			want:         `Duplicate value: "SETUID"`,
+		},
+		{
+			name: "drops a capability twice", id: "drop-twice",
+			capabilities: HarnessCapabilities{Drop: []corev1.Capability{"KILL", "KILL"}},
+			want:         `Duplicate value: "KILL"`,
+		},
+		{
+			name: "drops more capabilities than Substrate accepts", id: "drop-too-many",
+			capabilities: HarnessCapabilities{Drop: manyCapabilities},
+			want:         "must have at most 64 items",
+		},
+	} {
+		t.Run("Given a Harness that "+scenario.name+", when it is created, assert that admission rejects it", func(t *testing.T) {
+			harness := validHarness(namespace, "capabilities-"+scenario.id, HarnessSpec{
+				Kagent:          &KagentHarness{},
+				SecurityContext: &HarnessSecurityContext{Capabilities: &scenario.capabilities},
+			})
+
+			err := cl.Create(ctx, harness)
+
+			require.ErrorContains(t, err, scenario.want)
+		})
+	}
+
+	t.Run("Given a Harness that drops a name that is not a Linux capability, when it is created, assert that it is stored for Substrate to judge", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities-drop-unknown", HarnessSpec{
+			Kagent:          &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{Drop: []corev1.Capability{"NOT_A_CAPABILITY"}}},
+		})
+
+		require.NoError(t, cl.Create(ctx, harness))
+	})
+
+	t.Run("Harness runtime resources", func(t *testing.T) {
+		createHarness := func(t *testing.T, name string, resources map[string]any) (*unstructured.Unstructured, error) {
+			t.Helper()
+			harness := validHarness(namespace, name, HarnessSpec{Kagent: &KagentHarness{}})
+			harness.SetGroupVersionKind(GroupVersion.WithKind("Harness"))
+			data, err := json.Marshal(harness)
+			require.NoError(t, err)
+			object := &unstructured.Unstructured{}
+			require.NoError(t, object.UnmarshalJSON(data))
+			require.NoError(t, unstructured.SetNestedMap(object.Object, resources, "spec", "resources"))
+			return object, cl.Create(ctx, object)
+		}
+		quantity := func(value *resource.Quantity) string {
+			if value == nil {
+				return ""
+			}
+			return value.String()
+		}
+
+		for i, scenario := range []struct {
+			name       string
+			resources  map[string]any
+			wantCPU    string
+			wantMemory string
+		}{
+			{
+				name:      "Given a kagent Harness, when it is created with CPU and memory limits, assert that both limits are stored",
+				resources: map[string]any{"cpu": "500m", "memory": "2Gi"},
+				wantCPU:   "500m", wantMemory: "2Gi",
+			},
+			{
+				name:      "Given a kagent Harness, when it is created with an integer CPU limit, assert that only the CPU limit is stored",
+				resources: map[string]any{"cpu": int64(2)},
+				wantCPU:   "2",
+			},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				object, err := createHarness(t, fmt.Sprintf("resources-accepted-%d", i), scenario.resources)
+				require.NoError(t, err)
+				stored := &Harness{}
+				require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(object), stored))
+				require.NotNil(t, stored.Spec.Resources)
+				require.Equal(t, scenario.wantCPU, quantity(stored.Spec.Resources.CPU))
+				require.Equal(t, scenario.wantMemory, quantity(stored.Spec.Resources.Memory))
+			})
+		}
+
+		for i, scenario := range []struct {
+			name       string
+			resources  map[string]any
+			wantReject string
+		}{
+			{
+				name:       "Given a kagent Harness, when it is created with a zero CPU limit, assert that admission rejects it",
+				resources:  map[string]any{"cpu": "0"},
+				wantReject: "cpu must be positive",
+			},
+			{
+				name:       "Given a kagent Harness, when it is created with a negative memory limit, assert that admission rejects it",
+				resources:  map[string]any{"memory": "-1Gi"},
+				wantReject: "memory must be positive",
+			},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				_, err := createHarness(t, fmt.Sprintf("resources-rejected-%d", i), scenario.resources)
+				require.ErrorContains(t, err, scenario.wantReject)
+			})
+		}
+	})
+
 	cases := []struct {
 		name       string
 		object     ctrlclient.Object
@@ -470,6 +613,23 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name:   "AgentTemplate accepts outputSchemaStrict true with outputSchemaFrom",
 			object: unstructuredStrictTemplate(namespace, "strict-true-schema-from", true, nil, &ConfigMapKeyReference{Name: "schemas", Key: "output.json"}),
+		},
+		{
+			name:   "AgentTemplate accepts an AsTool subagent",
+			object: subAgentTemplate(namespace, "subagent-call", SubAgentModeAsTool),
+		},
+		{
+			name:   "AgentTemplate accepts a Handoff subagent",
+			object: subAgentTemplate(namespace, "subagent-handoff", SubAgentModeHandoff),
+		},
+		{
+			name:   "AgentTemplate accepts a subagent without mode",
+			object: subAgentTemplate(namespace, "subagent-default", ""),
+		},
+		{
+			name:       "AgentTemplate rejects an unknown subagent mode",
+			object:     subAgentTemplate(namespace, "subagent-isolated", SubAgentMode("Isolated")),
+			wantReject: "Unsupported value",
 		},
 		{
 			name: "AgentTemplate admits other MCP server kinds for the controller to reject",
@@ -745,6 +905,12 @@ func validAgentTemplate(namespace, name string, tools []ToolBinding) *AgentTempl
 			Tools:       tools,
 		},
 	}
+}
+
+func subAgentTemplate(namespace, name string, mode SubAgentMode) *AgentTemplate {
+	return validAgentTemplate(namespace, name, []ToolBinding{{SubAgent: &SubAgentToolBinding{
+		Name: "reviewer", Description: "Reviews work.", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Mode: mode,
+	}}})
 }
 
 func unstructuredStrictTemplate(namespace, name string, strict bool, schema *apiextensionsv1.JSON, schemaFrom *ConfigMapKeyReference) ctrlclient.Object {

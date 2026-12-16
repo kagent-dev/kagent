@@ -1,0 +1,86 @@
+{
+  "openai": [
+    {
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": "delegate identity check"
+        }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "id": "review",
+                  "type": "function",
+                  "function": {
+                    "name": "reviewer",
+                    "arguments": "{\"request\": \"check identity\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "user",
+          "content": "check identity"
+        }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "id": "identity",
+                  "type": "function",
+                  "function": {
+                    "name": "identity",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "tool",
+          "content": ""
+        }
+      },
+      "response": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "done"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    }
+  ],
+  "listen_addr": "127.0.0.1:0"
+}

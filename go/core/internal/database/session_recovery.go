@@ -209,11 +209,15 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 		ID      string
 		Data    []byte
 		Version *int64
+		Pending [][]byte
 	}
 	// A wait is captured when an event recording the snapshot follows the task's
 	// latest event.
 	tasks, err := queryMany(ctx, tx, `
-		SELECT t.id, t.data, latest.sequence AS version
+		SELECT t.id, t.data, latest.sequence AS version,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
 		FROM session_task t
 		LEFT JOIN LATERAL (SELECT MAX(sequence) AS sequence FROM session_task_event e
 		    WHERE e.history_id = t.history_id AND e.task_id = t.id) latest ON TRUE
@@ -233,7 +237,7 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 		if interrupted.Version == nil {
 			return fmt.Errorf("interrupted Session task %s has no events", interrupted.ID)
 		}
-		task, err := unmarshalSessionTask(interrupted.Data)
+		task, err := currentSessionTask(interrupted.Data, interrupted.Pending)
 		if err != nil {
 			return err
 		}
