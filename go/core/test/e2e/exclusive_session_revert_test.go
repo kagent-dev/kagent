@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,9 +17,13 @@ import (
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/kagent-dev/mockllm"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -26,6 +31,7 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
 
@@ -66,8 +72,8 @@ func crashDuringTurn(t *testing.T, harness testHarness, target string) *crashedT
 
 // blockTurnOnOwnWorker completes one turn, then holds the second turn's model
 // call open indefinitely. It returns once the Actor runs that turn on a worker
-// that hosts no other Actor.
-func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string) *crashedTurn {
+// that hosts no other Actor. configure adjusts the second turn's request.
+func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string, configure ...func(*a2a.SendMessageRequest)) *crashedTurn {
 	t.Helper()
 	cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_agent.json", interactionMocks)
 	require.NoError(t, err)
@@ -111,7 +117,12 @@ func blockTurnOnOwnWorker(t *testing.T, harness testHarness, target string) *cra
 	require.NoError(t, err)
 	crash.namespace, crash.name = session.GetSession().GetAgent().GetRef().GetNamespace(), substrate.ActorName(fixture.sessionID)
 	blockNext.Store(true)
-	_, turn := newMessageRequest(t, "What is 2+2?")
+	request := &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("What is 2+2?"))}
+	for _, adjust := range configure {
+		adjust(request)
+	}
+	turn, err := pbconv.ToProtoSendMessageRequest(request)
+	require.NoError(t, err)
 	turn.Tenant, turn.Message.ContextId = fixture.tenant, fixture.sessionID
 	var turnCtx context.Context
 	turnCtx, crash.stopTurn = context.WithCancel(fixture.ctx)
@@ -287,4 +298,103 @@ func TestExclusiveSessionSendRecoversCrashedRuntime(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, healthy.Session.State)
 	})
+}
+
+// Exclusive: it deletes a worker pod, which would crash unrelated Actors, and a
+// controller-wide setting requires setup and cleanup rollouts.
+//
+// A worker is lost during a turn and the client sends nothing more: it waits on
+// the task's push notification, as a client that polls or subscribes would wait
+// on the task. Background recovery fails the turn and notifies the client, the
+// interrupted send names the lost runtime, and the Session can then be deleted
+// without force. Background recovery runs only for this test, so the other crash
+// tests keep recovering through their own revert or send.
+func TestExclusiveSessionCrashSettlesTurnWithoutClient(t *testing.T) {
+	target := interactionTarget(t)
+	updateControllerConfig(t, target, func(cfg *configv1.ControllerConfig) {
+		cfg.Sessions.AutomaticRecovery = true
+		cfg.Sessions.AutomaticRecoveryInterval = durationpb.New(5 * time.Second)
+	})
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		callbackURL, callbacks := startPushCallbacks(t)
+		crash := blockTurnOnOwnWorker(t, harness, target, func(request *a2a.SendMessageRequest) {
+			request.Config = &a2a.SendMessageConfig{PushConfig: &a2a.PushConfig{URL: callbackURL}}
+		})
+		// A zero grace period kills the runtime without letting it drain.
+		crash.deleteWorker(t, new(int64(0)))
+
+		var failed *a2a.TaskStatusUpdateEvent
+		select {
+		case failed = <-callbacks:
+		case <-time.After(2 * time.Minute):
+			t.Fatal("no push notification for the interrupted turn")
+		}
+		require.Equal(t, a2a.TaskStateFailed, failed.Status.State)
+		require.Equal(t, crash.fixture.sessionID, failed.ContextID)
+		stored, err := crash.fixture.client.GetTask(crash.fixture.ctx, &a2apb.GetTaskRequest{Tenant: crash.fixture.tenant, Id: string(failed.TaskID)})
+		require.NoError(t, err)
+		require.Equal(t, a2apb.TaskState_TASK_STATE_FAILED, stored.GetStatus().GetState())
+
+		var interrupted sentTurn
+		select {
+		case interrupted = <-crash.turnDone:
+		case <-time.After(time.Minute):
+			t.Fatal("the interrupted send never returned")
+		}
+		if interrupted.err != nil {
+			// The send failed before recovery settled the task.
+			require.Contains(t, []string{"KAGENT_RUNTIME_CRASHED", "KAGENT_RUNTIME_UNAVAILABLE"}, errorInfoReason(interrupted.err),
+				"the interrupted send must name the lost runtime: %v", interrupted.err)
+		} else {
+			require.Equal(t, a2apb.TaskState_TASK_STATE_FAILED, interrupted.response.GetTask().GetStatus().GetState())
+		}
+
+		// Deleting while Substrate still reverts the Actor is a retryable race, so
+		// let the recovery finish first.
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			current, err := crash.fixture.sessions.GetSession(crash.fixture.ctx, &apiv1.GetSessionRequest{SessionId: crash.fixture.sessionID})
+			if assert.NoError(collect, err) {
+				assert.Equal(collect, apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE, current.GetSession().GetOperation())
+			}
+		}, time.Minute, 200*time.Millisecond)
+		_, err = crash.fixture.sessions.DeleteSession(crash.fixture.ctx, &apiv1.DeleteSessionRequest{SessionId: crash.fixture.sessionID})
+		require.NoError(t, err, "a Session whose turn the crash ended needs no force to delete")
+	})
+}
+
+// startPushCallbacks serves a push notification receiver the controller can
+// reach and returns its URL and the status updates it receives. It does not
+// verify signatures; TestSessionHTTPPushNotifications covers those.
+func startPushCallbacks(t *testing.T) (string, <-chan *a2a.TaskStatusUpdateEvent) {
+	t.Helper()
+	callbacks := make(chan *a2a.TaskStatusUpdateEvent, 8)
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var envelope struct {
+			StatusUpdate *a2a.TaskStatusUpdateEvent `json:"statusUpdate"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&envelope); err != nil || envelope.StatusUpdate == nil {
+			http.Error(w, "invalid A2A callback", http.StatusBadRequest)
+			return
+		}
+		callbacks <- envelope.StatusUpdate
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	require.NoError(t, receiver.Listener.Close())
+	var err error
+	receiver.Listener, err = net.Listen("tcp", "0.0.0.0:0")
+	require.NoError(t, err)
+	receiver.Start()
+	t.Cleanup(receiver.Close)
+	return reachableServerURL(t, receiver.URL, "/callback"), callbacks
+}
+
+// errorInfoReason returns the kagent reason in a gRPC error's A2A ErrorInfo
+// metadata, or "" when it carries none.
+func errorInfoReason(err error) string {
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == a2a.ProtocolDomain {
+			return info.Metadata["reason"]
+		}
+	}
+	return ""
 }

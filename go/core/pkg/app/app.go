@@ -378,7 +378,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	memory := memoryservice.NewService(store, authorizer)
 	quiescenceWake := make(chan struct{}, 1)
 	pushWake := make(chan struct{}, 1)
-	sessionWorkflow := sessionsvc.NewActorWorkflow(store, actors, quiescenceWake, quiescenceInterval, otel.GetMeterProvider())
+	sessionWorkflow := sessionsvc.NewActorWorkflow(store, actors, quiescenceWake, pushWake, quiescenceInterval, otel.GetMeterProvider())
 	var summaryWake chan struct{}
 	sessionOptions := []sessionsvc.Option{sessionsvc.WithShareMaxTTL(cfg.GetSessions().GetShareMaxTtl().AsDuration())}
 	if summariesOn {
@@ -400,6 +400,15 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	if err := manager.Add(expiration); err != nil {
 		return fmt.Errorf("register session expiration worker: %w", err)
 	}
+	if cfg.GetSessions().GetAutomaticRecovery() {
+		crashSweeper, err := sessionsvc.NewCrashSweeper(store, sessionWorkflow, cfg.GetSessions().GetAutomaticRecoveryInterval().AsDuration())
+		if err != nil {
+			return err
+		}
+		if err := manager.Add(crashSweeper); err != nil {
+			return fmt.Errorf("register session crash sweeper: %w", err)
+		}
+	}
 	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionOptions...)
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
 	gatewayDialer, err := a2agateway.NewRuntimeDialer(
@@ -410,7 +419,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	agents := kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.Agent{}, &kagentv1alpha3.AgentList{}, "Agent")
-	interactions := sessionsvc.NewInteractionService(store, agents, sessions, cfg.GetPush().GetAllowHttp(), cfg.GetSessions().GetAutomaticRecovery())
+	interactions := sessionsvc.NewInteractionService(store, agents, sessions, sessionWorkflow, cfg.GetPush().GetAllowHttp(), cfg.GetSessions().GetAutomaticRecovery())
 	pushSender := sessionsvc.NewHTTPPushSender(cfg.GetPush().GetSendTimeout().AsDuration(),
 		cfg.GetPush().GetAllowHttp(), cfg.GetPush().GetAllowPrivateNetworks())
 	if pushSigner != nil {

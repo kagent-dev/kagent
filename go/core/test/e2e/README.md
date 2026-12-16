@@ -37,6 +37,11 @@ runtime and sandbox tools.
 
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
+The setting also recovers crashes in the background, every
+`config.sessions.automaticRecoveryInterval`. CI sets that to `3600s`, so the tests
+that recover a crash through their own revert or send are not recovered first;
+for local runs, install with the same value. `TestExclusiveSessionCrashSettlesTurnWithoutClient`
+covers background recovery and sets its own `5s` interval for its duration.
 
 CI sets `config.sessions.incrementalArtifactSaves: true` in the gVisor jobs and
 leaves it off in the microVM jobs, so every test that streams runs with artifact
@@ -225,7 +230,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-rc.1 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.5 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
