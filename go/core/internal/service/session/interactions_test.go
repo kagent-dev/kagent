@@ -33,6 +33,10 @@ type interactionTestStore struct {
 	reservedIDs []string
 }
 
+func (s *interactionTestStore) GetRuntimeRevision(context.Context, string) (*database.RuntimeRevision, error) {
+	return &database.RuntimeRevision{}, nil
+}
+
 func (s *interactionTestStore) ReserveSessionDispatch(_ context.Context, _ string, _ uuid.UUID, initialMessageID string) error {
 	s.reservedIDs = append(s.reservedIDs, initialMessageID)
 	return s.dispatchErr

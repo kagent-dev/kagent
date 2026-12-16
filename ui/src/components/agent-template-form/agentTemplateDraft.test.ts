@@ -85,6 +85,17 @@ describe("the agent template draft", () => {
     expect(spec.promptTemplate).toEqual(template.resource.spec.promptTemplate);
   });
 
+  it("keeps an MCP binding's allowed headers through an edit", () => {
+    const template = templateWithExtras();
+    template.resource.spec.tools = [
+      { mcp: { server: { kind: "RemoteMCPServer", name: "tools" }, allowedHeaders: ["X-Tenant-Id"] } },
+    ];
+
+    const spec = specFromDraft(draftFromTemplate(template), template.resource.spec);
+
+    expect(spec.tools?.[0]?.mcp?.allowedHeaders).toEqual(["X-Tenant-Id"]);
+  });
+
   it("round-trips a sub-agent's mode and sends only AsTool", () => {
     const template = templateWithExtras();
     template.resource.spec.tools = [

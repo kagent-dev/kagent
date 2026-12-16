@@ -331,6 +331,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	if !testColumnExists(t, dsn, "runtime_revision", "token_passthrough_targets") || !testColumnExists(t, dsn, "agent_runtime_revision", "token_passthrough_targets") {
 		t.Fatal("runtime and agent revisions must expose passthrough targets")
 	}
+	if !testColumnExists(t, dsn, "agent_runtime_revision", "forwarded_headers") {
+		t.Fatal("agent revisions must expose forwarded headers")
+	}
 	for _, table := range []string{"agent_definition", "sandbox_template_definition"} {
 		if !testColumnExists(t, dsn, table, "grant_destinations") || !testColumnExists(t, dsn, table, "grant_credentials") {
 			t.Fatalf("%s source grants are missing", table)

@@ -33,7 +33,8 @@ harness.
 
 Credentials use [Substrate gateway injection](../../../docs/architecture/credential-injection.md).
 AWS IAM keys and Vertex service-account keys require local signing and are rejected
-by the compiler. Harness environment entries accept only literal values.
+by the compiler. Harness environment entries accept only literal values. The
+compiler also rejects RemoteMCPServer `tokenPassthrough` and MCP binding `allowedHeaders`.
 
 Production runs retain Claude's native retry defaults. E2E fixtures opt into
 zero retries through an internal test switch while upstream denial handling

@@ -82,6 +82,10 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	forwardedHeaders, err := translator.ForwardedHeaders(compiled.MCPTools)
+	if err != nil {
+		return nil, err
+	}
 	compiled.Egress = append(compiled.Egress, telemetryConfig.Destinations(environment)...)
 	compiled.Egress = append(compiled.Egress, c.settings.GetControlPlaneUrl())
 	slices.Sort(compiled.Egress)
@@ -94,6 +98,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		SkillImages:    compiled.SkillImages,
 		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: slices.Compact(compiled.Egress),
+		ForwardedHeaders: forwardedHeaders,
 	}}, nil
 }
 

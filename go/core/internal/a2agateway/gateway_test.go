@@ -144,6 +144,9 @@ func (s *gatewayTestStore) ListSessions(_ context.Context, query database.Sessio
 }
 
 func (s *gatewayTestStore) GetRuntimeRevision(context.Context, string) (*database.RuntimeRevision, error) {
+	if s.revision == nil {
+		return &database.RuntimeRevision{}, nil
+	}
 	return s.revision, nil
 }
 
@@ -213,6 +216,7 @@ type gatewayTestRuntime struct {
 	sendCalls      int
 	sentTaskID     a2atype.TaskID
 	sentConfig     *a2atype.SendMessageConfig
+	sentParams     a2aclient.ServiceParams
 	onSend         func() error
 	onStream       func(*a2atype.SendMessageRequest)
 }
@@ -242,8 +246,9 @@ func (r *gatewayTestRuntime) SubscribeToTask(context.Context, a2aclient.ServiceP
 	}
 }
 
-func (r *gatewayTestRuntime) SendMessage(_ context.Context, _ a2aclient.ServiceParams, req *a2atype.SendMessageRequest) (a2atype.SendMessageResult, error) {
+func (r *gatewayTestRuntime) SendMessage(_ context.Context, params a2aclient.ServiceParams, req *a2atype.SendMessageRequest) (a2atype.SendMessageResult, error) {
 	r.sent = true
+	r.sentParams = params
 	r.sendCalls++
 	r.sentTaskID = req.Message.TaskID
 	r.sentConfig = req.Config

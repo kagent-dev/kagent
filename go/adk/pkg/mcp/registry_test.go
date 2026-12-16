@@ -256,8 +256,68 @@ func a2aCtx(headers map[string][]string) context.Context {
 	return ctx
 }
 
-// TestAllowedRequestHeaders_ForwardsMatchingHeaders verifies that headers listed
-// in allowedHeaders are forwarded when they are present in the A2A CallContext.
+// a2aCallCtx is a2aCtx inside a tool listing or call that lasts for the test.
+func a2aCallCtx(t *testing.T, headers map[string][]string) context.Context {
+	t.Helper()
+	ctx, end := startCallScope(a2aCtx(headers))
+	t.Cleanup(end)
+	return ctx
+}
+
+func TestAllowedRequestHeadersOnlyOnCallRequests(t *testing.T) {
+	t.Parallel()
+	caller := map[string][]string{"X-Tenant-Id": {"acme"}}
+	t.Run("Given a binding that allows X-Tenant-Id, when the runtime POSTs during a tool call, assert that the caller's value is sent", func(t *testing.T) {
+		t.Parallel()
+
+		got := roundTripTenantHeader(t, a2aCallCtx(t, caller), http.MethodPost)
+
+		if len(got) != 1 || got[0] != "acme" {
+			t.Fatalf("X-Tenant-Id = %q, want [acme]", got)
+		}
+	})
+	ended, end := startCallScope(a2aCtx(caller))
+	end()
+	for _, scenario := range []struct {
+		name   string
+		ctx    context.Context
+		method string
+	}{
+		{name: "the session's event stream GET during a tool call", ctx: a2aCallCtx(t, caller), method: http.MethodGet},
+		{name: "the session's DELETE during a tool call", ctx: a2aCallCtx(t, caller), method: http.MethodDelete},
+		{name: "a POST on the session context after the opening call ended", ctx: ended, method: http.MethodPost},
+		{name: "a POST outside any tool call", ctx: a2aCtx(caller), method: http.MethodPost},
+	} {
+		t.Run("Given a binding that allows X-Tenant-Id, when the runtime sends "+scenario.name+", assert that the header is withheld", func(t *testing.T) {
+			t.Parallel()
+
+			got := roundTripTenantHeader(t, scenario.ctx, scenario.method)
+
+			if len(got) != 0 {
+				t.Fatalf("X-Tenant-Id = %q, want it withheld", got)
+			}
+		})
+	}
+}
+
+func roundTripTenantHeader(t *testing.T, ctx context.Context, method string) []string {
+	t.Helper()
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Values("X-Tenant-Id")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	rt := &headerRoundTripper{base: newTestTransport(t), allowedHeaders: []string{"X-Tenant-Id"}}
+	req, _ := http.NewRequestWithContext(ctx, method, srv.URL, nil)
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip failed: %v", err)
+	}
+	resp.Body.Close()
+	return got
+}
+
 func TestAllowedRequestHeaders_ForwardsMatchingHeaders(t *testing.T) {
 	t.Parallel()
 	var capturedAuth, capturedCustom, capturedStatic string
@@ -270,7 +330,7 @@ func TestAllowedRequestHeaders_ForwardsMatchingHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := a2aCtx(map[string][]string{
+	ctx := a2aCallCtx(t, map[string][]string{
 		"Authorization": {"Bearer token123"},
 		"X-Custom":      {"custom-value"},
 		"X-Ignored":     {"should-not-appear"},
@@ -282,7 +342,7 @@ func TestAllowedRequestHeaders_ForwardsMatchingHeaders(t *testing.T) {
 		allowedHeaders: []string{"Authorization", "X-Custom"},
 	}
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("RoundTrip failed: %v", err)
@@ -312,7 +372,7 @@ func TestAllowedRequestHeaders_StaticOverridesDynamic(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := a2aCtx(map[string][]string{
+	ctx := a2aCallCtx(t, map[string][]string{
 		"Authorization": {"Bearer incoming"},
 	})
 
@@ -322,7 +382,7 @@ func TestAllowedRequestHeaders_StaticOverridesDynamic(t *testing.T) {
 		allowedHeaders: []string{"Authorization"},
 	}
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("RoundTrip failed: %v", err)
@@ -375,7 +435,7 @@ func TestAllowedRequestHeaders_IgnoresNonAllowed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := a2aCtx(map[string][]string{
+	ctx := a2aCallCtx(t, map[string][]string{
 		"X-Ignored": {"should-not-appear"},
 	})
 
@@ -384,7 +444,7 @@ func TestAllowedRequestHeaders_IgnoresNonAllowed(t *testing.T) {
 		allowedHeaders: []string{"Authorization"},
 	}
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("RoundTrip failed: %v", err)
@@ -753,7 +813,7 @@ func TestDynamicHeaders_OverridePropagatedAndAllowedHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := a2aCtx(map[string][]string{
+	ctx := a2aCallCtx(t, map[string][]string{
 		"Authorization": {"Bearer incoming"},
 		"X-Custom":      {"custom-from-request"},
 	})
@@ -770,7 +830,7 @@ func TestDynamicHeaders_OverridePropagatedAndAllowedHeaders(t *testing.T) {
 		},
 	}
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("RoundTrip failed: %v", err)

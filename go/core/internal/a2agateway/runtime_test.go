@@ -8,6 +8,7 @@ import (
 	"time"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -96,4 +97,31 @@ func TestRuntimeDialerRoutesUnaryAndStreamingCalls(t *testing.T) {
 			t.Fatal("runtime did not receive every call")
 		}
 	}
+}
+
+type headerTestAuth struct {
+	auth.AuthProvider
+}
+
+func (headerTestAuth) UpstreamAuth(req *http.Request, _ auth.Session, _ string) error {
+	req.Header.Set("Authorization", "Bearer gateway")
+	req.Header.Set("X-Tenant-Id", "authenticated-tenant")
+	return nil
+}
+
+func TestUpstreamAuthReplacesForwardedCallerValues(t *testing.T) {
+	t.Run("Given a forwarded caller header that the authenticator also sets, when the gateway calls the runtime, assert that only the authenticator's value is sent", func(t *testing.T) {
+		interceptor := &upstreamAuthInterceptor{authenticator: headerTestAuth{}, session: &apiv1.Session{Id: "session"}, targetActor: "team/actor"}
+		req := &a2aclient.Request{Method: "SendMessage", BaseURL: "runtime", ServiceParams: a2aclient.ServiceParams{
+			"x-tenant-id": {"caller-tenant"},
+			"x-region":    {"eu-west-1"},
+		}}
+
+		_, _, err := interceptor.Before(auth.AuthSessionTo(t.Context(), auth.ControlPlaneSession{}), req)
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"authenticated-tenant"}, req.ServiceParams.Get("x-tenant-id"))
+		require.Equal(t, []string{"Bearer gateway"}, req.ServiceParams.Get("authorization"))
+		require.Equal(t, []string{"eu-west-1"}, req.ServiceParams.Get("x-region"))
+	})
 }
