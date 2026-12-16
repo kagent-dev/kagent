@@ -134,9 +134,10 @@ type ModelCall struct {
 	// ErrorType is the harness's own error category for a failed call, such as
 	// Claude Code's rate_limit. Empty means the harness gave none.
 	ErrorType string
-	// ServerAddress and ServerPort are the model endpoint the call went to.
-	// Empty or zero means the driver reports none; the runtime then uses the
-	// endpoint the agent is compiled against.
+	// ServerAddress and ServerPort are the model endpoint the call went to. A
+	// driver that sets ServerAddress must also set ServerPort. Empty or zero
+	// means the driver reports none; the runtime then uses the endpoint the
+	// agent is compiled against.
 	ServerAddress string
 	ServerPort    int
 	// Retries is how many times the harness retried the call after a transient error.

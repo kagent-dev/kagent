@@ -4107,7 +4107,7 @@ refinements:
       - /tmp/my.sock
       key: server.address
       note: |
-        The host of the endpoint the agent is compiled against, from the ModelConfig base URL or the provider default. It is the configured endpoint, not one observed per request.
+        The host of the model endpoint. The runtime knows it from the ModelConfig base URL or the provider default, or from the driver. It is the configured endpoint, not one observed per request. When the base URL points at a gateway, this is the gateway, since the harness cannot see past it (kagent-dev/kagent#3983).
       provenance:
         source: https://opentelemetry.io/schemas/1.44.0
       requirement_level:
@@ -4125,7 +4125,7 @@ refinements:
       provenance:
         source: https://opentelemetry.io/schemas/1.44.0
       requirement_level:
-        conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
+        conditionally_required: If `server.address` is set.
       sampling_relevant: true
       stability: stable
       type: int

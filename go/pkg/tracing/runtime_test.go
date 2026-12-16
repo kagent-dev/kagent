@@ -22,7 +22,7 @@ func TestRuntimeTelemetryValidate(t *testing.T) {
 		{name: "adk go", telemetry: RuntimeTelemetry{Runtime: RuntimeADKGo, AgentName: "a-h", AgentNamespace: "kagent"}},
 		{name: "model identity", telemetry: RuntimeTelemetry{Runtime: RuntimeCodex, AgentName: "a-h", AgentNamespace: "kagent", Provider: "openai", Model: "gpt-5.2-codex"}},
 		{name: "model endpoint", telemetry: RuntimeTelemetry{Provider: "openai", Model: "gpt-5", ServerAddress: "api.openai.com", ServerPort: 443}},
-		{name: "model endpoint without port", telemetry: RuntimeTelemetry{ServerAddress: "api.openai.com"}},
+		{name: "address without port", telemetry: RuntimeTelemetry{ServerAddress: "api.openai.com"}, wantError: true},
 		{name: "port without address", telemetry: RuntimeTelemetry{ServerPort: 443}, wantError: true},
 		{name: "port out of range", telemetry: RuntimeTelemetry{ServerAddress: "api.openai.com", ServerPort: 65536}, wantError: true},
 		{name: "negative port", telemetry: RuntimeTelemetry{ServerAddress: "api.openai.com", ServerPort: -1}, wantError: true},

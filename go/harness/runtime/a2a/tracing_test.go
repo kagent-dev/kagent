@@ -701,10 +701,6 @@ func TestModelCallRecordsTheModelEndpoint(t *testing.T) {
 			name: "driver endpoint wins", compiled: compiled, wantAddress: "llm.internal", wantPort: 8443,
 			call: runtime.ModelCall{ServerAddress: "llm.internal", ServerPort: 8443, Start: start, End: start},
 		},
-		{
-			name: "address without port", compiled: tracing.RuntimeTelemetry{ServerAddress: "llm.internal"}, wantAddress: "llm.internal",
-			call: runtime.ModelCall{Start: start, End: start},
-		},
 		{name: "no endpoint", call: runtime.ModelCall{Start: start, End: start}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

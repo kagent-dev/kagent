@@ -222,8 +222,8 @@ func (t RuntimeTelemetry) Validate() error {
 	if t.ServerPort < 0 || t.ServerPort > 65535 {
 		return fmt.Errorf("telemetry server port must be between 0 and 65535")
 	}
-	if t.ServerPort != 0 && t.ServerAddress == "" {
-		return fmt.Errorf("telemetry server port requires a server address")
+	if (t.ServerAddress == "") != (t.ServerPort == 0) {
+		return fmt.Errorf("telemetry server address and port must be set together")
 	}
 	if t.MaxCaptureBytes < 0 || t.MaxCaptureBytes > MaxCaptureBytes {
 		return fmt.Errorf("telemetry capture limit must be between 0 and %d bytes", MaxCaptureBytes)
