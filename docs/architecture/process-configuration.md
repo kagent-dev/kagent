@@ -159,88 +159,6 @@ immediately. Signing-state migrations must complete before signer initialization
 See [push notifications](a2a-push-notifications.md) for mounts, rotation timing,
 and retry behavior.
 
-### TLS listener
-
-The controller serves its API on one plaintext listener, `server.bindAddress`.
-Setting `server.tls` adds a second listener that serves the same gRPC and HTTP
-API over TLS:
-
-```yaml
-server:
-  bindAddress: :8083
-  tls:
-    bindAddress: :8444
-    certFile: /run/kagent-controller-tls/credential-bundle.pem
-    keyFile: /run/kagent-controller-tls/credential-bundle.pem
-```
-
-`certFile` and `keyFile` may name one PEM bundle holding the key and the chain.
-The controller re-reads the files when they change, so a rotating certificate
-needs no restart; if a rewrite cannot be loaded, it keeps serving the last key
-pair that did. The listener authenticates the server only. Callers are
-authenticated exactly as on the plaintext listener, so runtimes still present
-the Actor JWT that the Substrate egress gateway injects.
-
-The plaintext listener stays because a runtime revision records the
-control-plane URL it was compiled with. Existing sessions keep calling that URL
-until their Agent is recompiled, so both listeners must serve during a switch
-to HTTPS, and switching back is a URL change.
-
-The Helm chart always sets `server.tls`. It mounts a Substrate ServiceDNS pod
-certificate for `<fullname>-controller.<namespace>.svc` in the controller,
-serves TLS on `controller.tls.port` (8444), and opens that port on the pod and
-the Service. It leaves `runtimeDefaults.controlPlaneUrl` on the plaintext
-listener. The port must differ from the plaintext port and the metrics port; the
-chart rejects a clash. The certificate needs Substrate's pod certificate
-controller and ServiceDNS signer.
-Setting `config.runtimeDefaults.controlPlaneUrl` to
-`https://<fullname>-controller.<namespace>.svc:<port>` compiles new runtime
-revisions against the TLS port. The host has no cluster domain because the
-ServiceDNS signer issues the certificate for that name only.
-
-Changing `runtimeDefaults.controlPlaneUrl` between listeners of the same
-controller Service does not interrupt existing Sessions. A Session's runtime
-keeps calling the URL its revision was built with, and the egress gateway adds
-the Actor JWT to every URL in a revision that is on the current control-plane
-host, whatever its scheme or port. `<service>.<namespace>.svc` and
-`<service>.<namespace>.svc.<clusterDomain>` count as the same host. A Session
-built with the plaintext URL therefore keeps using plaintext after runtimes
-switch to HTTPS, and one built with the HTTPS URL keeps using the TLS port after
-a switch back. The change produces a new revision for every Agent; each Session
-reports it as
-`available_revision`, and
-[`kagent session upgrade`](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
-moves the Session onto the new URL. Moving the control plane to a different host
-is the exception: Sessions built with the old host lose the Actor JWT and must
-be upgraded.
-
-Cluster DNS answers only the full name,
-`<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses
-any query name that the egress policy does not list. A runtime's resolver
-reaches the full name by appending its search domains, so when a revision's
-control-plane URL is a `<service>.<namespace>.svc` host, its egress rule is
-paired with a rule for the same host under `runtimeDefaults.clusterDomain`
-(`global.clusterDomain` in Helm, default `cluster.local`). Only the
-control-plane rule is paired; other destinations still need full names. The
-paired rule is a copy of the first, so it injects the same Actor JWT and neither
-name reaches the control plane without it. A revision that does not list the
-control plane, such as a Sandbox's, gets neither rule. The paired name is derived from the
-cluster domain each time an egress policy is built; it is not part of the
-revision. Set the cluster domain once: after it changes, an Agent whose
-control-plane URL is a `.svc` name no longer matches its immutable ActorTemplate
-and reports `ActorTemplateConflict`.
-
-A runtime never connects to the controller directly. The Substrate egress
-gateway terminates the runtime's TLS with its interception certificate, which
-the runtime trusts through `SSL_CERT_FILE`, and opens its own TLS connection to
-the controller. The gateway therefore has to trust the ServiceDNS CA. The
-Substrate chart's `atenetEgress.serviceDNSHostname` names the hosts the gateway
-verifies against that CA. It defaults to `*.kagent.svc`, and the kagent CLI
-sets it to `*.<namespace>.svc` for the namespace it installs into. A Helm
-install into another namespace has to set it on the Substrate release before
-pointing runtimes at the TLS port; otherwise new sessions cannot reach the control
-plane. `gatewayUrl` is not changed by either value.
-
 Config files use `sigs.k8s.io/yaml.YAMLToJSONStrict` followed by Go's
 `protojson.Unmarshal`. Protovalidate checks the schema after command-line overrides
 and application defaults are applied. Parsing follows those libraries:
@@ -283,6 +201,87 @@ for compilation and upgrade behavior.
 The controller loads and validates once, then passes typed settings to owners.
 Reconciliation and request handling do not read application settings from env.
 Configuration changes require a process restart.
+
+## Controller TLS listener
+
+The controller serves its API on a plaintext listener, `server.bindAddress`.
+Setting `server.tls` adds a second listener that serves the same gRPC and HTTP
+API over TLS:
+
+```yaml
+server:
+  bindAddress: :8083
+  tls:
+    bindAddress: :8444
+    certFile: /run/kagent-controller-tls/credential-bundle.pem
+    keyFile: /run/kagent-controller-tls/credential-bundle.pem
+```
+
+`certFile` and `keyFile` may name the same PEM bundle. The controller reloads
+them when they change and keeps the last working pair if a new one cannot be
+loaded, so a rotating certificate needs no restart.
+
+TLS authenticates the server only. Callers authenticate as they do on the
+plaintext listener: runtimes present the Actor JWT that the Substrate egress
+gateway injects.
+
+The Helm chart always enables the listener. It mounts a Substrate ServiceDNS pod
+certificate for `<fullname>-controller.<namespace>.svc` and serves TLS on
+`controller.tls.port` (8444), which must differ from the plaintext and metrics
+ports. Runtimes still default to the plaintext URL.
+
+### Moving runtimes to HTTPS
+
+Set `config.runtimeDefaults.controlPlaneUrl` to
+`https://<fullname>-controller.<namespace>.svc:8444`. Use the `.svc` name
+without the cluster domain; the certificate covers only that name. Changing
+`controlPlaneUrl` does not change `gatewayUrl`.
+
+Existing Sessions are not interrupted, in either direction:
+
+- A Session keeps calling the URL its revision was built with, and both
+  listeners keep serving.
+- The egress gateway injects the Actor JWT for every URL in a revision that is
+  on the current control-plane host, whatever its scheme or port.
+  `<service>.<namespace>.svc` and `<service>.<namespace>.svc.<clusterDomain>`
+  count as the same host.
+- The change produces a new revision for every Agent. Each Session reports it as
+  `available_revision`, and
+  [`kagent session upgrade`](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
+  moves the Session onto the new URL.
+
+Moving the control plane to a different host is the exception: Sessions built
+with the old host lose the Actor JWT and must be upgraded.
+
+### Gateway trust
+
+A runtime never connects to the controller directly. The Substrate egress
+gateway terminates the runtime's TLS with its interception certificate, which
+the runtime trusts through `SSL_CERT_FILE`, and opens its own TLS connection to
+the controller. The gateway therefore has to trust the ServiceDNS CA.
+
+The Substrate chart's `atenetEgress.serviceDNSHostname` names the hosts the
+gateway verifies against that CA. It defaults to `*.kagent.svc`, and the kagent
+CLI sets it to `*.<namespace>.svc` for the namespace it installs into. A Helm
+install into another namespace has to set it on the Substrate release before
+moving runtimes to HTTPS; otherwise new Sessions cannot reach the control plane.
+
+### Control-plane DNS name
+
+Cluster DNS answers only the full name,
+`<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses
+any name the egress policy does not list. A runtime's resolver reaches the full
+name from the `.svc` name through its search domains, so the policy has to list
+both. When a revision's control-plane URL uses the `.svc` name, its egress rule
+gets a copy for the full name, built from `runtimeDefaults.clusterDomain`
+(`global.clusterDomain` in Helm, default `cluster.local`).
+
+- The copy injects the same Actor JWT, so neither name reaches the control plane
+  without it.
+- Only the control-plane rule gets a copy. Other destinations still need full
+  names.
+- A revision that does not list the control plane, such as a Sandbox's, gets
+  neither rule.
 
 ## Runtimes
 

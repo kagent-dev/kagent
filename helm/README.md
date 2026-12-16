@@ -465,22 +465,27 @@ validation commands, defaults, and runtime configuration.
 
 ### Controller TLS
 
-The controller serves its API over TLS on a second port (`controller.tls.port`,
-8444) with a rotating Substrate ServiceDNS certificate. The plaintext port keeps
-serving, and the TLS port must differ from it and from the metrics port. The
-certificate comes from the Substrate pod certificate controller and its
-ServiceDNS signer, which the Substrate chart installs; without them the
-controller pod waits on its certificate volume. A `LoadBalancer` controller
-Service exposes the TLS port too. Runtimes keep using the plaintext port until
-`config.runtimeDefaults.controlPlaneUrl` is set to
-`https://<fullname>-controller.<namespace>.svc:8444`, without the cluster domain;
-new runtime revisions then call the TLS port. Existing Sessions keep working on
-the URL they were built with, in either direction, and move to the new one with
-`kagent session upgrade`. The Substrate egress gateway verifies the controller
-against the ServiceDNS CA for hosts that match the Substrate chart's
-`atenetEgress.serviceDNSHostname` (default `*.kagent.svc`), so set that value
-when kagent runs in another namespace. See
-[TLS listener](../docs/architecture/process-configuration.md#tls-listener).
+The controller also serves its API over TLS on `controller.tls.port` (8444),
+with a rotating Substrate ServiceDNS certificate. The plaintext port keeps
+serving, and runtimes use it by default.
+
+- The TLS port must differ from the plaintext port and the metrics port. A
+  `LoadBalancer` controller Service exposes it too.
+- The certificate comes from the Substrate pod certificate controller and its
+  ServiceDNS signer, which the Substrate chart installs. Without them the
+  controller pod waits on its certificate volume.
+- To move runtimes to HTTPS, set `config.runtimeDefaults.controlPlaneUrl` to
+  `https://<fullname>-controller.<namespace>.svc:8444`, without the cluster
+  domain. New runtime revisions then call the TLS port. Existing Sessions keep
+  working on the URL they were built with, in either direction, and move to the
+  new one with `kagent session upgrade`.
+- The Substrate egress gateway verifies the controller against the ServiceDNS CA
+  for hosts that match the Substrate chart's `atenetEgress.serviceDNSHostname`
+  (default `*.kagent.svc`). Set that value when kagent runs in another
+  namespace.
+
+See
+[Controller TLS listener](../docs/architecture/process-configuration.md#controller-tls-listener).
 
 ## Upgrading
 
