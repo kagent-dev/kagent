@@ -324,9 +324,11 @@ type ADKModelConfig struct {
 	Model                 string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
 	Headers               map[string]string      `protobuf:"bytes,2,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	TlsInsecureSkipVerify *bool                  `protobuf:"varint,3,opt,name=tls_insecure_skip_verify,json=tlsInsecureSkipVerify,proto3,oneof" json:"tls_insecure_skip_verify,omitempty"`
-	TlsCaCertPath         *string                `protobuf:"bytes,4,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
-	TlsDisableSystemCas   *bool                  `protobuf:"varint,5,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
-	ApiKeyPassthrough     bool                   `protobuf:"varint,6,opt,name=api_key_passthrough,json=apiKeyPassthrough,proto3" json:"api_key_passthrough,omitempty"`
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsCaCertPath *string `protobuf:"bytes,4,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsDisableSystemCas *bool `protobuf:"varint,5,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
+	ApiKeyPassthrough   bool  `protobuf:"varint,6,opt,name=api_key_passthrough,json=apiKeyPassthrough,proto3" json:"api_key_passthrough,omitempty"`
 	// Types that are valid to be assigned to Provider:
 	//
 	//	*ADKModelConfig_Openai
@@ -396,6 +398,7 @@ func (x *ADKModelConfig) GetTlsInsecureSkipVerify() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKModelConfig) GetTlsCaCertPath() string {
 	if x != nil && x.TlsCaCertPath != nil {
 		return *x.TlsCaCertPath
@@ -403,6 +406,7 @@ func (x *ADKModelConfig) GetTlsCaCertPath() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKModelConfig) GetTlsDisableSystemCas() bool {
 	if x != nil && x.TlsDisableSystemCas != nil {
 		return *x.TlsDisableSystemCas
@@ -594,20 +598,23 @@ func (*ADKModelConfig_Foundry) isADKModelConfig_Provider() {}
 func (*ADKModelConfig_Mistral) isADKModelConfig_Provider() {}
 
 type ADKOpenAI struct {
-	state               protoimpl.MessageState  `protogen:"open.v1"`
-	BaseUrl             string                  `protobuf:"bytes,1,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
-	FrequencyPenalty    *float64                `protobuf:"fixed64,2,opt,name=frequency_penalty,json=frequencyPenalty,proto3,oneof" json:"frequency_penalty,omitempty"`
-	MaxTokens           *int64                  `protobuf:"varint,3,opt,name=max_tokens,json=maxTokens,proto3,oneof" json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int64                  `protobuf:"varint,4,opt,name=max_completion_tokens,json=maxCompletionTokens,proto3,oneof" json:"max_completion_tokens,omitempty"`
-	N                   *int64                  `protobuf:"varint,5,opt,name=n,proto3,oneof" json:"n,omitempty"`
-	PresencePenalty     *float64                `protobuf:"fixed64,6,opt,name=presence_penalty,json=presencePenalty,proto3,oneof" json:"presence_penalty,omitempty"`
-	ReasoningEffort     *string                 `protobuf:"bytes,7,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
-	Seed                *int64                  `protobuf:"varint,8,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
-	Temperature         *float64                `protobuf:"fixed64,9,opt,name=temperature,proto3,oneof" json:"temperature,omitempty"`
-	Timeout             *durationpb.Duration    `protobuf:"bytes,10,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	TopP                *float64                `protobuf:"fixed64,11,opt,name=top_p,json=topP,proto3,oneof" json:"top_p,omitempty"`
-	ApiFormat           string                  `protobuf:"bytes,12,opt,name=api_format,json=apiFormat,proto3" json:"api_format,omitempty"`
-	TokenExchange       *ADKTokenExchangeConfig `protobuf:"bytes,13,opt,name=token_exchange,json=tokenExchange,proto3" json:"token_exchange,omitempty"`
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	BaseUrl             string                 `protobuf:"bytes,1,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	FrequencyPenalty    *float64               `protobuf:"fixed64,2,opt,name=frequency_penalty,json=frequencyPenalty,proto3,oneof" json:"frequency_penalty,omitempty"`
+	MaxTokens           *int64                 `protobuf:"varint,3,opt,name=max_tokens,json=maxTokens,proto3,oneof" json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int64                 `protobuf:"varint,4,opt,name=max_completion_tokens,json=maxCompletionTokens,proto3,oneof" json:"max_completion_tokens,omitempty"`
+	N                   *int64                 `protobuf:"varint,5,opt,name=n,proto3,oneof" json:"n,omitempty"`
+	PresencePenalty     *float64               `protobuf:"fixed64,6,opt,name=presence_penalty,json=presencePenalty,proto3,oneof" json:"presence_penalty,omitempty"`
+	ReasoningEffort     *string                `protobuf:"bytes,7,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
+	Seed                *int64                 `protobuf:"varint,8,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
+	Temperature         *float64               `protobuf:"fixed64,9,opt,name=temperature,proto3,oneof" json:"temperature,omitempty"`
+	Timeout             *durationpb.Duration   `protobuf:"bytes,10,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	TopP                *float64               `protobuf:"fixed64,11,opt,name=top_p,json=topP,proto3,oneof" json:"top_p,omitempty"`
+	ApiFormat           string                 `protobuf:"bytes,12,opt,name=api_format,json=apiFormat,proto3" json:"api_format,omitempty"`
+	// Deprecated: no controller sets this. GDC token exchange runs at the egress gateway.
+	//
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TokenExchange *ADKTokenExchangeConfig `protobuf:"bytes,13,opt,name=token_exchange,json=tokenExchange,proto3" json:"token_exchange,omitempty"`
 	// Sends strict with this value on structured output requests.
 	StrictOutputSchema bool `protobuf:"varint,14,opt,name=strict_output_schema,json=strictOutputSchema,proto3" json:"strict_output_schema,omitempty"`
 	unknownFields      protoimpl.UnknownFields
@@ -728,6 +735,7 @@ func (x *ADKOpenAI) GetApiFormat() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKOpenAI) GetTokenExchange() *ADKTokenExchangeConfig {
 	if x != nil {
 		return x.TokenExchange
@@ -742,6 +750,7 @@ func (x *ADKOpenAI) GetStrictOutputSchema() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 type ADKTokenExchangeConfig struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Source:
@@ -808,6 +817,7 @@ type ADKTokenExchangeConfig_GdchServiceAccount struct {
 
 func (*ADKTokenExchangeConfig_GdchServiceAccount) isADKTokenExchangeConfig_Source() {}
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 type ADKGDCHTokenExchangeConfig struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ServiceAccountPath string                 `protobuf:"bytes,1,opt,name=service_account_path,json=serviceAccountPath,proto3" json:"service_account_path,omitempty"`
@@ -1614,10 +1624,12 @@ type ADKHTTPConnectionParams struct {
 	SseReadTimeout        *durationpb.Duration   `protobuf:"bytes,4,opt,name=sse_read_timeout,json=sseReadTimeout,proto3" json:"sse_read_timeout,omitempty"`
 	TerminateOnClose      *bool                  `protobuf:"varint,5,opt,name=terminate_on_close,json=terminateOnClose,proto3,oneof" json:"terminate_on_close,omitempty"`
 	TlsInsecureSkipVerify *bool                  `protobuf:"varint,6,opt,name=tls_insecure_skip_verify,json=tlsInsecureSkipVerify,proto3,oneof" json:"tls_insecure_skip_verify,omitempty"`
-	TlsCaCertPath         *string                `protobuf:"bytes,7,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
-	TlsDisableSystemCas   *bool                  `protobuf:"varint,8,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsCaCertPath *string `protobuf:"bytes,7,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsDisableSystemCas *bool `protobuf:"varint,8,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ADKHTTPConnectionParams) Reset() {
@@ -1692,6 +1704,7 @@ func (x *ADKHTTPConnectionParams) GetTlsInsecureSkipVerify() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKHTTPConnectionParams) GetTlsCaCertPath() string {
 	if x != nil && x.TlsCaCertPath != nil {
 		return *x.TlsCaCertPath
@@ -1699,6 +1712,7 @@ func (x *ADKHTTPConnectionParams) GetTlsCaCertPath() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKHTTPConnectionParams) GetTlsDisableSystemCas() bool {
 	if x != nil && x.TlsDisableSystemCas != nil {
 		return *x.TlsDisableSystemCas
@@ -1713,10 +1727,12 @@ type ADKSSEConnectionParams struct {
 	Timeout               *durationpb.Duration   `protobuf:"bytes,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	SseReadTimeout        *durationpb.Duration   `protobuf:"bytes,4,opt,name=sse_read_timeout,json=sseReadTimeout,proto3" json:"sse_read_timeout,omitempty"`
 	TlsInsecureSkipVerify *bool                  `protobuf:"varint,5,opt,name=tls_insecure_skip_verify,json=tlsInsecureSkipVerify,proto3,oneof" json:"tls_insecure_skip_verify,omitempty"`
-	TlsCaCertPath         *string                `protobuf:"bytes,6,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
-	TlsDisableSystemCas   *bool                  `protobuf:"varint,7,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsCaCertPath *string `protobuf:"bytes,6,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsDisableSystemCas *bool `protobuf:"varint,7,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ADKSSEConnectionParams) Reset() {
@@ -1784,6 +1800,7 @@ func (x *ADKSSEConnectionParams) GetTlsInsecureSkipVerify() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKSSEConnectionParams) GetTlsCaCertPath() string {
 	if x != nil && x.TlsCaCertPath != nil {
 		return *x.TlsCaCertPath
@@ -1791,6 +1808,7 @@ func (x *ADKSSEConnectionParams) GetTlsCaCertPath() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKSSEConnectionParams) GetTlsDisableSystemCas() bool {
 	if x != nil && x.TlsDisableSystemCas != nil {
 		return *x.TlsDisableSystemCas
@@ -2140,13 +2158,15 @@ type ADKEmbeddingConfig struct {
 	BaseUrl               string                 `protobuf:"bytes,3,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	ApiKeyPassthrough     bool                   `protobuf:"varint,4,opt,name=api_key_passthrough,json=apiKeyPassthrough,proto3" json:"api_key_passthrough,omitempty"`
 	TlsInsecureSkipVerify *bool                  `protobuf:"varint,5,opt,name=tls_insecure_skip_verify,json=tlsInsecureSkipVerify,proto3,oneof" json:"tls_insecure_skip_verify,omitempty"`
-	TlsCaCertPath         *string                `protobuf:"bytes,6,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
-	TlsDisableSystemCas   *bool                  `protobuf:"varint,7,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
-	Endpoint              string                 `protobuf:"bytes,8,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	Deployment            string                 `protobuf:"bytes,9,opt,name=deployment,proto3" json:"deployment,omitempty"`
-	ApiVersion            string                 `protobuf:"bytes,10,opt,name=api_version,json=apiVersion,proto3" json:"api_version,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsCaCertPath *string `protobuf:"bytes,6,opt,name=tls_ca_cert_path,json=tlsCaCertPath,proto3,oneof" json:"tls_ca_cert_path,omitempty"`
+	// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
+	TlsDisableSystemCas *bool  `protobuf:"varint,7,opt,name=tls_disable_system_cas,json=tlsDisableSystemCas,proto3,oneof" json:"tls_disable_system_cas,omitempty"`
+	Endpoint            string `protobuf:"bytes,8,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	Deployment          string `protobuf:"bytes,9,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	ApiVersion          string `protobuf:"bytes,10,opt,name=api_version,json=apiVersion,proto3" json:"api_version,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ADKEmbeddingConfig) Reset() {
@@ -2214,6 +2234,7 @@ func (x *ADKEmbeddingConfig) GetTlsInsecureSkipVerify() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKEmbeddingConfig) GetTlsCaCertPath() string {
 	if x != nil && x.TlsCaCertPath != nil {
 		return *x.TlsCaCertPath
@@ -2221,6 +2242,7 @@ func (x *ADKEmbeddingConfig) GetTlsCaCertPath() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in kagent/config/v1/adk.proto.
 func (x *ADKEmbeddingConfig) GetTlsDisableSystemCas() bool {
 	if x != nil && x.TlsDisableSystemCas != nil {
 		return *x.TlsDisableSystemCas
@@ -3095,13 +3117,13 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"sub_agents\x18\x11 \x03(\v2 .kagent.config.v1.ADKAgentConfigR\tsubAgents\x129\n" +
 	"\x06output\x18\x12 \x01(\v2!.kagent.config.v1.ADKOutputConfigR\x06output\x12<\n" +
 	"\x04mode\x18\x14 \x01(\x0e2\x1e.kagent.config.v1.ADKAgentModeB\b\xbaH\x05\x82\x01\x02\x10\x01R\x04modeB\t\n" +
-	"\a_stream\"\xa1\t\n" +
+	"\a_stream\"\xa9\t\n" +
 	"\x0eADKModelConfig\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12G\n" +
 	"\aheaders\x18\x02 \x03(\v2-.kagent.config.v1.ADKModelConfig.HeadersEntryR\aheaders\x12<\n" +
-	"\x18tls_insecure_skip_verify\x18\x03 \x01(\bH\x01R\x15tlsInsecureSkipVerify\x88\x01\x01\x12,\n" +
-	"\x10tls_ca_cert_path\x18\x04 \x01(\tH\x02R\rtlsCaCertPath\x88\x01\x01\x128\n" +
-	"\x16tls_disable_system_cas\x18\x05 \x01(\bH\x03R\x13tlsDisableSystemCas\x88\x01\x01\x12.\n" +
+	"\x18tls_insecure_skip_verify\x18\x03 \x01(\bH\x01R\x15tlsInsecureSkipVerify\x88\x01\x01\x120\n" +
+	"\x10tls_ca_cert_path\x18\x04 \x01(\tB\x02\x18\x01H\x02R\rtlsCaCertPath\x88\x01\x01\x12<\n" +
+	"\x16tls_disable_system_cas\x18\x05 \x01(\bB\x02\x18\x01H\x03R\x13tlsDisableSystemCas\x88\x01\x01\x12.\n" +
 	"\x13api_key_passthrough\x18\x06 \x01(\bR\x11apiKeyPassthrough\x125\n" +
 	"\x06openai\x18\n" +
 	" \x01(\v2\x1b.kagent.config.v1.ADKOpenAIH\x00R\x06openai\x12E\n" +
@@ -3121,7 +3143,7 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\bprovider\x12\x05\xbaH\x02\b\x01B\x1b\n" +
 	"\x19_tls_insecure_skip_verifyB\x13\n" +
 	"\x11_tls_ca_cert_pathB\x19\n" +
-	"\x17_tls_disable_system_cas\"\xb8\b\n" +
+	"\x17_tls_disable_system_cas\"\xbc\b\n" +
 	"\tADKOpenAI\x12\x19\n" +
 	"\bbase_url\x18\x01 \x01(\tR\abaseUrl\x12I\n" +
 	"\x11frequency_penalty\x18\x02 \x01(\x01B\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\x00@)\x00\x00\x00\x00\x00\x00\x00\xc0H\x00R\x10frequencyPenalty\x88\x01\x01\x12+\n" +
@@ -3138,8 +3160,8 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\atimeout\x121\n" +
 	"\x05top_p\x18\v \x01(\x01B\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00H\bR\x04topP\x88\x01\x01\x12B\n" +
 	"\n" +
-	"api_format\x18\f \x01(\tB#\xbaH r\x1eR\x00R\x0fchatCompletionsR\tresponsesR\tapiFormat\x12O\n" +
-	"\x0etoken_exchange\x18\r \x01(\v2(.kagent.config.v1.ADKTokenExchangeConfigR\rtokenExchange\x120\n" +
+	"api_format\x18\f \x01(\tB#\xbaH r\x1eR\x00R\x0fchatCompletionsR\tresponsesR\tapiFormat\x12S\n" +
+	"\x0etoken_exchange\x18\r \x01(\v2(.kagent.config.v1.ADKTokenExchangeConfigB\x02\x18\x01R\rtokenExchange\x120\n" +
 	"\x14strict_output_schema\x18\x0e \x01(\bR\x12strictOutputSchema:\x94\x01\xbaH\x90\x01\x1a\x8d\x01\n" +
 	"\x13openai.token_limits\x12;max_tokens and max_completion_tokens are mutually exclusive\x1a9!has(this.max_tokens) || !has(this.max_completion_tokens)B\x14\n" +
 	"\x12_frequency_penaltyB\r\n" +
@@ -3150,13 +3172,13 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\x11_reasoning_effortB\a\n" +
 	"\x05_seedB\x0e\n" +
 	"\f_temperatureB\b\n" +
-	"\x06_top_p\"\x8b\x01\n" +
+	"\x06_top_p\"\x8f\x01\n" +
 	"\x16ADKTokenExchangeConfig\x12`\n" +
-	"\x14gdch_service_account\x18\x01 \x01(\v2,.kagent.config.v1.ADKGDCHTokenExchangeConfigH\x00R\x12gdchServiceAccountB\x0f\n" +
-	"\x06source\x12\x05\xbaH\x02\b\x01\"|\n" +
+	"\x14gdch_service_account\x18\x01 \x01(\v2,.kagent.config.v1.ADKGDCHTokenExchangeConfigH\x00R\x12gdchServiceAccount:\x02\x18\x01B\x0f\n" +
+	"\x06source\x12\x05\xbaH\x02\b\x01\"\x80\x01\n" +
 	"\x1aADKGDCHTokenExchangeConfig\x129\n" +
 	"\x14service_account_path\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x12serviceAccountPath\x12#\n" +
-	"\baudience\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\baudience\"\xac\x03\n" +
+	"\baudience\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\baudience:\x02\x18\x01\"\xac\x03\n" +
 	"\x0eADKAzureOpenAI\x12\x1a\n" +
 	"\bendpoint\x18\x01 \x01(\tR\bendpoint\x12\x1e\n" +
 	"\n" +
@@ -3249,7 +3271,7 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"apiVersion\x129\n" +
 	"\n" +
 	"api_format\x18\x04 \x01(\tB\x1a\xbaH\x17r\x15R\x00R\x06openaiR\tanthropicR\tapiFormat\x120\n" +
-	"\x14strict_output_schema\x18\x05 \x01(\bR\x12strictOutputSchema\"\x94\x05\n" +
+	"\x14strict_output_schema\x18\x05 \x01(\bR\x12strictOutputSchema\"\x9c\x05\n" +
 	"\x17ADKHTTPConnectionParams\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12P\n" +
 	"\aheaders\x18\x02 \x03(\v26.kagent.config.v1.ADKHTTPConnectionParams.HeadersEntryR\aheaders\x12E\n" +
@@ -3258,16 +3280,16 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\x10sse_read_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationB\x10\xbaH\r\xaa\x01\n" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\x0esseReadTimeout\x121\n" +
 	"\x12terminate_on_close\x18\x05 \x01(\bH\x00R\x10terminateOnClose\x88\x01\x01\x12<\n" +
-	"\x18tls_insecure_skip_verify\x18\x06 \x01(\bH\x01R\x15tlsInsecureSkipVerify\x88\x01\x01\x12,\n" +
-	"\x10tls_ca_cert_path\x18\a \x01(\tH\x02R\rtlsCaCertPath\x88\x01\x01\x128\n" +
-	"\x16tls_disable_system_cas\x18\b \x01(\bH\x03R\x13tlsDisableSystemCas\x88\x01\x01\x1a:\n" +
+	"\x18tls_insecure_skip_verify\x18\x06 \x01(\bH\x01R\x15tlsInsecureSkipVerify\x88\x01\x01\x120\n" +
+	"\x10tls_ca_cert_path\x18\a \x01(\tB\x02\x18\x01H\x02R\rtlsCaCertPath\x88\x01\x01\x12<\n" +
+	"\x16tls_disable_system_cas\x18\b \x01(\bB\x02\x18\x01H\x03R\x13tlsDisableSystemCas\x88\x01\x01\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x15\n" +
 	"\x13_terminate_on_closeB\x1b\n" +
 	"\x19_tls_insecure_skip_verifyB\x13\n" +
 	"\x11_tls_ca_cert_pathB\x19\n" +
-	"\x17_tls_disable_system_cas\"\xc8\x04\n" +
+	"\x17_tls_disable_system_cas\"\xd0\x04\n" +
 	"\x16ADKSSEConnectionParams\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12O\n" +
 	"\aheaders\x18\x02 \x03(\v25.kagent.config.v1.ADKSSEConnectionParams.HeadersEntryR\aheaders\x12E\n" +
@@ -3275,9 +3297,9 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\atimeout\x12U\n" +
 	"\x10sse_read_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationB\x10\xbaH\r\xaa\x01\n" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\x0esseReadTimeout\x12<\n" +
-	"\x18tls_insecure_skip_verify\x18\x05 \x01(\bH\x00R\x15tlsInsecureSkipVerify\x88\x01\x01\x12,\n" +
-	"\x10tls_ca_cert_path\x18\x06 \x01(\tH\x01R\rtlsCaCertPath\x88\x01\x01\x128\n" +
-	"\x16tls_disable_system_cas\x18\a \x01(\bH\x02R\x13tlsDisableSystemCas\x88\x01\x01\x1a:\n" +
+	"\x18tls_insecure_skip_verify\x18\x05 \x01(\bH\x00R\x15tlsInsecureSkipVerify\x88\x01\x01\x120\n" +
+	"\x10tls_ca_cert_path\x18\x06 \x01(\tB\x02\x18\x01H\x01R\rtlsCaCertPath\x88\x01\x01\x12<\n" +
+	"\x16tls_disable_system_cas\x18\a \x01(\bB\x02\x18\x01H\x02R\x13tlsDisableSystemCas\x88\x01\x01\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x1b\n" +
@@ -3317,15 +3339,15 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\atimeout\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe1\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe9\x03\n" +
 	"\x12ADKEmbeddingConfig\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x19\n" +
 	"\bbase_url\x18\x03 \x01(\tR\abaseUrl\x12.\n" +
 	"\x13api_key_passthrough\x18\x04 \x01(\bR\x11apiKeyPassthrough\x12<\n" +
-	"\x18tls_insecure_skip_verify\x18\x05 \x01(\bH\x00R\x15tlsInsecureSkipVerify\x88\x01\x01\x12,\n" +
-	"\x10tls_ca_cert_path\x18\x06 \x01(\tH\x01R\rtlsCaCertPath\x88\x01\x01\x128\n" +
-	"\x16tls_disable_system_cas\x18\a \x01(\bH\x02R\x13tlsDisableSystemCas\x88\x01\x01\x12\x1a\n" +
+	"\x18tls_insecure_skip_verify\x18\x05 \x01(\bH\x00R\x15tlsInsecureSkipVerify\x88\x01\x01\x120\n" +
+	"\x10tls_ca_cert_path\x18\x06 \x01(\tB\x02\x18\x01H\x01R\rtlsCaCertPath\x88\x01\x01\x12<\n" +
+	"\x16tls_disable_system_cas\x18\a \x01(\bB\x02\x18\x01H\x02R\x13tlsDisableSystemCas\x88\x01\x01\x12\x1a\n" +
 	"\bendpoint\x18\b \x01(\tR\bendpoint\x12\x1e\n" +
 	"\n" +
 	"deployment\x18\t \x01(\tR\n" +

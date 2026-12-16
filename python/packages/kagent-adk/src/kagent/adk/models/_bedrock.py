@@ -86,8 +86,6 @@ def _sanitize_tool_id(tool_id: str, id_map: dict[str, str], counter: list[int]) 
 def _get_bedrock_client(
     extra_headers: Optional[dict[str, str]] = None,
     tls_disable_verify: Optional[bool] = None,
-    tls_ca_cert_path: Optional[str] = None,
-    tls_disable_system_cas: Optional[bool] = None,
     read_timeout: Optional[float] = None,
     connect_timeout: Optional[float] = None,
 ):
@@ -113,14 +111,6 @@ def _get_bedrock_client(
     # TLS/SSL configuration via boto3 verify parameter
     if tls_disable_verify:
         kwargs["verify"] = False
-    elif tls_ca_cert_path:
-        kwargs["verify"] = tls_ca_cert_path
-
-    if tls_disable_system_cas and tls_ca_cert_path:
-        logger.warning(
-            "disable_system_cas is not fully supported by boto3 for Bedrock; "
-            "using custom CA bundle only. System CAs may still be trusted."
-        )
 
     return boto3.client("bedrock-runtime", **kwargs)
 
@@ -297,8 +287,6 @@ class KAgentBedrockLlm(KAgentTLSMixin, BaseLlm):
         return _get_bedrock_client(
             extra_headers=self.extra_headers,
             tls_disable_verify=self.tls_disable_verify,
-            tls_ca_cert_path=self.tls_ca_cert_path,
-            tls_disable_system_cas=self.tls_disable_system_cas,
             read_timeout=self.read_timeout,
             connect_timeout=self.connect_timeout,
         )

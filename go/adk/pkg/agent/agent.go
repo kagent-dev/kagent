@@ -536,8 +536,6 @@ func transportConfigFromBase(b *configv1.ADKModelConfig, timeout *time.Duration)
 	return models.TransportConfig{
 		Headers:               extractHeaders(b.Headers),
 		TLSInsecureSkipVerify: b.TlsInsecureSkipVerify,
-		TLSCACertPath:         b.TlsCaCertPath,
-		TLSDisableSystemCAs:   b.TlsDisableSystemCas,
 		APIKeyPassthrough:     b.ApiKeyPassthrough,
 		Timeout:               timeout,
 	}

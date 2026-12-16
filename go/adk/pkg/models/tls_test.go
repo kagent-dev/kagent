@@ -1,12 +1,9 @@
 package models
 
 import (
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -19,20 +16,6 @@ func newTLSServer(t *testing.T) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
-}
-
-// serverCAPEMPath writes the test server's certificate to a temp file and returns the path.
-func serverCAPEMPath(t *testing.T, srv *httptest.Server) string {
-	t.Helper()
-	data := pem.EncodeToMemory(&pem.Block{
-		Type:  "CERTIFICATE",
-		Bytes: srv.Certificate().Raw,
-	})
-	path := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatalf("failed to write CA PEM: %v", err)
-	}
-	return path
 }
 
 // get is a helper that makes a GET request and returns the status code.
@@ -50,20 +33,12 @@ func get(t *testing.T, client *http.Client, url string) int {
 
 func TestBuildTLSTransport_NilConfig_ReturnsBase(t *testing.T) {
 	base := http.DefaultTransport
-	transport, err := BuildTLSTransport(base, nil, nil, nil)
+	transport, err := BuildTLSTransport(base, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if transport != base {
 		t.Error("expected base to be returned unchanged when no TLS config is set")
-	}
-}
-
-func TestBuildTLSTransport_CAFileNotFound(t *testing.T) {
-	path := "/nonexistent/ca.pem"
-	_, err := BuildTLSTransport(nil, nil, &path, nil)
-	if err == nil {
-		t.Error("expected error for missing CA file")
 	}
 }
 
@@ -85,36 +60,6 @@ func TestBuildHTTPClient_InsecureSkipVerify(t *testing.T) {
 	srv := newTLSServer(t)
 	insecure := true
 	client, err := BuildHTTPClient(TransportConfig{TLSInsecureSkipVerify: &insecure})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if status := get(t, client, srv.URL); status != http.StatusOK {
-		t.Errorf("expected 200, got %d", status)
-	}
-}
-
-// Should accept custom CA if specified
-func TestBuildHTTPClient_CustomCA(t *testing.T) {
-	srv := newTLSServer(t)
-	caPath := serverCAPEMPath(t, srv)
-	client, err := BuildHTTPClient(TransportConfig{TLSCACertPath: &caPath})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if status := get(t, client, srv.URL); status != http.StatusOK {
-		t.Errorf("expected 200, got %d", status)
-	}
-}
-
-// Should accept custom CA if specified and system CAs are disabled
-func TestBuildHTTPClient_CustomCA_DisableSystemCAs(t *testing.T) {
-	srv := newTLSServer(t)
-	caPath := serverCAPEMPath(t, srv)
-	disableSystem := true
-	client, err := BuildHTTPClient(TransportConfig{
-		TLSCACertPath:       &caPath,
-		TLSDisableSystemCAs: &disableSystem,
-	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

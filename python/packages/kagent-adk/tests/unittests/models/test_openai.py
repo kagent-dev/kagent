@@ -629,11 +629,7 @@ def test_openai_client_with_tls_verification_disabled():
                 _ = openai_llm._client
 
                 # Verify create_ssl_context was called with correct parameters
-                mock_create_ssl.assert_called_once_with(
-                    disable_verify=True,
-                    ca_cert_path=None,
-                    disable_system_cas=False,
-                )
+                mock_create_ssl.assert_called_once_with(disable_verify=True)
 
                 # Verify DefaultAsyncHttpxClient was created with verify=False
                 mock_httpx.assert_called_once()
@@ -644,79 +640,6 @@ def test_openai_client_with_tls_verification_disabled():
                 mock_openai.assert_called_once()
                 openai_call_kwargs = mock_openai.call_args[1]
                 assert openai_call_kwargs["http_client"] is mock_httpx_instance
-
-
-def test_openai_client_with_custom_ca_certificate():
-    """Test OpenAI client with custom CA certificate."""
-    import ssl
-
-    with mock.patch("kagent.adk.models._ssl.create_ssl_context") as mock_create_ssl:
-        with mock.patch("kagent.adk.models._openai.DefaultAsyncHttpxClient") as mock_httpx:
-            with mock.patch("kagent.adk.models._openai.AsyncOpenAI"):
-                # create_ssl_context returns SSLContext for custom CA
-                mock_ssl_context = mock.MagicMock(spec=ssl.SSLContext)
-                mock_create_ssl.return_value = mock_ssl_context
-                mock_httpx_instance = mock.MagicMock()
-                mock_httpx.return_value = mock_httpx_instance
-
-                openai_llm = OpenAI(
-                    model="gpt-3.5-turbo",
-                    type="openai",
-                    api_key="fake",
-                    tls_ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-                    tls_disable_system_cas=False,
-                )
-
-                # Access _client to trigger httpx client creation
-                _ = openai_llm._client
-
-                # Verify create_ssl_context was called with correct parameters
-                mock_create_ssl.assert_called_once_with(
-                    disable_verify=False,
-                    ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-                    disable_system_cas=False,
-                )
-
-                # Verify DefaultAsyncHttpxClient was created with SSL context
-                mock_httpx.assert_called_once()
-                call_kwargs = mock_httpx.call_args[1]
-                assert call_kwargs["verify"] is mock_ssl_context
-
-
-def test_openai_client_with_custom_ca_only():
-    """Test OpenAI client with custom CA only (no system CAs)."""
-    import ssl
-
-    with mock.patch("kagent.adk.models._ssl.create_ssl_context") as mock_create_ssl:
-        with mock.patch("kagent.adk.models._openai.DefaultAsyncHttpxClient") as mock_httpx:
-            with mock.patch("kagent.adk.models._openai.AsyncOpenAI"):
-                mock_ssl_context = mock.MagicMock(spec=ssl.SSLContext)
-                mock_create_ssl.return_value = mock_ssl_context
-                mock_httpx_instance = mock.MagicMock()
-                mock_httpx.return_value = mock_httpx_instance
-
-                openai_llm = OpenAI(
-                    model="gpt-3.5-turbo",
-                    type="openai",
-                    api_key="fake",
-                    tls_ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-                    tls_disable_system_cas=True,
-                )
-
-                # Access _client to trigger httpx client creation
-                _ = openai_llm._client
-
-                # Verify create_ssl_context was called with disable_system_cas=True
-                mock_create_ssl.assert_called_once_with(
-                    disable_verify=False,
-                    ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-                    disable_system_cas=True,
-                )
-
-                # Verify DefaultAsyncHttpxClient was created with SSL context
-                mock_httpx.assert_called_once()
-                call_kwargs = mock_httpx.call_args[1]
-                assert call_kwargs["verify"] is mock_ssl_context
 
 
 def test_openai_client_preserves_sdk_defaults():
@@ -757,18 +680,14 @@ def test_azure_openai_client_with_tls():
                     api_key="fake",
                     azure_endpoint="https://test.openai.azure.com",
                     api_version="2024-02-15-preview",
-                    tls_ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
+                    tls_disable_verify=True,
                 )
 
                 # Access _client to trigger client creation
                 _ = azure_llm._client
 
                 # Verify SSL context was created
-                mock_create_ssl.assert_called_once_with(
-                    disable_verify=False,
-                    ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-                    disable_system_cas=False,
-                )
+                mock_create_ssl.assert_called_once_with(disable_verify=True)
 
                 # Verify DefaultAsyncHttpxClient was created with SSL context
                 mock_httpx.assert_called_once()
@@ -798,7 +717,7 @@ def test_openai_client_with_base_url_and_tls():
                     type="openai",
                     api_key="fake",
                     base_url="https://litellm.internal.corp:8080",
-                    tls_ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
+                    tls_disable_verify=True,
                 )
 
                 # Access _client to trigger client creation

@@ -158,8 +158,6 @@ class KAgentSAPAICoreLlm(BaseLlm):
     api_key_passthrough: Optional[bool] = None
 
     tls_disable_verify: bool = False
-    tls_ca_cert_path: Optional[str] = None
-    tls_disable_system_cas: bool = False
 
     _passthrough_key: Optional[str] = None
     _http_client: Optional[httpx.AsyncClient] = None
@@ -179,18 +177,11 @@ class KAgentSAPAICoreLlm(BaseLlm):
         self._http_client = None
 
     def _create_ssl_context(self) -> Optional[ssl.SSLContext]:
-        if not self.tls_disable_verify and not self.tls_ca_cert_path and not self.tls_disable_system_cas:
+        if not self.tls_disable_verify:
             return None
         ctx = ssl.create_default_context()
-        if self.tls_disable_verify:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        elif self.tls_disable_system_cas:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            if self.tls_ca_cert_path:
-                ctx.load_verify_locations(self.tls_ca_cert_path)
-        elif self.tls_ca_cert_path:
-            ctx.load_verify_locations(self.tls_ca_cert_path)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
     def _get_http_client(self) -> httpx.AsyncClient:
