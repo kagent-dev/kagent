@@ -15,8 +15,7 @@ describes how that service works.
 ## Setting
 
 One install-level value names an existing `ModelConfig`. Unset turns the feature
-off: the UI keeps the first-message title and shows no recap. This replaces
-`config.runtimeDefaults.disableRecaps`.
+off: the UI keeps the first-message title and shows no recap.
 
 ```yaml
 config:
@@ -35,21 +34,29 @@ UI refetches the session ◄─────────────────�
 
 | Summary | Trigger | Stored with |
 | --- | --- | --- |
-| Title | The first turn reaches a final state | `SetSessionNameIfEmpty`, so a person's name always wins |
-| Recap | The UI asks and the stored recap is stale | `SetSessionRecap`, with `generated_at` |
+| Title | A turn of an unnamed session settles | `FinishSessionSummary`, only while the session has no name |
+| Recap | The UI asks and the stored recap is stale | `FinishSessionSummary`, with `generated_at` |
 
 The title request is written in the transaction that publishes the settled task,
 the same place [`publishPushBoundary`](../../go/core/internal/database/push_delivery.go)
 records push work. A crash cannot lose it, and nothing runs inside the turn.
 
-A recap is stale when it is missing, or older than the newest message in the
-session's task history. Only the service compares these times, so no turn counts
-are needed. The UI shows the stored recap until a newer message makes it stale,
+The transcript is built from the latest published tasks: each task's history, status
+message, and artifacts, labelled User or Agent in timeline order, as the MCP tools read
+them. Replies can arrive in any of these forms; Go ADK agents stream theirs as artifacts.
+
+A recap is stale when it is missing, or older than the newest published event
+in the session's history (`session_task_event.created_at`). Sessions with fewer
+than two turns get no recap. Only the service compares these times, so no turn
+counts are needed. `generated_at` is when the worker claimed the job, so a message
+that lands while the model runs makes the new recap stale. The UI shows the stored recap until a newer message makes it stale,
 so it never disappears between fixed turn numbers.
 
-The UI asks for a recap when it detects the person coming back, using the read it
-already makes to load the session. The response carries a `recap_pending` state
-while the worker runs; the UI shows "Recapping…" from it and refetches.
+The UI asks for a recap when it detects the person coming back, by setting
+`request_recap` on the `GetSession` call it already makes. Other readers leave it
+unset, so they never queue work. With `request_recap`, the response carries
+`recap_pending` while the worker runs; the UI shows "Recapping…" from it and
+refetches with the same flag.
 
 ## Worker
 
@@ -75,7 +82,7 @@ job.
 Names and recaps already live in the session's `data` blob (`Session.name`,
 `Session.recap` in `sessions.proto`), so reads need no new fields. Work state goes in
 a new side table, so the `session` table and the `session_record` view stay as
-they are. A migration after `000003_session_revert_operation.sql` adds it.
+they are. Migration `000007_session_summary_work.sql` adds it.
 
 | Column | Purpose |
 | --- | --- |
@@ -84,44 +91,42 @@ they are. A migration after `000003_session_revert_operation.sql` adds it.
 | `attempt_count`, `next_attempt_at` | Retry budget and backoff, as in push delivery |
 | `claim_token`, `lease_until` | Fences expired and superseded workers |
 
-Rows cascade with the session. A finished or exhausted job clears its row.
+Rows cascade with the session. A finished or exhausted job clears its row, and a
+claim drops the work of deleted sessions.
 
 ## Model client
 
 The worker needs a plain text call to the chosen `ModelConfig`.
 
-**Recommendation: import the existing clients.** Core already imports
-`go/adk/pkg/models` in the translator
-([`credentials.go`](../../go/core/internal/translator/credentials.go),
-[`adkconfig/model.go`](../../go/core/internal/translator/adkconfig/model.go)) and
-in [`discovery.go`](../../go/core/internal/service/model/discovery.go). Each
-provider client there implements the ADK `LLM` interface, so one `GenerateContent`
-call returns the text.
+The worker imports the provider clients in `go/adk/pkg/models`, which core
+already uses in the translator. Each implements the ADK `LLM` interface, so one
+`GenerateContent` call returns the text. The worker reads the `ModelConfig` and
+its `apiKeySecret` with the Kubernetes client on each call, so edits apply
+without a restart. It reuses the client until either object's resource version
+changes.
 
-1. Resolve the `ModelConfig` the way
-   [`ResolveModelConfig`](../../go/core/internal/translator/modelconfig.go) does.
-2. Map it to the ADK model config, as
-   [`adkconfig`](../../go/core/internal/translator/adkconfig/model.go) does for
-   runtimes.
-3. Build the client with `CreateLLM` in
-   [`agent.go`](../../go/adk/pkg/agent/agent.go).
+`CreateLLM` in [`agent.go`](../../go/adk/pkg/agent/agent.go) reads provider keys
+from the process environment, which suits an agent pod but not the controller.
+So the worker builds the clients directly and passes the key. It supports only
+OpenAI, Anthropic, Gemini, and Ollama; other providers and token passthrough
+fail the job. For OpenAI it follows `apiFormat`: chat completions or the
+Responses API. A failed OpenAI call logs the API's error message, cut to 300
+characters, since the SDK's error text holds only the status. Custom CA files are mounted only in agent pods, so TLS settings are not applied.
 
-Two gaps remain. Today only the translator reads `apiKeySecret`, and it turns it
-into a pod environment reference. The worker must read the Secret itself with the
-Kubernetes client. And `CreateLLM` lives in `go/adk/pkg/agent`, which core imports
-only in a test; importing it into the worker is new.
+**Alternative:** move the provider clients and their key handling to a shared
+package. It would cover every provider, at the cost of a large move across the ADK.
 
-**Alternative:** move the provider clients to a shared package. It avoids core
-depending on `adk/pkg/agent`, at the cost of a large move across the ADK.
-
-The service sets its own limits, not the agent's: a small output token cap, no
-thinking, and a per-call timeout.
+The service sets its own limits, not the agent's: 600 output tokens, no thinking
+settings, and a 30-second call timeout. OpenAI gets the cap as
+`max_completion_tokens`, which current models require, or as `max_output_tokens`
+on the Responses API. A ModelConfig that sets `maxTokens` gets `max_tokens`
+instead, for endpoints that only accept it.
 
 ## Bounds
 
 | Limit | Value |
 | --- | --- |
-| Minimum before a recap | One message after the title |
+| Minimum before a recap | Two turns |
 | Transcript sent to the model | Latest 20,000 characters, thoughts excluded |
 | Recap length | 2,000 characters |
 | Title length | A few words, trimmed by the service |
@@ -133,8 +138,8 @@ thinking, and a per-call timeout.
 - The "ask for a recap" read needs only read access to the session. It writes
   work state, never session content, so a share link can trigger a recap but not
   change anything else.
-- Storing a title or recap needs the session's own access, checked in the store
-  as `SetSessionNameIfEmpty` already does.
+- Storing a title or recap needs a current claim on that session's job. The
+  store matches the claim token in the transaction that writes the session.
 - Each job reads one session's history. A transcript never mixes sessions.
 - The summary model's credentials stay in the control plane. Agents never see
   them.
@@ -143,13 +148,13 @@ thinking, and a per-call timeout.
 
 If the setting is empty or the model is unreachable, nothing is stored. The UI
 keeps the first-message title and shows no recap. Failed jobs retry within the
-budget, then retire. A later ask after retirement queues a new job.
+budget, then retire with a warning log. A later ask after retirement queues a new job.
 
 ## Public API
 
-The service adds no RPC that sets a title or recap. The store methods
-`SetSessionNameIfEmpty` and `SetSessionRecap` are internal, called only by the
-worker. The "name only if empty" rule means a person's own name always wins.
+The service adds no RPC that sets a title or recap. Only the worker stores them,
+through `FinishSessionSummary`. The "name only if empty" rule means a person's
+own name always wins.
 
 ## Testing
 

@@ -18,6 +18,7 @@ type workTrigger string
 const (
 	operationSessionQuiescence = "session_quiescence"
 	operationPushDelivery      = "push_delivery"
+	operationSessionSummary    = "session_summary"
 
 	workSignal   workTrigger = conv.KagentWorkerTriggerSignal
 	workRecovery workTrigger = conv.KagentWorkerTriggerRecovery

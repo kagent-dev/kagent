@@ -152,6 +152,9 @@ tests:
       - notMatchRegex:
           path: data["controller.yaml"]
           pattern: idleTimeout
+      - notMatchRegex:
+          path: data["controller.yaml"]
+          pattern: sessionSummaries
   - it: renders the runtime idle timeout when set
     template: controller-configmap.yaml
     set:
@@ -160,6 +163,14 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'idleTimeout: 60s'
+  - it: renders the session summaries model when set
+    template: controller-configmap.yaml
+    set:
+      config.sessionSummaries.modelConfigRef: kagent/summaries
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'modelConfigRef: kagent/summaries'
   - it: renders automatic recovery when enabled
     template: controller-configmap.yaml
     set:

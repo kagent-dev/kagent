@@ -15,6 +15,7 @@ import (
 type Client struct {
 	db                   retryingPool
 	vectorCosineOperator string
+	sessionSummaries     bool
 }
 
 // ClientOption configures a Client built by NewClient.

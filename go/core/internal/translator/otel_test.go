@@ -110,14 +110,6 @@ func TestCompilerPreservesSharedRuntimeTelemetry(t *testing.T) {
 	require.Equal(t, want, actual)
 }
 
-func TestRuntimeConfigCarriesDisableRecaps(t *testing.T) {
-	cfg := &configv1.ControllerConfig{}
-	config.DefaultController(cfg)
-	require.False(t, translator.RuntimeConfig(cfg.GetRuntimeDefaults(), "assistant", "team").GetDisableRecaps())
-	cfg.RuntimeDefaults.DisableRecaps = true
-	require.True(t, translator.RuntimeConfig(cfg.GetRuntimeDefaults(), "assistant", "team").GetDisableRecaps())
-}
-
 func TestRuntimesReceiveTheLogBridgeSwitch(t *testing.T) {
 	t.Run("Given runtimeDefaults.telemetry.bridgeLogs, when an agent is compiled, assert that the harness runtime JSON and the ADK runtime config carry it", func(t *testing.T) {
 		cfg := &configv1.ControllerConfig{}

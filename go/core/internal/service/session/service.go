@@ -32,11 +32,13 @@ type store interface {
 	GetSessionByID(context.Context, string) (*apiv1.Session, error)
 	ListSessions(context.Context, database.SessionQuery) ([]*apiv1.Session, error)
 	UpdateSessionName(context.Context, string, string, string) (*apiv1.Session, error)
-	SetSessionNameIfEmpty(context.Context, string, string, string) (*apiv1.Session, bool, error)
-	SetSessionRecap(context.Context, string, string, string, int32) (*apiv1.Session, error)
 	CreateSessionShare(context.Context, *apiv1.SessionShare, []byte, string) (*apiv1.SessionShare, error)
 	ListSessionShares(context.Context, string, string, string, int) ([]*apiv1.SessionShare, error)
 	DeleteSessionShare(context.Context, string, string) error
+}
+
+type recapRequester interface {
+	RequestSessionRecap(context.Context, string) (bool, error)
 }
 
 type sessionWorkflow interface {
@@ -70,6 +72,9 @@ type Service struct {
 	authorizer  auth.Authorizer
 	workflow    sessionWorkflow
 	shareMaxTTL time.Duration
+	// recaps is set when session summaries are on.
+	recaps      recapRequester
+	summaryWake chan<- struct{}
 }
 
 type Option func(*Service)
@@ -79,6 +84,13 @@ type Option func(*Service)
 func WithShareMaxTTL(maxTTL time.Duration) Option {
 	return func(service *Service) {
 		service.shareMaxTTL = maxTTL
+	}
+}
+
+// WithSessionSummaries lets a read queue a recap, waking the summary worker.
+func WithSessionSummaries(recaps recapRequester, wake chan<- struct{}) Option {
+	return func(service *Service) {
+		service.recaps, service.summaryWake = recaps, wake
 	}
 }
 
@@ -147,6 +159,28 @@ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Session, error) {
 	return s.getAuthorized(ctx, id, auth.VerbGet)
 }
 
+// GetRequestingRecap is Get for a reader coming back to the conversation: it
+// queues a recap when the stored one is stale and reports recap_pending. It
+// needs only read access and writes only work state.
+func (s *Service) GetRequestingRecap(ctx context.Context, id string) (*apiv1.Session, error) {
+	session, err := s.Get(ctx, id)
+	if err != nil || s.recaps == nil {
+		return session, err
+	}
+	pending, err := s.recaps.RequestSessionRecap(ctx, session.Id)
+	if err != nil {
+		return nil, serviceerrors.NewInternal("Failed to request recap", err)
+	}
+	session.RecapPending = pending
+	if pending {
+		select {
+		case s.summaryWake <- struct{}{}:
+		default:
+		}
+	}
+	return session, nil
+}
+
 // getAuthorized loads a Session authorized for the requested operation. Reads are
 // independent of runtime readiness: viewing a suspended conversation must not
 // provision a worker. Lifecycle and A2A operations use this same access policy.
@@ -196,48 +230,6 @@ func (s *Service) Rename(ctx context.Context, id, name string) (*apiv1.Session, 
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to rename Session", err)
-	}
-	return session, nil
-}
-
-// SetNameIfEmpty names the conversation only while it has no name, and reports
-// whether it did. It authorizes as a write, like Rename.
-func (s *Service) SetNameIfEmpty(ctx context.Context, id, name string) (*apiv1.Session, bool, error) {
-	id, err := validateIdentity(id)
-	if err != nil {
-		return nil, false, err
-	}
-	creator, err := s.authorize(ctx, auth.VerbUpdate, id)
-	if err != nil {
-		return nil, false, err
-	}
-	session, applied, err := s.store.SetSessionNameIfEmpty(ctx, id, creator, name)
-	if errors.Is(err, database.ErrNotFound) {
-		return nil, false, serviceerrors.NewNotFound("Session not found", err)
-	}
-	if err != nil {
-		return nil, false, serviceerrors.NewInternal("Failed to name Session", err)
-	}
-	return session, applied, nil
-}
-
-// SetRecap stores the latest recap of the conversation. It authorizes as a
-// write, like Rename.
-func (s *Service) SetRecap(ctx context.Context, id, text string, turnCount int32) (*apiv1.Session, error) {
-	id, err := validateIdentity(id)
-	if err != nil {
-		return nil, err
-	}
-	creator, err := s.authorize(ctx, auth.VerbUpdate, id)
-	if err != nil {
-		return nil, err
-	}
-	session, err := s.store.SetSessionRecap(ctx, id, creator, text, turnCount)
-	if errors.Is(err, database.ErrNotFound) {
-		return nil, serviceerrors.NewNotFound("Session not found", err)
-	}
-	if err != nil {
-		return nil, serviceerrors.NewInternal("Failed to store recap", err)
 	}
 	return session, nil
 }

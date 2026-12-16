@@ -413,3 +413,10 @@ const (
 	KagentSessionResumeAbandonedUnit        = "{resume}"
 	KagentSessionResumeAbandonedDescription = "Number of interrupted actor resumes a controller replica abandoned."
 )
+
+// KagentSessionSummaryClaimed: Number of session title and recap attempts claimed.
+const (
+	KagentSessionSummaryClaimed            = "kagent.session.summary.claimed"
+	KagentSessionSummaryClaimedUnit        = "{attempt}"
+	KagentSessionSummaryClaimedDescription = "Number of session title and recap attempts claimed."
+)

@@ -39,10 +39,11 @@ type Service struct {
 	store          Store
 	quiescenceWake chan<- struct{}
 	pushWake       chan<- struct{}
+	summaryWake    chan<- struct{}
 }
 
-func NewService(store Store, quiescenceWake, pushWake chan<- struct{}) *Service {
-	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake}
+func NewService(store Store, quiescenceWake, pushWake, summaryWake chan<- struct{}) *Service {
+	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake, summaryWake: summaryWake}
 }
 
 func (s *Service) session(ctx context.Context, sessionID string) (*apiv1.Session, error) {
@@ -178,6 +179,7 @@ func (s *Service) SettleTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	// remains discoverable if this process exits before delivering the hint.
 	s.wakeQuiescence()
 	s.wakePush()
+	s.wakeSummary()
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
 }
 
@@ -208,6 +210,13 @@ func (s *Service) wakeQuiescence() {
 func (s *Service) wakePush() {
 	select {
 	case s.pushWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) wakeSummary() {
+	select {
+	case s.summaryWake <- struct{}{}:
 	default:
 	}
 }

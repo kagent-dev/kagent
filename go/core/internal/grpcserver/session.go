@@ -21,7 +21,11 @@ func (s *sessionServer) CreateSession(ctx context.Context, request *apiv1.Create
 }
 
 func (s *sessionServer) GetSession(ctx context.Context, request *apiv1.GetSessionRequest) (*apiv1.GetSessionResponse, error) {
-	session, err := s.service.Get(ctx, request.GetSessionId())
+	get := s.service.Get
+	if request.GetRequestRecap() {
+		get = s.service.GetRequestingRecap
+	}
+	session, err := get(ctx, request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -49,22 +53,6 @@ func (s *sessionServer) UpdateSessionName(ctx context.Context, request *apiv1.Up
 		return nil, err
 	}
 	return &apiv1.UpdateSessionNameResponse{Session: session}, nil
-}
-
-func (s *sessionServer) SetSessionNameIfEmpty(ctx context.Context, request *apiv1.SetSessionNameIfEmptyRequest) (*apiv1.SetSessionNameIfEmptyResponse, error) {
-	session, applied, err := s.service.SetNameIfEmpty(ctx, request.GetSessionId(), request.GetName())
-	if err != nil {
-		return nil, err
-	}
-	return &apiv1.SetSessionNameIfEmptyResponse{Session: session, Applied: applied}, nil
-}
-
-func (s *sessionServer) SetSessionRecap(ctx context.Context, request *apiv1.SetSessionRecapRequest) (*apiv1.SetSessionRecapResponse, error) {
-	session, err := s.service.SetRecap(ctx, request.GetSessionId(), request.GetText(), request.GetTurnCount())
-	if err != nil {
-		return nil, err
-	}
-	return &apiv1.SetSessionRecapResponse{Session: session}, nil
 }
 
 func (s *sessionServer) UpgradeSession(ctx context.Context, request *apiv1.UpgradeSessionRequest) (*apiv1.UpgradeSessionResponse, error) {

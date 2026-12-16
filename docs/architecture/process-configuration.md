@@ -121,6 +121,13 @@ release that predates the setting can still read the default config. Explicit
 `RevertSession` calls remain available with either value. The setting does not
 change migrations or stored data.
 
+`sessionSummaries.modelConfigRef` (`config.sessionSummaries.modelConfigRef` in
+Helm) names the `ModelConfig`, as `namespace/name`, that writes chat titles and
+recaps. Empty turns both off. The controller reads that `ModelConfig` and its API
+key Secret itself; agents never see the key. Only the OpenAI, Anthropic, Gemini,
+and Ollama providers are supported, without token passthrough. The chart renders
+it only when set. See [Session summaries](session-summaries.md).
+
 The controller connects with two logins. `database.owner` applies migrations at
 startup; `database.readWrite` serves every runtime query. Each assumes its `role`
 after connecting. Set `database.skipMigrations: true` when migrations are applied
@@ -275,11 +282,6 @@ defaults to `false`; for controller-managed runtimes, use
 `config.runtimeDefaults.builtinTools.disableAskUser: true` in Helm values.
 See [Configuring built-in questions](human-in-the-loop.md#configuring-built-in-questions)
 for scope and limitations.
-
-Set `runtime.disable_recaps` to `true` to stop the Go ADK writing chat recaps,
-which cost one extra model call on every third turn of a chat. It defaults to `false`;
-for controller-managed runtimes, use `config.runtimeDefaults.disableRecaps: true`
-in Helm values.
 
 Python integrations load this document with `KAgentConfig.from_file()` or receive
 an explicit generated `RuntimeConfig`. Python ADK loads the full document with

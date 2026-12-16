@@ -20,11 +20,6 @@ service SessionService {
   rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
   rpc UpdateSessionName(UpdateSessionNameRequest) returns (UpdateSessionNameResponse);
-  // Names a conversation only while it has no name, so a generated title never
-  // replaces one a person chose.
-  rpc SetSessionNameIfEmpty(SetSessionNameIfEmptyRequest) returns (SetSessionNameIfEmptyResponse);
-  // Stores the latest recap of the conversation, replacing any earlier one.
-  rpc SetSessionRecap(SetSessionRecapRequest) returns (SetSessionRecapResponse);
   // Restores a crashed runtime to its last snapshot without replaying its turn.
   rpc RevertSession(RevertSessionRequest) returns (RevertSessionResponse);
   // Moves an idle Session to a newer revision of its Agent, keeping its
@@ -64,17 +59,17 @@ message Session {
   // Output only. The Agent's latest successful revision, set only while the
   // Agent still exists and that revision differs from prepared_revision.
   string available_revision = 16;
-  // Output only. Latest generated summary of the conversation. Unset until a
-  // runtime writes one.
+  // Output only. Latest summary of the conversation, written by the control
+  // plane. Stale once a newer message arrives than its generated_at.
   SessionRecap recap = 17;
+  // Output only. A recap is being generated. Set only on a GetSession call
+  // with request_recap.
+  bool recap_pending = 18;
 }
 
 message SessionRecap {
   string text = 1;
-  // Number of turns the recap covers. A reader compares it with the
-  // conversation's turn count to tell whether the recap is current.
-  int32 turn_count = 2;
-  google.protobuf.Timestamp generated_at = 3;
+  google.protobuf.Timestamp generated_at = 2;
 }
 
 message AgentProvenance {
@@ -101,6 +96,9 @@ message CreateSessionResponse {
 
 message GetSessionRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
+  // Queues a recap when the stored one is missing or stale, and reports
+  // recap_pending. Needs only read access; a no-op when summaries are off.
+  bool request_recap = 2;
 }
 
 message GetSessionResponse {
@@ -131,34 +129,6 @@ message UpdateSessionNameRequest {
 }
 
 message UpdateSessionNameResponse {
-  Session session = 1;
-}
-
-message SetSessionNameIfEmptyRequest {
-  string session_id = 1 [(buf.validate.field).string.uuid = true];
-  string name = 2 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 200
-    pattern: "^[^\\p{Z}\\p{Cc}](?:[^\\p{Cc}]*[^\\p{Z}\\p{Cc}])?$"
-  }];
-}
-
-message SetSessionNameIfEmptyResponse {
-  Session session = 1;
-  // True when this call set the name; false when the Session already had one.
-  bool applied = 2;
-}
-
-message SetSessionRecapRequest {
-  string session_id = 1 [(buf.validate.field).string.uuid = true];
-  string text = 2 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 2000
-  }];
-  int32 turn_count = 3 [(buf.validate.field).int32.gte = 1];
-}
-
-message SetSessionRecapResponse {
   Session session = 1;
 }
 

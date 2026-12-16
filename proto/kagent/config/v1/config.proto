@@ -131,6 +131,14 @@ message ControllerConfig {
   RuntimeDefaultsConfig runtime_defaults = 13;
   HarnessImagesConfig harness_images = 14;
   PushConfig push = 15;
+  SessionSummariesConfig session_summaries = 16;
+}
+
+// SessionSummariesConfig selects the model that writes conversation titles and
+// recaps. An empty model_config_ref turns both off.
+message SessionSummariesConfig {
+  // ModelConfig as namespace/name.
+  string model_config_ref = 1 [(buf.validate.field).string.pattern = "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"];
 }
 
 // HarnessImagesConfig supplies release defaults for built-in Harnesses. Empty
@@ -427,8 +435,6 @@ message RuntimeDefaultsConfig {
     gte: {seconds: 1}
     lte: {seconds: 1500}
   }];
-  // Omitted or false keeps chat recaps enabled.
-  bool disable_recaps = 12;
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.

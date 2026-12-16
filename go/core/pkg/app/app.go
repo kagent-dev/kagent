@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,6 +33,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	typedauth "k8s.io/client-go/kubernetes/typed/authentication/v1"
@@ -244,8 +246,13 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	defer db.Close()
-	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema(),
-		database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration()))
+	storeOptions := []database.ClientOption{database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration())}
+	// Validation guarantees namespace/name; empty turns titles and recaps off.
+	summaryModelNamespace, summaryModelName, summariesOn := strings.Cut(cfg.GetSessionSummaries().GetModelConfigRef(), "/")
+	if summariesOn {
+		storeOptions = append(storeOptions, database.WithSessionSummaries())
+	}
+	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema(), storeOptions...)
 	pushSigner, err := sessionsvc.NewPushJWTSigner(ctx, store, sessionsvc.PushJWTSignerConfig{
 		PrivateKeyFile:         cfg.GetPush().GetSigningPrivateKeyFile(),
 		PreviousPrivateKeyFile: cfg.GetPush().GetPreviousSigningPrivateKeyFile(),
@@ -372,7 +379,17 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	quiescenceWake := make(chan struct{}, 1)
 	pushWake := make(chan struct{}, 1)
 	sessionWorkflow := sessionsvc.NewActorWorkflow(store, actors, quiescenceWake, quiescenceInterval, otel.GetMeterProvider())
-	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake)
+	var summaryWake chan struct{}
+	sessionOptions := []sessionsvc.Option{sessionsvc.WithShareMaxTTL(cfg.GetSessions().GetShareMaxTtl().AsDuration())}
+	if summariesOn {
+		summaryWake = make(chan struct{}, 1)
+		sessionOptions = append(sessionOptions, sessionsvc.WithSessionSummaries(store, summaryWake))
+		model := sessionsvc.NewModelConfigSummaryModel(manager.GetClient(), types.NamespacedName{Namespace: summaryModelNamespace, Name: summaryModelName})
+		if err := manager.Add(sessionsvc.NewSummaryWorker(store, model, summaryWake, otel.GetMeterProvider())); err != nil {
+			return fmt.Errorf("failed to add session summary worker: %w", err)
+		}
+	}
+	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake, summaryWake)
 	if err := manager.Add(sessionWorkflow); err != nil {
 		return fmt.Errorf("register idle session worker: %w", err)
 	}
@@ -383,8 +400,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	if err := manager.Add(expiration); err != nil {
 		return fmt.Errorf("register session expiration worker: %w", err)
 	}
-	shareMaxTTL := cfg.GetSessions().GetShareMaxTtl().AsDuration()
-	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionsvc.WithShareMaxTTL(shareMaxTTL))
+	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionOptions...)
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
 	gatewayDialer, err := a2agateway.NewRuntimeDialer(
 		cfg.GetSubstrate(),

@@ -43,25 +43,6 @@ func (s *sessionAuthorizationStore) UpdateSessionName(ctx context.Context, id, o
 	return &apiv1.Session{Id: session.Id, Creator: session.Creator, Agent: session.Agent, Name: name}, nil
 }
 
-func (s *sessionAuthorizationStore) SetSessionNameIfEmpty(ctx context.Context, id, owner, name string) (*apiv1.Session, bool, error) {
-	session, err := s.GetSession(ctx, id, owner)
-	if err != nil {
-		return nil, false, err
-	}
-	if session.Name != "" {
-		return session, false, nil
-	}
-	return &apiv1.Session{Id: session.Id, Creator: session.Creator, Agent: session.Agent, Name: name}, true, nil
-}
-
-func (s *sessionAuthorizationStore) SetSessionRecap(ctx context.Context, id, owner, text string, turnCount int32) (*apiv1.Session, error) {
-	session, err := s.GetSession(ctx, id, owner)
-	if err != nil {
-		return nil, err
-	}
-	return &apiv1.Session{Id: session.Id, Creator: session.Creator, Agent: session.Agent, Recap: &apiv1.SessionRecap{Text: text, TurnCount: turnCount}}, nil
-}
-
 func (s *sessionAuthorizationStore) ListSessions(_ context.Context, query database.SessionQuery) ([]*apiv1.Session, error) {
 	s.lists.Add(1)
 	var rows []*apiv1.Session
@@ -161,17 +142,6 @@ func TestSessionPermissionsAndOwnershipThroughGeneratedClient(t *testing.T) {
 	assertGRPCCode(t, err, codes.PermissionDenied)
 	require.Equal(t, before, store.reads.Load())
 
-	named, err := client.SetSessionNameIfEmpty(caller("bob", false), &apiv1.SetSessionNameIfEmptyRequest{SessionId: bobID, Name: "generated"})
-	require.NoError(t, err)
-	require.True(t, named.GetApplied())
-	require.Equal(t, "generated", named.GetSession().GetName())
-	_, err = client.SetSessionNameIfEmpty(caller("operator", false), &apiv1.SetSessionNameIfEmptyRequest{SessionId: aliceID, Name: "forged"})
-	assertGRPCCode(t, err, codes.NotFound)
-	before = store.reads.Load()
-	_, err = client.SetSessionNameIfEmpty(caller("viewer", false), &apiv1.SetSessionNameIfEmptyRequest{SessionId: bobID, Name: "forged"})
-	assertGRPCCode(t, err, codes.PermissionDenied)
-	require.Equal(t, before, store.reads.Load())
-
 	shared, err := client.GetSession(caller("bob", true), &apiv1.GetSessionRequest{SessionId: aliceID})
 	require.NoError(t, err)
 	require.Equal(t, "alice", shared.GetSession().Creator)
@@ -236,4 +206,39 @@ func TestSessionCreateNamespaceThroughGeneratedClient(t *testing.T) {
 			}
 		})
 	}
+}
+
+type countingRecapRequester struct{ requests atomic.Int32 }
+
+func (c *countingRecapRequester) RequestSessionRecap(context.Context, string) (bool, error) {
+	c.requests.Add(1)
+	return true, nil
+}
+
+func TestGetSessionRequestsRecapOnlyWhenAsked(t *testing.T) {
+	aliceID := "11111111-1111-4111-8111-111111111111"
+	agent := &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}
+	store := &sessionAuthorizationStore{sessions: []*apiv1.Session{{Id: aliceID, Creator: "alice", Agent: &apiv1.AgentProvenance{Ref: agent}}}}
+	recaps := &countingRecapRequester{}
+	connection := newConfigurationConnection(t, nil, func(config *Config) {
+		config.SessionService = sessionsvc.NewService(store, sessionAuthorizationPolicy{}, nil,
+			sessionsvc.WithSessionSummaries(recaps, make(chan struct{}, 1)))
+		config.ShareStore = &testShareStore{sessionShare: &apiv1.SessionShare{SessionId: aliceID}, ownerUserID: "alice"}
+	})
+	client := apiv1.NewSessionServiceClient(connection)
+	shareReader := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "bob", "x-share-token", "share"))
+
+	t.Run("Given a plain read, when the session is fetched, assert that no recap is requested", func(t *testing.T) {
+		response, err := client.GetSession(shareReader, &apiv1.GetSessionRequest{SessionId: aliceID})
+		require.NoError(t, err)
+		require.False(t, response.GetSession().GetRecapPending())
+		require.Zero(t, recaps.requests.Load())
+	})
+
+	t.Run("Given a share reader, when it fetches with request_recap, assert that the recap is pending", func(t *testing.T) {
+		response, err := client.GetSession(shareReader, &apiv1.GetSessionRequest{SessionId: aliceID, RequestRecap: true})
+		require.NoError(t, err)
+		require.True(t, response.GetSession().GetRecapPending())
+		require.Equal(t, int32(1), recaps.requests.Load())
+	})
 }
