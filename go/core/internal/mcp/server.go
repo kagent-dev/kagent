@@ -30,15 +30,17 @@ const (
 )
 
 type Handler struct {
-	agents      *kubecrud.Service[*v1alpha3.Agent, *v1alpha3.AgentList]
-	sessions    *sessionsvc.Service
-	checkpoints *checkpoint.Service
-	gateway     a2asrv.RequestHandler
-	http        http.Handler
+	agents         *kubecrud.Service[*v1alpha3.Agent, *v1alpha3.AgentList]
+	agentTemplates *kubecrud.Service[*v1alpha3.AgentTemplate, *v1alpha3.AgentTemplateList]
+	sessions       *sessionsvc.Service
+	checkpoints    *checkpoint.Service
+	gateway        a2asrv.RequestHandler
+	http           http.Handler
 }
 
 type Config struct {
 	Agents           *kubecrud.Service[*v1alpha3.Agent, *v1alpha3.AgentList]
+	AgentTemplates   *kubecrud.Service[*v1alpha3.AgentTemplate, *v1alpha3.AgentTemplateList]
 	Sessions         *sessionsvc.Service
 	Checkpoints      *checkpoint.Service
 	Gateway          a2asrv.RequestHandler
@@ -81,8 +83,9 @@ type InvokeAgentInput struct {
 }
 
 type agentReference struct {
-	Namespace string `json:"namespace" jsonschema:"Agent namespace"`
-	Name      string `json:"name" jsonschema:"Agent name"`
+	Namespace   string `json:"namespace" jsonschema:"Agent namespace"`
+	Name        string `json:"name" jsonschema:"Agent name"`
+	Description string `json:"description,omitempty" jsonschema:"What the Agent does, from its template; ignored as an argument"`
 }
 
 type InvokeAgentOutput struct {
@@ -94,10 +97,10 @@ type InvokeAgentOutput struct {
 }
 
 func New(cfg Config) (*Handler, error) {
-	if cfg.Agents == nil || cfg.Sessions == nil || cfg.Checkpoints == nil || cfg.Gateway == nil {
-		return nil, fmt.Errorf("agent service, session service, checkpoint service, and A2A gateway are required")
+	if cfg.Agents == nil || cfg.AgentTemplates == nil || cfg.Sessions == nil || cfg.Checkpoints == nil || cfg.Gateway == nil {
+		return nil, fmt.Errorf("agent service, agent template service, session service, checkpoint service, and A2A gateway are required")
 	}
-	h := &Handler{agents: cfg.Agents, sessions: cfg.Sessions, checkpoints: cfg.Checkpoints, gateway: cfg.Gateway}
+	h := &Handler{agents: cfg.Agents, agentTemplates: cfg.AgentTemplates, sessions: cfg.Sessions, checkpoints: cfg.Checkpoints, gateway: cfg.Gateway}
 	capabilities := &mcp.ServerCapabilities{}
 	capabilities.AddExtension(tasksExtension, nil)
 	instructions := "Use list_agents to discover Agents, then invoke_agent with an agent reference to start a conversation or session_id to continue one. Use checkpoint tools to save and fork Session state."
@@ -110,7 +113,7 @@ func New(cfg Config) (*Handler, error) {
 	)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_agents",
-		Description: "List Agents visible to the caller, optionally filtered by namespace. Pass an entry from agents as the agent argument to invoke_agent to start a Session. Listing does not imply readiness or permission to invoke.",
+		Description: "List Agents visible to the caller, optionally filtered by namespace, with the description of their template when it has one the caller can read. Pass an entry from agents as the agent argument to invoke_agent to start a Session. Listing does not imply readiness or permission to invoke.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.listAgents)
 	mcp.AddTool(server, &mcp.Tool{
