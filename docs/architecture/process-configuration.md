@@ -115,11 +115,23 @@ runtimeDefaults:
     level: info
 ```
 
-`sessions.automaticRecovery` enables recovery of crashed runtimes during sends.
-It defaults to false. The chart renders it only when set, so a rollback to a
-release that predates the setting can still read the default config. Explicit
+`sessions.automaticRecovery` enables recovery of crashed runtimes during sends
+and in the background, every `sessions.automaticRecoveryInterval` (one minute by
+default). It defaults to false. The chart renders both only when set, so a
+rollback to a release that predates the settings can still read the default
+config. Explicit
 `RevertSession` calls remain available with either value. The setting does not
 change migrations or stored data.
+
+`sessions.incrementalArtifactSaves` lets runtimes save a streamed artifact update
+without its task; see [Durable ordering](a2a-gateway.md#durable-ordering). It
+defaults to false and the chart renders it only when set. Releases that predate
+it reject such a save and cannot read a task that still has updates to apply, so
+enable it only once every controller replica runs a release with the setting,
+and before rolling back to a release without it, disable it and let running
+turns finish. The controller reports the setting in its TaskStore responses, so
+it applies to running sessions from their next save, without a new runtime
+revision.
 
 The controller connects with two logins. `database.owner` applies migrations at
 startup; `database.readWrite` serves every runtime query. Each assumes its `role`

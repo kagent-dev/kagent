@@ -287,6 +287,52 @@ telemetry:
 	require.Equal(t, map[string]string{"123": "off"}, cfg.GetTelemetry().GetResourceAttributes())
 }
 
+func TestSessionIncrementalArtifactSaves(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"omitted", "{}", false},
+		{"disabled", "sessions: {incrementalArtifactSaves: false}", false},
+		{"enabled", "sessions: {incrementalArtifactSaves: true}", true},
+	} {
+		t.Run("Given controller config with incremental artifact saves "+scenario.name+", when it loads, assert that the setting is preserved", func(t *testing.T) {
+			cfg := &configv1.ControllerConfig{}
+			require.NoError(t, config.Decode([]byte(scenario.input), cfg))
+			config.DefaultController(cfg)
+			setLogins(cfg)
+			require.NoError(t, config.Validate(cfg))
+			require.Equal(t, scenario.want, cfg.GetSessions().GetIncrementalArtifactSaves())
+		})
+	}
+}
+
+func TestSessionAutomaticRecoveryInterval(t *testing.T) {
+	load := func(input string) (*configv1.ControllerConfig, error) {
+		cfg := &configv1.ControllerConfig{}
+		if err := config.Decode([]byte(input), cfg); err != nil {
+			return nil, err
+		}
+		config.DefaultController(cfg)
+		setLogins(cfg)
+		return cfg, config.Validate(cfg)
+	}
+	t.Run("Given controller config without a recovery interval, when it loads, assert that background recovery runs every minute", func(t *testing.T) {
+		cfg, err := load("sessions: {automaticRecovery: true}")
+		require.NoError(t, err)
+		require.Equal(t, time.Minute, cfg.GetSessions().GetAutomaticRecoveryInterval().AsDuration())
+	})
+	t.Run("Given controller config with a recovery interval, when it loads, assert that the interval is preserved", func(t *testing.T) {
+		cfg, err := load("sessions: {automaticRecovery: true, automaticRecoveryInterval: 5s}")
+		require.NoError(t, err)
+		require.Equal(t, 5*time.Second, cfg.GetSessions().GetAutomaticRecoveryInterval().AsDuration())
+	})
+	t.Run("Given controller config with a zero recovery interval, when it loads, assert that it is rejected", func(t *testing.T) {
+		_, err := load("sessions: {automaticRecoveryInterval: 0s}")
+		require.ErrorContains(t, err, "automatic_recovery_interval")
+	})
+}
+
 func TestYAMLConfigReadsOnlyFirstDocument(t *testing.T) {
 	cfg := &configv1.ControllerConfig{}
 	require.NoError(t, config.Decode([]byte("logging: {level: debug}\n---\n["), cfg))

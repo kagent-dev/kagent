@@ -191,9 +191,18 @@ config:
     # previousSigningPrivateKeyFile: /mnt/signing/previous-private-key.pem
   sessions:
     # Set automaticRecovery: true to recover crashed runtimes when a client sends
-    # another message. It is off by default and not rendered, so the default config
-    # stays readable by releases that predate the setting.
+    # another message, and in the background every automaticRecoveryInterval, which
+    # fails the interrupted turn and sends its push notification without waiting for
+    # a client. Both are off by default and not rendered, so the default config stays
+    # readable by releases that predate the settings.
     # automaticRecovery: false
+    # automaticRecoveryInterval: 60s
+    # Set incrementalArtifactSaves: true to let runtimes save a streamed artifact
+    # update without resending its task, and to store it without rewriting the
+    # task. Enable it only once every controller replica runs a release with the
+    # setting. Before rolling back to a release without it, disable it and let
+    # running turns finish. It is off by default and not rendered.
+    # incrementalArtifactSaves: false
     idleTtl: 604800s
     shareMaxTtl: 0s
   sandboxes:

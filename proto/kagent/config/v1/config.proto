@@ -252,8 +252,13 @@ message SubstrateConfig {
 }
 
 message SessionsConfig {
-  // Recover crashed runtimes during sends. Disabled by default; explicit revert remains available.
+  // Recover crashed runtimes during sends and in the background. Disabled by default; explicit revert remains available.
   bool automatic_recovery = 5;
+  // How often background recovery looks for crashed runtimes while automatic_recovery is on.
+  google.protobuf.Duration automatic_recovery_interval = 7 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
   // Zero disables idle expiration.
   google.protobuf.Duration idle_ttl = 1 [(buf.validate.field).duration = {
     gte: {}
@@ -272,6 +277,11 @@ message SessionsConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // Let runtimes save a streamed artifact update without its task, and store it
+  // as its event alone. Disabled by default: enable it only once every
+  // controller replica runs a release with this setting, and disable it and let
+  // running turns finish before rolling back to a release without it.
+  bool incremental_artifact_saves = 6;
 }
 
 message GatewayConfig {

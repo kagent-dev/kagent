@@ -1586,6 +1586,11 @@ func TestAgentA2ACreatesConversation(t *testing.T) {
 		if retry.ContextId != first.ContextId || retry.Id != first.Id {
 			t.Fatalf("retry created another task/conversation: %v vs %v", first, retry)
 		}
+		_, changed := newMessageRequest(t, "What is 3+3?")
+		changed.Tenant, changed.Message.MessageId = fixture.tenant, initialID
+		if _, err := fixture.client.SendMessage(fixture.ctx, changed); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("reused opening ID with changed text: got %v, want %s", err, codes.InvalidArgument)
+		}
 		second := send(uuid.NewString())
 		cleanup(second.ContextId)
 		if second.ContextId == first.ContextId {

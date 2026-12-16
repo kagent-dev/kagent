@@ -209,11 +209,15 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 		ID      string
 		Data    []byte
 		Version *int64
+		Pending [][]byte
 	}
 	// A wait is captured when an event recording the snapshot follows the task's
 	// latest event.
 	tasks, err := queryMany(ctx, tx, `
-		SELECT t.id, t.data, latest.sequence AS version
+		SELECT t.id, t.data, latest.sequence AS version,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
 		FROM session_task t
 		LEFT JOIN LATERAL (SELECT MAX(sequence) AS sequence FROM session_task_event e
 		    WHERE e.history_id = t.history_id AND e.task_id = t.id) latest ON TRUE
@@ -233,7 +237,7 @@ func settleCrashedSessionTasks(ctx context.Context, tx pgx.Tx, session sessionRo
 		if interrupted.Version == nil {
 			return fmt.Errorf("interrupted Session task %s has no events", interrupted.ID)
 		}
-		task, err := unmarshalSessionTask(interrupted.Data)
+		task, err := currentSessionTask(interrupted.Data, interrupted.Pending)
 		if err != nil {
 			return err
 		}
@@ -268,4 +272,25 @@ func (c *Client) ResumeRecoveryYields(ctx context.Context, sessionID, actorUID s
 		return true, nil
 	}
 	return yields, err
+}
+
+// ListCrashSweepSessions pages through the Sessions a crashed runtime could
+// leave stuck, ordered by ID: a READY Session with open work (an active task, an
+// unpublished result, or a held suspension claim), and any Session whose crash
+// recovery is admitted but unfinished. Most are healthy; the caller asks
+// Substrate. It takes no lock, so admission re-checks every candidate.
+func (c *Client) ListCrashSweepSessions(ctx context.Context, afterID string, limit int) ([]string, error) {
+	return queryMany(ctx, c.db, `
+		SELECT r.id::text FROM runtime_instance r JOIN session s USING (id)
+		WHERE r.kind = 'agent' AND ($1::text = '' OR r.id > $1::uuid)
+		  AND (r.operation = 'RUNTIME_OPERATION_REVERT'
+		    OR (r.state = 'RUNTIME_STATE_READY' AND r.operation = 'RUNTIME_OPERATION_NONE'
+		      AND (s.quiescence_executor_id IS NOT NULL
+		        OR EXISTS (SELECT 1 FROM session_task t WHERE t.history_id = s.history_id
+		            AND t.state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
+		                'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'))
+		        OR EXISTS (SELECT 1 FROM session_task_event e WHERE e.history_id = s.history_id
+		            AND (NOT e.published OR (e.quiescence_pending AND e.quiescence_executor_id IS NOT NULL))))))
+		ORDER BY r.id LIMIT $2
+	`, pgx.RowTo[string], afterID, limit)
 }

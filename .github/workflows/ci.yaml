@@ -152,6 +152,16 @@ jobs:
           config:
             sessions:
               automaticRecovery: true
+              # Save streamed artifact chunks without the task in the gVisor
+              # jobs, so both settings run against the real runtimes.
+              incrementalArtifactSaves: ${{ matrix.sandbox_class == 'gvisor' }}
+              # automaticRecovery also recovers crashes in the background on this
+              # interval. Keep it long so it never recovers a crash before
+              # TestExclusiveSessionRevertCrashedRuntime or
+              # TestExclusiveSessionSendRecoversCrashedRuntime does through its own
+              # revert or send. TestExclusiveSessionCrashSettlesTurnWithoutClient
+              # sets 5s for its own run.
+              automaticRecoveryInterval: 3600s
             push:
               # Exercise prepublication with a 35s wait, including the fixed 30s buffer.
               signingKeyActivationDelay: 5s

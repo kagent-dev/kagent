@@ -2,7 +2,7 @@
 
 `api/ateapi/v1/ateapi.proto` is an unmodified copy of
 `api/ateapi/v1/ateapi.proto` from `github.com/kagent-dev/substrate` at
-`v1.1.0-rc.4`, matching the replacement in `go/go.mod`. Update them together.
+`v1.1.0-rc.5`, matching the replacement in `go/go.mod`. Update them together.
 Go uses the upstream generated package; Buf generates the imported TypeScript
 types for the UI. Do not edit the vendored schema. The protobuf
 compatibility check skips this file, so review upstream API changes with the

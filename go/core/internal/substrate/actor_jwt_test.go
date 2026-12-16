@@ -67,7 +67,8 @@ func TestActorJWTVerifier(t *testing.T) {
 		require.Error(t, err)
 	}
 	// A normal JWKS refresh replaces trust, including revocation of old keys.
-	rotated, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// The new key is ES384, which Substrate's actor JWT pools can use.
+	rotated, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	require.NoError(t, err)
 	i.SetKey(t, &rotated.PublicKey, "test-key")
 	_, err = v.keys.Refresh(t.Context(), v.jwksURL)

@@ -73,6 +73,7 @@ func TestHelmControllerConfig(t *testing.T) {
 	require.Equal(t, "cluster.local", base.RuntimeDefaults.GetClusterDomain())
 	require.NotEmpty(t, checksum)
 	require.False(t, base.GetSessions().GetAutomaticRecovery())
+	require.False(t, base.GetSessions().GetIncrementalArtifactSaves())
 	require.Equal(t, 5*time.Minute, base.GetRuntimeDefaults().GetIdleTimeout().AsDuration(), "the controller defaults the unrendered idle timeout")
 	require.Equal(t, ":8083", base.GetServer().GetBindAddress())
 	require.Equal(t, ":8444", base.GetServer().GetTls().GetBindAddress(), "the chart serves TLS beside the plaintext listener")
