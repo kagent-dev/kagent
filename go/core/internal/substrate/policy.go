@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/kagent-dev/kagent/go/api/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/egress"
@@ -160,12 +161,13 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 			return nil, fmt.Errorf("gateway target %s header %s has no credential", target.Origin, target.Header)
 		}
 	}
-	// The current URL comes first, then each URL an older revision still uses.
+	// Only the control-plane URLs the revision lists: the current URL alone
+	// must not open the control plane to a revision that never named it.
 	onControlPlane, err := controlPlaneHostMatcher(controlPlaneURL, clusterDomain)
 	if err != nil {
 		return nil, err
 	}
-	for _, origin := range slices.Concat([]string{controlPlaneURL}, access.Destinations) {
+	for _, origin := range access.Destinations {
 		if !onControlPlane(origin) {
 			continue
 		}
@@ -196,22 +198,16 @@ func controlPlaneAlias(controlPlaneURL, clusterDomain string) string {
 	return host + "." + clusterDomain
 }
 
-// withControlPlaneAlias appends a rule allowing the cluster-domain name of a
-// control plane addressed as <service>.<namespace>.svc.
+// withControlPlaneAlias appends a copy of the rule for a control plane
+// addressed as <service>.<namespace>.svc that names its cluster-domain name.
 //
-// The rule exists so the name resolves: the actor still connects with the short
-// name, which carries the Actor JWT rule. It therefore carries no effects, and
-// is skipped when the policy already names the alias.
+// The copy exists so the name resolves, and it keeps the rule's effects so
+// neither name reaches the control plane without the Actor JWT. Nothing is
+// added when the policy has no rule for the URL or already names the alias.
 func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, clusterDomain string) ([]*ateapipb.EgressRule, error) {
 	alias := controlPlaneAlias(controlPlaneURL, clusterDomain)
 	if alias == "" {
 		return rules, nil
-	}
-	for _, rule := range rules {
-		hostnames := slices.Concat(rule.GetHttp().GetHostnames(), rule.GetHttps().GetHostnames(), rule.GetTlsPassthrough().GetHostnames())
-		if slices.Contains(hostnames, alias) {
-			return rules, nil
-		}
 	}
 	u, err := egress.ParseOrigin(controlPlaneURL)
 	if err != nil {
@@ -221,14 +217,32 @@ func withControlPlaneAlias(rules []*ateapipb.EgressRule, controlPlaneURL, cluste
 	if err != nil {
 		return nil, fmt.Errorf("invalid control-plane port: %w", err)
 	}
+	var source *ateapipb.EgressRule
+	for _, rule := range rules {
+		if slices.Contains(slices.Concat(rule.GetHttp().GetHostnames(), rule.GetHttps().GetHostnames(), rule.GetTlsPassthrough().GetHostnames()), alias) {
+			return rules, nil
+		}
+		hostnames, ports := rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts()
+		if u.Scheme == "https" {
+			hostnames, ports = rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts()
+		}
+		if source == nil && slices.Contains(hostnames, u.Hostname()) && slices.Contains(ports.GetNumbers(), int32(port)) {
+			source = rule
+		}
+	}
+	if source == nil {
+		return rules, nil
+	}
 	if len(rules) >= maxEgressRules {
 		return nil, fmt.Errorf("egress policy exceeds %d rules with the control-plane cluster-domain name", maxEgressRules)
 	}
-	ports := &ateapipb.Ports{Numbers: []int32{int32(port)}}
+	aliased := proto.CloneOf(source)
 	if u.Scheme == "https" {
-		return append(slices.Clone(rules), &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{alias}, Ports: ports}}), nil
+		aliased.Https.Hostnames = []string{alias}
+	} else {
+		aliased.Http.Hostnames = []string{alias}
 	}
-	return append(slices.Clone(rules), &ateapipb.EgressRule{Http: &ateapipb.HttpRule{Hostnames: []string{alias}, Ports: ports}}), nil
+	return append(slices.Clone(rules), aliased), nil
 }
 
 // maxEgressRules is Substrate's limit on rules in one egress policy.

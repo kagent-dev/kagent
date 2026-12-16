@@ -210,23 +210,45 @@ func TestControlPlaneAliasRule(t *testing.T) {
 		return https, http
 	}
 
-	t.Run("Given a control plane named by its .svc name, when the actor policy is compiled, assert that the cluster-domain name is allowed without credentials", func(t *testing.T) {
+	t.Run("Given a control plane named by its .svc name, when the actor policy is compiled, assert that the cluster-domain name carries the same Actor JWT", func(t *testing.T) {
 		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{controlPlane}}, controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
 		require.Len(t, policy.GetRules(), 2)
 		require.Equal(t, []string{shortName}, policy.GetRules()[0].GetHttps().GetHostnames())
-		require.Len(t, policy.GetRules()[0].GetHttps().GetEffects().GetReplaceHeaders(), 1, "the Actor JWT stays on the name the actor connects to")
+		require.Len(t, policy.GetRules()[0].GetHttps().GetEffects().GetReplaceHeaders(), 1)
 		alias := policy.GetRules()[1].GetHttps()
 		require.Equal(t, []string{fullName}, alias.GetHostnames())
 		require.Equal(t, []int32{8443}, alias.GetPorts().GetNumbers())
-		require.Nil(t, alias.GetEffects())
+		require.Len(t, alias.GetEffects().GetReplaceHeaders(), 1, "neither name may reach the control plane without the Actor JWT")
+		require.Equal(t, []string{RuntimeJWTAudience}, alias.GetEffects().GetReplaceHeaders()[0].GetActorJwt().GetAudiences())
 	})
 
-	t.Run("Given a control plane named by its .svc name, when the bootstrap policy is compiled, assert that the cluster-domain name is allowed", func(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		destinations []string
+		expected     []string
+	}{
+		{name: "Given a revision with no destinations, when the actor policy is compiled, assert that it allows nothing"},
+		{name: "Given a revision that lists only another destination, when the actor policy is compiled, assert that it allows neither control-plane name", destinations: []string{"https://api.example.com"}, expected: []string{"api.example.com"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: scenario.destinations}, controlPlane, "cluster.local", nil)
+			require.NoError(t, err)
+			https, http := hostnames(policy.GetRules())
+			require.Equal(t, scenario.expected, https)
+			require.Empty(t, http)
+		})
+	}
+
+	t.Run("Given a control plane named by its .svc name, when the bootstrap policy is compiled, assert that the cluster-domain name carries the same bootstrap JWT", func(t *testing.T) {
 		policy, err := bootstrapEgressPolicy("team", controlPlane, "cluster.local", nil)
 		require.NoError(t, err)
 		https, _ := hostnames(policy.GetRules())
 		require.Equal(t, []string{shortName, fullName}, https)
+		for _, rule := range policy.GetRules() {
+			require.Len(t, rule.GetHttps().GetEffects().GetReplaceHeaders(), 1)
+			require.Equal(t, []string{"kagent-bootstrap"}, rule.GetHttps().GetEffects().GetReplaceHeaders()[0].GetActorJwt().GetAudiences())
+		}
 	})
 
 	t.Run("Given another in-cluster destination named by its .svc name, when the actor policy is compiled, assert that only the control plane gets a cluster-domain name", func(t *testing.T) {
@@ -250,8 +272,20 @@ func TestControlPlaneAliasRule(t *testing.T) {
 		for i := range rules {
 			rules[i] = &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{fmt.Sprintf("host-%d.example.com", i)}}}
 		}
+		rules[0] = &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{shortName}, Ports: &ateapipb.Ports{Numbers: []int32{8443}}}}
 		_, err := withControlPlaneAlias(rules, controlPlane, "cluster.local")
 		require.ErrorContains(t, err, "exceeds 256 rules")
+	})
+
+	t.Run("Given a policy with no rule for the control-plane URL, when its cluster-domain name is added, assert that the policy is unchanged", func(t *testing.T) {
+		rules := []*ateapipb.EgressRule{
+			{Https: &ateapipb.HttpsRule{Hostnames: []string{"api.example.com"}, Ports: &ateapipb.Ports{Numbers: []int32{8443}}}},
+			{Https: &ateapipb.HttpsRule{Hostnames: []string{shortName}, Ports: &ateapipb.Ports{Numbers: []int32{443}}}},
+			{Http: &ateapipb.HttpRule{Hostnames: []string{shortName}, Ports: &ateapipb.Ports{Numbers: []int32{8443}}}},
+		}
+		aliased, err := withControlPlaneAlias(rules, controlPlane, "cluster.local")
+		require.NoError(t, err)
+		require.Equal(t, rules, aliased)
 	})
 
 	t.Run("Given a control plane named by its full cluster name, when the actor policy is compiled, assert that only that name is allowed", func(t *testing.T) {
@@ -293,29 +327,29 @@ func TestActorPolicyFollowsControlPlaneHost(t *testing.T) {
 		name            string
 		revisionURL     string
 		controlPlaneURL string
-		expected        string
+		expected        []string
 	}{
-		{name: "Given a revision built with the plaintext URL, when the control plane moves to the TLS listener, assert that the plaintext URL keeps the Actor JWT", revisionURL: plaintext, controlPlaneURL: tls, expected: shortName + ":8083"},
-		{name: "Given a revision built with the TLS URL, when the control plane moves back to plaintext, assert that the TLS URL keeps the Actor JWT", revisionURL: tls, controlPlaneURL: plaintext, expected: shortName + ":8444"},
-		{name: "Given a revision built with the cluster-domain name, when the control plane moves to the .svc name, assert that the cluster-domain name keeps the Actor JWT", revisionURL: "http://" + fullName + ":8083", controlPlaneURL: tls, expected: fullName + ":8083"},
-		{name: "Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that the .svc name keeps the Actor JWT", revisionURL: plaintext, controlPlaneURL: "http://" + fullName + ":8083", expected: shortName + ":8083"},
+		{name: "Given a revision built with the plaintext URL, when the control plane moves to the TLS listener, assert that both names of the plaintext URL keep the Actor JWT", revisionURL: plaintext, controlPlaneURL: tls, expected: []string{shortName + ":8083", fullName + ":8083"}},
+		{name: "Given a revision built with the TLS URL, when the control plane moves back to plaintext, assert that both names of the TLS URL keep the Actor JWT", revisionURL: tls, controlPlaneURL: plaintext, expected: []string{shortName + ":8444", fullName + ":8444"}},
+		{name: "Given a revision built with the cluster-domain name, when the control plane moves to the .svc name, assert that the cluster-domain name keeps the Actor JWT", revisionURL: "http://" + fullName + ":8083", controlPlaneURL: tls, expected: []string{fullName + ":8083"}},
+		{name: "Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that both names of the revision's URL keep the Actor JWT", revisionURL: plaintext, controlPlaneURL: "http://" + fullName + ":8083", expected: []string{shortName + ":8083", fullName + ":8083"}},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
 			policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{scenario.revisionURL, "https://models.example"}}, scenario.controlPlaneURL, "cluster.local", nil)
 			require.NoError(t, err)
-			require.Equal(t, []string{scenario.expected}, runtimeJWT(policy))
+			require.Equal(t, scenario.expected, runtimeJWT(policy))
 		})
 	}
 
-	t.Run("Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that the cluster-domain name still resolves", func(t *testing.T) {
+	t.Run("Given a revision built with the .svc name, when the control plane moves to the cluster-domain name, assert that the cluster-domain name is allowed on the revision's port with the Actor JWT", func(t *testing.T) {
 		policy, err := compileActorEgressPolicy(t.Context(), "team", egress.Access{Destinations: []string{plaintext}}, "https://"+fullName+":8444", "cluster.local", nil)
 		require.NoError(t, err)
 		require.Len(t, policy.GetRules(), 2)
 		alias := policy.GetRules()[1].GetHttp()
 		require.Equal(t, []string{fullName}, alias.GetHostnames())
 		require.Equal(t, []int32{8083}, alias.GetPorts().GetNumbers())
-		require.Nil(t, alias.GetEffects())
+		require.Equal(t, []string{shortName + ":8083", fullName + ":8083"}, runtimeJWT(policy))
 	})
 
 	t.Run("Given a revision built with a URL on another host, when the actor policy is compiled, assert that it gets no Actor JWT", func(t *testing.T) {

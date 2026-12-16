@@ -217,13 +217,14 @@ be upgraded.
 Cluster DNS answers only the full name,
 `<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses
 any query name that the egress policy does not list. A runtime's resolver
-reaches the full name by appending its search domains, so when the control-plane
-URL is a `<service>.<namespace>.svc` host, its egress rule is paired with a rule
-for the same host under `runtimeDefaults.clusterDomain` (`global.clusterDomain`
-in Helm, default `cluster.local`). Only the control-plane rule is paired; other
-destinations still need full names. The paired rule carries no credentials: the
-runtime still connects with the short name, which is the name on the certificate
-and on the rule that injects the Actor JWT. The paired name is derived from the
+reaches the full name by appending its search domains, so when a revision's
+control-plane URL is a `<service>.<namespace>.svc` host, its egress rule is
+paired with a rule for the same host under `runtimeDefaults.clusterDomain`
+(`global.clusterDomain` in Helm, default `cluster.local`). Only the
+control-plane rule is paired; other destinations still need full names. The
+paired rule is a copy of the first, so it injects the same Actor JWT and neither
+name reaches the control plane without it. A revision that does not list the
+control plane, such as a Sandbox's, gets neither rule. The paired name is derived from the
 cluster domain each time an egress policy is built; it is not part of the
 revision. Set the cluster domain once: after it changes, an Agent whose
 control-plane URL is a `.svc` name no longer matches its immutable ActorTemplate
