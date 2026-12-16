@@ -121,6 +121,7 @@ export {
   useAgentInstance,
   useAgentInstances,
   useOwnAgentConversations,
+  useRequestedRecap,
   useSiblingConversations,
 } from "./hooks/useAgentInstances";
 export { useInvalidateConversations } from "./hooks/useInvalidateConversations";

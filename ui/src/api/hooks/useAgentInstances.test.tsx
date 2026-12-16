@@ -1,11 +1,11 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { SessionService } from "@/generated/kagent/api/v1/sessions_pb";
 import { setApiTransport } from "../transport";
-import { useAgentConversations, useAgentInstances } from "./useAgentInstances";
+import { RECAP_POLL_MS, useAgentConversations, useAgentInstance, useAgentInstances, useRequestedRecap } from "./useAgentInstances";
 
 function wrapper({ children }: { children: ReactNode }) {
   return <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>{children}</SWRConfig>;
@@ -123,4 +123,50 @@ it("loads owned conversations while the broad collection is still pending", asyn
   }
   await waitFor(() => expect(result.current.data?.own.map((row) => row.id)).toEqual(["owned"]));
   expect(result.current.data?.all.map((row) => row.id)).toEqual(["other"]);
+});
+
+describe("useRequestedRecap", () => {
+  const ID = "c71a5d3e-92b4-4f08-a6e1-5d0b83f2c917";
+
+  afterEach(() => vi.useRealTimers());
+
+  /** Answers pending for each `true` in `pending` on an ask, then a written recap. */
+  function serveRecaps(pending: boolean[]): boolean[] {
+    const asked: boolean[] = [];
+    setApiTransport(createRouterTransport(({ service }) => service(SessionService, {
+      getSession: (request) => {
+        asked.push(request.requestRecap);
+        const recapPending = request.requestRecap && (pending.shift() ?? false);
+        return { session: { id: request.sessionId, recapPending, recap: recapPending ? undefined : { text: "Recap" } } };
+      },
+    })));
+    return asked;
+  }
+
+  it("leaves the flag off on an ordinary read, and asks nothing before the reader returns", async () => {
+    const asked = serveRecaps([]);
+    const { result } = renderHook(() => ({ plain: useAgentInstance(ID), recap: useRequestedRecap(ID, 0) }), { wrapper });
+    await waitFor(() => expect(result.current.plain.data).toBeDefined());
+    await act(() => result.current.plain.refresh());
+    expect(asked).toEqual([false, false]);
+    expect(result.current.recap.data).toBeUndefined();
+  });
+
+  it("asks on each return, and reads again while the recap is pending", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = serveRecaps([true]);
+    const { result, rerender } = renderHook(({ ask }) => useRequestedRecap(ID, ask), { wrapper, initialProps: { ask: 1 } });
+    await waitFor(() => expect(result.current.data?.recapPending).toBe(true));
+
+    await act(() => vi.advanceTimersByTimeAsync(RECAP_POLL_MS));
+    await waitFor(() => expect(result.current.data?.recap?.text).toBe("Recap"));
+    expect(result.current.data?.recapPending).toBeUndefined();
+    expect(asked).toEqual([true, true]);
+
+    // Written, so the polling stops until the next return.
+    await act(() => vi.advanceTimersByTimeAsync(RECAP_POLL_MS * 3));
+    expect(asked).toEqual([true, true]);
+    rerender({ ask: 2 });
+    await waitFor(() => expect(asked).toEqual([true, true, true]));
+  });
 });

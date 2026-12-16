@@ -4,13 +4,16 @@ import { agentConversation, instances, loadPage } from "../../helpers/app";
 import { sendMessage } from "../../helpers/conversation";
 
 /**
- * The recap card: a stored summary shown after the last message once the reader has
- * been away from the conversation for three minutes.
+ * The recap card: once the reader comes back from three minutes away, the page asks
+ * the service for a recap and shows it after the last message.
  *
  * The clock is Playwright's, so the three minutes pass instantly and nothing waits.
  */
 
 const AWAY_MS = 3 * 60 * 1000;
+// The mock answers in 450ms and a pending recap is read again every 2s (`RECAP_POLL_MS`).
+const ANSWER_MS = 1_000;
+const POLL_MS = 3_000;
 
 /** An open conversation on a clock the test controls. */
 async function openConversation(page: Page, id: string): Promise<void> {
@@ -77,11 +80,28 @@ test("conversation recap: shows once the reader returns, and not otherwise", asy
     await expect(page.getByTestId("conversation-message").filter({ hasText: "One more question" })).toBeVisible();
     await expect(recap).toHaveCount(0);
   });
+});
 
-  await test.step("6. it is absent when it no longer covers every turn", async () => {
-    await openConversation(page, instances.recapStale);
-    await expect(page.getByTestId("conversation-message")).toHaveCount(8);
-    await goAwayAndReturn(page);
+test("conversation recap: a stale recap says it is recapping, then shows the new one", async ({ page }) => {
+  const recap = page.getByTestId("conversation-recap");
+  const status = page.getByTestId("conversation-status");
+
+  await openConversation(page, instances.recapStale);
+  await expect(page.getByTestId("conversation-message")).toHaveCount(8);
+
+  await test.step("1. returning asks for a recap, and the page says one is being written", async () => {
+    // Paused, so the pending answer stays on screen until the clock moves on.
+    await page.clock.pauseAt(Date.now() + AWAY_MS);
+    await page.getByTestId("conversation-transcript").hover();
+    await page.clock.runFor(ANSWER_MS);
+    await expect(status).toHaveText("Recapping…");
     await expect(recap).toHaveCount(0);
+  });
+
+  await test.step("2. the next read finds it written, and the card replaces the status", async () => {
+    await page.clock.runFor(POLL_MS);
+    await expect(recap).toContainText("the last turn confirmed the pods stayed up");
+    await expect(recap).toContainText("Recap of the last 40 minutes");
+    await expect(status).toHaveCount(0);
   });
 });

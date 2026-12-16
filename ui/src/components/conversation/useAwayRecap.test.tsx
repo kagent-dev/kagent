@@ -5,13 +5,12 @@ import { RECAP_IDLE_MS, useAwayRecap } from "./useAwayRecap";
 
 const RECAP: ConversationRecap = {
   text: "Checkout was crashlooping on a failing liveness probe.",
-  turnCount: 3,
   generatedAt: "2026-08-21T10:30:00Z",
 };
 
 interface Props {
   recap: ConversationRecap | undefined;
-  turnCount: number;
+  sentCount?: number;
 }
 
 let pane: HTMLDivElement;
@@ -54,7 +53,7 @@ afterEach(() => {
 
 describe("useAwayRecap", () => {
   it("is not shown before the reader has been away for three minutes", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS - 1);
     interact();
     expect(result.current.show).toBe(false);
@@ -65,7 +64,7 @@ describe("useAwayRecap", () => {
   });
 
   it("waits for the first interaction rather than appearing on a timer", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS * 2);
     expect(result.current.show).toBe(false);
     interact();
@@ -73,14 +72,14 @@ describe("useAwayRecap", () => {
   });
 
   it.each(Object.keys(INTERACTIONS))("counts %s as coming back", (kind) => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     act(() => INTERACTIONS[kind](pane));
     expect(result.current.show).toBe(true);
   });
 
   it("does not count an interaction inside the window as an absence", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS - 1000);
     interact();
     wait(1000);
@@ -95,14 +94,14 @@ describe("useAwayRecap", () => {
   it("counts a key press in the composer, beside the transcript, as coming back", () => {
     const composer = document.createElement("textarea");
     pane.appendChild(composer);
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     act(() => void fireEvent.keyDown(composer, { key: "a" }));
     expect(result.current.show).toBe(true);
   });
 
   it("counts a hidden tab as away", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     setVisibility("hidden");
     wait(RECAP_IDLE_MS);
     setVisibility("visible");
@@ -112,7 +111,7 @@ describe("useAwayRecap", () => {
   });
 
   it("counts a blurred window as away", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     act(() => void window.dispatchEvent(new Event("blur")));
     wait(RECAP_IDLE_MS);
     act(() => void window.dispatchEvent(new Event("focus")));
@@ -122,7 +121,7 @@ describe("useAwayRecap", () => {
   });
 
   it("does not count a short blur as away", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     act(() => void window.dispatchEvent(new Event("blur")));
     wait(RECAP_IDLE_MS - 1000);
     act(() => void window.dispatchEvent(new Event("focus")));
@@ -133,33 +132,26 @@ describe("useAwayRecap", () => {
     expect(result.current.show).toBe(true);
   });
 
-  it("never shows a stale recap, though a current one beside it shows", () => {
-    const stale = mount({ recap: RECAP, turnCount: 4 });
-    const current = mount({ recap: RECAP, turnCount: 3 });
-    wait(RECAP_IDLE_MS);
-    interact();
-    expect(current.result.current.show).toBe(true);
-    expect(stale.result.current.show).toBe(false);
-  });
-
-  it("treats a recap covering more turns than the transcript holds as current", () => {
-    const { result } = mount({ recap: { ...RECAP, turnCount: 4 }, turnCount: 3 });
-    wait(RECAP_IDLE_MS);
-    interact();
-    expect(result.current.show).toBe(true);
-  });
-
   it("never shows when there is no recap, though one beside it shows", () => {
-    const none = mount({ recap: undefined, turnCount: 3 });
-    const some = mount({ recap: RECAP, turnCount: 3 });
+    const none = mount({ recap: undefined });
+    const some = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     expect(some.result.current.show).toBe(true);
     expect(none.result.current.show).toBe(false);
   });
 
+  it("reports the return even before a recap exists, so a pending one can be announced", () => {
+    const { result, rerender } = mount({ recap: undefined });
+    wait(RECAP_IDLE_MS);
+    interact();
+    expect(result.current).toMatchObject({ returned: true, show: false });
+    rerender({ recap: RECAP });
+    expect(result.current.show).toBe(true);
+  });
+
   it("shows once per absence: further interaction neither hides nor repeats it", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     expect(result.current.show).toBe(true);
@@ -169,23 +161,22 @@ describe("useAwayRecap", () => {
   });
 
   it("is dismissed by a send, and stays dismissed for the rest of that absence", () => {
-    const { result, rerender } = mount({ recap: RECAP, turnCount: 3 });
+    const { result, rerender } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     expect(result.current.show).toBe(true);
 
-    // The reader sends, and the runtime writes a recap covering the new turn.
-    rerender({ recap: { ...RECAP, turnCount: 4 }, turnCount: 4 });
+    rerender({ recap: RECAP, sentCount: 1 });
     interact();
-    expect(result.current.show).toBe(false);
+    expect(result.current).toMatchObject({ returned: false, show: false });
   });
 
   it("shows again after a later absence", () => {
-    const { result, rerender } = mount({ recap: RECAP, turnCount: 3 });
+    const { result, rerender } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     expect(result.current.show).toBe(true);
-    rerender({ recap: { ...RECAP, turnCount: 4 }, turnCount: 4 });
+    rerender({ recap: RECAP, sentCount: 1 });
     expect(result.current.show).toBe(false);
 
     wait(RECAP_IDLE_MS);
@@ -194,7 +185,7 @@ describe("useAwayRecap", () => {
   });
 
   it("folds to its header when toggled, and opens again when toggled back", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     expect(result.current).toMatchObject({ show: true, collapsed: false });
@@ -207,7 +198,7 @@ describe("useAwayRecap", () => {
   });
 
   it("stays folded through quick interaction, and opens again after a later absence", () => {
-    const { result } = mount({ recap: RECAP, turnCount: 3 });
+    const { result } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     act(() => result.current.toggle());
@@ -222,13 +213,13 @@ describe("useAwayRecap", () => {
   });
 
   it("opens a newer recap even when the one before it was folded", () => {
-    const { result, rerender } = mount({ recap: RECAP, turnCount: 3 });
+    const { result, rerender } = mount({ recap: RECAP });
     wait(RECAP_IDLE_MS);
     interact();
     act(() => result.current.toggle());
     expect(result.current.collapsed).toBe(true);
 
-    rerender({ recap: { ...RECAP, generatedAt: "2026-08-21T10:40:00Z" }, turnCount: 3 });
+    rerender({ recap: { ...RECAP, generatedAt: "2026-08-21T10:40:00Z" } });
     expect(result.current).toMatchObject({ show: true, collapsed: false });
   });
 });
@@ -236,7 +227,7 @@ describe("useAwayRecap", () => {
 describe("useAwayRecap onAway", () => {
   it("calls back once when the reader comes back from an absence", () => {
     const onAway = vi.fn();
-    mount({ recap: RECAP, turnCount: 3 }, onAway);
+    mount({ recap: RECAP }, onAway);
     wait(RECAP_IDLE_MS);
     interact();
     interact();
@@ -245,7 +236,7 @@ describe("useAwayRecap onAway", () => {
 
   it("does not call back on a quick interaction", () => {
     const onAway = vi.fn();
-    mount({ recap: RECAP, turnCount: 3 }, onAway);
+    mount({ recap: RECAP }, onAway);
     wait(RECAP_IDLE_MS - 1000);
     interact();
     expect(onAway).not.toHaveBeenCalled();
@@ -253,7 +244,7 @@ describe("useAwayRecap onAway", () => {
 
   it("calls back again after a later absence", () => {
     const onAway = vi.fn();
-    mount({ recap: RECAP, turnCount: 3 }, onAway);
+    mount({ recap: RECAP }, onAway);
     wait(RECAP_IDLE_MS);
     interact();
     wait(RECAP_IDLE_MS);

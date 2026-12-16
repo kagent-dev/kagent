@@ -7,7 +7,6 @@ import { RecapCard } from "./RecapCard";
 
 const RECAP: ConversationRecap = {
   text: "Checkout was crashlooping on a failing liveness probe.",
-  turnCount: 3,
   generatedAt: "2026-08-21T10:30:00Z",
 };
 const STARTED_AT = "2026-08-21T10:00:00Z";

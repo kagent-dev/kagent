@@ -27,6 +27,7 @@ import {
   canForkFrom,
   useAgentInstance,
   useAgentRuntime,
+  useRequestedRecap,
   useSiblingConversations,
   useConversation,
 } from "@/api";
@@ -151,6 +152,9 @@ export function AgentConversationPage() {
   const here = useHref(location.pathname);
 
   const instance = useAgentInstance(id);
+  // Bumped each time the reader comes back, which asks the service for a fresh recap.
+  const [recapAsk, setRecapAsk] = useState<{ id: string; count: number }>();
+  const requestedRecap = useRequestedRecap(recapAsk?.id === id ? id : undefined, recapAsk?.count ?? 0).data;
   /*
    * The caller's conversations, for the rail's list of siblings.
    * Read here because this page creates and deletes them, so it refreshes the list.
@@ -179,8 +183,11 @@ export function AgentConversationPage() {
     isBusy: conversation.phase === "streaming",
   });
 
-  // Picks up the name the runtime wrote during the turn.
-  useRefreshConversationsOnTurnEnd(conversation.phase);
+  // Picks up the name the summary service writes once a turn settles.
+  useRefreshConversationsOnTurnEnd(
+    conversation.phase,
+    id && instance.data ? { id, named: instance.data.name.trim() !== "" } : undefined,
+  );
 
   /**
    * What to call this conversation when nobody has named it.
@@ -875,7 +882,10 @@ export function AgentConversationPage() {
               do it in and nothing else. */}
           <ConversationTranscript
             key={id}
-            onAway={() => void invalidateConversations()}
+            onAway={() => {
+              if (id) setRecapAsk((ask) => ({ id, count: ask?.id === id ? ask.count + 1 : 1 }));
+              void invalidateConversations();
+            }}
             conversation={transcriptConversation}
             retryLabel={failureDismisses ? "Dismiss" : undefined}
             // The queue floats over the transcript's foot.
@@ -899,7 +909,8 @@ export function AgentConversationPage() {
             }}
             checkpointsById={checkpointsById}
             checkpointByMessage={checkpointByMessage}
-            recap={instance.data?.recap}
+            recap={requestedRecap?.recapPending ? undefined : requestedRecap?.recap}
+            recapPending={requestedRecap?.recapPending === true}
             startedAt={instance.data?.createdAt}
             recapTarget={conversationPaneRef}
             sentCount={sentCount}

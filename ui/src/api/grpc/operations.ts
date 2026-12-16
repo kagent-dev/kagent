@@ -609,10 +609,10 @@ function toAgentInstance(instance: PbSession): AgentInstance {
     recap: instance.recap
       ? {
           text: instance.recap.text,
-          turnCount: instance.recap.turnCount,
           generatedAt: isoFrom(instance.recap.generatedAt),
         }
       : undefined,
+    recapPending: instance.recapPending || undefined,
     createdAt: isoFrom(instance.createdAt),
     updatedAt: isoFrom(instance.updatedAt),
   };
@@ -954,7 +954,7 @@ const agentInstances: Pick<
     const name = "SessionService/GetSession";
     const response = await rpc(name, options.signal, () =>
       serviceClient(SessionService).getSession(
-        { sessionId: input.id },
+        { sessionId: input.id, requestRecap: input.requestRecap === true },
         call("agentInstances.get", options),
       ),
     );

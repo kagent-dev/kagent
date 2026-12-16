@@ -107,8 +107,6 @@ export interface ConversationController {
    * page that looks alive.
    */
   turnPhase: ConversationTurnPhase;
-  /** The answer is in and the runtime is still writing a recap of the conversation. */
-  recapping?: boolean;
   phase: ConversationPhase;
   /**
    * The turn the agent parked to ask the reader something, if there is one.
@@ -427,9 +425,6 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
               if (event.state === "failed") serverFailed = true;
               dispatch({ type: "status", state: event.state, taskId: event.taskId });
               break;
-            case "recapping":
-              dispatch({ type: "recapping" });
-              break;
             case "error":
               dispatch({ type: "error", error: event.error });
               refused = true;
@@ -736,7 +731,6 @@ export function useConversation(conversation: ConversationRef | undefined): Conv
       turnError: activeTurn.error,
       turnState: turnStateOf(activeTurn.phase),
       turnPhase: activeTurn.phase,
-      recapping: activeTurn.recapping === true && isActive(activeTurn.phase),
       phase: isActive(activeTurn.phase)
         ? ("streaming" as const)
         : isDismissing

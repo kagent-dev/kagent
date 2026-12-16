@@ -469,7 +469,7 @@ export class MockConversationClient implements ConversationClient {
       return;
     }
 
-    // The runtime names an unnamed session during its first turn, before the final event.
+    // Stands in for the summary service, which names an unnamed session once its first turn settles.
     if (scenario === "names" && instance && !instance.name.trim()) {
       saveAgentInstance({ ...instance, name: GENERATED_NAME, updatedAt: new Date().toISOString() });
     }

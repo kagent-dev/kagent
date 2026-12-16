@@ -2248,22 +2248,6 @@ describe("A2AGrpcConversationClient.send, when the stream breaks", () => {
   });
 });
 
-describe("A2AGrpcConversationClient.send, recapping marker", () => {
-  it("reports a working status carrying the marker as recapping, ahead of the completed frame", async () => {
-    const events = await turn([
-      statusFrame({ state: TaskState.WORKING }),
-      statusFrame({ state: TaskState.WORKING, metadata: { [A2A_METADATA.recapping]: true } }),
-      statusFrame({ state: TaskState.COMPLETED }),
-    ]);
-    expect(events.map((event) => event.type)).toEqual(["status", "recapping", "status"]);
-  });
-
-  it("ignores a working status without the marker", async () => {
-    const events = await turn([statusFrame({ state: TaskState.WORKING, metadata: { other: true } })]);
-    expect(events.map((event) => event.type)).not.toContain("recapping");
-  });
-});
-
 /*
  * A send that reaches a crashed runtime reverts it on the server and is refused with
  * proof that the message was not accepted. The client sends the identical request

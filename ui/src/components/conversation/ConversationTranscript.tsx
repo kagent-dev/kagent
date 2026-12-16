@@ -17,7 +17,6 @@ import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
-import { userTurnCount } from "./messageText";
 import { RecapCard } from "./RecapCard";
 import { useAwayRecap } from "./useAwayRecap";
 import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
@@ -110,6 +109,7 @@ export function ConversationTranscript({
   recap,
   startedAt,
   recapTarget,
+  recapPending = false,
   onAway,
   sentCount = 0,
 }: {
@@ -159,6 +159,8 @@ export function ConversationTranscript({
   startedAt?: string;
   /** Where activity counts as being in the conversation; the page passes the pane holding the composer too. */
   recapTarget?: RefObject<HTMLElement | null>;
+  /** A recap the reader asked for by coming back is still being written. */
+  recapPending?: boolean;
   /** Called when the reader comes back from an absence. */
   onAway?: () => void;
   /**
@@ -226,8 +228,7 @@ export function ConversationTranscript({
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
-  const turnCount = useMemo(() => userTurnCount(conversation.messages), [conversation.messages]);
-  const { show: showRecap, collapsed: recapCollapsed, toggle: toggleRecap } = useAwayRecap({ recap, turnCount, target: recapTarget ?? scrollRef, onAway });
+  const { returned, show: showRecap, collapsed: recapCollapsed, toggle: toggleRecap } = useAwayRecap({ recap, sentCount, target: recapTarget ?? scrollRef, onAway });
   // 0 for overlay scrollbars, the bar's width for classic ones; `scrollbarGutter: stable` keeps it fixed.
   const [gutter, setGutter] = useState(0);
   useLayoutEffect(() => {
@@ -496,7 +497,7 @@ export function ConversationTranscript({
   }
 
   // A starting conversation reads as sent, like any other send, before its turn exists.
-  const statusLabel = conversation.recapping ? "Recapping…" : (PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined));
+  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined) ?? (returned && recapPending ? "Recapping…" : undefined);
 
   return (
     <div

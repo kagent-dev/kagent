@@ -855,8 +855,8 @@ test("conversation agent rail: a failed read says so, and is not an empty list",
 });
 
 /**
- * The runtime names a session during its first turn, so the rail should show that name
- * when the turn ends — not the first-message title until a reload.
+ * The summary service names a session once its first turn settles, so the rail should
+ * show that name when the turn ends — not the first-message title until a reload.
  */
 test("conversation agent rail: a name written during a turn replaces the first-message title without a reload", async ({
   page,

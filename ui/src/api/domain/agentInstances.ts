@@ -74,11 +74,9 @@ export interface AgentInstanceFailure {
   message?: string;
 }
 
-/** A runtime-written summary of a conversation. */
+/** A summary of a conversation, written by the control plane. */
 export interface ConversationRecap {
   text: string;
-  /** How many turns the recap covers. */
-  turnCount: number;
   /** RFC3339, or empty when the record carried no timestamp. */
   generatedAt: string;
 }
@@ -117,8 +115,10 @@ export interface AgentInstance {
   operation: AgentInstanceOperation;
   /** Set only when the controller recorded a failure. */
   failure?: AgentInstanceFailure;
-  /** Set once a runtime has written one. */
+  /** The stored recap, which may be older than the latest message. */
   recap?: ConversationRecap;
+  /** A recap is being written. Set only on a read that asked for one. */
+  recapPending?: boolean;
   /** RFC3339, or empty when the record carried no timestamp. */
   createdAt: string;
   /** RFC3339, or empty when the record carried no timestamp. */
