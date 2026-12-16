@@ -37,6 +37,11 @@ runtime and sandbox tools.
 
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
+The setting also recovers crashes in the background, every
+`config.sessions.automaticRecoveryInterval`. CI sets that to `3600s`, so the tests
+that recover a crash through their own revert or send are not recovered first;
+for local runs, install with the same value. `TestExclusiveSessionCrashSettlesTurnWithoutClient`
+covers background recovery and sets its own `5s` interval for its duration.
 
 CI sets `config.sessions.incrementalArtifactSaves: true` in the gVisor jobs and
 leaves it off in the microVM jobs, so every test that streams runs with artifact
