@@ -58,6 +58,14 @@ passes, and the Actor is suspended rather than crashed. CI sets
 `drainTimeout: 5s`; for local runs, install with the same value, or the test
 waits for the 1200s default and times out.
 
+`TestExclusiveControlPlaneTLSOptIn` covers the opt-in to HTTPS: the suite
+installs with runtimes on the plaintext control-plane URL. It creates a Session
+per harness on that URL, then points `runtimeDefaults.controlPlaneUrl` at the
+controller's TLS listener. Each Session must report the resulting revision as
+available, complete a turn on the revision it was built with, and after an
+upgrade complete a turn on the HTTPS revision. The harness cases share the
+rollout, and the original config is restored afterward.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets

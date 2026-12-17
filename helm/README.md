@@ -207,7 +207,8 @@ cluster's DNS domain and use full names in custom model, MCP, and telemetry URLs
 Substrate alpha3 returns `NXDOMAIN` for denied DNS lookups, allowing musl-based
 Codex and Claude clients to continue past Kubernetes search-domain expansions.
 Service URLs no longer need the trailing-dot workaround. Continue using full
-service names; short-name aliases are not inferred from egress policies.
+service names; the only short name kagent makes resolvable is the control
+plane's own `<service>.<namespace>.svc` URL (see [Controller TLS](#controller-tls)).
 Native retry caps remain temporary: even with the DNS fix, denied connections
 can trigger minutes of native retries.
 
@@ -466,6 +467,30 @@ through `controller.env`/`envFrom` for this controller process only.
 
 See [process configuration](../docs/architecture/process-configuration.md) for examples,
 validation commands, defaults, and runtime configuration.
+
+### Controller TLS
+
+The controller also serves its API over TLS on `controller.tls.port` (8444),
+with a rotating Substrate ServiceDNS certificate. The plaintext port keeps
+serving, and runtimes use it by default.
+
+- The TLS port must differ from the plaintext port and the metrics port. A
+  `LoadBalancer` controller Service exposes it too.
+- The certificate comes from the Substrate pod certificate controller and its
+  ServiceDNS signer, which the Substrate chart installs. Without them the
+  controller pod waits on its certificate volume.
+- To move runtimes to HTTPS, set `config.runtimeDefaults.controlPlaneUrl` to
+  `https://<fullname>-controller.<namespace>.svc:8444`, without the cluster
+  domain. New runtime revisions then call the TLS port. Existing Sessions keep
+  working on the URL they were built with, in either direction, and move to the
+  new one with `kagent session upgrade`.
+- The Substrate egress gateway verifies the controller against the ServiceDNS CA
+  for hosts that match the Substrate chart's `atenetEgress.serviceDNSHostname`
+  (default `*.kagent.svc`). Set that value when kagent runs in another
+  namespace.
+
+See
+[Controller TLS listener](../docs/architecture/process-configuration.md#controller-tls-listener).
 
 ## Upgrading
 

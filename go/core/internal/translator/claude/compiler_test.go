@@ -628,7 +628,7 @@ func TestCompiledTelemetryFitsTheActorEnvironmentBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template, err := substrate.ActorTemplateForRevision(&revision.Revision, revisionID, bundle)
+	template, err := substrate.ActorTemplateForRevision(&revision.Revision, revisionID, bundle, "")
 	if err != nil {
 		t.Fatalf("worst-case Claude actor does not fit Substrate: %v", err)
 	}
