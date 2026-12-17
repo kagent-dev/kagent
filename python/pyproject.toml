@@ -33,6 +33,7 @@ constraint-dependencies = [
     "pyopenssl>=26.0.0",
     "python-dotenv>=1.2.2",
     "requests>=2.34.2",
+    "soupsieve>=2.10; python_full_version < '3.11.5'",
     "soupsieve>=4.0.0; python_full_version >= '3.11.5'",
     "sqlparse>=0.6.0",
     "wheel>=0.46.2",
