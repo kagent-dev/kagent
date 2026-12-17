@@ -1,5 +1,5 @@
 ARG BASE_IMAGE_REGISTRY=cgr.dev
-ARG ALPINE_VERSION=3.24
+ARG ALPINE_VERSION=3.25
 ARG BUILDPLATFORM
 FROM --platform=$BUILDPLATFORM $BASE_IMAGE_REGISTRY/chainguard/go:latest AS builder
 ARG TARGETARCH
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/go/pkg/mod,rw \
 
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS anthropic-cli
 ARG TARGETARCH
-ARG ANT_VERSION=2.18.0
+ARG ANT_VERSION=2.21.0
 
 WORKDIR /download
 RUN set -eux; \
