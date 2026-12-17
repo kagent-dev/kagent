@@ -2,17 +2,10 @@ package e2e_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,20 +17,16 @@ import (
 
 	guestpb "github.com/agent-substrate/env/proto/ateenv/v1alpha"
 	"github.com/stretchr/testify/require"
-	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/utils/ptr"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
 
 // This checks that the exchange reaches the gateway and that a request whose
-// exchange fails is never forwarded. TestExclusiveEgressPolicyTokenExchange
-// covers a successful exchange.
+// exchange fails is never forwarded. TestEgressPolicyTokenExchange covers a
+// successful exchange.
 func TestEgressPolicyTokenExchangeFailsClosed(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
@@ -84,6 +73,65 @@ func TestEgressPolicyTokenExchangeFailsClosed(t *testing.T) {
 	})
 }
 
+// The token endpoint's certificate comes from the suite's CA, which TestMain
+// makes the egress gateway trust before any test runs.
+func TestEgressPolicyTokenExchange(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	kube := interactionKubeClient(t)
+	endpoint := startTokenExchangeEndpoint(t, "exchanged-e2e-token")
+	recorder := startModelRecorder(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "received") }), nil)
+	origin := reachableServerURL(t, recorder.URL, "")
+	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "token-exchange-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{
+		{Origin: origin, Authentication: &v1alpha3.EgressRule{Header: "Authorization", Prefix: new("Bearer "), TokenExchange: &v1alpha3.TokenExchange{
+			TokenURL:             endpoint.tokenURL,
+			SubjectActorJWT:      v1alpha3.ActorJWT{Audiences: []string{"token-exchange-e2e"}, ExpirationSeconds: new(int64(600))},
+			Audiences:            []string{"exchanged-e2e"},
+			Resources:            []string{"https://resource.example/api"},
+			Scopes:               []string{"read", "write"},
+			RequestedTokenType:   new("urn:ietf:params:oauth:token-type:access_token"),
+			AdditionalParameters: []v1alpha3.TokenExchangeParameter{{Name: "tenant", Value: "e2e"}},
+		}}},
+	}}}
+	require.NoError(t, kube.Create(f.ctx, policy))
+	t.Cleanup(func() { require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), policy))) })
+	template := &v1alpha3.SandboxTemplate{}
+	require.NoError(t, kube.Get(f.ctx, ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}, template))
+	base := template.DeepCopy()
+	template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
+	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(base)))
+	instance := f.create(t, 5*time.Minute)
+	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	require.NoError(t, err)
+
+	output := runSandboxCommand(t, f, instance.Id, fmt.Sprintf("wget -T 10 -qO- --header 'Authorization: placeholder' '%s'", origin))
+
+	t.Run("Given a token exchange rule, when the sandbox calls the destination, assert that the request carries the exchanged token", func(t *testing.T) {
+		require.Contains(t, output, "received")
+		recorder.mu.Lock()
+		requests := append([]recordedModelRequest(nil), recorder.requests...)
+		recorder.mu.Unlock()
+		require.NotEmpty(t, requests)
+		for _, request := range requests {
+			require.Equal(t, "Bearer exchanged-e2e-token", request.Header.Get("Authorization"))
+		}
+	})
+	t.Run("Given a token exchange rule, when the gateway exchanges a token, assert that the endpoint receives the Actor JWT and the configured parameters", func(t *testing.T) {
+		exchanges := endpoint.requests()
+		require.NotEmpty(t, exchanges)
+		for _, form := range exchanges {
+			require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", form.Get("grant_type"))
+			require.Equal(t, "urn:ietf:params:oauth:token-type:jwt", form.Get("subject_token_type"))
+			assertInjectedActorJWT(t, form.Get("subject_token"), "token-exchange-e2e", actor.GetMetadata().GetUid())
+			require.Equal(t, []string{"exchanged-e2e"}, form["audience"])
+			require.Equal(t, []string{"https://resource.example/api"}, form["resource"])
+			require.Equal(t, []string{"read", "write"}, strings.Fields(form.Get("scope")))
+			require.Equal(t, "urn:ietf:params:oauth:token-type:access_token", form.Get("requested_token_type"))
+			require.Equal(t, "e2e", form.Get("tenant"))
+		}
+	})
+}
+
 // runSandboxCommand runs a shell command in the sandbox and returns its stdout.
 func runSandboxCommand(t *testing.T, f *sandboxFixture, sandboxID, command string) string {
 	t.Helper()
@@ -106,17 +154,15 @@ func runSandboxCommand(t *testing.T, f *sandboxFixture, sandboxID, command strin
 type tokenExchangeEndpoint struct {
 	// tokenURL is the HTTPS token endpoint as the egress gateway reaches it.
 	tokenURL string
-	// caPEM is the private CA that signed the endpoint's certificate.
-	caPEM []byte
 	// requests returns the form of every exchange request received so far.
 	requests func() []url.Values
 }
 
 // startTokenExchangeEndpoint serves an RFC 8693 token endpoint on the test
-// host. Its certificate comes from a CA made for this test, so the gateway
-// accepts it only after trustTokenExchangeCA.
+// host, with a certificate from the suite's CA.
 func startTokenExchangeEndpoint(t *testing.T, accessToken string) tokenExchangeEndpoint {
 	t.Helper()
+	require.NoError(t, errSuiteTokenExchangeCA, "the egress gateway must trust the suite's token exchange CA")
 	var mu sync.Mutex
 	var forms []url.Values
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,79 +185,18 @@ func startTokenExchangeEndpoint(t *testing.T, accessToken string) tokenExchangeE
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
 	server.Listener = listener
+	// The certificate names the host the gateway dials, which is known only
+	// once the listener has a port.
 	tokenURL, err := url.Parse(reachableServerURL(t, "http://"+listener.Addr().String(), "/token"))
 	require.NoError(t, err)
 	tokenURL.Scheme = "https"
-
-	now := time.Now()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	certificate, err := suiteTokenExchangeCA.serverCertificate(tokenURL.Hostname())
 	require.NoError(t, err)
-	caTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "kagent e2e token exchange CA"},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
-	require.NoError(t, err)
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	leafTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: tokenURL.Hostname()},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	if ip := net.ParseIP(tokenURL.Hostname()); ip != nil {
-		leafTemplate.IPAddresses = []net.IP{ip}
-	} else {
-		leafTemplate.DNSNames = []string{tokenURL.Hostname()}
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, caTemplate, &leafKey.PublicKey, caKey)
-	require.NoError(t, err)
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}}}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	return tokenExchangeEndpoint{
 		tokenURL: tokenURL.String(),
-		caPEM:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
 		requests: func() []url.Values { mu.Lock(); defer mu.Unlock(); return append([]url.Values(nil), forms...) },
 	}
-}
-
-// trustTokenExchangeCA publishes caPEM in the ClusterTrustBundle the Substrate
-// chart mounts into the egress gateway, then restarts the gateway, which reads
-// its roots only at startup. Deleting the bundle afterwards is enough cleanup:
-// the CA's key does not outlive the test.
-func trustTokenExchangeCA(t *testing.T, kube ctrlclient.Client, caPEM []byte) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
-	// The served version depends on the cluster's Kubernetes release.
-	mapping, err := kube.RESTMapper().RESTMapping(schema.GroupKind{Group: "certificates.k8s.io", Kind: "ClusterTrustBundle"})
-	require.NoError(t, err)
-	bundle := &unstructured.Unstructured{}
-	bundle.SetGroupVersionKind(mapping.GroupVersionKind)
-	bundle.SetName("atenet-token-exchange-ca")
-	require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(ctx, bundle.DeepCopy())))
-	require.NoError(t, unstructured.SetNestedField(bundle.Object, string(caPEM), "spec", "trustBundle"))
-	require.NoError(t, kube.Create(ctx, bundle))
-	t.Cleanup(func() { require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), bundle))) })
-
-	gateway := &appsv1.Deployment{}
-	key := ctrlclient.ObjectKey{Namespace: "ate-system", Name: "atenet-egress"}
-	require.NoError(t, kube.Get(ctx, key, gateway))
-	base := gateway.DeepCopy()
-	if gateway.Spec.Template.Annotations == nil {
-		gateway.Spec.Template.Annotations = map[string]string{}
-	}
-	gateway.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] = time.Now().Format(time.RFC3339Nano)
-	require.NoError(t, kube.Patch(ctx, gateway, ctrlclient.MergeFrom(base)))
-	require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		current := &appsv1.Deployment{}
-		if err := kube.Get(ctx, key, current); err != nil {
-			return false, err
-		}
-		replicas := ptr.Deref(current.Spec.Replicas, 1)
-		status := current.Status
-		return status.ObservedGeneration >= current.Generation && status.UpdatedReplicas == replicas && status.Replicas == replicas && status.AvailableReplicas == replicas, nil
-	}), "egress gateway must finish restarting with the token exchange CA")
 }

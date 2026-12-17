@@ -364,13 +364,18 @@ grant, revocation, and resume through the standalone sandbox process API.
 
 `TestEgressPolicyTokenExchangeFailsClosed` checks that a token exchange rule
 reaches the egress gateway and that a request is not forwarded when the
-exchange fails. `TestExclusiveEgressPolicyTokenExchange` covers a successful
-exchange: it serves a token endpoint from a CA made for the test, publishes that
-CA in the `atenet-token-exchange-ca` ClusterTrustBundle the Substrate chart
-mounts into the egress gateway, and restarts the gateway, which reads its roots
-only at startup. The restart and the bundle's fixed name make it exclusive. It
-checks the exchange request the endpoint receives and that the destination gets
-the exchanged token.
+exchange fails. `TestEgressPolicyTokenExchange` covers a successful exchange:
+it serves a token endpoint and checks the exchange request the endpoint receives
+and that the destination gets the exchanged token.
+
+The egress gateway reads its token endpoint roots only at startup, so the suite
+prepares one CA before any test runs. `TestMain` keeps the CA in the
+`e2e-token-exchange-ca` Secret, publishes its certificate in the
+`atenet-token-exchange-ca` ClusterTrustBundle that the Substrate chart mounts
+into the gateway, and restarts the gateway once. Later runs against the same
+cluster reuse the stored CA and do not restart it. Tests sign a certificate for
+their own endpoint with `suiteTokenExchangeCA`. The setup runs only when
+`KAGENT_E2E_API_URL` is set.
 
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and
