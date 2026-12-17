@@ -57,6 +57,9 @@ func originEgressPolicy(atespace string, access egress.Access, runtimeOrigin str
 		if token := binding.ActorJWT; token != nil {
 			header.ActorJwt = &ateapipb.ActorJwtSource{Audiences: slices.Clone(token.Audiences), ExpirationSeconds: token.ExpirationSeconds}
 		}
+		if exchange := binding.TokenExchange; exchange != nil {
+			header.TokenExchange = tokenExchangeSource(exchange)
+		}
 		effects[binding.Origin].ReplaceHeaders = append(effects[binding.Origin].ReplaceHeaders, header)
 	}
 	policy := &ateapipb.EgressPolicy{Metadata: &ateapipb.ResourceMetadata{Atespace: atespace, Name: "default"}}
@@ -82,6 +85,21 @@ func originEgressPolicy(atespace string, access egress.Access, runtimeOrigin str
 		}
 	}
 	return policy, nil
+}
+
+func tokenExchangeSource(exchange *egress.TokenExchange) *ateapipb.TokenExchangeSource {
+	source := &ateapipb.TokenExchangeSource{
+		TokenUrl:           exchange.TokenURL,
+		SubjectActorJwt:    &ateapipb.ActorJwtSource{Audiences: slices.Clone(exchange.Subject.Audiences), ExpirationSeconds: exchange.Subject.ExpirationSeconds},
+		Resources:          slices.Clone(exchange.Resources),
+		Audiences:          slices.Clone(exchange.Audiences),
+		Scopes:             slices.Clone(exchange.Scopes),
+		RequestedTokenType: exchange.RequestedTokenType,
+	}
+	for _, parameter := range exchange.AdditionalParameters {
+		source.AdditionalParameters = append(source.AdditionalParameters, &ateapipb.FormEntry{Key: parameter.Name, Value: parameter.Value})
+	}
+	return source
 }
 
 // defaultEgressPolicyCompiler adds the allowlist, Secret credentials, and Actor JWTs. It runs first.
@@ -117,7 +135,9 @@ func compileActorEgressPolicy(ctx context.Context, atespace string, access egres
 	}
 	var bindings []egress.Credential
 	for key, header := range headers {
-		if header.GetActorJwt() != nil {
+		// Substrate validates gateway-minted sources; only Secret references
+		// need kagent's own URI checks.
+		if header.GetActorJwt() != nil || header.GetTokenExchange() != nil {
 			continue
 		}
 		origin, _, _ := strings.Cut(key, "\x00")

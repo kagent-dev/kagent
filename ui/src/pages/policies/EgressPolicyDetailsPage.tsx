@@ -133,6 +133,14 @@ export function EgressPolicyDetailsPage() {
             </Space>
           );
         }
+        if (rule?.tokenExchange) {
+          return (
+            <Space size={4} wrap>
+              <Tag>{egressCopy.auth.tokenExchange}</Tag>
+              <Text css={mono}>{rule.tokenExchange.tokenUrl}</Text>
+            </Space>
+          );
+        }
         if (rule?.credentialProvider) {
           return (
             <Space size={4} wrap>

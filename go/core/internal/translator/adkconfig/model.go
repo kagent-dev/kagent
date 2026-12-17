@@ -73,8 +73,8 @@ func translateModel(resolved *translator.ResolvedModelConfig) (*configv1.ADKMode
 	model := resolved.Config
 	tokenPassthrough := ptr.Deref(model.Spec.TokenPassthrough, false)
 	modelDeploymentData := &modelDeploymentData{}
-	if model.Spec.ActorJWT != nil {
-		placeholder, err := translator.ActorJWTEnvironment(resolved)
+	if translator.ModelGatewayCredential(model.Spec) != "" {
+		placeholder, err := translator.GatewayCredentialEnvironment(resolved)
 		if err != nil {
 			return nil, nil, err
 		}

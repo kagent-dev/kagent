@@ -54,6 +54,16 @@ export function ModelDetailsPage() {
         </Space>
       );
     }
+    if (spec.tokenExchange) {
+      return (
+        <Space size={4} wrap>
+          <Tag>Token exchange</Tag>
+          <Text css={mono} data-testid="model-detail-token-url">
+            {spec.tokenExchange.tokenUrl}
+          </Text>
+        </Space>
+      );
+    }
     if (spec.tokenPassthrough) return <Tag>Passthrough</Tag>;
     if (spec.apiKeySecret) {
       return (

@@ -22,6 +22,8 @@ type Credential struct {
 	Prefix   string    `json:"prefix,omitempty"`
 	URI      string    `json:"uri,omitempty"`
 	ActorJWT *ActorJWT `json:"actorJwt,omitempty"`
+	// TokenExchange makes the gateway trade an Actor token for the injected value.
+	TokenExchange *TokenExchange `json:"tokenExchange,omitempty"`
 }
 
 // ActorJWT stores the resolved gateway token request without credential bytes.
@@ -30,15 +32,47 @@ type ActorJWT struct {
 	ExpirationSeconds int64    `json:"expirationSeconds"`
 }
 
-// Equal compares complete credential sources, including Actor token claims.
+// TokenExchange stores a resolved RFC 8693 request. The gateway mints Subject
+// and sends it to TokenURL as the subject_token; no credential bytes are kept.
+type TokenExchange struct {
+	TokenURL             string                   `json:"tokenUrl"`
+	Subject              ActorJWT                 `json:"subject"`
+	Audiences            []string                 `json:"audiences,omitempty"`
+	Resources            []string                 `json:"resources,omitempty"`
+	Scopes               []string                 `json:"scopes,omitempty"`
+	RequestedTokenType   string                   `json:"requestedTokenType,omitempty"`
+	AdditionalParameters []TokenExchangeParameter `json:"additionalParameters,omitempty"`
+}
+
+// TokenExchangeParameter is one extra form field of the exchange request.
+type TokenExchangeParameter struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+func (a ActorJWT) equal(other ActorJWT) bool {
+	return a.ExpirationSeconds == other.ExpirationSeconds && slices.Equal(a.Audiences, other.Audiences)
+}
+
+func (t TokenExchange) equal(other TokenExchange) bool {
+	return t.TokenURL == other.TokenURL && t.Subject.equal(other.Subject) && t.RequestedTokenType == other.RequestedTokenType &&
+		slices.Equal(t.Audiences, other.Audiences) && slices.Equal(t.Resources, other.Resources) && slices.Equal(t.Scopes, other.Scopes) &&
+		slices.Equal(t.AdditionalParameters, other.AdditionalParameters)
+}
+
+// Equal compares complete credential sources, including Actor token claims
+// and token exchange requests.
 func (c Credential) Equal(other Credential) bool {
 	if c.Origin != other.Origin || c.Header != other.Header || c.Prefix != other.Prefix || c.URI != other.URI {
 		return false
 	}
-	if c.ActorJWT == nil || other.ActorJWT == nil {
-		return c.ActorJWT == other.ActorJWT
+	if (c.ActorJWT == nil) != (other.ActorJWT == nil) || (c.TokenExchange == nil) != (other.TokenExchange == nil) {
+		return false
 	}
-	return c.ActorJWT.ExpirationSeconds == other.ActorJWT.ExpirationSeconds && slices.Equal(c.ActorJWT.Audiences, other.ActorJWT.Audiences)
+	if c.ActorJWT != nil && !c.ActorJWT.equal(*other.ActorJWT) {
+		return false
+	}
+	return c.TokenExchange == nil || c.TokenExchange.equal(*other.TokenExchange)
 }
 
 // CanonicalGatewayTargets validates, orders and deduplicates targets. One
@@ -89,10 +123,22 @@ func CanonicalCredentials(bindings []Credential) ([]Credential, error) {
 		if !validCredentialHeader(c.Header) || !httpguts.ValidHeaderFieldValue(c.Prefix) {
 			return nil, fmt.Errorf("invalid credential injection header %q", c.Header)
 		}
-		if (c.URI == "") == (c.ActorJWT == nil) {
-			return nil, fmt.Errorf("credential requires exactly one Secret or Actor token source")
+		sources := 0
+		for _, set := range []bool{c.URI != "", c.ActorJWT != nil, c.TokenExchange != nil} {
+			if set {
+				sources++
+			}
 		}
-		if c.ActorJWT != nil {
+		if sources != 1 {
+			return nil, fmt.Errorf("credential requires exactly one Secret, Actor token or token exchange source")
+		}
+		if c.TokenExchange != nil {
+			exchange, err := canonicalTokenExchange(*c.TokenExchange)
+			if err != nil {
+				return nil, err
+			}
+			c.TokenExchange = &exchange
+		} else if c.ActorJWT != nil {
 			c.ActorJWT = &ActorJWT{Audiences: slices.Clone(c.ActorJWT.Audiences), ExpirationSeconds: c.ActorJWT.ExpirationSeconds}
 			if err := validateActorJWT(c.ActorJWT); err != nil {
 				return nil, err
@@ -134,6 +180,46 @@ func validateActorJWT(source *ActorJWT) error {
 		seen[audience] = true
 	}
 	return nil
+}
+
+// reservedTokenExchangeParameters are the RFC 8693 form fields that the
+// structured TokenExchange fields already set.
+var reservedTokenExchangeParameters = []string{
+	"grant_type", "subject_token", "subject_token_type", "actor_token", "actor_token_type",
+	"resource", "audience", "scope", "requested_token_type",
+}
+
+// canonicalTokenExchange copies and validates source. Audiences, resources and
+// scopes are sets, so they are sorted; additional parameters keep their order.
+func canonicalTokenExchange(source TokenExchange) (TokenExchange, error) {
+	u, err := url.Parse(source.TokenURL)
+	if err != nil || len(source.TokenURL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" ||
+		u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(source.TokenURL, "#") {
+		return TokenExchange{}, fmt.Errorf("token exchange requires an HTTPS token URL without user information, a query or a fragment")
+	}
+	result := source
+	result.Subject.Audiences = slices.Clone(source.Subject.Audiences)
+	if err := validateActorJWT(&result.Subject); err != nil {
+		return TokenExchange{}, err
+	}
+	slices.Sort(result.Subject.Audiences)
+	for name, values := range map[string]*[]string{"audiences": &result.Audiences, "resources": &result.Resources, "scopes": &result.Scopes} {
+		*values = slices.Clone(*values)
+		slices.Sort(*values)
+		if len(*values) > 16 || slices.Contains(*values, "") || len(slices.Compact(slices.Clone(*values))) != len(*values) {
+			return TokenExchange{}, fmt.Errorf("token exchange %s require at most 16 distinct, nonempty values", name)
+		}
+	}
+	if len(source.AdditionalParameters) > 16 {
+		return TokenExchange{}, fmt.Errorf("token exchange supports at most 16 additional parameters")
+	}
+	result.AdditionalParameters = slices.Clone(source.AdditionalParameters)
+	for _, parameter := range result.AdditionalParameters {
+		if parameter.Name == "" || parameter.Value == "" || slices.Contains(reservedTokenExchangeParameters, parameter.Name) {
+			return TokenExchange{}, fmt.Errorf("token exchange additional parameter %q is empty or set by its own field", parameter.Name)
+		}
+	}
+	return result, nil
 }
 
 var providerCredentialPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)

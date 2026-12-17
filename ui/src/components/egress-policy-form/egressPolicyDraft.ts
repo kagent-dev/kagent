@@ -11,12 +11,13 @@ import {
   type EgressPolicy,
   type EgressPolicyResource,
 } from "@/api/domain/egressPolicies";
+import type { TokenExchangeParameter } from "@/api/domain/common";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { DEFAULT_NAMESPACE, isValidResourceName } from "@/components/common/resourceName";
 import type { FieldIssue } from "@/components/form/useSubmitValidation";
 import { egressCopy } from "./egressPolicyCopy";
 
-export type AuthChoice = "none" | "secret" | "actorJwt" | "credentialProvider";
+export type AuthChoice = "none" | "secret" | "actorJwt" | "credentialProvider" | "tokenExchange";
 
 /** One rule as the form edits it: every field a string, the credential as a choice. */
 export interface RuleDraft {
@@ -26,10 +27,18 @@ export interface RuleDraft {
   prefix: string;
   secretName: string;
   secretKey: string;
+  /** The Actor JWT's audiences: the rule's own, or a token exchange's subject token. */
   audiences: string[];
   expirationSeconds: string;
   providerName: string;
   providerPath: string;
+  tokenUrl: string;
+  targetAudiences: string[];
+  resources: string[];
+  scopes: string[];
+  requestedTokenType: string;
+  /** Not editable in the form; carried so an edit does not drop them. */
+  additionalParameters: TokenExchangeParameter[];
 }
 
 /** One destination as the form edits it. It always has at least one rule card; a card left on "none" sets nothing. */
@@ -60,6 +69,12 @@ export function emptyRule(): RuleDraft {
     expirationSeconds: "",
     providerName: "",
     providerPath: "",
+    tokenUrl: "",
+    targetAudiences: [],
+    resources: [],
+    scopes: [],
+    requestedTokenType: "",
+    additionalParameters: [],
   };
 }
 
@@ -72,6 +87,8 @@ export function emptyPolicyDraft(namespace = DEFAULT_NAMESPACE): EgressPolicyDra
 }
 
 function ruleDraft(rule: EgressRule): RuleDraft {
+  const exchange = rule.tokenExchange;
+  const actorJwt = rule.actorJwt ?? exchange?.subjectActorJwt;
   return {
     ...emptyRule(),
     auth: credentialSource(rule) ?? "none",
@@ -79,10 +96,16 @@ function ruleDraft(rule: EgressRule): RuleDraft {
     prefix: rule.prefix ?? "",
     secretName: rule.secretKeyRef?.name ?? "",
     secretKey: rule.secretKeyRef?.key ?? "",
-    audiences: rule.actorJwt?.audiences ?? [],
-    expirationSeconds: rule.actorJwt?.expirationSeconds?.toString() ?? "",
+    audiences: actorJwt?.audiences ?? [],
+    expirationSeconds: actorJwt?.expirationSeconds?.toString() ?? "",
     providerName: rule.credentialProvider?.name ?? "",
     providerPath: rule.credentialProvider?.path ?? "",
+    tokenUrl: exchange?.tokenUrl ?? "",
+    targetAudiences: exchange?.audiences ?? [],
+    resources: exchange?.resources ?? [],
+    scopes: exchange?.scopes ?? [],
+    requestedTokenType: exchange?.requestedTokenType ?? "",
+    additionalParameters: exchange?.additionalParameters ?? [],
   };
 }
 
@@ -104,6 +127,11 @@ export const credentialRules = (row: DestinationDraft) => row.rules.filter((rule
 /** The CRD rule a credential card stands for. Headers and names are trimmed. */
 export function ruleFromDraft(rule: RuleDraft): EgressRule {
   const seconds = rule.expirationSeconds.trim();
+  const actorJwt = {
+    audiences: rule.audiences.map((entry) => entry.trim()),
+    ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
+  };
+  const tokenType = rule.requestedTokenType.trim();
   return {
     header: rule.header.trim(),
     // Omitted and empty mean the same thing to the CRD.
@@ -112,12 +140,20 @@ export function ruleFromDraft(rule: RuleDraft): EgressRule {
       ? { secretKeyRef: { name: rule.secretName.trim(), key: rule.secretKey.trim() } }
       : rule.auth === "credentialProvider"
         ? { credentialProvider: { name: rule.providerName.trim(), path: rule.providerPath.trim() } }
-        : {
-            actorJwt: {
-              audiences: rule.audiences.map((entry) => entry.trim()),
-              ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
-            },
-          }),
+        : rule.auth === "tokenExchange"
+          ? {
+              tokenExchange: {
+                tokenUrl: rule.tokenUrl.trim(),
+                subjectActorJwt: actorJwt,
+                // Empty lists and an empty type are omitted, as the CRD writes them.
+                ...(rule.targetAudiences.length ? { audiences: rule.targetAudiences } : {}),
+                ...(rule.resources.length ? { resources: rule.resources } : {}),
+                ...(rule.scopes.length ? { scopes: rule.scopes } : {}),
+                ...(tokenType ? { requestedTokenType: tokenType } : {}),
+                ...(rule.additionalParameters.length ? { additionalParameters: rule.additionalParameters } : {}),
+              },
+            }
+          : { actorJwt }),
   };
 }
 
@@ -195,7 +231,21 @@ export function draftIssues(draft: EgressPolicyDraft): DraftIssues {
 /** A destination's own fields: its origin, and its rules as a list. */
 export type DestinationField = "origin" | "rules";
 /** The fields of one rule card. */
-export type RuleField = "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime" | "providerName" | "providerPath";
+export type RuleField =
+  | "auth"
+  | "header"
+  | "prefix"
+  | "secretName"
+  | "secretKey"
+  | "audiences"
+  | "lifetime"
+  | "providerName"
+  | "providerPath"
+  | "tokenUrl"
+  | "targetAudiences"
+  | "resources"
+  | "scopes"
+  | "requestedTokenType";
 
 /** The key a destination field's issue is filed under. */
 export const destinationFieldKey = (rowId: number, field: DestinationField) => `destination-${rowId}-${field}`;
@@ -204,7 +254,13 @@ export const ruleFieldKey = (rowId: number, ruleId: number, field: RuleField) =>
 
 /** Which field of a rule card a problem message belongs to. */
 function fieldOfRuleProblem(problem: string): RuleField {
-  if (/Actor JWT/.test(problem)) return "auth";
+  // An additional parameter has no field of its own, so its problem shows beside the credential choice.
+  if (/Actor JWT|parameter/.test(problem)) return "auth";
+  if (/token URL/.test(problem)) return "tokenUrl";
+  if (/target audience/.test(problem)) return "targetAudiences";
+  if (/resource/.test(problem)) return "resources";
+  if (/scope/.test(problem)) return "scopes";
+  if (/token type/.test(problem)) return "requestedTokenType";
   if (/provider name/.test(problem)) return "providerName";
   if (/provider path/.test(problem)) return "providerPath";
   if (/header/i.test(problem)) return "header";

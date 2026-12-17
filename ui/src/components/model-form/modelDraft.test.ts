@@ -212,6 +212,21 @@ describe("modelDraftFrom — round trip", () => {
     expect(request.spec.tokenPassthrough).toBeUndefined();
   });
 
+  it("keeps a token exchange when editing a model", () => {
+    const tokenExchange = {
+      tokenUrl: "https://sts.example.com/token",
+      subjectActorJwt: { audiences: ["sts"], expirationSeconds: 600 },
+      scopes: ["model"],
+      additionalParameters: [{ name: "options", value: "{}" }],
+    };
+    const draft = modelDraftFrom({ ref: "kagent/exchange-model", spec: { provider: "OpenAI", model: "test", tokenExchange } });
+    expect(draft.authType).toBe("tokenExchange");
+    const request = buildModelPayload(draft);
+    expect(request.spec.tokenExchange).toEqual(tokenExchange);
+    expect(request.spec.actorJwt).toBeUndefined();
+    expect(request.spec.apiKeySecret).toBeUndefined();
+  });
+
   it("infers the auth mode and carries headers and TLS back", () => {
     const config: ModelConfig = {
       ref: "kagent/gpt",

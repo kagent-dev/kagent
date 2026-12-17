@@ -230,7 +230,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-rc.5 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0-rc.6 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
@@ -347,6 +347,16 @@ after resume and in a checkpoint fork. Runtime configuration stays on the same
 prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
+
+`TestEgressPolicyTokenExchangeFailsClosed` checks that a token exchange rule
+reaches the egress gateway and that a request is not forwarded when the
+exchange fails. `TestExclusiveEgressPolicyTokenExchange` covers a successful
+exchange: it serves a token endpoint from a CA made for the test, publishes that
+CA in the `atenet-token-exchange-ca` ClusterTrustBundle the Substrate chart
+mounts into the egress gateway, and restarts the gateway, which reads its roots
+only at startup. The restart and the bundle's fixed name make it exclusive. It
+checks the exchange request the endpoint receives and that the destination gets
+the exchanged token.
 
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and

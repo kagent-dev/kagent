@@ -120,13 +120,13 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		}
 		for _, rule := range rules {
 			sources := 0
-			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil} {
+			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil, rule.TokenExchange != nil} {
 				if set {
 					sources++
 				}
 			}
 			if sources != 1 {
-				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt or credentialProvider")
+				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt, credentialProvider or tokenExchange")
 			}
 			binding := egress.Credential{Origin: origin.String(), Header: rule.Header}
 			if rule.Prefix != nil {
@@ -134,6 +134,11 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 			}
 			if rule.ActorJWT != nil {
 				binding.ActorJWT = actorJWTSource(rule.ActorJWT)
+				credentials = append(credentials, binding)
+				continue
+			}
+			if rule.TokenExchange != nil {
+				binding.TokenExchange = tokenExchangeSource(rule.TokenExchange)
 				credentials = append(credentials, binding)
 				continue
 			}

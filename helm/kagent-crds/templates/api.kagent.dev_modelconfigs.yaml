@@ -694,6 +694,127 @@ spec:
                       Production deployments MUST use proper certificates.
                     type: boolean
                 type: object
+              tokenExchange:
+                description: |-
+                  TokenExchange authenticates through the provider's credential header with
+                  a token the gateway obtains by exchanging the executing Actor's JWT.
+                properties:
+                  additionalParameters:
+                    description: |-
+                      AdditionalParameters are extra form parameters the endpoint defines.
+                      Names may repeat. They are stored in plain text and must not hold secrets.
+                    items:
+                      description: TokenExchangeParameter is one form parameter of
+                        a token exchange request.
+                      properties:
+                        name:
+                          description: |-
+                            Name is the parameter name. The RFC 8693 parameters that TokenExchange
+                            sets through its own fields are reserved.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: this RFC 8693 parameter is set by its own tokenExchange
+                              field
+                            rule: '!(self in [''grant_type'', ''subject_token'', ''subject_token_type'',
+                              ''actor_token'', ''actor_token_type'', ''resource'',
+                              ''audience'', ''scope'', ''requested_token_type''])'
+                        value:
+                          description: Value is the parameter value.
+                          maxLength: 2048
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  audiences:
+                    description: |-
+                      Audiences names the target services of the exchanged token. Each is sent
+                      as a separate audience parameter.
+                    items:
+                      maxLength: 512
+                      minLength: 1
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  requestedTokenType:
+                    description: |-
+                      RequestedTokenType is the requested_token_type parameter, for example
+                      urn:ietf:params:oauth:token-type:access_token. Omitted when unset.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  resources:
+                    description: |-
+                      Resources names the target resources of the exchanged token as absolute
+                      URIs without a fragment. Each is sent as a separate resource parameter.
+                    items:
+                      maxLength: 2048
+                      pattern: ^[A-Za-z][A-Za-z0-9+.-]*:[^#\x00-\x20\x7f]+$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  scopes:
+                    description: Scopes are sent space-joined as the scope parameter.
+                    items:
+                      maxLength: 256
+                      pattern: ^[\x21\x23-\x5b\x5d-\x7e]+$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  subjectActorJwt:
+                    description: |-
+                      SubjectActorJWT configures the Actor JWT sent as the subject_token. Its
+                      audiences identify the token endpoint and are independent of Audiences.
+                      Some endpoints end the exchanged token when this JWT expires.
+                    properties:
+                      audiences:
+                        description: |-
+                          Audiences names the services permitted to accept this token. The runtime
+                          control-plane audience is reserved and cannot be exported downstream.
+                        items:
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                        maxItems: 16
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                        x-kubernetes-validations:
+                        - message: the runtime control-plane audience is reserved
+                          rule: '!self.exists(a, a == ''kagent-runtime'')'
+                      expirationSeconds:
+                        default: 900
+                        description: |-
+                          ExpirationSeconds requests a token lifetime. Substrate refreshes tokens at
+                          the gateway independently of the invocation caller's token lifetime.
+                        format: int64
+                        maximum: 3600
+                        minimum: 300
+                        type: integer
+                    required:
+                    - audiences
+                    type: object
+                  tokenUrl:
+                    description: |-
+                      TokenURL is the HTTPS token endpoint, with a lowercase DNS hostname and
+                      no userinfo, query, or fragment. The gateway calls it directly, so it
+                      needs no egress destination of its own.
+                    maxLength: 2048
+                    pattern: ^https://([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[^?#\x00-\x20\x7f]*)?$
+                    type: string
+                required:
+                - subjectActorJwt
+                - tokenUrl
+                type: object
               tokenPassthrough:
                 description: |-
                   TokenPassthrough enables forwarding the bearer token from incoming A2A requests
@@ -739,15 +860,21 @@ spec:
               rule: '!(has(self.tokenPassthrough) && self.tokenPassthrough && (self.provider
                 == ''Gemini'' || self.provider == ''GeminiVertexAI'' || self.provider
                 == ''AnthropicVertexAI''))'
+            - message: Bedrock requires AWS credentials and does not support tokenExchange
+              rule: '!has(self.tokenExchange) || self.provider != ''Bedrock'''
+            - message: tokenExchange requires a provider with a configurable endpoint
+                and header credentials
+              rule: '!has(self.tokenExchange) || (!(self.provider in [''Ollama'',
+                ''GeminiVertexAI'', ''AnthropicVertexAI'', ''SAPAICore'']))'
             - message: Bedrock requires AWS credentials and does not support actorJwt
               rule: '!has(self.actorJwt) || self.provider != ''Bedrock'''
             - message: actorJwt requires a provider with a configurable endpoint and
                 header credentials
               rule: '!has(self.actorJwt) || (!(self.provider in [''Ollama'', ''GeminiVertexAI'',
                 ''AnthropicVertexAI'', ''SAPAICore'']))'
-            - message: at most one of the fields in [actorJwt apiKeySecret tokenPassthrough]
-                may be set
-              rule: (has(self.actorJwt)?1:0)+(has(self.apiKeySecret)?1:0)+(has(self.tokenPassthrough)?1:0)
+            - message: at most one of the fields in [actorJwt apiKeySecret tokenExchange
+                tokenPassthrough] may be set
+              rule: (has(self.actorJwt)?1:0)+(has(self.apiKeySecret)?1:0)+(has(self.tokenExchange)?1:0)+(has(self.tokenPassthrough)?1:0)
                 <= 1
           status:
             description: ModelConfigStatus defines the observed state of ModelConfig.
