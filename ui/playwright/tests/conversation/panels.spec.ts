@@ -310,7 +310,7 @@ test("conversation: the harness, an MCP server and the model open from a convers
     const group = page.getByTestId("conversation-agent-context-server-group").filter({ hasText: "kagent/kagent-tool-server" });
     const count = group.getByTestId("conversation-agent-context-server-count");
     const toggle = group.getByTestId("conversation-agent-context-server-toggle");
-    await expect(count).toHaveText(/^\d+ of 5$/);
+    await expect(count).toHaveText(/^\d+ of 5 tools$/);
     const tool = group.getByTestId("conversation-agent-context-tool").filter({ hasText: "k8s_get_events" });
     // Collapsed until asked for, and really hidden, not just flagged.
     await expect(toggle).toHaveAttribute("aria-expanded", "false");

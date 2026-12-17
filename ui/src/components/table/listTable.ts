@@ -41,7 +41,8 @@ export function paginationFor(
     // the controls; repeating a bare number here would invite reading it as the
     // whole collection.
     showTotal: (count, [from, to]) => `${from}–${to} of ${count}`,
-    hideOnSinglePage: false,
+    // A pager over one page offers nothing to do.
+    hideOnSinglePage: true,
   };
 }
 
@@ -103,4 +104,29 @@ export function matchesQuery(query: string, fields: readonly (string | undefined
   return fields
     .filter((field): field is string => Boolean(field))
     .some((field) => field.toLocaleLowerCase().includes(needle));
+}
+
+/** A cell value kept to one line, cut with an ellipsis when the column is too narrow. */
+export const oneLineCell = {
+  display: "block",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+} as const;
+
+/** A `ResourceLink` with an icon that ends in an ellipsis instead of wrapping. */
+export const shrinkingLink = { maxWidth: "100%", "& > span:last-of-type": oneLineCell } as const;
+
+/**
+ * The `scroll.x` for a fixed-layout table with pixel, percentage and one flexible column.
+ * Below it, the table scrolls inside itself rather than squeezing every column.
+ */
+export function minTableWidth(columns: readonly { width?: string | number }[], flexibleMin: number) {
+  let fixed = flexibleMin;
+  let share = 0;
+  for (const { width } of columns) {
+    if (typeof width === "number") fixed += width;
+    else if (typeof width === "string" && width.endsWith("%")) share += Number.parseFloat(width) / 100;
+  }
+  return Math.ceil(fixed / (1 - share));
 }

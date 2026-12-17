@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { Alert, Button, Card, Checkbox, Descriptions, Empty, Input, Skeleton, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { useTheme } from "@emotion/react";
-import { Copy, FilterX, Info, Search } from "lucide-react";
+import { Copy, FilterX, Info, Search, Wrench } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams, type To } from "react-router-dom";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { copyPath } from "@/components/table/copyFrom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { RefreshButton } from "@/components/table/RefreshButton";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
@@ -345,12 +345,14 @@ export function McpServerDetailsPage() {
   );
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="mcp-server-back" />
     <PageFrame
-      title={name ? `MCP Server: ${name}` : "MCP Server"}
+      title={name || "MCP Server"}
+      kind={name ? "MCP Server" : undefined}
       icon={resourceIcons.mcpServer}
       actions={
         <Space size={8} wrap>
-          <BackButton back={back} testId="mcp-server-back" />
           {server && namespace && name ? (
             <>
               <DeleteResourceButton
@@ -401,7 +403,6 @@ export function McpServerDetailsPage() {
               bordered
               column={1}
               size="small"
-              css={{ maxWidth: 900 }}
               styles={{ label: { width: 180 } }}
               data-testid="mcp-server-details"
               items={[
@@ -425,9 +426,10 @@ export function McpServerDetailsPage() {
                 {
                   key: "tools",
                   label: live.terms.length ? `Tools (${matchingTools.length} of ${discovered.length})` : `Tools (${discovered.length})`,
+                  icon: <Wrench size={14} aria-hidden />,
                   children: <div data-testid="mcp-server-tools">{toolsTab}</div>,
                 },
-                { key: REFERENCED_BY, label: "Referenced by", children: referencedByTab },
+                { key: REFERENCED_BY, label: "Referenced by", icon: <resourceIcons.template size={14} aria-hidden />, children: referencedByTab },
               ]}
             />
           </>
@@ -436,6 +438,7 @@ export function McpServerDetailsPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }
 
