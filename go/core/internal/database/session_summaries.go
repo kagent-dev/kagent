@@ -75,18 +75,24 @@ func (c *Client) RequestSessionRecap(ctx context.Context, sessionID string) (boo
 			return err
 		}
 		type history struct {
-			Tasks  int64
-			Newest *time.Time
+			Settled int64
+			Newest  *time.Time
 		}
+		// Only settled turns count, so a streaming turn never makes the recap stale.
+		// Event times come from the DB clock, unlike the runtime's status timestamp.
 		stats, err := queryOne(ctx, tx, `
-			SELECT (SELECT COUNT(*) FROM session_task WHERE history_id = $1) AS tasks,
-			    (SELECT MAX(created_at) FROM session_task_event
-			     WHERE history_id = $1 AND published) AS newest
+			WITH settled AS (
+			    SELECT id FROM session_task WHERE history_id = $1 AND state IN (
+			        'TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
+			        'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'))
+			SELECT (SELECT COUNT(*) FROM settled) AS settled,
+			    (SELECT MAX(e.created_at) FROM session_task_event e JOIN settled s ON s.id = e.task_id
+			     WHERE e.history_id = $1 AND e.published) AS newest
 		`, pgx.RowToStructByName[history], row.HistoryID)
 		if err != nil {
 			return err
 		}
-		if recapStale(session.GetRecap(), stats.Tasks, stats.Newest) {
+		if recapStale(session.GetRecap(), stats.Settled, stats.Newest) {
 			if err := execSQL(ctx, tx, `
 				INSERT INTO session_summary_work (session_id, kind) VALUES ($1, 'recap')
 				ON CONFLICT DO NOTHING
@@ -105,10 +111,10 @@ func (c *Client) RequestSessionRecap(ctx context.Context, sessionID string) (boo
 	return pending, nil
 }
 
-// recapStale reports whether a session with at least two turns has a message
-// newer than its recap, or no recap at all.
-func recapStale(recap *apiv1.SessionRecap, tasks int64, newest *time.Time) bool {
-	if tasks < 2 || newest == nil {
+// recapStale reports whether a session with at least two settled turns has one
+// settled after its recap, or no recap at all.
+func recapStale(recap *apiv1.SessionRecap, settled int64, newest *time.Time) bool {
+	if settled < 2 || newest == nil {
 		return false
 	}
 	return recap == nil || recap.GetGeneratedAt().AsTime().Before(*newest)

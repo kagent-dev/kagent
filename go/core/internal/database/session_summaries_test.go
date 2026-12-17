@@ -256,6 +256,58 @@ func TestRequestSessionRecap(t *testing.T) {
 		require.False(t, read.GetRecapPending())
 	})
 
+	// startTurn opens a working turn; chunk streams one artifact into it.
+	startTurn := func(t *testing.T, client *Client, session *apiv1.Session) *a2a.Task {
+		task := newSessionTask(uuid.NewString(), uuid.NewString())
+		task.ContextID = session.ContextId
+		_, err := client.CreateRuntimeTask(ctx, session.Id, taskMutationHash(string(task.ID)), task, "")
+		require.NoError(t, err)
+		return task
+	}
+	chunk := func(t *testing.T, client *Client, session *apiv1.Session, task *a2a.Task) {
+		artifact := &a2a.Artifact{ID: a2a.ArtifactID(uuid.NewString()), Parts: a2a.ContentParts{a2a.NewTextPart("Still thinking.")}}
+		task.Artifacts = append(task.Artifacts, artifact)
+		require.NoError(t, saveRuntimeTask(t, client, session.Id, task,
+			&a2a.TaskArtifactUpdateEvent{TaskID: task.ID, ContextID: task.ContextID, Artifact: artifact}, nil))
+	}
+	requireNoRecapWork := func(t *testing.T, client *Client, session *apiv1.Session) {
+		pending, err := client.RequestSessionRecap(ctx, session.Id)
+		require.NoError(t, err)
+		require.False(t, pending, "an unsettled turn must not queue a recap")
+		require.Nil(t, claimSummary(t, client))
+	}
+
+	t.Run("Given one settled turn and a second turn streaming, when a recap is requested, assert that nothing is queued", func(t *testing.T) {
+		client, session := titled(t)
+		task := startTurn(t, client, session)
+		chunk(t, client, session, task)
+		requireNoRecapWork(t, client, session)
+	})
+
+	t.Run("Given a current recap and a turn streaming, when a recap is requested between chunks, assert that nothing is queued until the turn settles", func(t *testing.T) {
+		client, session := titled(t)
+		completeTurn(t, client, session)
+		_, err := client.RequestSessionRecap(ctx, session.Id)
+		require.NoError(t, err)
+		require.NoError(t, client.FinishSessionSummary(ctx, *claimSummary(t, client), "You picked Postgres."))
+
+		task := startTurn(t, client, session)
+		chunk(t, client, session, task)
+		requireNoRecapWork(t, client, session)
+		chunk(t, client, session, task)
+		requireNoRecapWork(t, client, session)
+
+		task.Status = a2a.TaskStatus{State: a2a.TaskStateCompleted, Message: a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart("Done."))}
+		require.NoError(t, saveRuntimeTask(t, client, session.Id, task,
+			&a2a.TaskStatusUpdateEvent{TaskID: task.ID, ContextID: task.ContextID, Status: task.Status},
+			&SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/" + string(task.ID), Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}))
+		pending, err := client.RequestSessionRecap(ctx, session.Id)
+		require.NoError(t, err)
+		require.True(t, pending)
+		require.Equal(t, SessionSummaryRecap, claimSummary(t, client).Kind)
+		require.Nil(t, claimSummary(t, client))
+	})
+
 	t.Run("Given a missing session, when a recap is requested, assert that it is not found", func(t *testing.T) {
 		client, _ := titled(t)
 		_, err := client.RequestSessionRecap(ctx, uuid.NewString())
@@ -345,21 +397,23 @@ func TestRecapStale(t *testing.T) {
 	before, after := recapAt.Add(-time.Minute), recapAt.Add(time.Minute)
 	recap := &apiv1.SessionRecap{Text: "You picked Postgres.", GeneratedAt: timestamppb.New(recapAt)}
 	for _, test := range []struct {
-		name   string
-		recap  *apiv1.SessionRecap
-		tasks  int64
-		newest *time.Time
-		want   bool
+		name    string
+		recap   *apiv1.SessionRecap
+		settled int64
+		newest  *time.Time
+		want    bool
 	}{
-		{"one turn and no recap", nil, 1, &after, false},
-		{"two turns and no recap", nil, 2, &after, true},
-		{"two turns and no messages", nil, 2, nil, false},
-		{"a recap newer than every message", recap, 3, &before, false},
-		{"a message newer than the recap", recap, 3, &after, true},
-		{"a message at the recap time", recap, 3, &recapAt, false},
+		{"one settled turn and no recap", nil, 1, &after, false},
+		{"no settled turn and no recap", nil, 0, nil, false},
+		{"two settled turns and no recap", nil, 2, &after, true},
+		{"two settled turns and no settled time", nil, 2, nil, false},
+		{"a recap newer than every settled turn", recap, 3, &before, false},
+		{"a turn settled after the recap", recap, 3, &after, true},
+		{"a turn settled at the recap time", recap, 3, &recapAt, false},
+		{"one settled turn and a recap", recap, 1, &after, false},
 	} {
 		t.Run("Given "+test.name+", when staleness is decided, assert the expected answer", func(t *testing.T) {
-			require.Equal(t, test.want, recapStale(test.recap, test.tasks, test.newest))
+			require.Equal(t, test.want, recapStale(test.recap, test.settled, test.newest))
 		})
 	}
 }

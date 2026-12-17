@@ -45,11 +45,12 @@ The transcript is built from the latest published tasks: each task's history, st
 message, and artifacts, labelled User or Agent in timeline order, as the MCP tools read
 them. Replies can arrive in any of these forms; Go ADK agents stream theirs as artifacts.
 
-A recap is stale when it is missing, or older than the newest published event
-in the session's history (`session_task_event.created_at`). Sessions with fewer
-than two turns get no recap. Only the service compares these times, so no turn
-counts are needed. `generated_at` is when the worker claimed the job, so a message
-that lands while the model runs makes the new recap stale. The UI shows the stored recap until a newer message makes it stale,
+A recap is stale when it is missing, or older than the newest published event of
+a settled turn (`session_task_event.created_at`, the DB clock). A streaming turn
+never makes it stale, so returning mid-turn shows the stored recap and queues
+nothing. Sessions with fewer than two settled turns get no recap. `generated_at`
+is when the worker claimed the job, so a turn that settles while the model runs
+makes the new recap stale. The UI shows the stored recap until a newer settled turn makes it stale,
 so it never disappears between fixed turn numbers.
 
 The UI asks for a recap when it detects the person coming back, by setting
