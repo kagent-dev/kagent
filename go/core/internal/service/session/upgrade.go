@@ -104,7 +104,7 @@ func (w *ActorWorkflow) prepareUpgrade(ctx context.Context, admitted *database.S
 		return nil, fmt.Errorf("load target revision: %w", err)
 	}
 	binding := func(revision *database.RuntimeRevision) substrate.ActorBinding {
-		return substrate.ActorBinding{Revision: revision.Revision, Atespace: source.ActorTemplateAtespace, Name: substrate.ActorName(session.GetId()),
+		return substrate.ActorBinding{InstanceID: session.GetId(), Revision: revision.Revision, Atespace: source.ActorTemplateAtespace, Name: substrate.ActorName(session.GetId()),
 			TemplateAtespace: revision.ActorTemplateAtespace, TemplateName: revision.ActorTemplateName}
 	}
 	transition, err := substrate.PrepareActorUpgrade(ctx, w.actors, substrate.ActorUpgrade{Source: binding(source), Target: binding(target), Settle: w.upgradeSettle})

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,13 +55,21 @@ func TestReportBlockerTool(t *testing.T) {
 	})
 	t.Run("Given an actor whose agent grants the origin, when it reports the origin, assert that it hears no block was found and no request opens", func(t *testing.T) {
 		f := newActorFixture(t)
-		f.store.grants = []string{"https://api.github.com"}
+		f.store.grants = map[string][]string{"rev-1": {"https://api.github.com"}}
 		output := f.callAsActor(t, map[string]any{"target": "https://api.github.com/x", "action": "curl https://api.github.com/x", "error": "500", "reason": "r"})
 		require.Empty(t, f.store.reports[0].Kind)
 		require.Equal(t, reportBlockerOutput{
 			Kind: "egress", Key: "https://api.github.com:443", Status: "no_block_found",
 			Message: "Policy allows https://api.github.com:443. If you called a different scheme, host, or port, report the exact URL you called. Otherwise the failure is not access; treat it as an outage.",
 		}, output)
+	})
+	t.Run("Given an actor upgrading to a revision that grants the origin, when it reports the origin, assert that triage reads the target revision and finds no block", func(t *testing.T) {
+		f := newActorFixture(t)
+		f.store.targetRevision = "rev-2"
+		f.store.grants = map[string][]string{"rev-2": {"https://api.github.com"}}
+		output := f.callAsActor(t, map[string]any{"target": "https://api.github.com/x", "action": "curl https://api.github.com/x", "error": "500", "reason": "r"})
+		require.Empty(t, f.store.reports[0].Kind)
+		require.Equal(t, "no_block_found", output.Status)
 	})
 	t.Run("Given an actor, when it reports a metadata address, assert that it hears no grant can allow it and no request opens", func(t *testing.T) {
 		f := newActorFixture(t)
@@ -170,7 +179,7 @@ func newActorFixture(t *testing.T) *actorFixture {
 	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
 	require.NoError(t, err)
 	provider := runtimeauth.NewProvider(&authimpl.InsecureAuthenticator{}, verifier, store, issuer.URL)
-	server := httptest.NewServer(auth.AuthnMiddleware(provider)(NewActorHandler(accessrequest.NewService(store))))
+	server := httptest.NewServer(auth.AuthnMiddleware(provider)(NewActorHandler(accessrequest.NewService(store, nil, nil))))
 	t.Cleanup(server.Close)
 	token := "Bearer " + issuer.Token(t, issuer.Claims("team-a", substrate.ActorName(id), "actor-uid"))
 	return &actorFixture{store: store, session: session, url: server.URL,
@@ -208,12 +217,14 @@ func (h actorHeaderTransport) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 type blockerReportStore struct {
-	session     *apiv1.Session
-	grants      []string
-	policyReads int
-	err         error
-	reports     []database.BlockerReport
-	limits      database.ReportLimits
+	accessrequest.Store // only the report path is used
+	session             *apiv1.Session
+	targetRevision      string              // set while the session upgrades
+	grants              map[string][]string // by revision
+	policyReads         int
+	err                 error
+	reports             []database.BlockerReport
+	limits              database.ReportLimits
 }
 
 func (s *blockerReportStore) GetSessionForRuntime(_ context.Context, id, uid string) (*apiv1.Session, error) {
@@ -223,13 +234,22 @@ func (s *blockerReportStore) GetSessionForRuntime(_ context.Context, id, uid str
 	return s.session, nil
 }
 
-// GetRuntimeEgressPolicy fails for any revision but the session's.
-func (s *blockerReportStore) GetRuntimeEgressPolicy(_ context.Context, revision string) (egress.Access, error) {
-	s.policyReads++
-	if revision != "rev-1" {
-		return egress.Access{}, errors.New("unexpected revision")
+// GetSessionEgressTarget reads the upgrade target revision while one is set, as the store does.
+func (s *blockerReportStore) GetSessionEgressTarget(_ context.Context, id string) (database.RuntimeEgressTarget, error) {
+	if id != s.session.Id {
+		return database.RuntimeEgressTarget{}, database.ErrNotFound
 	}
-	return egress.CanonicalAccess(s.grants, nil, nil)
+	return database.RuntimeEgressTarget{ID: id, Revision: cmp.Or(s.targetRevision, s.session.PreparedRevision)}, nil
+}
+
+// GetRuntimeEgressPolicy fails for any session but the caller's, or a revision it does not pin.
+func (s *blockerReportStore) GetRuntimeEgressPolicy(_ context.Context, id, revision string) (egress.Access, []egress.SessionGrantStatus, error) {
+	s.policyReads++
+	if id != s.session.Id || (revision != s.session.PreparedRevision && revision != s.targetRevision) {
+		return egress.Access{}, nil, errors.New("unexpected session")
+	}
+	access, err := egress.CanonicalAccess(s.grants[revision], nil, nil)
+	return access, nil, err
 }
 
 func (s *blockerReportStore) AddBlockerReport(_ context.Context, report database.BlockerReport, limits database.ReportLimits) (*database.AccessRequest, error) {

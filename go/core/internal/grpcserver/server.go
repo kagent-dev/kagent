@@ -27,6 +27,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/internal/service/accessrequest"
 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
 	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
@@ -77,6 +78,7 @@ type Config struct {
 	A2AHandler             a2asrv.RequestHandler
 	SandboxTemplateService *kubecrud.Service[*v1alpha3.SandboxTemplate, *v1alpha3.SandboxTemplateList]
 	EgressPolicyService    *kubecrud.Service[*v1alpha3.EgressPolicy, *v1alpha3.EgressPolicyList]
+	AccessRequestService   *accessrequest.Service
 	// RegisterServices registers services core does not own. Called during New,
 	// because gRPC requires every service to be registered before Serve.
 	RegisterServices func(grpc.ServiceRegistrar)
@@ -158,6 +160,7 @@ func New(config Config) (*Server, error) {
 	runtimev1.RegisterTaskStoreServiceServer(grpcServer, &taskStoreServer{service: config.TaskStoreService})
 	apiv1.RegisterSessionServiceServer(grpcServer, &sessionServer{service: config.SessionService})
 	apiv1.RegisterScheduledRunServiceServer(grpcServer, &scheduledRunServer{service: config.ScheduledRunService})
+	apiv1.RegisterAccessRequestServiceServer(grpcServer, &accessRequestServer{service: config.AccessRequestService})
 	apiv1.RegisterCheckpointServiceServer(grpcServer, &checkpointServer{service: config.CheckpointService})
 	a2apb.RegisterA2AServiceServer(grpcServer, a2agrpc.NewHandler(config.A2AHandler))
 	// After core's own, so reflection sees them and a consumer registering a
