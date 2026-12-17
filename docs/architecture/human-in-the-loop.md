@@ -223,10 +223,12 @@ followed by `Reason: <reason>` when the decision carried a `rejection_reason`.
 The Go and Python ADKs say the same, so a model can answer the question behind a
 rejection and ask for the call again.
 
-The current MCP tool-binding API does not expose per-tool approval policy, so
-users cannot configure generic MCP approval gating through `AgentTemplate` today.
-The extension remains valid for runtimes and tools that actually produce a pause,
-including ask-user and nested A2A continuation.
+An MCP tool binding in an `AgentTemplate` can set `requireApproval`, which pauses
+for approval before each call to a tool the binding exposes: its selected `tools`,
+or every server tool when that list is empty. The policy applies to the whole
+binding; there is no per-tool setting. The Go and Python ADKs, Codex, and Claude
+all enforce it. The extension also covers runtimes and tools that produce a pause
+themselves, including ask-user and nested A2A continuation.
 
 For the base extension mechanism, see the
 [A2A extension specification](https://a2a-protocol.org/latest/specification/#46-extensions).

@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
@@ -160,6 +161,19 @@ func inferenceAttributes(event runtime.ModelCall) []attribute.KeyValue {
 		if field.value != "" {
 			attributes = append(attributes, field.key.String(field.value))
 		}
+	}
+	return append(attributes, serverAttributes(event)...)
+}
+
+// serverAttributes names the model endpoint of a call. The port is only
+// meaningful with an address, so a call with no address records neither.
+func serverAttributes(event runtime.ModelCall) []attribute.KeyValue {
+	if event.ServerAddress == "" {
+		return nil
+	}
+	attributes := []attribute.KeyValue{semconv.ServerAddress(event.ServerAddress)}
+	if event.ServerPort != 0 {
+		attributes = append(attributes, semconv.ServerPort(event.ServerPort))
 	}
 	return attributes
 }

@@ -24,7 +24,7 @@ func TestTokenExchangeHeaderUsesGatewayExchange(t *testing.T) {
 	access := egress.Access{Destinations: []string{testControlPlaneURL, origin}, Credentials: []egress.Credential{credential}}
 
 	t.Run("Given a token exchange credential, when the Actor policy compiles, assert that the header carries the whole exchange and the runtime keeps its own Actor JWT", func(t *testing.T) {
-		policy, err := compileActorEgressPolicy(t.Context(), "team", access, testControlPlaneURL, nil)
+		policy, err := compileActorEgressPolicy(t.Context(), "team", access, testControlPlaneURL, "", nil)
 
 		require.NoError(t, err)
 		headers, err := policyHeaders(policy)

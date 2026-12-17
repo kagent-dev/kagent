@@ -21,6 +21,10 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
   go test ./core/test/e2e -run '^TestSandbox' -v -count=1 -timeout 15m
 ```
 
+`TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into
+a new namespace with one worker and runs an Agent on it. It needs Substrate
+to watch WorkerPools in all namespaces and capacity for that extra worker.
+
 The controller restart test needs a stable service endpoint (NodePort or ingress);
 `kubectl port-forward` exits when the selected pod is replaced. The suite tests
 public gRPC/MCP calls, owner isolation, binary files, process execution/output,
@@ -54,6 +58,14 @@ passes, and the Actor is suspended rather than crashed. CI sets
 `drainTimeout: 5s`; for local runs, install with the same value, or the test
 waits for the 1200s default and times out.
 
+`TestExclusiveControlPlaneTLSOptIn` covers the opt-in to HTTPS: the suite
+installs with runtimes on the plaintext control-plane URL. It creates a Session
+per harness on that URL, then points `runtimeDefaults.controlPlaneUrl` at the
+controller's TLS listener. Each Session must report the resulting revision as
+available, complete a turn on the revision it was built with, and after an
+upgrade complete a turn on the HTTPS revision. The harness cases share the
+rollout, and the original config is restored afterward.
+
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
 controller rollouts from the rest of the suite. It temporarily sets
@@ -86,7 +98,9 @@ send, the same Actor must return to `SUSPENDED`: the controller finishes the
 interrupted resume and the runtime reports its idle wakeup. Two more cases retry
 immediately after a cancellation, once just after readiness and once during the
 restore while resume recovery may hold the Actor, and each must produce exactly
-one completed turn. The
+one completed turn. A refused retry is sent again only after the Actor leaves
+`RESUMING`, because a live send makes resume recovery yield and a restore slower
+than the router's parking budget would never finish. The
 BYO test agent's opt-in `--block-message-id` holds only the selected message
 before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
 local runs, install with the same value, or the suspension waits exceed the

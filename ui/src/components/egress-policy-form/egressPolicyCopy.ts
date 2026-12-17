@@ -61,11 +61,9 @@ export const egressCopy = {
     notFound: (ref: string) => `No policy named ${ref} was found. Someone may have deleted it.`,
     loadError: "Could not load this egress policy",
     noRules: "No rules",
+    defaultLifetime: (lifetime: string) => `${lifetime} (default)`,
   },
   destinationColumns: {
-    origin: "Origin",
-    header: "Header",
-    prefix: "Prefix",
     credential: "Credential",
   },
   usersColumns: {
@@ -142,7 +140,7 @@ export const egressCopy = {
     audiences: "Audiences",
     audiencesHelp: "Services that accept the token. Commas or spaces split them.",
     lifetime: "Token lifetime",
-    lifetimeHelp: "In seconds, 300 to 3600. Leave blank for 900.",
+    lifetimeHelp: "5 to 60 minutes. Leave blank for 15 minutes.",
     create: "Create",
     save: "Save",
     staleTitle: "Your copy is out of date",

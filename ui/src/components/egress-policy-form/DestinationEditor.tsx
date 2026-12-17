@@ -2,6 +2,8 @@ import { useId, type Ref } from "react";
 import { Form, Input, Radio, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
 import { EGRESS_LIMITS, isWildcardOrigin } from "@/api";
+import { DurationInput } from "@/components/form/DurationInput";
+import { secondsFromText, secondsText } from "@/components/form/duration";
 import { FieldLabel, FormField } from "@/components/form/FormField";
 import { FormRow, FormRowList } from "@/components/form/FormRowList";
 import { ListInput } from "@/components/form/ListInput";
@@ -353,15 +355,14 @@ function RuleEditor({
                   {...field("lifetime")}
                   help={egressCopy.form.lifetimeHelp}
                 >
-                  <Input
+                  <DurationInput
                     id={fieldId("lifetime")}
                     data-testid={testId("lifetime")}
-                    value={rule.expirationSeconds}
-                    inputMode="numeric"
-                    placeholder="900"
+                    value={secondsFromText(rule.expirationSeconds)}
+                    placeholder={900}
                     disabled={disabled}
                     status={error("lifetime") ? "error" : undefined}
-                    onChange={(event) => update({ expirationSeconds: event.target.value })}
+                    onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
                   />
                 </FormField>
               </FieldRow>

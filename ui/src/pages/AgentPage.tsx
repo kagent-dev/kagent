@@ -12,7 +12,7 @@ import { AgentStatusTag } from "@/components/agent/AgentStatusTag";
 import { AgentSchedules } from "@/components/agent/AgentSchedules";
 import { useAgentSchedules } from "@/components/agent/useAgentSchedules";
 import { AgentStructure, AgentStructureSkeleton } from "@/components/agent/AgentStructure";
-import { agentSurfaceRow } from "@/components/conversation/AgentContextAside";
+import { agentSurfaceRow, agentSurfaceToFoot } from "@/components/conversation/agentSurface";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { buildPath, paths } from "@/router/routes";
 import { useUrlState, useUrlStateWriter } from "@/router/useUrlState";
@@ -403,6 +403,8 @@ export function AgentPage() {
         css={{
           display: "flex",
           ...agentSurfaceRow,
+          // The same top and rail height as the conversation pages.
+          ...agentSurfaceToFoot(theme.layout.headerHeight),
           // `flex-start` so the sticky rail keeps its own height and stays put on scroll.
           alignItems: "flex-start",
         }}
@@ -426,7 +428,7 @@ export function AgentPage() {
       <Space
         orientation="vertical"
         size="large"
-        css={{ display: "flex", flex: 1, minWidth: 0 }}
+        css={{ display: "flex", flex: 1, minWidth: 0, paddingBlockEnd: "var(--agent-surface-scroll-end)" }}
       >
         <header
           data-testid="agent-header"
