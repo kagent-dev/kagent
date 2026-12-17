@@ -18,8 +18,7 @@ with the standard `A2A-Extensions` header.
 HITL is an exchange on an ordinary A2A task:
 
 1. The agent emits an `input-required` status whose status message metadata
-   contains a HITL request, or an `auth-required` status when the request is a
-   single URL elicitation.
+   contains a HITL request, including a URL elicitation.
 2. The gateway persists the event and quiesces the Actor at that exact boundary.
 3. The client sends a user message to the same task and context with a structured
    decision.
@@ -111,7 +110,7 @@ the call's second pause and fails it with `tool "<name>" already resumed after
 approval and cannot pause for the URL requested by <server>`. Do not set
 `requireApproval` on a binding to an MCP server that asks for URL elicitations.
 
-A pause on a single URL elicitation is `auth-required`: the person finishes
+A pause on a single URL elicitation is `input-required`: the person finishes
 out of band and then answers on the same task. The runtime ends the turn at
 that state like any other pause. When a URL elicitation shares its pause with
 other calls, the pause is an `input-required` tool approval, and the waiting
@@ -123,11 +122,17 @@ declines it; the model gets the message text as the reason, so the person can
 redirect the agent instead of signing in.
 
 When an MCP client advertises task support, `invoke_agent` presents an
-`auth-required` URL elicitation as an `input_required` MCP task with one
+URL elicitation as an `input_required` MCP task with one
 URL-mode input request. The client answers through `tasks/update`, which
 forwards the same `action` to the agent. A synchronous invocation omits the
-HITL extension. If the agent still reports `auth-required`, the caller
+HITL extension. If the agent still reports a URL elicitation, the caller
 receives a tool error with the task identity and a link-free explanation.
+
+URL mode does not classify an interaction as authentication or authorization.
+It also supports payment and other external input, so it does not by itself
+justify A2A `auth-required`. Readers accept existing `auth-required` URL pauses
+and new emitters use `input-required`. The payload names are part of kagent's
+negotiated HITL extension, rather than fields defined by A2A itself.
 
 Only a client that activated the extension can be asked to open a URL. For any
 other caller, such as an agent that calls this one over A2A, the tool call fails
@@ -145,13 +150,13 @@ it activated the extension:
 
 - an `ask_user` pause renders its questions, joined with `; `;
 - a URL elicitation renders, for a client that activated the extension,
-  `<server> asks: <message> <url>`, or `<server> asks you to open a link to
-  continue. <url>` without a message, so a client that does not know
+  `<server> asks you to open a link to continue. <url>`, so a client that does not know
   `url_elicitation_request` still shows the link and which configured server
   asked; for any other client, which
   may hand the text to a model, it renders `<server> asks you to open a link to
   continue.`, without the URL or the server's message; in a tool approval, that
-  text is the waiting tool's hint;
+  text is the waiting tool's hint. Server-authored prose is excluded from status
+  text, and internationalized host names carry their ASCII form and a warning;
 - any other pause renders the hints its tools supplied, followed by the tool
   names in parentheses: `Deleting this file requires approval (delete_file,
   restart_pod)`;
@@ -199,10 +204,17 @@ without human input.
 | Harness adapter | Translate public request/response data to native pause/resume state |
 | Remote A2A tool | Preserve child task/context IDs for nested continuation |
 
-The kagent Go harness maps the contract to ADK confirmations. Remote A2A tools in
-the Go and Python ADKs can retain a child continuation when a subagent requests
-input; a subagent's URL elicitation is not forwarded yet and fails the parent's
-call.
+The kagent Go harness maps the contract to ADK confirmations. Its remote A2A tool
+relays child URL requests using nested task and request correlation. The parent's
+client answers the parent request ID; `nested.request_id` identifies the child's
+HITL request, which receives the forwarded response. This extension field is
+distinct from MCP's `elicitationId` and does not represent a tool invocation.
+The status text names the configured subagent, not the server identity reported
+by that child. A child request that cannot be relayed cancels the child's task.
+Python parents do not relay child URL requests.
+
+Native harnesses cancel a URL request when the caller has not activated the HITL
+extension, so the link cannot enter a calling agent's model context.
 
 The Go harness pauses on a URL elicitation that an MCP server sends in one of
 two ways:

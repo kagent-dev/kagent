@@ -15,6 +15,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
 	"github.com/kagent-dev/kagent/go/harness/codex/internal/driver"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	sharedtelemetry "github.com/kagent-dev/kagent/go/pkg/telemetry"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -103,6 +104,10 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 			approvalServers[name] = struct{}{}
 		}
 	}
+	toolServers := make(map[string]mcpclient.Server, len(cfg.MCPServers))
+	for name, server := range cfg.MCPServers {
+		toolServers[name] = mcpclient.Server{URL: server.URL, Headers: server.Headers, EnabledTools: server.EnabledTools}
+	}
 	return driver.NewProcessDriver(driver.ProcessConfig{
 		Executable: cfg.CodexExecutable, ExpectedVersion: cfg.ExpectedCodexVersion, StrictVersion: cfg.StrictVersion,
 		Workspace: input.Workspace, Model: cfg.Model, Provider: nativeProviderName(cfg.Provider.Name),
@@ -110,7 +115,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		MaxFrameBytes: cfg.MaxFrameBytes, MaxStderrBytes: cfg.MaxStderrBytes, InterruptGrace: cfg.InterruptGrace(),
 		ApprovalServers: approvalServers,
 		PendingDir:      filepath.Join(input.DurableDir, "adapter"),
-		Tools:           driver.NewMCPCaller(cfg.MCPServers, environment),
+		Tools:           mcpclient.New(toolServers, environment),
 	}), nil
 }
 
@@ -248,13 +253,9 @@ func renderConfig(cfg config.Config, codexHome string, disableRetries bool) ([]b
 				literal[header] = value
 			}
 		}
-		approvalMode := "approve"
-		if server.RequireApproval {
-			approvalMode = "prompt"
-		}
 		native.MCPServers[name] = nativeMCPServer{
 			URL: server.URL, HTTPHeaders: literal, EnvHTTPHeaders: environment, EnabledTools: server.EnabledTools,
-			DefaultToolsApprovalMode: approvalMode,
+			DefaultToolsApprovalMode: "prompt",
 		}
 	}
 	contents, err := toml.Marshal(native)

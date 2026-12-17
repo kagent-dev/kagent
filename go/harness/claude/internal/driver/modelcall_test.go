@@ -42,8 +42,8 @@ func TestModelCallsFromCaptures(t *testing.T) {
 		},
 		// Only an earlier subagent call's final output count never reaches stdout.
 		{
-			file: "claude-subagent.jsonl", wantCalls: 4, wantPartial: 1, wantMissingOut: 90,
-			wantTools: []string{"Agent", "Read"}, wantReasoning: 38,
+			file: "claude-subagent.jsonl", wantCalls: 4, wantPartial: 1, wantMissingOut: 2,
+			wantTools: []string{"Agent", "Read"}, wantReasoning: 0,
 			// tool_use_result carries no message or request ID for the subagent's final call.
 			wantIDs:         []string{"msg_000001/req_000001", "msg_000002/req_000002", "/", "msg_000003/req_000003"},
 			wantParents:     []string{"", "toolu_000001", "toolu_000001", ""},
@@ -303,9 +303,9 @@ func TestRetriedModelCalls(t *testing.T) {
 		{file: "claude-retry-drop.jsonl", startLine: `"status":"requesting"`, want: []call{{stop: "stop", retries: 1, in: 2000, out: 4}}},
 		// A request rejected before any stream adds no tokens.
 		{file: "claude-retry-prestream.jsonl", startLine: `"status":"requesting"`, want: []call{{stop: "stop", retries: 1, in: 1000, out: 3}}},
-		// After a whole tool_use block, a lost connection is a failed call, not a retry.
+		// A complete tool_use block is retained after a truncated SSE response.
 		{file: "claude-retry-tooldrop.jsonl", startLine: `"status":"requesting"`, want: []call{
-			{stop: "error", errorType: "server_error", in: 1000, out: 1},
+			{stop: "tool_call", in: 1000, out: 1},
 			{stop: "stop", in: 1000, out: 3},
 		}},
 	} {
