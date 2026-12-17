@@ -47,7 +47,7 @@ func testTokenExchangeValidation(t *testing.T, cl ctrlclient.Client, namespace s
 		t.Run("Given a "+kind+", when it is created with every tokenExchange field set, assert that admission stores it with the default subject lifetime", func(t *testing.T) {
 			exchange := valid()
 			exchange.Audiences = []string{"//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/ate/providers/actors"}
-			exchange.Resources = []string{"https://storage.example.com/bucket", "urn:example:resource"}
+			exchange.Resources = []string{"https://storage.example.com/bucket", "https://api.example.com/a%20b?x=1", "https://[::1]:8443/x", "urn:example:resource"}
 			exchange.Scopes = []string{"https://www.googleapis.com/auth/cloud-platform", "read"}
 			exchange.RequestedTokenType = new("urn:ietf:params:oauth:token-type:access_token")
 			exchange.AdditionalParameters = []TokenExchangeParameter{{Name: "options", Value: `{"userProject":"p"}`}, {Name: "options", Value: "second"}}
@@ -74,6 +74,10 @@ func testTokenExchangeValidation(t *testing.T, cl ctrlclient.Client, namespace s
 		{"a token URL with an IP address host", func(e *TokenExchange) { e.TokenURL = "https://10.0.0.1/token" }, "tokenUrl"},
 		{"a token URL with port zero", func(e *TokenExchange) { e.TokenURL = "https://sts.example.com:0/token" }, "tokenUrl"},
 		{"a token URL longer than 2048 characters", func(e *TokenExchange) { e.TokenURL = "https://sts.example.com/" + strings.Repeat("a", 2048) }, "tokenUrl"},
+		{"a token URL with an invalid escape", func(e *TokenExchange) { e.TokenURL = "https://sts.example.com/50%" }, "tokenUrl"},
+		{"a token URL whose hostname is longer than 253 characters", func(e *TokenExchange) {
+			e.TokenURL = "https://" + strings.Repeat(strings.Repeat("a", 63)+".", 4) + "example.com/token"
+		}, "tokenUrl"},
 		{"no subject audiences", func(e *TokenExchange) { e.SubjectActorJWT.Audiences = nil }, "audiences"},
 		{"the reserved runtime audience as a subject audience", func(e *TokenExchange) { e.SubjectActorJWT.Audiences = []string{"sts", "kagent-runtime"} }, "the runtime control-plane audience is reserved"},
 		{"a subject lifetime under 300 seconds", func(e *TokenExchange) { e.SubjectActorJWT.ExpirationSeconds = new(int64(299)) }, "expirationSeconds"},
@@ -81,6 +85,9 @@ func testTokenExchangeValidation(t *testing.T, cl ctrlclient.Client, namespace s
 		{"a duplicate audience", func(e *TokenExchange) { e.Audiences = []string{"a", "a"} }, "audiences"},
 		{"a relative resource", func(e *TokenExchange) { e.Resources = []string{"/bucket"} }, "resources"},
 		{"a resource with a fragment", func(e *TokenExchange) { e.Resources = []string{"https://storage.example.com/bucket#f"} }, "resources"},
+		{"a resource with an invalid escape", func(e *TokenExchange) { e.Resources = []string{"https://api.example.com/50%"} }, "resources"},
+		{"a resource with a non-numeric port", func(e *TokenExchange) { e.Resources = []string{"https://api.example.com:abc/"} }, "resources"},
+		{"a resource with an invalid host character", func(e *TokenExchange) { e.Resources = []string{"https://exa{mple.com/"} }, "resources"},
 		{"a scope containing a space", func(e *TokenExchange) { e.Scopes = []string{"read write"} }, "scopes"},
 		{"a scope containing a double quote", func(e *TokenExchange) { e.Scopes = []string{`re"ad`} }, "scopes"},
 		{"an empty scope", func(e *TokenExchange) { e.Scopes = []string{""} }, "scopes"},

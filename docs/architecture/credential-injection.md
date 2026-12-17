@@ -269,6 +269,12 @@ token endpoint validates, not the final destination. `audiences`, `resources`,
 the same names. `additionalParameters` adds other form fields in order and
 cannot repeat a parameter that has its own field.
 
+Admission applies the same rules as Substrate to `tokenUrl` and `resources`, so
+a value Substrate cannot use is rejected when the resource is applied. If
+Substrate still rejects a compiled policy as invalid, kagent denies the Actor
+all egress and reports the error, instead of leaving the Actor on its previous
+policy.
+
 The exchanged token replaces the header exactly as an Actor JWT would: models
 use their provider's credential header, MCP uses `Authorization: Bearer`, and
 an EgressPolicy rule names its header and prefix. Gemini sends the exchanged

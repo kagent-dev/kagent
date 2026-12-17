@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	guestpb "github.com/agent-substrate/env/proto/ateenv/v1alpha"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -137,6 +139,90 @@ func TestEgressPolicyTokenExchange(t *testing.T) {
 }
 
 // runSandboxCommand runs a shell command in the sandbox and returns its stdout.
+// The model compilers place the exchanged token in each provider's credential
+// header, so every harness must deliver it to its model origin.
+func TestModelTokenExchange(t *testing.T) {
+	t.Parallel()
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		target := interactionTarget(t)
+		kube := interactionKubeClient(t)
+		endpoint := startTokenExchangeEndpoint(t, "exchanged-model-token")
+		recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
+		model := harness.createModel(t, kube, reachableModelURL(t, recorder.URL), nil)
+		base := model.DeepCopy()
+		model.Spec.APIKeySecret, model.Spec.APIKeySecretKey = "", ""
+		model.Spec.TokenExchange = &v1alpha3.TokenExchange{
+			TokenURL:        endpoint.tokenURL,
+			SubjectActorJWT: v1alpha3.ActorJWT{Audiences: []string{"model-token-exchange-e2e"}, ExpirationSeconds: new(int64(600))},
+		}
+		require.NoError(t, kube.Patch(t.Context(), model, ctrlclient.MergeFrom(base)))
+		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "token-exchange-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{
+			ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Reply briefly.",
+		}}
+		createAndWaitInteractionTemplate(t, harness, kube, template)
+		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
+
+		_, _, task := fixture.send(t, "What is 2+2?")
+
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
+		recorder.mu.Lock()
+		requests := append([]recordedModelRequest(nil), recorder.requests...)
+		recorder.mu.Unlock()
+		modelCalls := 0
+		for _, request := range requests {
+			// Claude also probes the endpoint without sending credentials.
+			if request.Method != http.MethodPost {
+				continue
+			}
+			modelCalls++
+			if harness.name == claudeE2EHarness {
+				require.Equal(t, "exchanged-model-token", request.Header.Get("X-Api-Key"))
+			} else {
+				require.Equal(t, "Bearer exchanged-model-token", request.Header.Get("Authorization"))
+			}
+		}
+		require.Positive(t, modelCalls, "the runtime must call the model")
+		endpoint.assertSubject(t, fixture, "model-token-exchange-e2e")
+	})
+}
+
+func TestMCPTokenExchange(t *testing.T) {
+	t.Parallel()
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		target := interactionTarget(t)
+		endpoint := startTokenExchangeEndpoint(t, "exchanged-mcp-token")
+		mcpURL, server := startMCPMock(t)
+		template, _ := createMCPReferenceTemplate(t, harness, &v1alpha3.RemoteMCPServer{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "token-exchange-mcp-", Namespace: "kagent"},
+			Spec: v1alpha3.RemoteMCPServerSpec{
+				Description: "MCP token exchange E2E fixture",
+				Protocol:    v1alpha3.RemoteMCPServerProtocolStreamableHttp,
+				URL:         mcpURL,
+				TokenExchange: &v1alpha3.TokenExchange{
+					TokenURL:        endpoint.tokenURL,
+					SubjectActorJWT: v1alpha3.ActorJWT{Audiences: []string{"mcp-token-exchange-e2e"}, ExpirationSeconds: new(int64(600))},
+				},
+			},
+		}, false)
+		require.Empty(t, endpoint.requests(), "an exchange needs an executing Actor, so discovery must wait for the runtime")
+		fixture := newInteractionFixtureForTemplate(t, harness, target, template)
+
+		_, _, task := fixture.send(t, "Add 3 and 5 using the configured MCP server.")
+
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
+		require.Contains(t, taskText(task), "result is 8")
+		toolCalls := 0
+		for _, request := range server.Requests() {
+			if bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) {
+				toolCalls++
+				require.Equal(t, "Bearer exchanged-mcp-token", request.Headers.Get("Authorization"))
+			}
+		}
+		require.Positive(t, toolCalls, "the runtime must call the MCP tool")
+		endpoint.assertSubject(t, fixture, "mcp-token-exchange-e2e")
+	})
+}
+
 func runSandboxCommand(t *testing.T, f *sandboxFixture, sandboxID, command string) string {
 	t.Helper()
 	process, err := f.processes.StartProcess(f.guestContext(sandboxID), &guestpb.StartProcessRequest{Command: []string{"sh", "-c", command}})
@@ -164,6 +250,19 @@ type tokenExchangeEndpoint struct {
 
 // startTokenExchangeEndpoint serves an RFC 8693 token endpoint on the test
 // host, with a certificate from the suite's CA.
+// assertSubject checks that every exchange presented the fixture Actor's own
+// JWT for audience.
+func (e tokenExchangeEndpoint) assertSubject(t *testing.T, fixture *interactionFixture, audience string) {
+	t.Helper()
+	actor, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
+	require.NoError(t, err)
+	exchanges := e.requests()
+	require.NotEmpty(t, exchanges, "the gateway must exchange a token")
+	for _, form := range exchanges {
+		assertInjectedActorJWT(t, form.Get("subject_token"), audience, actor.GetMetadata().GetUid())
+	}
+}
+
 func startTokenExchangeEndpoint(t *testing.T, accessToken string) tokenExchangeEndpoint {
 	t.Helper()
 	require.NoError(t, errSuiteTokenExchangeCA, "the egress gateway must trust the suite's token exchange CA")

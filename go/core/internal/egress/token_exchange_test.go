@@ -3,6 +3,7 @@ package egress
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,6 +89,16 @@ func TestTokenExchangeCredentials(t *testing.T) {
 		{"a plain HTTP token URL", func(c *Credential) { c.TokenExchange.TokenURL = "http://sts.example.com/token" }},
 		{"a token URL with a query", func(c *Credential) { c.TokenExchange.TokenURL = "https://sts.example.com/token?x=1" }},
 		{"a token URL with user information", func(c *Credential) { c.TokenExchange.TokenURL = "https://user@sts.example.com/token" }},
+		{"a token URL with an invalid escape", func(c *Credential) { c.TokenExchange.TokenURL = "https://sts.example.com/50%" }},
+		{"a token URL with an IP address host", func(c *Credential) { c.TokenExchange.TokenURL = "https://10.0.0.1/token" }},
+		{"a token URL whose hostname is longer than 253 characters", func(c *Credential) {
+			c.TokenExchange.TokenURL = "https://" + strings.Repeat(strings.Repeat("a", 63)+".", 4) + "example.com/token"
+		}},
+		{"a token URL with port zero", func(c *Credential) { c.TokenExchange.TokenURL = "https://sts.example.com:0/token" }},
+		{"a resource with an invalid escape", func(c *Credential) { c.TokenExchange.Resources = []string{"https://api.example.com/50%"} }},
+		{"a resource with a non-numeric port", func(c *Credential) { c.TokenExchange.Resources = []string{"https://api.example.com:abc/"} }},
+		{"a relative resource", func(c *Credential) { c.TokenExchange.Resources = []string{"/bucket"} }},
+		{"a resource with a fragment", func(c *Credential) { c.TokenExchange.Resources = []string{"https://api.example.com/x#f"} }},
 		{"no subject audience", func(c *Credential) { c.TokenExchange.Subject.Audiences = nil }},
 		{"the runtime audience on the subject", func(c *Credential) { c.TokenExchange.Subject.Audiences = []string{"kagent-runtime"} }},
 		{"a duplicate audience", func(c *Credential) { c.TokenExchange.Audiences = []string{"a", "a"} }},

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -192,10 +193,8 @@ var reservedTokenExchangeParameters = []string{
 // canonicalTokenExchange copies and validates source. Audiences, resources and
 // scopes are sets, so they are sorted; additional parameters keep their order.
 func canonicalTokenExchange(source TokenExchange) (TokenExchange, error) {
-	u, err := url.Parse(source.TokenURL)
-	if err != nil || len(source.TokenURL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" ||
-		u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(source.TokenURL, "#") {
-		return TokenExchange{}, fmt.Errorf("token exchange requires an HTTPS token URL without user information, a query or a fragment")
+	if !validTokenURL(source.TokenURL) {
+		return TokenExchange{}, fmt.Errorf("token exchange requires an HTTPS token URL with a DNS hostname and without user information, a query or a fragment")
 	}
 	result := source
 	result.Subject.Audiences = slices.Clone(source.Subject.Audiences)
@@ -210,6 +209,11 @@ func canonicalTokenExchange(source TokenExchange) (TokenExchange, error) {
 			return TokenExchange{}, fmt.Errorf("token exchange %s require at most 16 distinct, nonempty values", name)
 		}
 	}
+	for _, resource := range result.Resources {
+		if !validResourceURI(resource) {
+			return TokenExchange{}, fmt.Errorf("token exchange resource %q must be an absolute URI without a fragment", resource)
+		}
+	}
 	if len(source.AdditionalParameters) > 16 {
 		return TokenExchange{}, fmt.Errorf("token exchange supports at most 16 additional parameters")
 	}
@@ -220,6 +224,34 @@ func canonicalTokenExchange(source TokenExchange) (TokenExchange, error) {
 		}
 	}
 	return result, nil
+}
+
+// validTokenURL mirrors Substrate's token_url check: Substrate rejects a whole
+// policy over a URL it cannot use, so kagent must not compile one.
+func validTokenURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return false
+	}
+	host := u.Hostname()
+	if len(validation.IsDNS1123Subdomain(host)) != 0 || strings.Trim(host[strings.LastIndexByte(host, '.')+1:], "0123456789") == "" {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil && port != 0
+}
+
+// validResourceURI mirrors Substrate's resource check: an absolute URI without
+// a fragment or whitespace.
+func validResourceURI(raw string) bool {
+	if strings.ContainsAny(raw, "# \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme != "" && (u.Host != "" || u.Path != "" || u.Opaque != "")
 }
 
 var providerCredentialPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)

@@ -366,7 +366,10 @@ grant, revocation, and resume through the standalone sandbox process API.
 reaches the egress gateway and that a request is not forwarded when the
 exchange fails. `TestEgressPolicyTokenExchange` covers a successful exchange:
 it serves a token endpoint and checks the exchange request the endpoint receives
-and that the destination gets the exchanged token.
+and that the destination gets the exchanged token. `TestModelTokenExchange` and
+`TestMCPTokenExchange` check the same for `ModelConfig.spec.tokenExchange` and
+`RemoteMCPServer.spec.tokenExchange` on every harness: the model or MCP server
+receives the exchanged token, and the exchange presents the Actor's own JWT.
 
 The egress gateway reads its token endpoint roots only at startup, so the suite
 prepares one CA before any test runs. `TestMain` keeps the CA in the

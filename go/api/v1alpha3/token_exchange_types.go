@@ -13,6 +13,7 @@ type TokenExchange struct {
 	// needs no egress destination of its own.
 	// +required
 	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getHostname().size() <= 253",message="tokenUrl must be a valid URL whose hostname has at most 253 characters"
 	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[^?#\x00-\x20\x7f]*)?$`
 	TokenURL string `json:"tokenUrl"`
 	// SubjectActorJWT configures the Actor JWT sent as the subject_token. Its
@@ -35,6 +36,7 @@ type TokenExchange struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=2048
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z][A-Za-z0-9+.-]*:[^#\x00-\x20\x7f]+$`
+	// +kubebuilder:validation:XValidation:rule="self.all(resource, isURL(resource))",message="resources must be valid absolute URIs"
 	Resources []string `json:"resources,omitempty"`
 	// Scopes are sent space-joined as the scope parameter.
 	// +optional
