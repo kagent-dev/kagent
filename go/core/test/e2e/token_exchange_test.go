@@ -104,10 +104,14 @@ func TestEgressPolicyTokenExchange(t *testing.T) {
 	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 
-	output := runSandboxCommand(t, f, instance.Id, fmt.Sprintf("wget -T 10 -qO- --header 'Authorization: placeholder' '%s'", origin))
+	// The gateway picks up a new actor's policy shortly after the actor starts,
+	// so the first calls may not get through. Every call that reaches the
+	// destination is checked below.
+	require.Eventually(t, func() bool {
+		return strings.Contains(runSandboxCommand(t, f, instance.Id, fmt.Sprintf("wget -T 10 -qO- --header 'Authorization: placeholder' '%s'", origin)), "received")
+	}, time.Minute, time.Second, "the sandbox must reach the destination through the token exchange rule")
 
 	t.Run("Given a token exchange rule, when the sandbox calls the destination, assert that the request carries the exchanged token", func(t *testing.T) {
-		require.Contains(t, output, "received")
 		recorder.mu.Lock()
 		requests := append([]recordedModelRequest(nil), recorder.requests...)
 		recorder.mu.Unlock()

@@ -213,7 +213,25 @@ func restartEgressGatewayFor(ctx context.Context, kube ctrlclient.Client, finger
 		}
 		replicas := ptr.Deref(current.Spec.Replicas, 1)
 		status := current.Status
-		return status.ObservedGeneration >= current.Generation && status.UpdatedReplicas == replicas && status.Replicas == replicas && status.AvailableReplicas == replicas, nil
+		if status.ObservedGeneration < current.Generation || status.UpdatedReplicas != replicas || status.Replicas != replicas || status.AvailableReplicas != replicas {
+			return false, nil
+		}
+		// The Deployment is complete while replaced pods are still shutting
+		// down. Wait for them to go, so no request reaches a draining gateway.
+		selector, err := metav1.LabelSelectorAsSelector(current.Spec.Selector)
+		if err != nil {
+			return false, err
+		}
+		pods := &corev1.PodList{}
+		if err := kube.List(ctx, pods, ctrlclient.InNamespace(key.Namespace), ctrlclient.MatchingLabelsSelector{Selector: selector}); err != nil {
+			return false, err
+		}
+		for _, pod := range pods.Items {
+			if pod.DeletionTimestamp != nil {
+				return false, nil
+			}
+		}
+		return len(pods.Items) == int(replicas), nil
 	})
 	if err != nil {
 		return fmt.Errorf("wait for egress gateway %s to restart with the token exchange CA: %w", key, err)
