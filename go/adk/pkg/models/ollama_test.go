@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/ollama/ollama/api"
 	"google.golang.org/genai"
 )
@@ -263,6 +264,56 @@ func names(t *testing.T, tools []*genai.Tool) []string {
 		out = append(out, name)
 	}
 	return out
+}
+
+// TestConvertGenaiToolsToOllamaJsonSchemaPropertyOrderIsStable covers the
+// ParametersJsonSchema branch, which MCP tools and functiontool tools take
+// (see base.go). It ranges over a separate map from the Parameters branch, so
+// TestConvertGenaiToolsToOllamaPropertyOrderIsStable does not exercise it.
+func TestConvertGenaiToolsToOllamaJsonSchemaPropertyOrderIsStable(t *testing.T) {
+	want := []string{"bucket", "family", "limit", "project", "since"}
+
+	mapSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"project": map[string]any{"type": "string", "description": "project slug"},
+			"family":  map[string]any{"type": "string", "description": "change family"},
+			"bucket":  map[string]any{"type": "string", "description": "severity bucket"},
+			"since":   map[string]any{"type": "string", "description": "lower bound"},
+			"limit":   map[string]any{"type": "integer", "description": "max rows"},
+		},
+	}
+
+	structSchema := &jsonschema.Schema{Type: "object"}
+	structSchema.Properties = map[string]*jsonschema.Schema{
+		"project": {Type: "string", Description: "project slug"},
+		"family":  {Type: "string", Description: "change family"},
+		"bucket":  {Type: "string", Description: "severity bucket"},
+		"since":   {Type: "string", Description: "lower bound"},
+		"limit":   {Type: "integer", Description: "max rows"},
+	}
+
+	for _, tc := range []struct {
+		name   string
+		schema any
+	}{
+		{"map[string]any", mapSchema},
+		{"*jsonschema.Schema", structSchema},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := []*genai.Tool{{
+				FunctionDeclarations: []*genai.FunctionDeclaration{{
+					Name:                 "list_changes",
+					ParametersJsonSchema: tc.schema,
+				}},
+			}}
+			for i := range 100 {
+				if got := names(t, tools); !reflect.DeepEqual(got, want) {
+					t.Fatalf("call %d: property order = %v, want %v", i, got, want)
+				}
+			}
+		})
+	}
 }
 
 func TestConvertGenaiContentsToOllamaMessages_ImageOnlyUserTurnKeepsNote(t *testing.T) {
