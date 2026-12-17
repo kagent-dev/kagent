@@ -114,7 +114,7 @@ TOOLS_NODE_VERSION ?= 24
 TOOLS_PYTHON_VERSION ?= 3.13
 # Alpine release for the runtime stage of every Go image (go/Dockerfile, the
 # Claude and Codex harnesses, and the sandbox guest).
-ALPINE_VERSION ?= 3.25
+ALPINE_VERSION ?= 3.24
 BUF_VERSION ?= v1.72.0
 BUF := go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 
