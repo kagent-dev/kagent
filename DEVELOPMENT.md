@@ -101,8 +101,9 @@ export ANTHROPIC_API_KEY=your-anthropic-api-key
 ```
 
    Alternatively, create a `.env` file at the repo root (gitignored). This file
-   is loaded by the Makefile (via `-include .env`) to inject environment
-   variables when you run `make` targets:
+   is loaded by the Makefile (via `-include .env`) when you run `make`
+   targets. The Makefile exports the provider API keys it defines, so tools
+   such as `kagent install` can read them; other lines only set make variables:
 
 ```shell
 # Set your provider (supported: openAI, anthropic, azureOpenAI, gemini, ollama)

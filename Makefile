@@ -1,6 +1,11 @@
 # Load local overrides (gitignored) — e.g. HELM_ARGS=--set ui.replicas=0
 -include .env
 
+# Export the provider API keys so tools that read them from the environment 
+# (such as `kagent install`) see them.
+PROVIDER_API_KEYS := OPENAI_API_KEY ANTHROPIC_API_KEY AZURE_OPENAI_API_KEY GOOGLE_API_KEY GEMINI_API_KEY OLLAMA_API_KEY
+export $(foreach key,$(PROVIDER_API_KEYS),$(if $(filter-out undefined,$(origin $(key))),$(key)))
+
 # Image configuration
 DOCKER_REGISTRY ?= localhost:5001
 BASE_IMAGE_REGISTRY ?= cgr.dev
