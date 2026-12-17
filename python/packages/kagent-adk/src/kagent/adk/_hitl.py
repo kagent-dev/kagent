@@ -249,17 +249,15 @@ def _build_nested_resume(
         # Client must echo nested.tools[0].id, not the parent request.id.
         if len(nested.tools) != 1 or nested.tools[0].name != "ask_user":
             raise ValueError("Nested ask_user request must contain exactly one ask_user tool")
-        response = get_ask_user_response(incoming)
         child_tool = nested.tools[0]
-        if response is None or response.id != child_tool.id:
-            raise ValueError("Nested ask_user response has invalid correlation")
-        if not response.answers:
-            raise ValueError("Nested ask_user response contains no answers")
         child_request: ToolApprovalRequest | AskUserRequest = AskUserRequest(
             id=child_tool.id,
             questions=request.questions,
         )
-        child_response: ToolApprovalResponse | AskUserResponse = response
+        child_response: ToolApprovalResponse | AskUserResponse = require_ask_user_response(
+            child_request,
+            get_ask_user_response(incoming),
+        )
         outer_confirmation_id = request.id
         confirmed = True
     else:

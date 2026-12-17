@@ -599,6 +599,109 @@ func TestExecutePublishesAndConsumesAskUser(t *testing.T) {
 	}
 }
 
+func TestExecuteInvalidInputResponseKeepsTaskParkedAndResumable(t *testing.T) {
+	askRequest := &runtime.AskUserRequest{
+		ID: "ask-1", Hint: "Choose a database.",
+		Questions: []runtime.AskUserQuestion{{
+			ID: "database", Question: "Which database?", Choices: []string{"PostgreSQL", "MySQL"},
+		}},
+	}
+	var accepted *runtime.AskUserResponse
+	runCount := 0
+	executor, err := New(fakeRunner{run: func(_ context.Context, _ runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
+		runCount++
+		if runCount > 1 {
+			return runtime.Outcome{}, nil
+		}
+		return runtime.Outcome{Pending: &fakePendingTurn{
+			request: askRequest,
+			resume: func(_ context.Context, input runtime.InputResponse, _ runtime.EventSink) (runtime.Outcome, error) {
+				answer, ok := input.(*runtime.AskUserResponse)
+				if !ok {
+					return runtime.Outcome{}, fmt.Errorf("%w: expected ask-user response", runtime.ErrInvalidInputResponse)
+				}
+				if err := runtime.ValidateAskUserAnswers(askRequest, answer); err != nil {
+					return runtime.Outcome{}, fmt.Errorf("%w: %w", runtime.ErrInvalidInputResponse, err)
+				}
+				accepted = answer
+				return runtime.Outcome{}, nil
+			},
+		}}, nil
+	}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+	require.NoError(t, err)
+
+	first := requestContext("task-ask", "deploy")
+	events, errs := collect(executor.Execute(t.Context(), first))
+	require.Empty(t, errs)
+	require.Len(t, events, 2)
+	parkedUpdate := events[1].(*a2atype.TaskStatusUpdateEvent)
+	require.Equal(t, a2atype.TaskStateInputRequired, parkedUpdate.Status.State)
+	require.Equal(t, first.TaskID, reservedTaskID(t, executor))
+
+	// Construct a stored status whose multi-select flag differs from the driver's
+	// parked request so the invalid answer passes validateRequest and reaches Resume.
+	storedAllowMultiple := taskMessage(first, askRequest.Hint)
+	require.NoError(t, apia2a.AttachHITL(storedAllowMultiple, apia2a.AskUserRequest{
+		Type: apia2a.HITLTypeAskUserRequest, ID: "ask-1",
+		Questions: []apia2a.HITLQuestion{{
+			Question: "Which database?", Choices: []string{"PostgreSQL", "MySQL"}, Multiple: true,
+		}},
+	}))
+	invalidAnswer := a2atype.NewMessage(a2atype.MessageRoleUser)
+	invalidAnswer.TaskID, invalidAnswer.ContextID = first.TaskID, first.ContextID
+	require.NoError(t, apia2a.AttachHITL(invalidAnswer, apia2a.AskUserResponse{
+		Type: apia2a.HITLTypeAskUserResponse, ID: "ask-1",
+		Answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL", "MySQL"}}},
+	}))
+	invalidCtx := &a2asrv.ExecutorContext{
+		TaskID: first.TaskID, ContextID: first.ContextID, Message: invalidAnswer,
+		StoredTask: &a2atype.Task{ID: first.TaskID, ContextID: first.ContextID, Status: a2atype.TaskStatus{
+			State: a2atype.TaskStateInputRequired, Message: storedAllowMultiple,
+		}},
+	}
+	reparkedEvents, reparkedErrs := collect(executor.Execute(t.Context(), invalidCtx))
+	require.Empty(t, reparkedErrs)
+	require.Len(t, reparkedEvents, 2)
+	reparkedUpdate := reparkedEvents[1].(*a2atype.TaskStatusUpdateEvent)
+	require.Equal(t, a2atype.TaskStateInputRequired, reparkedUpdate.Status.State, "invalid response must keep task input-required, not failed")
+	require.NotNil(t, reparkedUpdate.Status.Message)
+	require.Contains(t, reparkedUpdate.Status.Message.Parts[0].Text(), "question 1 takes one answer, not 2")
+	reparkedReq, err := apia2a.ParseAskUserRequest(reparkedUpdate.Status.Message)
+	require.NoError(t, err)
+	require.NotNil(t, reparkedReq)
+	require.Equal(t, "ask-1", reparkedReq.ID)
+	require.Len(t, reparkedReq.Questions, 1)
+	require.False(t, reparkedReq.Questions[0].Multiple)
+	require.Nil(t, accepted)
+	require.Equal(t, first.TaskID, reservedTaskID(t, executor))
+
+	// A subsequent valid answer against the reparked task resumes and completes the turn.
+	validAnswer := a2atype.NewMessage(a2atype.MessageRoleUser)
+	validAnswer.TaskID, validAnswer.ContextID = first.TaskID, first.ContextID
+	require.NoError(t, apia2a.AttachHITL(validAnswer, apia2a.AskUserResponse{
+		Type: apia2a.HITLTypeAskUserResponse, ID: "ask-1",
+		Answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}},
+	}))
+	validCtx := &a2asrv.ExecutorContext{
+		TaskID: first.TaskID, ContextID: first.ContextID, Message: validAnswer,
+		StoredTask: &a2atype.Task{ID: first.TaskID, ContextID: first.ContextID, Status: a2atype.TaskStatus{
+			State: a2atype.TaskStateInputRequired, Message: reparkedUpdate.Status.Message,
+		}},
+	}
+	resumedEvents, resumedErrs := collect(executor.Execute(t.Context(), validCtx))
+	require.Empty(t, resumedErrs)
+	require.NotEmpty(t, resumedEvents)
+	require.Equal(t, a2atype.TaskStateCompleted, resumedEvents[len(resumedEvents)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+	require.NotNil(t, accepted)
+	require.Equal(t, [][]string{{"PostgreSQL"}}, accepted.Answers)
+	require.Empty(t, reservedTaskID(t, executor))
+
+	// A new turn can now execute without hitting errBusy.
+	nextEvents, nextErrs := collect(executor.Execute(t.Context(), requestContext("task-next", "status")))
+	require.Empty(t, nextErrs)
+	require.Equal(t, a2atype.TaskStateCompleted, nextEvents[len(nextEvents)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+}
+
 func collect(seq iter.Seq2[a2atype.Event, error]) ([]a2atype.Event, []error) {
 	var events []a2atype.Event
 	var errs []error
