@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -64,7 +63,7 @@ func compileHarnessRuntime(t *testing.T, resources *v1alpha3.HarnessResources) (
 			Kagent:    &v1alpha3.KagentHarness{},
 			Resources: resources,
 			Substrate: v1alpha3.RuntimeSubstratePolicy{
-				WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"},
+				WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"},
 			},
 		},
 	}
@@ -78,7 +77,7 @@ func compileHarnessRuntime(t *testing.T, resources *v1alpha3.HarnessResources) (
 	require.NoError(t, err)
 	bundle, err := result.BootstrapBundle(revisionID)
 	require.NoError(t, err)
-	actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle)
+	actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle, "")
 	require.NoError(t, err)
 	return revisionID, actorTemplate
 }

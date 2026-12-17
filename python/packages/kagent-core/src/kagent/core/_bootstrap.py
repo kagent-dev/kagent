@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import grpc
 from kagent.runtime.v1 import bootstrap_pb2, bootstrap_pb2_grpc
 
-from ._grpc import _target_from_url
+from ._grpc import _target_from_url, controller_channel_credentials
 
 FORMAT_VERSION = 1
 MAX_PAYLOAD_BYTES = 256 << 10
@@ -92,9 +92,7 @@ def load_bundle(raw_descriptor: str, directory: Path = BOOTSTRAP_DIRECTORY):
 
     options = (("grpc.max_receive_message_length", MAX_BUNDLE_BYTES),)
     if secure:
-        ca_file = os.getenv("SSL_CERT_FILE")
-        roots = Path(ca_file).read_bytes() if ca_file else None
-        channel = grpc.secure_channel(target, grpc.ssl_channel_credentials(root_certificates=roots), options)
+        channel = grpc.secure_channel(target, controller_channel_credentials(), options)
     else:
         channel = grpc.insecure_channel(target, options)
     # Leave headroom within the 30-second wakeup probe. Exhaustion fails startup;

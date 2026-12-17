@@ -72,7 +72,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	// The runtime reports this identity on every invocation span and on its
 	// resource, so a user-supplied resource marker is never required.
 	runtimeTelemetry := telemetryConfig.RuntimeTelemetry(
-		tracing.RuntimeCodex, input.AgentName, template.Namespace, model.Spec)
+		tracing.RuntimeCodex, input.AgentName, template.Namespace, input.Root.ResolvedModelConfig)
 
 	provider, providerEnvironment, egress, err := c.compileProvider(ctx, input.Root.ResolvedModelConfig)
 	if err != nil {
@@ -153,7 +153,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			Namespace:       template.Namespace,
 			SkillImages:     skills.Images,
 			Environment:     environment, ConfigJSON: configJSON, AgentCard: card,
-			WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
+			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},
 		Warnings: mcp.warnings,

@@ -391,6 +391,8 @@ Refines `gen_ai.client.inference`, kind `client`. One model request of a harness
 | `kagent.inference.request_id` | recommended: The runtime reported it. | The Claude request ID. Codex reports none. |
 | `kagent.inference.retry.count` | conditionally required: The harness retried the call. | Set only when the call was retried. The chat span covers all attempts. Codex counts its reported retries, not the HTTP retries inside each one. Over a WebSocket, Codex does not report its first retry. Claude also counts a new stream that replaces one cut off mid-response. |
 | `kagent.inference.usage_partial` | conditionally required: The call ended without final usage. | Set only when true. Input tokens, when present, stay exact. Calls cut short and Claude subagent calls can set it. |
+| `server.address` | conditionally required: The compiled ModelConfig names or defaults a model endpoint. | The host of the model endpoint. The runtime knows it from the ModelConfig base URL or the provider default, or from the driver. It is the configured endpoint, not one observed per request. When the base URL points at a gateway, this is the gateway, since the harness cannot see past it (kagent-dev/kagent#3983). |
+| `server.port` | conditionally required: If `server.address` is set. | The port of the endpoint that `server.address` names. |
 
 ### `kagent.invoke_agent.internal`
 

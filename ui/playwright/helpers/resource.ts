@@ -215,7 +215,7 @@ export function anyDialog(page: Page): Locator {
  * Opens one row's delete confirmation and answers it.
  *
  * Any previous confirmation is waited out first, because a dismissed modal stays
- * visible while it animates away — a caller that has just pressed "Keep" would
+ * visible while it animates away — a caller that has just pressed "Cancel" would
  * otherwise find that closing dialog and click the Delete inside it.
  *
  * The trigger is clicked exactly once: it is a toggle, so a retry closes what the

@@ -175,6 +175,57 @@ func TestModelCallRecordsInferenceMetrics(t *testing.T) {
 	}
 }
 
+func TestModelCallMetricsCarryTheModelEndpoint(t *testing.T) {
+	reader := installMetricReader(t)
+	start := time.Unix(100, 0)
+	run := func(_ context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+		sink.ModelCall(runtime.ModelCall{InputTokens: 3, OutputTokens: 1, Start: start, End: start.Add(time.Second)})
+		return runtime.Outcome{}, nil
+	}
+	executor := newExecutor(t, run, tracing.RuntimeTelemetry{Provider: "openai", Model: "gpt-5", ServerAddress: "api.openai.com", ServerPort: 443})
+	for range executor.Execute(t.Context(), requestContext("task-endpoint-metrics", "hello")) {
+	}
+
+	var collected metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &collected); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if !strings.HasPrefix(m.Name, "gen_ai.client.inference.") {
+				continue
+			}
+			var sets []attribute.Set
+			switch data := m.Data.(type) {
+			case metricdata.Histogram[float64]:
+				for _, point := range data.DataPoints {
+					sets = append(sets, point.Attributes)
+				}
+			case metricdata.Histogram[int64]:
+				for _, point := range data.DataPoints {
+					sets = append(sets, point.Attributes)
+				}
+			case metricdata.Sum[int64]:
+				for _, point := range data.DataPoints {
+					sets = append(sets, point.Attributes)
+				}
+			}
+			for _, set := range sets {
+				checked++
+				address, _ := set.Value("server.address")
+				port, _ := set.Value("server.port")
+				if address.AsString() != "api.openai.com" || port.AsInt64() != 443 {
+					t.Errorf("%s endpoint = %q:%d, want api.openai.com:443", m.Name, address.AsString(), port.AsInt64())
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no inference metric points recorded")
+	}
+}
+
 // wantMetricAttributes checks the shared metric attributes, plus extra key-value pairs.
 func wantMetricAttributes(t *testing.T, set attribute.Set, extra ...string) {
 	t.Helper()

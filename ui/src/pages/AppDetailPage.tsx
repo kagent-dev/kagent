@@ -6,7 +6,7 @@ import { PageFrame } from "@/components/Structure/PageFrame";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { inlineLink } from "@/components/common/linkStyles";
 import { ToolList } from "@/components/mcp/ToolList";
-import { BackButton } from "@/components/common/BackButton";
+import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { mcpServerTo, paths } from "@/router/routes";
 import { ResourceLink } from "@/components/common/ResourceLink";
@@ -78,13 +78,15 @@ export function AppDetailPage() {
   const match = matches.length === 1 ? matches[0] : undefined;
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="app-back" />
     <PageFrame
-      title={appName ? `App: ${appName}` : "App"}
+      title={appName || "App"}
+      kind={appName ? "App" : undefined}
       icon={resourceIcons.mcpServer}
       description={match ? `Tool on ${match.server.ref}` : "MCP app detail."}
       actions={
         <Space size={8}>
-          <BackButton back={back} testId="app-back" />
           <Button onClick={() => void servers.refresh()} loading={servers.isValidating}>
             Refresh
           </Button>
@@ -184,6 +186,7 @@ export function AppDetailPage() {
                       <ResourceLink
                         mono
                         to={mcpServerTo({ ...parseRef(match.server.ref), groupKind: match.server.groupKind })}
+                        icon={resourceIcons.mcpServer}
                         data-testid="app-server-link"
                       >
                         {match.server.ref}
@@ -222,5 +225,6 @@ export function AppDetailPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

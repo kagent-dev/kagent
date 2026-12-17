@@ -14,6 +14,7 @@ import type { AgentTemplateDraft, OutputSource, TemplateField } from "./agentTem
 import { SkillsField } from "./SkillsField";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { backLinkState } from "@/router/backLink";
 import { buildPath, paths } from "@/router/routes";
@@ -249,6 +250,7 @@ export function AgentTemplateForm({
                   name: draft.modelConfig.name,
                 })}
                 state={backLinkState(location, "Template")}
+                icon={resourceIcons.model}
                 data-testid="template-form-model-link"
                 css={{ paddingInline: 12, fontSize: 14 }}
               >

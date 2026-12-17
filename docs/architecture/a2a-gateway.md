@@ -65,7 +65,7 @@ flowchart LR
     API --> DB[(PostgreSQL)]
     INTERACTIONS -->|queries / transactions| DB
     DB -->|idle session| WORKER[Session lifecycle worker]
-    WORKER --> SUBSTRATE[Substrate pause / suspend]
+    WORKER --> SUBSTRATE[Substrate suspend]
 ```
 
 ## Durable ordering
@@ -91,12 +91,12 @@ messages and artifacts; this is not an exact replay archive of every wire event.
 The final waiting or terminal save is staged until native cleanup is complete.
 The runtime acknowledges that exact version, and the store publishes task state
 and history in one transaction. Clients can read completion even when runtime
-pause/suspend is slow, unavailable, or has not started. TaskStore performs no
+suspension is slow, unavailable, or has not started. TaskStore performs no
 runtime lifecycle calls and runs no background workers.
 
-An independent Session lifecycle worker pauses waiting actors or suspends
-terminal ones and records their matching snapshot. A new turn can supersede idle
-work that has not been claimed. Once claimed, pause/suspend blocks new execution,
+An independent Session lifecycle worker suspends the Actor after waiting and
+terminal work alike and records the matching snapshot. A new turn can supersede idle
+work that has not been claimed. Once claimed, suspension blocks new execution,
 explicit lifecycle changes, and checkpoint capture until its outcome is recorded.
 The gateway obtains a dispatch reservation from the interaction service before forwarding input. A reservation
 blocks idle work, checkpoint capture, and explicit lifecycle operations until the
