@@ -26,6 +26,7 @@ type interactionService interface {
 	RevokeSend(context.Context, types.NamespacedName, *a2a.Message, uuid.UUID, bool) (bool, error)
 	QueueResumeRecovery(context.Context, *apiv1.Session)
 	RecoverRejectedSend(context.Context, types.NamespacedName, *a2a.Message) error
+	RuntimeCrashed(context.Context, types.NamespacedName, *a2a.Message) (bool, error)
 	GetTaskByMessage(context.Context, types.NamespacedName, *a2a.Message) (*a2a.Task, error)
 	GetSendResult(context.Context, types.NamespacedName, *a2a.Message, a2a.TaskID, *int) (*a2a.Task, error)
 	GetCancelResult(context.Context, types.NamespacedName, a2a.TaskID) (*a2a.Task, error)

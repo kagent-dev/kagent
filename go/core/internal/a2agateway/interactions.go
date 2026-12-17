@@ -217,6 +217,7 @@ func (g *Gateway) sendStreamingMessage(ctx context.Context, agent types.Namespac
 // before recovery inspects the actor. A failed actor call is retryable only if
 // persistence proves the input was not accepted.
 func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, id uuid.UUID, sendErr error, deliveryFailed bool) error {
+	callerGone := ctx.Err() != nil
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	revoked, err := g.interactions.RevokeSend(ctx, agent, message, id, deliveryFailed)
@@ -231,8 +232,48 @@ func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, me
 		case a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError):
 			return g.interactions.RecoverRejectedSend(ctx, agent, message)
 		}
+	} else if !callerGone && runtimeConnectionLost(sendErr) {
+		// The runtime may have accepted the input, so the turn is not retryable;
+		// say whether it crashed instead of passing on the router's failure.
+		return g.lostRuntimeError(ctx, agent, message, sendErr)
 	}
 	return sendErr
+}
+
+// lostRuntimeError names the failure of a send that got no result from the
+// runtime: ErrRuntimeCrashed once Substrate confirms the crash, and otherwise
+// sendErr, because the turn may still be running. A timeout already says that and
+// keeps its status; an internal failure gains ReasonRuntimeUnavailable. A crash
+// that cannot be read counts as unconfirmed.
+func (g *Gateway) lostRuntimeError(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, sendErr error) error {
+	crashed, err := g.interactions.RuntimeCrashed(ctx, agent, message)
+	switch {
+	case err != nil:
+		logging.FromContext(ctx).WarnContext(ctx, "observe runtime after a lost send", "session_id", message.ContextID, "error", err)
+	case crashed:
+		return sessionsvc.ErrRuntimeCrashed
+	}
+	if errors.Is(sendErr, context.DeadlineExceeded) {
+		return sendErr
+	}
+	return a2atype.NewError(a2atype.ErrInternalError, sendErr.Error()).
+		WithErrorInfoMeta(map[string]string{"reason": sessionsvc.ReasonRuntimeUnavailable})
+}
+
+// runtimeConnectionLost reports whether err shows that a send the runtime may
+// have accepted got no result: an internal failure or a deadline that carries no
+// A2A reason. That is a broken connection or the router's own timeout, and also a
+// failure the runtime returned as a bare gRPC status, such as an unhandled
+// exception; the gateway cannot tell these apart, and none of them reports the
+// turn's outcome. A failure the runtime's A2A server reported carries a reason and
+// so no transport code. A status with its own meaning, such as invalid arguments,
+// keeps it. The caller checks separately that the deadline was not the caller's own.
+func runtimeConnectionLost(err error) bool {
+	failure, ok := errors.AsType[*a2atype.Error](err)
+	if !ok || failure.TransportCode == "" {
+		return false
+	}
+	return errors.Is(err, a2atype.ErrInternalError) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // runtimeDraining reports whether err is a runtime's refusal of a send that

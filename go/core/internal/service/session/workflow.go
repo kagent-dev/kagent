@@ -53,6 +53,7 @@ type ActorWorkflow struct {
 	recoveryInterval time.Duration
 	upgradeSettle    time.Duration
 	quiescenceWake   chan struct{}
+	pushWake         chan<- struct{}
 	meterProvider    metric.MeterProvider
 	resumeRecoveries chan string
 	// Tracks queued, waiting, and running resume recoveries on this replica.
@@ -64,9 +65,11 @@ type ActorWorkflow struct {
 	quiescenceFailures  metric.Int64Counter
 }
 
-// quiescenceWake is a shared, single-slot hint channel. Callers must not close it;
-// the workflow stops through context cancellation.
-func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
+// quiescenceWake and pushWake are shared, single-slot hint channels. Callers must
+// not close them; the workflow stops through context cancellation. Crash recovery
+// hints pushWake after it fails a turn; nil leaves that notification to the push
+// worker's recovery scan.
+func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake chan struct{}, pushWake chan<- struct{}, recoveryInterval time.Duration, provider metric.MeterProvider) *ActorWorkflow {
 	if provider == nil {
 		provider = noop.NewMeterProvider()
 	}
@@ -82,9 +85,16 @@ func NewActorWorkflow(store workflowStore, actors actorClient, quiescenceWake ch
 		otel.Handle(fmt.Errorf("create quiescence failure counter: %w", err))
 		failures = noop.Int64Counter{}
 	}
-	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, meterProvider: provider,
+	return &ActorWorkflow{store: store, actors: actors, recoveryInterval: recoveryInterval, upgradeSettle: upgradeSettleWindow, quiescenceWake: quiescenceWake, pushWake: pushWake, meterProvider: provider,
 		resumeRecoveries: make(chan string, resumeRecoveryQueueSize), resumePending: make(map[string]bool, resumeRecoveryQueueSize),
 		resumeRecoveryDrops: drops, quiescenceFailures: failures}
+}
+
+func (w *ActorWorkflow) wakePush() {
+	select {
+	case w.pushWake <- struct{}{}:
+	default:
+	}
 }
 
 // Quiesce durably suspends the runtime without changing the Session's
@@ -161,9 +171,16 @@ func (w *ActorWorkflow) Suspend(ctx context.Context, session *apiv1.Session) (*a
 
 // Delete closes admission before stopping and deleting compute. It can supersede
 // unissued work and any crash recovery, but never deletes a session while another
-// issued call is uncertain.
+// issued call is uncertain. A plain Delete refused for unsettled work settles the
+// work of a crashed runtime and tries admission once more; a healthy runtime keeps
+// the refusal.
 func (w *ActorWorkflow) Delete(ctx context.Context, session *apiv1.Session, force bool) (*apiv1.Session, error) {
-	return w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, force)
+	deleted, err := w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, force)
+	refused := errors.Is(err, database.ErrConflict) || errors.Is(err, database.ErrFailedPrecondition)
+	if force || !refused || !w.settleCrashedRuntimeForDelete(ctx, session) {
+		return deleted, err
+	}
+	return w.run(ctx, session.GetId(), apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
 }
 
 func (w *ActorWorkflow) run(ctx context.Context, sessionID string, requestedKind apiv1.RuntimeOperation, force bool) (*apiv1.Session, error) {

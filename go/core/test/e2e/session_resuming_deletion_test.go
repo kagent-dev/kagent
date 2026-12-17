@@ -181,8 +181,10 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 			}
 
 			if scenario.immediateRetry {
-				_, _, task := fixture.send(t, "Retry immediately after cancellation")
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
+				_, retry := e2efixture.NewMessageRequest(t, "Retry immediately after cancellation")
+				retry.Tenant, retry.Message.ContextId = fixture.tenant, fixture.sessionID
+				response := sendOncePerResume(t, fixture, actorName, retry)
+				require.Equal(t, a2apb.TaskState_TASK_STATE_COMPLETED, response.GetTask().GetStatus().GetState())
 				listed, err := fixture.client.ListTasks(fixture.ctx, &a2apb.ListTasksRequest{Tenant: fixture.tenant, ContextId: fixture.contextID})
 				require.NoError(t, err)
 				require.Len(t, listed.GetTasks(), 1, "only the retried message may start a turn")
@@ -207,6 +209,35 @@ func TestCanceledSendReleasesRuntimeCapacity(t *testing.T) {
 			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
 		})
 	}
+}
+
+// sendOncePerResume sends the request at once and, each time the gateway proves
+// it was not accepted, waits for the Actor to leave RESUMING before sending it
+// again. A live send makes resume recovery yield, so a client that keeps
+// resending holds every restore to the router's parking budget, and a restore
+// slower than that never finishes. Waiting leaves it to resume recovery, whose
+// deadline is longer. An Actor that recovery leaves RESUMING fails the test.
+func sendOncePerResume(t *testing.T, fixture *interactionFixture, actorName string, request *a2apb.SendMessageRequest) *a2apb.SendMessageResponse {
+	t.Helper()
+	var response *a2apb.SendMessageResponse
+	// The poll allows as long as resume recovery's budget.
+	err := wait.PollUntilContextTimeout(fixture.ctx, 100*time.Millisecond, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		var sendErr error
+		// An accepted request keeps the fixture's deadline, not the poll's.
+		response, sendErr = fixture.client.SendMessage(fixture.ctx, request)
+		if !e2efixture.SendNotAccepted(sendErr) {
+			return sendErr == nil, sendErr
+		}
+		if waitErr := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+			actor, findErr := e2efixture.FindSubstrateActor(ctx, fixture.system, "kagent", actorName)
+			return actor != nil && actor.GetStatus().GetState() != ateapipb.ActorState_ACTOR_STATE_RESUMING, findErr
+		}); waitErr != nil {
+			return false, fmt.Errorf("wait for the Actor to leave RESUMING: %w", waitErr)
+		}
+		return false, nil
+	})
+	require.NoError(t, err, "send A2A message")
+	return response
 }
 
 // canceledRestoreCrashSignature is the worker error Substrate reports when it
