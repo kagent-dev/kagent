@@ -145,22 +145,29 @@ func updateControllerConfig(t *testing.T, target string, update func(*configv1.C
 		}
 		current.Spec.Template.Annotations["checksum/config"] = fmt.Sprintf("%x", sha256.Sum256([]byte(document)))
 		require.NoError(t, kube.Patch(ctx, current, ctrlclient.MergeFrom(base)))
-		require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-			observed := &appsv1.Deployment{}
-			if err := kube.Get(ctx, key, observed); err != nil {
-				return false, err
-			}
-			return observed.Status.ObservedGeneration >= current.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
-		}))
-		// Deployment readiness can precede Service/load-balancer routing.
-		// Check a fresh API connection after both setup and cleanup rollouts
-		// before handing the controller back to the next test.
-		conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		require.NoError(t, err)
-		defer func() { require.NoError(t, conn.Close()) }()
-		err = e2efixture.WaitForControllerAPI(ctx, conn)
-		require.NoError(t, err, "controller API did not become reachable after rollout")
+		waitForControllerRollout(ctx, t, kube, current, target)
 	}
 	t.Cleanup(func() { apply(original) })
 	apply(string(updated))
+}
+
+// waitForControllerRollout waits until the Deployment has rolled out the
+// generation in patched and the API answers on a fresh connection.
+func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient.Client, patched *appsv1.Deployment, target string) {
+	t.Helper()
+	require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		observed := &appsv1.Deployment{}
+		if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(patched), observed); err != nil {
+			return false, err
+		}
+		return observed.Status.ObservedGeneration >= patched.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
+	}))
+	// Deployment readiness can precede Service/load-balancer routing.
+	// Check a fresh API connection after both setup and cleanup rollouts
+	// before handing the controller back to the next test.
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	err = e2efixture.WaitForControllerAPI(ctx, conn)
+	require.NoError(t, err, "controller API did not become reachable after rollout")
 }

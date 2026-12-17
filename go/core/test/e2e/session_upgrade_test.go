@@ -63,24 +63,7 @@ func TestSessionUpgrade(t *testing.T) {
 			return available != "", nil
 		}), "the edited Agent's revision never became available to the Session")
 
-		var upgraded *apiv1.Session
-		var lastErr error
-		pollErr := wait.PollUntilContextTimeout(fixture.ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-			response, err := fixture.sessions.UpgradeSession(ctx, &apiv1.UpgradeSessionRequest{SessionId: fixture.sessionID})
-			lastErr = err
-			switch status.Code(err) {
-			case codes.OK:
-				upgraded = response.GetSession()
-				return true, nil
-			case codes.Aborted, codes.FailedPrecondition, codes.Unavailable:
-				// Idle suspension may still own or be settling the Session, and a
-				// pending upgrade is continued by repeating the call.
-				return false, nil
-			default:
-				return false, err
-			}
-		})
-		require.NoError(t, pollErr, "upgrade did not complete; last error: %v", lastErr)
+		upgraded := upgradeIdleSession(t, fixture)
 
 		require.Equal(t, available, upgraded.GetPreparedRevision())
 		require.Empty(t, upgraded.GetAvailableRevision())
@@ -122,4 +105,29 @@ func startUpgradeMemoryMock(t *testing.T) string {
 		return nil
 	})
 	return e2efixture.ReachableModelURL(t, recorder.URL)
+}
+
+// upgradeIdleSession upgrades the fixture's Session, repeating the call while
+// idle suspension still owns the Session or the upgrade is pending.
+func upgradeIdleSession(t *testing.T, fixture *interactionFixture) *apiv1.Session {
+	t.Helper()
+	var upgraded *apiv1.Session
+	var lastErr error
+	pollErr := wait.PollUntilContextTimeout(fixture.ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		response, err := fixture.sessions.UpgradeSession(ctx, &apiv1.UpgradeSessionRequest{SessionId: fixture.sessionID})
+		lastErr = err
+		switch status.Code(err) {
+		case codes.OK:
+			upgraded = response.GetSession()
+			return true, nil
+		case codes.Aborted, codes.FailedPrecondition, codes.Unavailable:
+			// Idle suspension may still own or be settling the Session, and a
+			// pending upgrade is continued by repeating the call.
+			return false, nil
+		default:
+			return false, err
+		}
+	})
+	require.NoError(t, pollErr, "upgrade did not complete; last error: %v", lastErr)
+	return upgraded
 }

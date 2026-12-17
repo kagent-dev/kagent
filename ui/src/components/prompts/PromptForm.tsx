@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Form, Space } from "antd";
+import { Form } from "antd";
 import { useTheme } from "@emotion/react";
 import type { CreatePromptTemplateRequest } from "@/api";
 import { SubmitError } from "@/components/common/SubmitError";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { FieldRow } from "@/components/form/FieldRow";
 import { NameInput } from "@/components/form/NameInput";
@@ -114,7 +115,7 @@ export function PromptForm({
   };
 
   return (
-    <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 720 }}>
+    <FormColumn>
       {/* Name before namespace: the namespace arrives filled in and is usually left
           alone, so leading with it puts a box to tab past in front of the name. */}
       <Form layout="vertical" component="div">
@@ -180,7 +181,7 @@ export function PromptForm({
         submitting={saving}
         cancel={onCancel ? { onClick: onCancel } : { to: paths.prompts }}
         testIdPrefix="prompt"
-        blocked={!validation.valid}
+        validation={validation}
         error={
           failure !== undefined ? (
             <SubmitError
@@ -195,6 +196,6 @@ export function PromptForm({
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="prompt" />
-    </Space>
+    </FormColumn>
   );
 }

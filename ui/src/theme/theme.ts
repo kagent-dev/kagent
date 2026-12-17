@@ -223,7 +223,7 @@ export const tokens = {
     body: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     mono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   },
-  layout: { headerHeight: 56, sidebarWidth: 240, sidebarCollapsedWidth: 68 },
+  layout: { headerHeight: 56, sidebarWidth: 240, sidebarCollapsedWidth: 68, formWidth: 860 },
 } as const;
 
 export interface AppTheme {

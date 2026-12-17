@@ -30,7 +30,7 @@ for (const template of CASES) {
 
       // Create is held back beside a note; a field is flagged once it is left.
       await expect(submit).toHaveAttribute("aria-disabled", "true");
-      await expect(page.getByTestId("agent-form-blocked")).toContainText("Fill in the required (*) fields.");
+      await expect(page.getByTestId("agent-form-blocked")).toContainText("A name is required.");
       await expect(error("A name is required.")).toHaveCount(0);
       await page.getByTestId("agent-form-name").focus();
       await page.getByTestId("agent-form-name").blur();

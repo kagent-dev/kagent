@@ -174,6 +174,10 @@ func DeleteIdleSession(ctx context.Context, sessions apiv1.SessionServiceClient,
 			return true, nil
 		case codes.FailedPrecondition:
 			return false, nil
+		case codes.Unavailable:
+			// A controller rollout leaves this connection backing off, and
+			// gRPC fails the call with the last dial error until it reconnects.
+			return false, nil
 		default:
 			return false, err
 		}
