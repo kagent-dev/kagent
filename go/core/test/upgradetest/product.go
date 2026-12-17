@@ -42,7 +42,10 @@ type Product struct {
 	// guest image. The database connection Secrets already exist when it runs.
 	Install func(t *testing.T)
 	// Upgrade moves the installation to the release under test as the upgrade
-	// docs describe. A probe sends requests while it runs.
+	// docs describe. A probe sends requests while it runs. The scenario calls
+	// it again after the schema rollback to retry the upgrade, when Substrate
+	// is already on its new version. HelmUpgrade.Product sets it, and runs the
+	// hand-over to Helm only before the first upgrade.
 	Upgrade func(t *testing.T)
 	// Rollback returns kagent to the previous release. Substrate stays on the
 	// version that Upgrade installed. The scenario rolls the schema back afterwards.

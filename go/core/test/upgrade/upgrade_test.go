@@ -52,37 +52,28 @@ func TestUpgrade(t *testing.T) {
 		previousValues = map[string]any{"config": sandboxGuest(pinnedImage(t, "ghcr.io/kagent-dev/kagent/sandbox-guest:"+strings.TrimPrefix(from, "v")))}
 	}
 	config := previousInstallConfig(t, previousKagent, previousValues)
-	substrate := func(chart string) upgradetest.HelmChart {
-		return upgradetest.HelmChart{Ref: substrateChartRepository + chart, Version: substrateVersion}
-	}
 	helm := &upgradetest.HelmUpgrade{
-		PreviousKagentRef: previousChart,
-		KagentCRDs:        upgradetest.HelmChart{Ref: filepath.Join(repoRoot, "helm", "kagent-crds")},
-		Kagent:            upgradetest.HelmChart{Ref: filepath.Join(repoRoot, "helm", "kagent")},
-		KagentValuesFiles: []string{writeValues(t, "current-images.yaml", localImages(t, registry, version))},
-		SubstrateVersion:  substrateVersion,
-		SubstrateCRDs:     substrate("substrate-crds"),
-		Substrate:         substrate("substrate"),
-		Atelet:            substrate("substrate-atelet"),
-		PodCertificate:    substrate("substrate-podcert"),
-		WorkerImage:       workerImage,
-	}
-	upgradetest.Run(t, upgradetest.Product{
-		FromVersion: from,
-		CLI:         requireEnv(t, kagentenv.E2ECLI),
-		WorkerImage: workerImage,
-		Install: func(t *testing.T) {
-			runCLI(t, previousCLI, "--config", config, "install", "--skip-database-setup")
-		},
-		Upgrade: func(t *testing.T) {
-			// The upgrade docs hand a `kagent install` over to Helm first.
+		// The upgrade docs hand a `kagent install` over to Helm first.
+		Handover: func(t *testing.T) {
 			export := filepath.Join(t.TempDir(), "export")
 			runCLI(t, previousCLI, "--config", config, "install", "--dry-run", "--skip-database-setup", "--output-dir", export)
 			runCLI(t, "sh", filepath.Join(export, "install.sh"))
-			helm.Upgrade(t)
 		},
-		Rollback: helm.Rollback,
-	})
+		PreviousKagentRef:        previousChart,
+		KagentCRDs:               upgradetest.HelmChart{Ref: filepath.Join(repoRoot, "helm", "kagent-crds")},
+		Kagent:                   upgradetest.HelmChart{Ref: filepath.Join(repoRoot, "helm", "kagent")},
+		KagentValuesFiles:        []string{writeValues(t, "current-images.yaml", localImages(t, registry, version))},
+		SubstrateVersion:         substrateVersion,
+		SubstrateChartRepository: substrateChartRepository,
+		WorkerImage:              workerImage,
+	}
+	upgradetest.Run(t, helm.Product(t, upgradetest.Product{
+		FromVersion: from,
+		CLI:         requireEnv(t, kagentenv.E2ECLI),
+		Install: func(t *testing.T) {
+			runCLI(t, previousCLI, "--config", config, "install", "--skip-database-setup")
+		},
+	}))
 }
 
 // previousInstallConfig writes the previous release's CLI configuration:

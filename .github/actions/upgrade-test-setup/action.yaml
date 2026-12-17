@@ -69,8 +69,6 @@ runs:
           V="$(./scripts/upgrade-from-version.sh)"
         fi
         # v1 supports only fresh installs, so an upgrade starts from v1.0.0 or later.
-        # On main, adjacent resolves to the last prerelease tagged on main. Until
-        # the next line's first prerelease, that is a v1.0.0 prerelease.
         case "$V" in
           0.*|1.0.0-*)
             echo "v$V predates v1.0.0, and v1 supports only fresh installs; skipping the ${{ inputs.upgrade-from }} leg."

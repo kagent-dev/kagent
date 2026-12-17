@@ -126,9 +126,11 @@ func Run(t *testing.T, product Product) {
 
 	s.step(5, "suspend every Actor, then record the schema and the migration versions")
 	// The upgrade replaces the worker pods when the Substrate version
-	// changes, and a running Actor crashes without a snapshot, because neither
-	// Substrate nor kagent suspends it first. Every Actor is at rest until kagent
-	// handles running Actors across a worker replacement.
+	// changes, and a running Actor crashes without a snapshot, because
+	// Substrate does not suspend it first. Every Actor is at rest until
+	// Substrate handles running Actors across a worker replacement. A custom
+	// worker controller is part of the 1.2 upgrade plan discussed in
+	// https://github.com/agent-substrate/substrate/issues/4480.
 	_, err = s.sandboxes.Client.SuspendSandbox(ctx, &apiv1.SuspendSandboxRequest{SandboxId: sandboxIDs[0]})
 	require.NoError(t, err)
 	s.sandboxes.Wait(ctx, t, sandboxIDs[0], apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED)
@@ -152,13 +154,14 @@ func Run(t *testing.T, product Product) {
 	upgradeRestarts := restarts()
 
 	s.step(7, "check the probe, the controller restarts, and the worker image")
-	t.Logf("probe sent %d requests during the upgrade, and retried %d connections", sent, len(probeRetries))
+	t.Logf("probe sent %d requests during the upgrade, and retried %d of at most %d connections", sent, len(probeRetries), maxProbeRetries)
 	for _, retry := range probeRetries {
 		t.Logf("probe retried a connection: %s", retry)
 	}
 	require.Positive(t, sent, "the probe sent no requests")
 	require.Empty(t, failures, "requests failed during the upgrade:\n%s", strings.Join(failures, "\n"))
-	require.LessOrEqual(t, len(probeRetries), maxProbeRetries, "the probe retried too many connections")
+	require.LessOrEqual(t, len(probeRetries), maxProbeRetries,
+		"the probe retried %d connections, more than %d. New connections fail while a controller pod terminates (https://github.com/kagent-dev/kagent/issues/3928)", len(probeRetries), maxProbeRetries)
 	requireNoRestarts(t, upgradeRestarts)
 	waitForWorkers(t, kube, workerPool, product.WorkerImage)
 
@@ -168,7 +171,8 @@ func Run(t *testing.T, product Product) {
 	}
 	db.psql(t, fmt.Sprintf("DROP SCHEMA IF EXISTS %[1]s CASCADE; CREATE SCHEMA %[1]s AUTHORIZATION %[2]s;", cleanSchema, kagentsetup.OwnerRole))
 	migrate.run(t, cleanSchema, "up")
-	require.Equal(t, db.schema(t, cleanSchema), db.schema(t, kagentsetup.Schema), "the upgraded schema differs from a clean install")
+	upgradedSchema := db.schema(t, kagentsetup.Schema)
+	require.Equal(t, db.schema(t, cleanSchema), upgradedSchema, "the upgraded schema differs from a clean install")
 	db.psql(t, "DROP SCHEMA "+cleanSchema+" CASCADE;")
 
 	s.step(9, "continue the previous Sessions and Sandboxes on the release under test")
@@ -198,6 +202,20 @@ func Run(t *testing.T, product Product) {
 
 	s.step(14, "continue all Sessions and Sandboxes on the previous release")
 	s.continueAll(conversations, sandboxIDs, StageSchemaRolledBack)
+
+	// A user retries an upgrade after rolling it back. The migrations run again,
+	// on data that both releases wrote.
+	s.step(15, "upgrade again and continue all Sessions and Sandboxes")
+	restarts = watchControllerRestarts(t, kube, s.labels)
+	product.Upgrade(t)
+	waitForController(t, s.labels)
+	require.NoError(t, e2efixture.WaitForControllerAPI(t.Context(), s.cluster.Conn))
+	requireNoRestarts(t, restarts())
+	for _, source := range migrate.status(t, kagentsetup.Schema) {
+		require.Zero(t, source.Pending, "track %s has pending migrations after the second upgrade", source.Name)
+	}
+	require.Equal(t, upgradedSchema, db.schema(t, kagentsetup.Schema), "the schema after the second upgrade differs from the first")
+	s.continueAll(conversations, sandboxIDs, StageUpgraded)
 }
 
 type scenario struct {
