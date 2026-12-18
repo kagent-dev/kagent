@@ -84,8 +84,10 @@ func (h *HelmUpgrade) Product(t *testing.T, p Product) Product {
 	return p
 }
 
-// Upgrade saves each release's values, then upgrades the kagent CRDs,
-// Substrate, and kagent. The controller applies the migrations at startup.
+// Upgrade saves each release's values, then upgrades Substrate and kagent.
+// Each product's CRDs upgrade right before the product, so the previous kagent
+// chart in the Substrate steps applies against its own CRDs. The controller
+// applies the migrations at startup.
 func (h *HelmUpgrade) Upgrade(t *testing.T) {
 	t.Helper()
 	if h.Handover != nil && !h.handedOver {
@@ -106,7 +108,6 @@ func (h *HelmUpgrade) Upgrade(t *testing.T) {
 	}
 	h.kagentCRDsBefore = readHelmMetadata(t, kagentCRDsRelease).Revision
 
-	upgradeRelease(t, kagentCRDsRelease, h.KagentCRDs)
 	installed := readHelmMetadata(t, substrateRelease).Version
 	if strings.TrimPrefix(installed, "v") == strings.TrimPrefix(h.SubstrateVersion, "v") {
 		t.Logf("Substrate stays on %s, so the upgrade skips the Substrate steps", installed)
@@ -126,6 +127,7 @@ func (h *HelmUpgrade) Upgrade(t *testing.T) {
 		upgradeRelease(t, substrateCRDsRelease, h.substrateChart(substrateCRDsRelease))
 		upgradeRelease(t, substrateRelease, h.substrateChart(substrateRelease), "-f", values[substrateRelease])
 	}
+	upgradeRelease(t, kagentCRDsRelease, h.KagentCRDs)
 	args := []string{"-f", values[kagentRelease]}
 	for _, file := range h.KagentValuesFiles {
 		args = append(args, "-f", file)
