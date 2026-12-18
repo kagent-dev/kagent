@@ -69,8 +69,8 @@ export interface ConversationMessage {
   id: string;
   role: ConversationRole;
   parts: ConversationPart[];
-  /** RFC3339. */
-  createdAt: string;
+  /** When it was sent, as RFC3339. Absent when nothing recorded it. */
+  createdAt?: string;
   /** The turn this message belongs to, when the transport groups turns. */
   taskId?: string;
 }

@@ -994,6 +994,51 @@ describe("A2AGrpcConversationClient.send", () => {
   });
 });
 
+describe("A2AGrpcConversationClient.send, dating messages", () => {
+  const ARRIVED = "2026-03-01T10:00:00.000Z";
+  // Only the clock: the stream's own timers keep running.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(ARRIVED));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("dates a live status message by when it arrived, not by the runtime's status time", async () => {
+    const events = await turn([
+      statusFrame({ message: { messageId: "agent-1", role: Role.AGENT, parts: [text("Looking.")] }, seconds: 1767225600n }),
+    ]);
+
+    expect(transcript(events).map((message) => message.createdAt)).toEqual([ARRIVED]);
+  });
+
+  it("keeps the archive time in a task snapshot and dates the rest by when it arrived", async () => {
+    const events = await turn([{
+      payload: {
+        case: "task",
+        value: {
+          id: "task-1",
+          contextId: CONVERSATION.id,
+          status: { state: TaskState.COMPLETED },
+          history: [
+            {
+              messageId: "asked",
+              role: Role.USER,
+              parts: [text("Why is checkout crashlooping?")],
+              metadata: { [A2A_METADATA.messageCreatedAt]: "2026-03-01T09:58:00Z" },
+            },
+            { messageId: "answered", role: Role.AGENT, parts: [text("Its probe fails.")] },
+          ],
+        },
+      },
+    }]);
+
+    expect(transcript(events).map(({ id, createdAt }) => ({ id, createdAt }))).toEqual([
+      { id: "asked", createdAt: "2026-03-01T09:58:00.000Z" },
+      { id: "answered", createdAt: ARRIVED },
+    ]);
+  });
+});
+
 describe("A2AGrpcConversationClient.history", () => {
   it.each([{}, { query: { page_size: 10 } }])(
     "preserves saved invocation arguments when tool output contains params: %j",
@@ -1546,19 +1591,63 @@ describe("A2AGrpcConversationClient.history", () => {
     expect(messages).toHaveLength(2);
   });
 
-  it("dates a replayed message by the turn, not by when it was reopened", async () => {
+  it.each([
+    ["nanoseconds", "2025-12-31T23:58:00.123456789Z", "2025-12-31T23:58:00.123Z"],
+    ["a short fraction", "2025-12-31T23:58:00.5Z", "2025-12-31T23:58:00.500Z"],
+    ["whole seconds", "2025-12-31T23:58:00Z", "2025-12-31T23:58:00.000Z"],
+  ])("dates a replayed message by when it was archived, written in %s", async (_, archived, expected) => {
     serveTasks([
       {
         id: "task-1",
         contextId: CONVERSATION.contextId,
         status: { state: TaskState.COMPLETED, timestamp: { seconds: 1767225600n } },
-        history: [{ messageId: "m1", role: Role.USER, parts: [text("hello")] }],
+        history: [
+          {
+            messageId: "m1",
+            role: Role.USER,
+            parts: [text("hello")],
+            metadata: { [A2A_METADATA.messageCreatedAt]: archived },
+          },
+        ],
         artifacts: [],
       },
     ]);
 
     const { messages: [message] } = await new A2AGrpcConversationClient().history(CONVERSATION);
-    expect(message.createdAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(message.createdAt).toBe(expected);
+  });
+
+  it.each([
+    ["no archive time", undefined],
+    ["an unreadable archive time", { [A2A_METADATA.messageCreatedAt]: "yesterday" }],
+  ])("leaves a replayed message with %s undated, rather than dated by when it was reopened", async (_, metadata) => {
+    serveTasks([
+      {
+        id: "task-1",
+        contextId: CONVERSATION.contextId,
+        status: { state: TaskState.COMPLETED, timestamp: { seconds: 1767225600n } },
+        history: [{ messageId: "m1", role: Role.USER, parts: [text("hello")], metadata }],
+        artifacts: [],
+      },
+    ]);
+
+    const { messages: [message] } = await new A2AGrpcConversationClient().history(CONVERSATION);
+    expect(message.createdAt).toBeUndefined();
+  });
+
+  it("dates a replayed artifact by the turn's status, since nothing records when it was made", async () => {
+    serveTasks([
+      {
+        id: "task-1",
+        contextId: CONVERSATION.contextId,
+        status: { state: TaskState.COMPLETED, timestamp: { seconds: 1767225600n } },
+        history: [],
+        artifacts: [{ artifactId: "a-1", parts: [text("Its probe fails.")] }],
+      },
+    ]);
+
+    const { messages: [message] } = await new A2AGrpcConversationClient().history(CONVERSATION);
+    expect(message).toMatchObject({ id: "a-1", createdAt: "2026-01-01T00:00:00.000Z" });
   });
 
   it("collapses the opening message the gateway repeats", async () => {

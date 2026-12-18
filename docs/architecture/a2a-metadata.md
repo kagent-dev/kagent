@@ -35,6 +35,7 @@ They should not interpret runtime-specific metadata.
 | ------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------- |
 | `kagent.dev/a2a/timeline-position`    | message or artifact | Temporary RFC 3339 timestamp used to order task history until the upstream A2A timeline is available |
 | `kagent.dev/a2a/task-created-at`      | task                | Durable task creation RFC 3339 timestamp used by task projections                                    |
+| `kagent.dev/a2a/message-created-at`   | history message     | Durable RFC 3339 time the control plane first archived a history message                             |
 | `kagent.dev/a2a/part-type`            | data part           | Semantic data kind                                                                                   |
 | `kagent.dev/a2a/usage`                | task event          | Model usage reported by runtimes that support it                                                     |
 | `kagent.dev/a2a/output-schema-sha256` | result part         | Binds a structured result to the compiled output schema                                              |
@@ -51,6 +52,15 @@ Supported values depend on the harness adapter:
 Timeline positions are written at the boundary producing an item: the gateway
 for inbound messages and runtime adapters for outbound messages and artifacts.
 The gateway remains responsible for applying the resulting durable order.
+
+Message creation times are not an ordering key. The store sets
+`kagent.dev/a2a/message-created-at` on each archived message when it loads
+history, replacing any value a caller or runtime supplied, so clients can show
+when a message was sent. The time is when the message was first archived: a
+retried message keeps its original time, and a fork keeps the times of the
+messages it copies. Messages archived in the same transaction share one time.
+Messages a task carries only inline, without an archived copy, have no creation
+time.
 
 ## Other metadata
 
