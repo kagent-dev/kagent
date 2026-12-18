@@ -17,7 +17,8 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 )
 
-// ActorEgressPolicy compiles HTTP(S) origins into an actor's default allowlist.
+// ActorEgressPolicy compiles HTTP(S) origins and TLS passthrough grants into an
+// actor's default allowlist.
 // Credential bindings are already canonicalized by the store.
 //
 // Every destination on the control plane's host gets the Actor JWT, whatever
@@ -99,14 +100,18 @@ func originEgressPolicy(atespace string, access egress.Access, onControlPlane fu
 				ActorJwt: &ateapipb.ActorJwtSource{Audiences: []string{RuntimeJWTAudience}, ExpirationSeconds: 300},
 			})
 		}
-		target, _ := egress.ParseOrigin(origin) // validated by CanonicalAccess
+		target, _ := egress.ParseDestination(origin) // validated by CanonicalAccess
 		port, _ := strconv.ParseInt(target.Port(), 10, 32)
 		ports := &ateapipb.Ports{Numbers: []int32{int32(port)}}
 		// One rule per origin: exact matches win over wildcard rules, keeping
 		// credentials on their exact origin even when a wildcard also grants access.
-		if target.Scheme == "https" {
+		switch target.Scheme {
+		case egress.TLSPassthroughScheme:
+			// The gateway forwards the connection undecrypted, so the rule has no effects.
+			policy.Rules = append(policy.Rules, &ateapipb.EgressRule{TlsPassthrough: &ateapipb.TlsPassthroughRule{Hostnames: []string{target.Hostname()}, Ports: ports}})
+		case "https":
 			policy.Rules = append(policy.Rules, &ateapipb.EgressRule{Https: &ateapipb.HttpsRule{Hostnames: []string{target.Hostname()}, Ports: ports, Effects: effects[origin]}})
-		} else {
+		default:
 			policy.Rules = append(policy.Rules, &ateapipb.EgressRule{Http: &ateapipb.HttpRule{Hostnames: []string{target.Hostname()}, Ports: ports, Effects: effects[origin]}})
 		}
 	}

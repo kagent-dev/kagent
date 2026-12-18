@@ -11,15 +11,56 @@ import (
 
 const EgressPolicyKind = "EgressPolicy"
 
-// EgressPolicySpec grants additional HTTP(S) access to workloads in its namespace.
+// EgressPolicySpec grants additional network access to workloads in its namespace.
+// A policy grants at most 64 hostname and port pairs: each destination is one,
+// and each tlsPassthrough entry one per hostname and port.
+// +kubebuilder:validation:XValidation:rule="(has(self.destinations) ? self.destinations.size() : 0) + (has(self.tlsPassthrough) ? self.tlsPassthrough.size() : 0) > 0",message="requires a destination or a tlsPassthrough entry"
+// +kubebuilder:validation:XValidation:rule="(has(self.destinations) ? self.destinations.size() : 0) + (has(self.tlsPassthrough) ? self.tlsPassthrough.map(entry, entry.hostnames.size() * entry.ports.numbers.size()).sum() : 0) <= 64",message="grants at most 64 destinations, counting each tlsPassthrough hostname and port"
 type EgressPolicySpec struct {
-	// Destinations are additional origins the workload may reach.
-	// +required
-	// +kubebuilder:validation:MinItems=1
+	// Destinations are additional HTTP(S) origins the workload may reach.
+	// +optional
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=map
 	// +listMapKey=origin
-	Destinations []EgressDestination `json:"destinations"`
+	Destinations []EgressDestination `json:"destinations,omitempty"`
+	// TLSPassthrough grants TLS connections that the gateway forwards without
+	// decrypting, for clients that pin their server's certificate authority and
+	// for protocols over TLS that are not HTTP.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	TLSPassthrough []EgressTLSPassthrough `json:"tlsPassthrough,omitempty"`
+}
+
+// EgressTLSPassthrough grants TLS to each hostname on each port. The gateway
+// matches the server name and port of the TLS handshake and forwards the
+// connection without decrypting, so it injects no credentials and cannot
+// authorize individual requests.
+type EgressTLSPassthrough struct {
+	// Hostnames are DNS names the client sends as the TLS server name. A
+	// wildcard replaces exactly one leftmost DNS label, for example *.example.com.
+	// +required
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^(\*\.([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+|([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`
+	Hostnames []string `json:"hostnames"`
+	// Ports are the destination ports the grant covers.
+	// +required
+	Ports EgressPorts `json:"ports"`
+}
+
+// EgressPorts selects destination ports by number.
+type EgressPorts struct {
+	// Numbers lists the ports.
+	// +required
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=set
+	// +kubebuilder:validation:items:Minimum=1
+	// +kubebuilder:validation:items:Maximum=65535
+	Numbers []int32 `json:"numbers"`
 }
 
 // EgressDestination grants access to one HTTP(S) origin, including all its paths.
