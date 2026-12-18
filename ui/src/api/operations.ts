@@ -169,7 +169,8 @@ export interface OperationMap {
     };
     output: AgentInstance[];
   };
-  "agentInstances.get": { input: AgentInstanceRef; output: AgentInstance };
+  /** `requestRecap` queues a recap when the stored one is stale; only a returning reader sets it. */
+  "agentInstances.get": { input: AgentInstanceRef & { requestRecap?: boolean }; output: AgentInstance };
 
   "agentInstances.create": {
     input: {

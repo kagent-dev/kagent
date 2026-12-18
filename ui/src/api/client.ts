@@ -209,7 +209,8 @@ export interface AgentInstancesApi {
       agent?: ResourceRefInput;
     },
   ): Promise<AgentInstance[]>;
-  get(id: string, options?: ReadOptions): Promise<AgentInstance>;
+  /** `requestRecap` asks for a fresh recap; leave it off for ordinary reads so they queue no work. */
+  get(id: string, options?: ReadOptions & { requestRecap?: boolean }): Promise<AgentInstance>;
 
   /** Restores a crashed runtime to its last retained snapshot. */
   revert(id: string): Promise<AgentInstance>;
@@ -392,7 +393,7 @@ export function createApiClient(): KagentApiClient {
       rename: (id, name) =>
         invoke("agentInstances.rename", { id, name }),
       get: (id, options) =>
-        invoke("agentInstances.get", { id }, options),
+        invoke("agentInstances.get", options?.requestRecap ? { id, requestRecap: true } : { id }, options),
       revert: (id) => invoke("agentInstances.revert", { id }),
       create: (input) => invoke("agentInstances.create", input),
       remove: (id, options) => invoke("agentInstances.delete", { id, ...options }),

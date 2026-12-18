@@ -205,6 +205,11 @@ config:
     # incrementalArtifactSaves: false
     idleTtl: 604800s
     shareMaxTtl: 0s
+  # Set modelConfigRef to the ModelConfig, as namespace/name, that writes chat
+  # titles and recaps. Empty turns both off. It is not rendered by default, so the
+  # default config stays readable by releases that predate the setting.
+  # sessionSummaries:
+  #   modelConfigRef: kagent/default-model-config
   sandboxes:
     guestImage: ""
     cpu: "1"

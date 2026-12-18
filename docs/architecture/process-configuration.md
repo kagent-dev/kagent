@@ -123,6 +123,13 @@ config. Explicit
 `RevertSession` calls remain available with either value. The setting does not
 change migrations or stored data.
 
+`sessionSummaries.modelConfigRef` (`config.sessionSummaries.modelConfigRef` in
+Helm) names the `ModelConfig`, as `namespace/name`, that writes chat titles and
+recaps. Empty turns both off. The controller reads that `ModelConfig` and its API
+key Secret itself; agents never see the key. Only the OpenAI, Anthropic, Gemini,
+and Ollama providers are supported, without token passthrough. The chart renders
+it only when set. See [Session summaries](session-summaries.md).
+
 `sessions.incrementalArtifactSaves` lets runtimes save a streamed artifact update
 without its task; see [Durable ordering](a2a-gateway.md#durable-ordering). It
 defaults to false and the chart renders it only when set. Releases that predate

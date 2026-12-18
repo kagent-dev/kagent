@@ -1,9 +1,10 @@
 import { ThemeProvider } from "@emotion/react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { themeFor } from "@/theme/theme";
-import type { ConversationController, ConversationMessage } from "@/api";
+import type { ConversationController, ConversationMessage, ConversationRecap } from "@/api";
 import { ConversationTranscript } from "./ConversationTranscript";
+import { RECAP_IDLE_MS } from "./useAwayRecap";
 
 const message = (id: string, role: "user" | "agent", text: string): ConversationMessage =>
   ({ id, role, taskId: "t1", parts: [{ kind: "text", text }], createdAt: "2026-01-01T00:00:00Z" });
@@ -80,5 +81,47 @@ describe("ConversationTranscript scrolling", () => {
     fireEvent.click(screen.getByTestId("conversation-approval-approve"));
     expect(conversation.answerToolApproval).toHaveBeenCalled();
     expect(view.top()).toBe(800);
+  });
+});
+
+describe("ConversationTranscript recap", () => {
+  const RECAP: ConversationRecap = { text: "Raised the probe delay.", generatedAt: "2026-01-01T00:10:00Z" };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("says it is recapping while the recap is pending, then shows the written one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onAway = vi.fn();
+    const page = (props: { recap?: ConversationRecap; recapPending?: boolean }) => (
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationTranscript conversation={controller()} onAway={onAway} {...props} />
+      </ThemeProvider>
+    );
+    const { container, rerender } = render(page({}));
+    const pane = container.firstElementChild as HTMLElement;
+    expect(screen.queryByTestId("conversation-status")).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(RECAP_IDLE_MS));
+    act(() => void fireEvent.pointerMove(pane));
+    expect(onAway).toHaveBeenCalledTimes(1);
+
+    rerender(page({ recapPending: true }));
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Recapping…");
+    expect(screen.queryByTestId("conversation-recap")).toBeNull();
+
+    rerender(page({ recap: RECAP }));
+    expect(screen.queryByTestId("conversation-status")).toBeNull();
+    expect(screen.getByTestId("conversation-recap")).toHaveTextContent(RECAP.text);
+  });
+
+  it("shows nothing extra while the reader has not been away", () => {
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationTranscript conversation={controller()} recap={RECAP} recapPending />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("conversation-status")).toBeNull();
+    expect(screen.queryByTestId("conversation-recap")).toBeNull();
   });
 });

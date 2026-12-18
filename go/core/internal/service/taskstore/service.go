@@ -40,6 +40,7 @@ type Service struct {
 	store          Store
 	quiescenceWake chan<- struct{}
 	pushWake       chan<- struct{}
+	summaryWake    chan<- struct{}
 	// incrementalArtifactSaves is reported in every response that carries a task
 	// version. Runtimes save an artifact update without its task only while it
 	// is set. The service accepts such a save either way, because a runtime acts
@@ -49,8 +50,8 @@ type Service struct {
 
 // NewService returns the runtime persistence service. incrementalArtifactSaves
 // is sessions.incrementalArtifactSaves from controller config.
-func NewService(store Store, quiescenceWake, pushWake chan<- struct{}, incrementalArtifactSaves bool) *Service {
-	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake, incrementalArtifactSaves: incrementalArtifactSaves}
+func NewService(store Store, quiescenceWake, pushWake, summaryWake chan<- struct{}, incrementalArtifactSaves bool) *Service {
+	return &Service{store: store, quiescenceWake: quiescenceWake, pushWake: pushWake, summaryWake: summaryWake, incrementalArtifactSaves: incrementalArtifactSaves}
 }
 
 func (s *Service) session(ctx context.Context, sessionID string) (*apiv1.Session, error) {
@@ -202,6 +203,7 @@ func (s *Service) SettleTask(ctx context.Context, input *runtimev1.TaskStoreServ
 	// remains discoverable if this process exits before delivering the hint.
 	s.wakeQuiescence()
 	s.wakePush()
+	s.wakeSummary()
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
 }
 
@@ -232,6 +234,13 @@ func (s *Service) wakeQuiescence() {
 func (s *Service) wakePush() {
 	select {
 	case s.pushWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) wakeSummary() {
+	select {
+	case s.summaryWake <- struct{}{}:
 	default:
 	}
 }

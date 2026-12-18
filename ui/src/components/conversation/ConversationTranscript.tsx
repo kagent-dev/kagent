@@ -1,14 +1,24 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Alert, Button, Empty, Skeleton, Tag, Tooltip } from "antd";
 import { ChevronDown } from "lucide-react";
 import { useTheme } from "@emotion/react";
-import { isSendNotAccepted, mayNeedRecovery, type ConversationController, type ConversationMessage, type ConversationTurnPhase, type Checkpoint } from "@/api";
+import {
+  isSendNotAccepted,
+  mayNeedRecovery,
+  type ConversationController,
+  type ConversationMessage,
+  type ConversationTurnPhase,
+  type Checkpoint,
+  type ConversationRecap,
+} from "@/api";
 import { AskUserPrompt } from "./AskUserPrompt";
 import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { RecapCard } from "./RecapCard";
+import { useAwayRecap } from "./useAwayRecap";
 import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
 import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
@@ -96,6 +106,11 @@ export function ConversationTranscript({
   footInset = 0,
   checkpointsById,
   checkpointByMessage,
+  recap,
+  startedAt,
+  recapTarget,
+  recapPending = false,
+  onAway,
   sentCount = 0,
 }: {
   /** Bumped each time the reader sends from the composer, which jumps the transcript to its foot. */
@@ -138,6 +153,16 @@ export function ConversationTranscript({
   checkpointsById?: ReadonlyMap<string, Checkpoint>;
   /** Which boundary each message sits inside, for the messages that sit inside one. */
   checkpointByMessage?: ReadonlyMap<string, string>;
+  /** The conversation's stored recap, shown after the last message when the reader returns. */
+  recap?: ConversationRecap;
+  /** When the conversation began; the recap header says how much it covers. */
+  startedAt?: string;
+  /** Where activity counts as being in the conversation; the page passes the pane holding the composer too. */
+  recapTarget?: RefObject<HTMLElement | null>;
+  /** A recap the reader asked for by coming back is still being written. */
+  recapPending?: boolean;
+  /** Called when the reader comes back from an absence. */
+  onAway?: () => void;
   /**
    * An `ask_user` answer has just gone.
    *
@@ -203,6 +228,7 @@ export function ConversationTranscript({
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { returned, show: showRecap, collapsed: recapCollapsed, toggle: toggleRecap } = useAwayRecap({ recap, sentCount, target: recapTarget ?? scrollRef, onAway });
   // 0 for overlay scrollbars, the bar's width for classic ones; `scrollbarGutter: stable` keeps it fixed.
   const [gutter, setGutter] = useState(0);
   useLayoutEffect(() => {
@@ -471,7 +497,7 @@ export function ConversationTranscript({
   }
 
   // A starting conversation reads as sent, like any other send, before its turn exists.
-  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined);
+  const statusLabel = PHASE_LABEL[conversation.turnPhase] ?? (isStarting ? PHASE_LABEL.sending : undefined) ?? (returned && recapPending ? "Recapping…" : undefined);
 
   return (
     <div
@@ -597,6 +623,7 @@ export function ConversationTranscript({
         })
       )}
 
+      {showRecap && recap ? <RecapCard recap={recap} startedAt={startedAt} collapsed={recapCollapsed} onToggle={toggleRecap} /> : null}
       {conversation.pendingQuestion && readOnly ? (
         <Alert
           type="info"

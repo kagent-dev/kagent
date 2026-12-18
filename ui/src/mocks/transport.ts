@@ -690,6 +690,12 @@ function agentInstanceMessage(
     failure: row.failure
       ? { reason: row.failure.reason ?? "", message: row.failure.message ?? "" }
       : undefined,
+    recap: row.recap
+      ? {
+          text: row.recap.text,
+          generatedAt: stamp(row.recap.generatedAt),
+        }
+      : undefined,
     createdAt: stamp(row.createdAt),
     updatedAt: stamp(row.updatedAt),
   };
@@ -857,14 +863,30 @@ on(SessionService.method.listSessions, (input, call) => {
   };
 });
 
-on(SessionService.method.getSession, (input, call) => ({
-  session: agentInstanceMessage(
-    instanceFor(
-      requireInstanceId(input.sessionId),
-      call,
-    ),
-  ),
-}));
+/** Recaps the worker writes for stale fixtures, by session id. */
+const REFRESHED_RECAPS: Record<string, NonNullable<AgentInstance["recap"]>> = {
+  "e03f8b64-17c9-4d52-b8a0-6a94d1e7f25b": {
+    text: "Checkout crashlooped on a failing liveness probe. A longer probe delay fixed it, and the last turn confirmed the pods stayed up.",
+    generatedAt: "2026-08-21T11:40:00Z",
+  },
+};
+// The first ask for a stale recap queues it; the next ask finds it written. No timers.
+const queuedRecaps = new Set<string>();
+const writtenRecaps = new Map<string, NonNullable<AgentInstance["recap"]>>();
+
+on(SessionService.method.getSession, (input, call) => {
+  const row = instanceFor(requireInstanceId(input.sessionId), call);
+  const written = writtenRecaps.get(row.id);
+  const session = agentInstanceMessage(written ? { ...row, recap: written } : row);
+  const refreshed = REFRESHED_RECAPS[row.id];
+  if (!input.requestRecap || !refreshed || written) return { session };
+  if (!queuedRecaps.has(row.id)) {
+    queuedRecaps.add(row.id);
+    return { session: { ...session, recapPending: true } };
+  }
+  writtenRecaps.set(row.id, refreshed);
+  return { session: agentInstanceMessage({ ...row, recap: refreshed }) };
+});
 
 // Fixture runtimes never crash, so a revert returns the Session unchanged.
 on(SessionService.method.revertSession, (input, call) => ({

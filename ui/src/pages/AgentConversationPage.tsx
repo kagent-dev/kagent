@@ -28,11 +28,13 @@ import {
   canForkFrom,
   useAgentInstance,
   useAgentRuntime,
+  useRequestedRecap,
   useSiblingConversations,
   useConversation,
 } from "@/api";
 import { autoTitleFrom } from "@/components/agent-instances/instanceLabels";
 import { useLiveTranscript } from "@/api/hooks/useLiveTranscript";
+import { useRefreshConversationsOnTurnEnd } from "@/api/hooks/useRefreshConversationsOnTurnEnd";
 import { useInvalidateConversations } from "@/api/hooks/useInvalidateConversations";
 import { useCheckpoints } from "@/api/hooks/useCheckpoints";
 import type { AgentInstance, Checkpoint, ConversationMessage } from "@/api";
@@ -150,6 +152,9 @@ export function AgentConversationPage() {
   const here = useHref(location.pathname);
 
   const instance = useAgentInstance(id);
+  // Bumped each time the reader comes back, which asks the service for a fresh recap.
+  const [recapAsk, setRecapAsk] = useState<{ id: string; count: number }>();
+  const requestedRecap = useRequestedRecap(recapAsk?.id === id ? id : undefined, recapAsk?.count ?? 0).data;
   /*
    * The caller's conversations, for the rail's list of siblings.
    * Read here because this page creates and deletes them, so it refreshes the list.
@@ -177,6 +182,12 @@ export function AgentConversationPage() {
     enabled: Boolean(conversationRef),
     isBusy: conversation.phase === "streaming",
   });
+
+  // Picks up the name the summary service writes once a turn settles.
+  useRefreshConversationsOnTurnEnd(
+    conversation.phase,
+    id && instance.data ? { id, named: instance.data.name.trim() !== "" } : undefined,
+  );
 
   /**
    * What to call this conversation when nobody has named it.
@@ -404,6 +415,7 @@ export function AgentConversationPage() {
 
   /** The message box, so the caret can be handed back to it after a question. */
   const composerRef = useRef<ConversationComposerHandle>(null);
+  const conversationPaneRef = useRef<HTMLElement>(null);
   // Counts composer sends, so the transcript jumps to its foot on each one.
   const [sentCount, setSentCount] = useState(0);
   const queuedByConversation = useSyncExternalStore(queuedMessageStore.subscribe, () => queuedMessageStore.queues);
@@ -797,6 +809,7 @@ export function AgentConversationPage() {
         ) : null}
 
         <section
+          ref={conversationPaneRef}
           data-testid="conversation-panel"
           css={{
             flex: 1,
@@ -872,6 +885,11 @@ export function AgentConversationPage() {
           {/* The transcript owns its own scrolling now, so this passes it the room to
               do it in and nothing else. */}
           <ConversationTranscript
+            key={id}
+            onAway={() => {
+              if (id) setRecapAsk((ask) => ({ id, count: ask?.id === id ? ask.count + 1 : 1 }));
+              void invalidateConversations();
+            }}
             conversation={transcriptConversation}
             retryLabel={failureDismisses ? "Dismiss" : undefined}
             // The queue floats over the transcript's foot.
@@ -895,6 +913,10 @@ export function AgentConversationPage() {
             }}
             checkpointsById={checkpointsById}
             checkpointByMessage={checkpointByMessage}
+            recap={requestedRecap?.recapPending ? undefined : requestedRecap?.recap}
+            recapPending={requestedRecap?.recapPending === true}
+            startedAt={instance.data?.createdAt}
+            recapTarget={conversationPaneRef}
             sentCount={sentCount}
             // The question is answered in a field inside the transcript, and once it
             // has been, the next thing typed is an ordinary message. The transcript
