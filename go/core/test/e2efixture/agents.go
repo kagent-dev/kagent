@@ -92,15 +92,22 @@ func CreateClaudeModel(t *testing.T, kube ctrlclient.Client, baseURL string) *v1
 // CreateCodexModel creates an OpenAI Responses ModelConfig with a mock key.
 func CreateCodexModel(t *testing.T, kube ctrlclient.Client, baseURL string) *v1alpha3.ModelConfig {
 	t.Helper()
+	return CreateCodexResponsesModel(t, kube, baseURL, "gpt-5.2-codex", nil)
+}
+
+// CreateCodexResponsesModel creates an OpenAI Responses ModelConfig with a
+// mock key, the given model, and an optional reasoning effort.
+func CreateCodexResponsesModel(t *testing.T, kube ctrlclient.Client, baseURL, modelName string, effort *v1alpha3.OpenAIReasoningEffort) *v1alpha3.ModelConfig {
+	t.Helper()
 	secret := createKeySecret(t, kube, "codex-mock-", "OPENAI_API_KEY")
 	responses := v1alpha3.OpenAIAPIFormatResponses
 	return createModel(t, kube, &v1alpha3.ModelConfig{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "codex-mock-", Namespace: Namespace},
 		Spec: v1alpha3.ModelConfigSpec{
 			Provider:     v1alpha3.ModelProviderOpenAI,
-			Model:        "gpt-5.2-codex",
+			Model:        modelName,
 			APIKeySecret: secret, APIKeySecretKey: "OPENAI_API_KEY",
-			OpenAI: &v1alpha3.OpenAIConfig{BaseURL: baseURL, APIFormat: &responses},
+			OpenAI: &v1alpha3.OpenAIConfig{BaseURL: baseURL, APIFormat: &responses, ReasoningEffort: effort},
 		},
 	})
 }

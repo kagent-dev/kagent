@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -25,7 +28,9 @@ func TestE2ECodexMockBuiltinToolEvents(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
 	modelURL := e2efixture.ReachableModelURL(t, startMockLLMServer(t, codexInteractionMocks, "mocks/invoke_codex_builtin_tools.json"))
-	template := createCodexMockTemplate(t, modelURL)
+	kube := e2efixture.KubeClient(t)
+	model := e2efixture.CreateCodexModel(t, kube, modelURL)
+	template := createCodexMockTemplate(t, kube, model.Name)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, codexE2EHarness, template)
 
 	streamed := sendStreaming(t, fixture, "Run the requested shell command.")
@@ -68,17 +73,71 @@ func TestE2ECodexMockWholeServerMCP(t *testing.T) {
 	assertToolEvents(t, taskToolEvents(getTask(t, fixture, streamed.taskID)), toolName)
 }
 
-func createCodexMockTemplate(t *testing.T, baseURL string) string {
+func TestE2ECodexMockReasoningEffort(t *testing.T) {
+	t.Parallel()
+	target := interactionTarget(t)
+	// Unknown model slugs have no default effort in the Codex model catalog.
+	const modelName = "e2e-custom-responses-model"
+	const prompt = "What is 2+2?"
+	scenarios := []struct {
+		name       string
+		effort     *v1alpha3.OpenAIReasoningEffort
+		wireEffort string
+	}{
+		{
+			name:       "Given a custom model with medium effort, when Codex answers, assert that the Responses request sends medium",
+			effort:     new(v1alpha3.OpenAIReasoningEffort("medium")),
+			wireEffort: `"medium"`,
+		},
+		{
+			name: "Given a custom model with effort unset, when Codex answers, assert that the Responses request omits effort",
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			upstream := startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")
+			recorder := startModelRecorder(t, mockLLMProxy(t, upstream), nil)
+			kube := e2efixture.KubeClient(t)
+			modelURL := e2efixture.ReachableModelURL(t, recorder.URL)
+			model := e2efixture.CreateCodexResponsesModel(t, kube, modelURL, modelName, scenario.effort)
+			template := createCodexMockTemplate(t, kube, model.Name)
+			fixture := newInteractionFixtureForHarnessTemplate(t, target, codexE2EHarness, template)
+
+			streamed := sendStreaming(t, fixture, prompt)
+			require.Equal(t, a2atype.TaskStateCompleted, streamed.state, streamed.failureText)
+			require.Contains(t, streamed.text, "The answer is 4.")
+
+			var requestCount int
+			for _, recorded := range recorder.Requests("", "") {
+				if recorded.Method != http.MethodPost || recorded.Path != "/v1/responses" || !bytes.Contains(recorded.Body, []byte(prompt)) {
+					continue
+				}
+				requestCount++
+				var request struct {
+					Model     string `json:"model"`
+					Reasoning struct {
+						Effort json.RawMessage `json:"effort"`
+					} `json:"reasoning"`
+				}
+				require.NoError(t, json.Unmarshal(recorded.Body, &request))
+				require.Equal(t, modelName, request.Model)
+				require.Equal(t, scenario.wireEffort, string(request.Reasoning.Effort), "Responses reasoning.effort")
+			}
+			require.Positive(t, requestCount, "no Responses request contained the test prompt")
+		})
+	}
+}
+
+func createCodexMockTemplate(t *testing.T, kube ctrlclient.Client, modelName string) string {
 	t.Helper()
-	kube := e2efixture.KubeClient(t)
-	model := e2efixture.CreateCodexModel(t, kube, baseURL)
 	template := &v1alpha3.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "codex-interaction-", Namespace: "kagent",
 			Labels: map[string]string{"kagent.dev/e2e-runtime": "codex"},
 		},
 		Spec: v1alpha3.AgentTemplateSpec{
-			ModelConfig:  &v1alpha3.ModelConfigReference{Name: model.Name},
+			ModelConfig:  &v1alpha3.ModelConfigReference{Name: modelName},
 			Description:  "Codex mockLLM interaction fixture",
 			SystemPrompt: "Reply concisely and follow the requested output format exactly.",
 		},
