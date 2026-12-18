@@ -48,6 +48,12 @@ export interface EnvironmentVariables {
   DOCS_URL: string;
   /** `"false"` hides the GitHub and Community links on the dashboard's Getting started card. */
   SHOW_COMMUNITY_LINKS: string;
+  /** The installed chart version, shown in the sidebar footer; empty on a local build. */
+  VERSION: string;
+  /** Full commit hash the image was built from. */
+  COMMIT: string;
+  /** ISO 8601 time the image was built, shown in About as a UTC date. */
+  BUILD_DATE: string;
 }
 
 /**
@@ -80,6 +86,9 @@ export const CORE_ENV_VARS = {
   ENABLE_TOOLS_HINT: "KAGENT_UI_ENABLE_TOOLS_HINT",
   DOCS_URL: "KAGENT_UI_DOCS_URL",
   SHOW_COMMUNITY_LINKS: "KAGENT_UI_SHOW_COMMUNITY_LINKS",
+  VERSION: "KAGENT_UI_VERSION",
+  COMMIT: "KAGENT_UI_COMMIT",
+  BUILD_DATE: "KAGENT_UI_BUILD_DATE",
 } as const satisfies Record<keyof EnvironmentVariables, string>;
 
 /**
@@ -105,6 +114,9 @@ export const ENV_DEFAULTS: EnvironmentVariables = {
   ENABLE_TOOLS_HINT: "true",
   DOCS_URL: "https://kagent.dev/docs/kagent",
   SHOW_COMMUNITY_LINKS: "true",
+  VERSION: "",
+  COMMIT: "",
+  BUILD_DATE: "",
 };
 
 declare global {
