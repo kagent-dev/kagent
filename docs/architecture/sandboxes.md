@@ -82,11 +82,10 @@ distinct Secret and a distinct Anthropic environment ID.
 
 On startup, the controller creates a release-named encryption Secret if it
 doesn't already exist. The Secret is not deleted by Helm uninstall. To use
-an existing key instead, set `credentialEncryptionSecretRef` to a Secret in
-the release namespace containing `key`, the base64 encoding of 32 random
-bytes. Keep the same key as long as PostgreSQL holds assignments encrypted
-with it. If you already use an explicit Secret reference, keep it to preserve
-access to those assignments.
+an existing key instead, set `credentialEncryptionSecretRef.name` to a Secret
+in the release namespace. The entry named by `credentialEncryptionSecretRef.key`
+(default `key`) must contain the base64 encoding of 32 random bytes. Keep the
+same key as long as PostgreSQL holds assignments encrypted with it.
 
 Each environment selects one SandboxTemplate, and thus one workload image,
 for all its agents. The template namespace defaults to the release namespace;
@@ -107,14 +106,18 @@ to the new identity when you enable ServiceAccount authentication.
 
 The adapter runs its own migration track in the configured main Kagent
 schema. The chart runs these migrations only when the adapter is enabled.
-The track does not import assignments from the separate schema used by
-earlier development builds.
+The track does not import assignments from earlier development builds. If a
+development build already applied the initial migration with unprefixed table
+names, use a fresh database for this version.
 If you configure PostgreSQL Pod Certificates outside the installer, register
 the worker's ServiceAccount with the signer for the database roles it uses.
 If `config.database.skipMigrations` is enabled, run `anthropic-sandbox-worker
 --migrate` with the owner URL and role before the upgrade. Set
 `ANTHROPIC_SANDBOX_DATABASE_SCHEMA` if the main schema is not `kagent`.
 The worker uses read/write credentials to check the migration track before polling.
+The `kagent db migrate` CLI also registers the track as `anthropic`:
+`status` lists it, `down 1 --source anthropic` rolls it back (deleting the
+worker journal), and `up` applies it along with the other registered tracks.
 
 ## Configuration and preparation
 

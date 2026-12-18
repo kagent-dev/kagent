@@ -105,6 +105,7 @@ Add generated contracts before registering implementations when the roadmap sepa
 - Do not add a golang-migrate bridge for the cutover.
 - Keep `schema_migrations` for the core source.
 - Keep `vector_schema_migrations` for the vector source.
+- Keep `anthropic_schema_migrations` for the Anthropic source.
 - Run the PostgreSQL store tests after a migration change to validate every inline statement against the new schema.
 - Test the Up and Down sections against PostgreSQL.
 - Use PostgreSQL constraints for invariants that the database can enforce atomically.

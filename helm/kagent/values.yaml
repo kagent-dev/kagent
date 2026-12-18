@@ -148,9 +148,11 @@ experimentalAnthropicSandboxes:
     tag: ""
     pullPolicy: ""
   # Optional existing Secret in the release namespace. If unset, the controller
-  # creates the key once. An existing Secret must contain "key", the base64
-  # encoding of 32 random bytes; keep it stable across upgrades.
-  credentialEncryptionSecretRef: ""
+  # creates the key once. The Secret entry (key by default) must contain the
+  # base64 encoding of 32 random bytes; keep it stable across upgrades.
+  credentialEncryptionSecretRef:
+    name: ""
+    key: key
   # A non-empty list deploys the adapter.
   # Each environmentSecretRef selects a distinct Secret in the release namespace.
   # idKey defaults to environment-id (Anthropic self-hosted environment ID).
