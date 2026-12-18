@@ -32,6 +32,9 @@ dependencies = [
   "jsonref>=1.1.0",
   "a2a-sdk>=1.1.5,<2",
   # Security: pin minimum versions for CVE fixes in transitive dependencies
+  "joserfc>=1.7.6",  # CVE-2026-119283, CVE-2026-119284
+  "mako>=1.4.2",  # CVE-2026-102991
+  "pygments>=2.20.0",  # CVE-2026-4539
   "urllib3>=2.6.3",  # CVE-2025-66418, CVE-2025-66471, CVE-2026-21441: unbounded decompression DoS
   "filelock>=4.0.9",  # CVE-2025-68146, CVE-2026-22701: TOCTOU symlink race condition
   "python-multipart>=0.0.22",  # CVE-2026-24486: Arbitrary file write via path traversal
