@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { Button, Tooltip, Typography } from "antd";
-import { Eraser, GitFork, Pencil, Save } from "lucide-react";
+import { Eraser, GitFork, Pencil, Save, Share2 } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { halfway } from "@/theme/theme";
 import { useThemeMode } from "@/theme/useThemeMode";
@@ -8,6 +8,7 @@ import type { Checkpoint } from "@/api";
 import { ExtensionSlot } from "@/appExtensions/ExtensionSlot";
 import { DeleteModal, useModalState } from "@/components/table/DeleteConfirmModal";
 import { snapshotLabel } from "./snapshotLabel";
+import { SnapshotDeleteMessage } from "./SnapshotDeleteMessage";
 
 const { Text } = Typography;
 
@@ -28,6 +29,7 @@ export function CheckpointDivider({
   checkpoint,
   onOpen,
   onFork,
+  onShare,
   onRename,
   onDelete,
 }: {
@@ -44,6 +46,8 @@ export function CheckpointDivider({
   onOpen?: () => void;
   /** Forks this boundary. */
   onFork?: () => void;
+  /** Opens sharing with a link that lets people fork from this boundary. */
+  onShare?: () => void;
   /** Names this boundary, and with it the forks taken from it. */
   onRename?: () => void;
   /** Removes this boundary. */
@@ -237,7 +241,7 @@ export function CheckpointDivider({
           </Text>
         </div>
       </Tooltip>
-      {onFork || onRename || onDelete ? (
+      {onFork || onShare || onRename || onDelete ? (
         <div
           css={{
             display: "flex",
@@ -262,6 +266,21 @@ export function CheckpointDivider({
                 css={filled}
               >
                 Fork
+              </Button>
+            </Tooltip>
+          ) : null}
+          {/* Needs the record: the link is made for a snapshot the dialog can name. */}
+          {onShare && checkpoint ? (
+            <Tooltip title="Share a link that lets people fork from this snapshot." placement="bottom">
+              <Button
+                size="small"
+                data-testid={`conversation-checkpoint-share-${checkpointId}`}
+                aria-label="Share a link that lets people fork from this snapshot."
+                icon={<Share2 size={13} />}
+                onClick={onShare}
+                css={outlined}
+              >
+                Share
               </Button>
             </Tooltip>
           ) : null}
@@ -323,7 +342,7 @@ export function CheckpointDivider({
               {deletion.mounted && <DeleteModal open={deletion.open} onClose={deletion.hide} afterClose={deletion.afterClose}
                 confirmation={{
                   title: "Delete this snapshot?",
-                  message: "The stored runtime goes with it and nothing brings it back. Conversations already forked from here are kept.",
+                  message: <SnapshotDeleteMessage instanceId={checkpoint?.agentInstanceId} checkpointId={checkpointId} />,
                   isDeleting,
                   confirm: async (afterDelete) => {
                     setDeleting(true);

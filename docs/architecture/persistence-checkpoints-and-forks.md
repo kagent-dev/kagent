@@ -15,7 +15,7 @@ The core PostgreSQL records are:
 | `runtime_revision` | Immutable compiled input and ate-api identity |
 | `agent_definition` | Agent status and latest successful revision |
 | `session` | Conversation identity, pinned revision, a pending upgrade's target revision, lifecycle phase, and Actor identity |
-| `session_share` | Session authorization grants |
+| `session_share` | Session authorization grants, and the checkpoint a grant's holder may fork from |
 | `a2a_context` | Durable history scope and its wire A2A context binding |
 | `session_task` | Rebuildable current A2A task state and query indexes |
 | `session_task_event` | Authoritative append-only task and message events, with creation and runtime-boundary metadata |
@@ -91,7 +91,25 @@ covers the latest history event, including when an older paused task resumes. Th
 deleted while its context and checkpoint remain.
 
 Deletion first hides the checkpoint, then deletes its snapshot tag, then removes
-the row. A checkpoint referenced by a fork cannot be deleted. Substrate deletes the Tag's copied snapshot with the Tag.
+the row. Substrate deletes the Tag's copied snapshot with the Tag.
+
+A fork starts from its checkpoint's Tag for as long as the fork exists, so a
+checkpoint a fork starts from keeps its Tag and row. Deleting it still succeeds:
+the checkpoint is hidden at once, takes no new forks, and stops being the fork
+point of any share. A leader-elected cleanup worker in the checkpoint service
+removes the Tag and row once no fork starts from the checkpoint. It runs every
+minute, visits every checkpoint in `DELETING` that no fork starts from, and so also
+finishes a deletion whose Tag removal failed and was not retried. It applies the
+same Tag identity checks as a delete request. `kagent.checkpoint.gc.duration`
+records its discovery and removal time, and `kagent.checkpoint.gc.pending` counts
+checkpoints its last pass could not remove.
+
+A controller older than this behavior has no cleanup worker. After a rollback to
+one, checkpoints deleted while a fork started from them stay hidden and their
+snapshots are kept until the controller is upgraded again. Such a controller also
+loads a fork's checkpoint as the fork's owner, so it cannot finish creating a fork
+made through a share: during a rolling upgrade or after a rollback, a retry of
+that fork that reaches an older replica fails the fork.
 
 Failed checkpoints can also be deleted by their owner. Creation marks a checkpoint
 failed only after snapshot-tag cleanup succeeds or confirms that no tag exists.
@@ -133,8 +151,52 @@ immutable. The copied head boundary uses the retained Tag URI, allowing a fresh 
 to be checkpointed before its first turn. Fork creation verifies the Tag UID and URI
 as well as the Actor's source Tag, suspended state, template, and external snapshot.
 
-Checkpoint sharing is not implemented. Future sharing must be restricted to data
-snapshots without process state.
+### Forking through a share
+
+A Session share may name one checkpoint of that Session as its fork point. The
+owner chooses it when creating the share; it must be a `READY` VOLUMES checkpoint
+of the shared Session that the owner owns and may read. A share without one is
+read-only.
+
+`ForkSession` is the only mutation a share token reaches. With a token, the share
+stands in for ownership of the checkpoint and its source Session, and for nothing
+else:
+
+- The checkpoint must be the share's fork point. The share is re-read and locked in
+  the fork's transaction, after the checkpoint, so a revoked or expired share, or a
+  deleted checkpoint, cannot start a new fork.
+- The caller, not the owner, must be allowed to read the shared Session, create a
+  Session in the Agent's namespace, and read the Agent. The fork belongs to the
+  caller. The owner cannot read it, and nothing in it reaches the source Session.
+- Actor credentials cannot use a share.
+
+The fork point is resolved through the checkpoint on every use. Deleting the
+checkpoint leaves the share able to read, and `ListSessionShares` then reports it
+without a fork point. A reader learns the fork point from the output-only
+`Session.share` field on a Session read through the token, because a share does not
+open the checkpoint API.
+
+A fork copies the Agent's durable directories and full history, not only what the
+transcript shows. That can include credentials that tools saved in the Agent's home
+directory or workspace. Revoking the share or deleting the checkpoint stops new
+forks and removes none already made.
+
+### Retrying a fork
+
+`ForkSession` first looks for a fork the caller already reserved under the same
+request ID. If one exists, the call continues creating it and checks only what
+creating a Session checks. The checkpoint may have been deleted since, and the
+share revoked; neither undoes a fork that exists. A request ID belongs to the
+caller who used it, so one caller cannot continue another's fork.
+
+A caller who sends no share token is first asked, as for any fork, whether policy
+lets them read the checkpoint; a refusal ends the call before anything is read.
+
+A client retries with the same request and the same share token. Every other
+method rejects a token that names no usable share before its handler runs. For
+`ForkSession` alone the call proceeds with no share access, so the retry above
+can finish; when the caller has no reserved fork under that request ID, the call
+is refused as an invalid or expired share token.
 
 The workflow lives in
 [`go/core/internal/service/checkpoint`](../../go/core/internal/service/checkpoint).
@@ -177,11 +239,10 @@ snapshot forks. The Agent endpoint and globally unique task ID identify a task.
 Reads, writes, cancellation, subscriptions, authorization, and dispatch remain
 scoped to the resolved session. Forks have independent public identities.
 
-## Unreleased schema
+## Schema changes
 
-Until release, core schema changes are folded into `000001_initial.sql`.
-Recreate development databases when that baseline changes; there is no upgrade
-path from earlier development schemas. The Down migration removes the core schema.
+Merged migrations are immutable. Each schema change is a new numbered migration
+with an Up and a Down section.
 
 Deploy the controller and clients together: clients must use `Session.context_id`
 or omit the context and let the routed gateway resolve it.

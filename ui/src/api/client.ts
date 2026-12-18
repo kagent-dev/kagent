@@ -256,7 +256,15 @@ export interface AgentInstancesApi {
   checkpoints: {
     list(id: string, options?: ReadOptions): Promise<Checkpoint[]>;
     create(id: string, expectedHeadTaskId: string): Promise<Checkpoint>;
-    fork(checkpointId: string, name?: string): Promise<AgentInstance>;
+    /**
+     * `requestId` makes a retry continue the fork it began rather than start
+     * another. `shareToken` forks somebody else's snapshot through their link.
+     */
+    fork(
+      checkpointId: string,
+      name?: string,
+      options?: { requestId?: string; shareToken?: string },
+    ): Promise<AgentInstance>;
     /**
      * Names a boundary, which is what a fork of it is called too.
      *
@@ -278,7 +286,11 @@ export interface AgentInstancesApi {
 
   shares: {
     list(id: string, options?: ReadOptions): Promise<AgentInstanceShare[]>;
-    create(id: string): Promise<CreatedAgentInstanceShare>;
+    /** With `forkCheckpointId`, whoever holds the link may fork from that snapshot. */
+    create(
+      id: string,
+      options?: { forkCheckpointId?: string },
+    ): Promise<CreatedAgentInstanceShare>;
 
     /** By share id, not by token: the token is not stored to match on. */
     revoke(shareId: string): Promise<void>;
@@ -407,11 +419,12 @@ export function createApiClient(): KagentApiClient {
             requestId: randomId(),
             expectedHeadTaskId,
           }),
-        fork: (checkpointId, name) =>
+        fork: (checkpointId, name, options) =>
           invoke("agentInstances.checkpoints.fork", {
             checkpointId,
-            requestId: randomId(),
+            requestId: options?.requestId ?? randomId(),
             name,
+            shareToken: options?.shareToken,
           }),
         rename: (checkpointId, name) =>
           invoke("agentInstances.checkpoints.rename", { checkpointId, name }),
@@ -421,7 +434,11 @@ export function createApiClient(): KagentApiClient {
       shares: {
         list: (id, options) =>
           invoke("agentInstances.shares.list", { id }, options),
-        create: (id) => invoke("agentInstances.shares.create", { id }),
+        create: (id, options) =>
+          invoke("agentInstances.shares.create", {
+            id,
+            forkCheckpointId: options?.forkCheckpointId,
+          }),
         revoke: (shareId) =>
           invoke("agentInstances.shares.revoke", { shareId }),
       },

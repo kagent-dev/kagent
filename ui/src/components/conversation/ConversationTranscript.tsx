@@ -87,6 +87,7 @@ export function ConversationTranscript({
   onOpenCheckpoint,
   onRenameCheckpoint,
   onFork,
+  onShareCheckpoint,
   onDeleteCheckpoint,
   onManageTaskPush,
   onRecover,
@@ -116,6 +117,8 @@ export function ConversationTranscript({
   onRenameCheckpoint?: (checkpointId: string) => void;
   /** Starts a new conversation from a boundary. */
   onFork?: (checkpointId: string) => void;
+  /** Opens sharing with a link that lets people fork from this snapshot. */
+  onShareCheckpoint?: (checkpointId: string) => void;
   /** Drops a boundary and the runtime stored with it. */
   onDeleteCheckpoint?: (checkpointId: string) => void | Promise<void>;
   /** Opens active callbacks for one A2A task. */
@@ -587,6 +590,7 @@ export function ConversationTranscript({
                   checkpoint={checkpointsById?.get(checkpointId)}
                   onOpen={onOpenCheckpoint && (() => onOpenCheckpoint(checkpointId))}
                   onFork={onFork && (() => onFork(checkpointId))}
+                  onShare={onShareCheckpoint && (() => onShareCheckpoint(checkpointId))}
                   onRename={onRenameCheckpoint && (() => onRenameCheckpoint(checkpointId))}
                   onDelete={onDeleteCheckpoint && (() => onDeleteCheckpoint(checkpointId))}
                 />

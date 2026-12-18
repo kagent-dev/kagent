@@ -96,7 +96,16 @@ func authenticate(ctx context.Context, fullMethod string, authenticator auth.Aut
 		return ctx, status.Error(codes.PermissionDenied, "runtime actor identity is required")
 	}
 	authenticatedContext := auth.AuthSessionTo(ctx, session)
+	// A share may let its holder fork from one checkpoint; the checkpoint
+	// service decides whether this share does. Nothing else it reaches writes.
+	shareFork := fullMethod == apiv1.CheckpointService_ForkSession_FullMethodName
 	share, err := sessionsvc.ResolveShare(authenticatedContext, shareStore, headers.Get("X-Share-Token"))
+	if shareFork && errors.Is(err, sessionsvc.ErrInvalidShareToken) {
+		// A fork begun while the share was valid is the caller's own and may be
+		// finished after the share is revoked or expires. The call proceeds with
+		// no share access; the service refuses anything but that retry.
+		return auth.RejectedShareTokenTo(authenticatedContext), nil
+	}
 	if err != nil {
 		return ctx, mapAndLogError(ctx, err)
 	}
@@ -106,7 +115,7 @@ func authenticate(ctx context.Context, fullMethod string, authenticator auth.Aut
 	// A2A delegates Session share authorization to the Session service. Retain
 	// the coarse read-only gate for other RPCs, including non-Session services.
 	a2aMethod := strings.HasPrefix(fullMethod, "/"+a2apb.A2AService_ServiceDesc.ServiceName+"/")
-	if !a2aMethod && access != auth.AccessRead {
+	if !a2aMethod && !shareFork && access != auth.AccessRead {
 		return ctx, status.Error(codes.PermissionDenied, "this share link is read-only")
 	}
 	return auth.ShareContextTo(authenticatedContext, share), nil

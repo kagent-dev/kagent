@@ -92,10 +92,23 @@ test("conversation: the mark names itself, carries its controls, and opens its r
     );
   });
 
-  await test.step("and carries the three things a reader does to it", async () => {
+  await test.step("and carries the four things a reader does to it", async () => {
     await expect(line.getByTestId(`conversation-checkpoint-fork-${id}`)).toBeEnabled();
+    await expect(line.getByTestId(`conversation-checkpoint-share-${id}`)).toBeEnabled();
     await expect(line.getByTestId(`conversation-checkpoint-rename-${id}`)).toBeEnabled();
     await expect(line.getByTestId(`conversation-checkpoint-delete-${id}`)).toBeEnabled();
+  });
+
+  await test.step("sharing from the mark offers a link that forks from this snapshot", async () => {
+    await line.getByTestId(`conversation-checkpoint-share-${id}`).click();
+    const dialog = page.getByTestId("share-dialog");
+    await expect(dialog).toBeVisible();
+    // On already: a reader who pressed Share on a snapshot asked for exactly this.
+    await expect(dialog.getByTestId("share-allow-fork")).toBeChecked();
+    await expect(dialog.getByTestId("share-fork-source")).toContainText(SEEDED_NAME);
+    await expect(dialog.getByTestId("share-fork-consent")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
   });
 
   await test.step("pressing the row opens that boundary's own record", async () => {

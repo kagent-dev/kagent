@@ -50,9 +50,9 @@ type httpTestShares struct {
 	digest    []byte
 }
 
-func (s *httpTestShares) GetSessionShareByTokenHash(_ context.Context, digest []byte) (*apiv1.SessionShare, string, error) {
+func (s *httpTestShares) GetSessionShareByTokenHash(_ context.Context, digest []byte) (*database.ResolvedSessionShare, error) {
 	s.digest = digest
-	return &apiv1.SessionShare{SessionId: s.sessionID}, "owner", s.err
+	return &database.ResolvedSessionShare{Share: &apiv1.SessionShare{SessionId: s.sessionID}, OwnerUserID: "owner"}, s.err
 }
 
 func newHTTPTestServer(t *testing.T, store *gatewayTestStore, authorizer auth.Authorizer, shares *httpTestShares) (*httptest.Server, *gatewayTestRuntime) {

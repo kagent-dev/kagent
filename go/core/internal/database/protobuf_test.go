@@ -318,10 +318,11 @@ func TestShareAndAgentCardProtobufPersistence(t *testing.T) {
 	require.Equal(t, strings.ToUpper(canonicalShareID), value.Id, "the caller's input must not be mutated")
 	require.Equal(t, strings.ToUpper(session.Id), value.SessionId)
 	require.Equal(t, value.ProtoReflect().GetUnknown(), share.ProtoReflect().GetUnknown())
-	resolved, ownerUserID, err := client.GetSessionShareByTokenHash(ctx, digest[:])
+	resolved, err := client.GetSessionShareByTokenHash(ctx, digest[:])
 	require.NoError(t, err)
-	require.True(t, proto.Equal(share, resolved))
-	require.Equal(t, "alice", ownerUserID)
+	require.True(t, proto.Equal(share, resolved.Share))
+	require.Equal(t, "alice", resolved.OwnerUserID)
+	require.Nil(t, resolved.ForkCheckpoint, "a share made without a checkpoint is read-only")
 	listed, err := client.ListSessionShares(ctx, session.Id, "alice", "", 10)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
@@ -331,7 +332,7 @@ func TestShareAndAgentCardProtobufPersistence(t *testing.T) {
 	require.Empty(t, listed)
 	require.ErrorIs(t, client.DeleteSessionShare(ctx, share.Id, "mallory"), ErrNotFound)
 	require.NoError(t, client.DeleteSessionShare(ctx, share.Id, "alice"))
-	_, _, err = client.GetSessionShareByTokenHash(ctx, digest[:])
+	_, err = client.GetSessionShareByTokenHash(ctx, digest[:])
 	require.ErrorIs(t, err, ErrNotFound)
 }
 

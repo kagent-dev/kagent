@@ -73,6 +73,8 @@ func TestSessionRequestValidation(t *testing.T) {
 		{"share positive ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(time.Hour)}, true},
 		{"share zero ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(0)}, false},
 		{"share negative ttl", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", Ttl: durationpb.New(-time.Second)}, false},
+		{"share with fork checkpoint", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", ForkCheckpointId: "22222222-2222-4222-8222-222222222222"}, true},
+		{"share with malformed fork checkpoint", &apiv1.CreateSessionShareRequest{SessionId: "11111111-1111-4111-8111-111111111111", ForkCheckpointId: "snapshot-1"}, false},
 		{"report idle valid session id", &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "11111111-1111-4111-8111-111111111111"}, true},
 		{"report idle empty session id", &runtimev1.TaskStoreServiceReportIdleRequest{}, false},
 		{"report idle invalid session id", &runtimev1.TaskStoreServiceReportIdleRequest{SessionId: "not-a-uuid"}, false},

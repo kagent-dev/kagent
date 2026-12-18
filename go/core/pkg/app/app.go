@@ -396,6 +396,13 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	shareMaxTTL := cfg.GetSessions().GetShareMaxTtl().AsDuration()
 	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionsvc.WithShareMaxTTL(shareMaxTTL))
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
+	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, otel.GetMeterProvider())
+	if err != nil {
+		return err
+	}
+	if err := manager.Add(checkpointCleanup); err != nil {
+		return fmt.Errorf("register checkpoint cleanup worker: %w", err)
+	}
 	gatewayDialer, err := a2agateway.NewRuntimeDialer(
 		cfg.GetSubstrate(),
 		authenticator,

@@ -240,6 +240,10 @@ export type ForkSessionRequest = Message<"kagent.api.v1.ForkSessionRequest"> & {
   checkpointId: string;
 
   /**
+   * Identifies the fork to its caller. Repeating a request returns the same
+   * Session and finishes creating it if an earlier attempt failed, even when the
+   * checkpoint was deleted or the share token revoked or expired since.
+   *
    * @generated from field: string request_id = 2;
    */
   requestId: string;
@@ -384,6 +388,11 @@ export const CheckpointService: GenService<{
     output: typeof DeleteCheckpointResponseSchema;
   },
   /**
+   * Creates a Session from a checkpoint the caller owns. A Session share token
+   * that names the checkpoint as its fork point also authorizes it; the new
+   * Session then belongs to the caller, not to the share's owner. This is the
+   * only method of this service a share token reaches.
+   *
    * @generated from rpc kagent.api.v1.CheckpointService.ForkSession
    */
   forkSession: {

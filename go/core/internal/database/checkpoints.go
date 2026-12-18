@@ -21,7 +21,23 @@ var (
 	ErrCheckpointAdvanced = fmt.Errorf("conversation advanced beyond the expected task: %w", ErrFailedPrecondition)
 	// ErrSnapshotPending permits retrying the same checkpoint request and task.
 	ErrSnapshotPending = fmt.Errorf("snapshot for the expected task is not ready: %w", ErrFailedPrecondition)
+	// ErrCheckpointDeleted reports a request whose checkpoint its owner deleted.
+	// The row can outlive the deletion while a fork starts from it; the request
+	// must not answer with it as though it were saved.
+	ErrCheckpointDeleted = fmt.Errorf("request_id belongs to a deleted checkpoint: %w", ErrFailedPrecondition)
+	// ErrShareRevoked reports a share that no longer lets its reader fork the
+	// checkpoint: it was revoked, expired, or lost its fork checkpoint.
+	ErrShareRevoked = errors.New("share no longer allows forking this checkpoint")
 )
+
+// checkpointStateDeleting is the state column of a checkpoint its owner deleted.
+const checkpointStateDeleting = "DELETING"
+
+// sessionFork identifies one fork request. shareID is empty when the fork owner
+// also owns the checkpoint.
+type sessionFork struct {
+	checkpointID, forkOwner, requestID, sessionID, shareID string
+}
 
 // ForkSession atomically creates a session and independent history from an owned
 // READY checkpoint, replaying only events through its saved boundary. The fork retains the
@@ -30,6 +46,42 @@ var (
 // boolean reports creation; callers provision the runtime separately. A deleted
 // fork returns ErrFailedPrecondition and retains its request identity.
 func (c *Client) ForkSession(ctx context.Context, checkpointID, userID, requestID, sessionID string) (*apiv1.Session, bool, error) {
+	return c.forkSession(ctx, sessionFork{checkpointID: checkpointID, forkOwner: userID, requestID: requestID, sessionID: sessionID})
+}
+
+// ForkSessionFromShare is ForkSession for a reader of a share: forkOwner owns the
+// new session, while the checkpoint belongs to the shared session's owner. The
+// share is checked in the fork's transaction and must still be unexpired and name
+// this checkpoint, or ErrShareRevoked is returned. Request identity is the fork
+// owner's, so a retry returns the fork it already made even after revocation.
+func (c *Client) ForkSessionFromShare(ctx context.Context, checkpointID, shareID, forkOwner, requestID, sessionID string) (*apiv1.Session, bool, error) {
+	if _, err := uuid.Parse(shareID); err != nil {
+		return nil, false, fmt.Errorf("invalid Session share ID: %w", err)
+	}
+	return c.forkSession(ctx, sessionFork{checkpointID: checkpointID, forkOwner: forkOwner, requestID: requestID, sessionID: sessionID, shareID: shareID})
+}
+
+// GetSessionForkRequest returns the fork a caller already reserved under
+// requestID and the checkpoint it was taken from. A missing request, or one that
+// created a session rather than a fork, returns ErrNotFound. Deleted forks are
+// returned so callers can refuse to reuse their request.
+func (c *Client) GetSessionForkRequest(ctx context.Context, forkOwner, requestID string) (*apiv1.Session, string, error) {
+	row, err := readSessionRequest(ctx, c.db, forkOwner, requestID)
+	if err != nil {
+		return nil, "", fmt.Errorf("get fork request: %w", notFoundOr(err))
+	}
+	if row.SourceCheckpointID == nil {
+		return nil, "", fmt.Errorf("get fork request: %w", ErrNotFound)
+	}
+	session, err := toSession(row)
+	if err != nil {
+		return nil, "", err
+	}
+	return session, row.SourceCheckpointID.String(), nil
+}
+
+func (c *Client) forkSession(ctx context.Context, fork sessionFork) (*apiv1.Session, bool, error) {
+	checkpointID, userID, requestID, sessionID := fork.checkpointID, fork.forkOwner, fork.requestID, fork.sessionID
 	checkpointUUID, err := uuid.Parse(checkpointID)
 	if err != nil {
 		return nil, false, fmt.Errorf("invalid checkpoint ID: %w", err)
@@ -52,12 +104,31 @@ func (c *Client) ForkSession(ctx context.Context, checkpointID, userID, requestI
 
 	var row sessionRow
 	err = c.withTx(ctx, func(tx pgx.Tx) error {
-		checkpoint, err := lockCheckpoint(ctx, tx, checkpointID, false, userID, new("READY"))
+		// A share reader forks the owner's checkpoint; the share row below proves
+		// the grant. The checkpoint is locked first, as its deletion locks it
+		// before clearing the share.
+		checkpoint, err := lockCheckpoint(ctx, tx, checkpointID, fork.shareID != "", userID, new("READY"))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("lock checkpoint: %w", err)
+		}
+		if fork.shareID != "" {
+			_, err := queryOne(ctx, tx, `
+				SELECT s.id FROM session_share s
+				JOIN session_record i ON i.id = s.session_id
+				WHERE s.id = $1 AND s.fork_checkpoint_id = $2 AND s.session_id = $3 AND i.user_id = $4
+				  AND i.state <> 'RUNTIME_STATE_DELETED'
+				  AND (s.expires_at IS NULL OR s.expires_at > now())
+				FOR SHARE OF s
+			`, pgx.RowTo[uuid.UUID], fork.shareID, checkpoint.ID, checkpoint.SourceSessionID, checkpoint.UserID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrShareRevoked
+			}
+			if err != nil {
+				return fmt.Errorf("lock Session share: %w", err)
+			}
 		}
 		source, err := toSessionCheckpoint(checkpoint)
 		if err != nil {
@@ -182,7 +253,8 @@ func (c *Client) ForkSession(ctx context.Context, checkpointID, userID, requestI
 // provided it is still the latest boundary. ErrSnapshotPending permits retry;
 // ErrCheckpointAdvanced requires a new selection. The session must be READY.
 // A repeated owner/requestID returns the same reservation for the same source
-// and task, or ErrIdempotencyConflict otherwise. A
+// and task, ErrIdempotencyConflict otherwise, or ErrCheckpointDeleted once the
+// checkpoint is deleted. A
 // CREATING reservation blocks new task writes and lifecycle operations while the caller
 // retains the external snapshot.
 func (c *Client) ReserveSessionCheckpoint(ctx context.Context, checkpoint *apiv1.Checkpoint, userID, requestID string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error) {
@@ -200,6 +272,9 @@ func (c *Client) ReserveSessionCheckpoint(ctx context.Context, checkpoint *apiv1
 		if err == nil {
 			if existing.SourceSessionID != sourceID || existing.HeadTaskID != checkpoint.HeadTaskId {
 				return ErrIdempotencyConflict
+			}
+			if existing.State == checkpointStateDeleting {
+				return ErrCheckpointDeleted
 			}
 			snapshot = checkpointSnapshot(existing)
 			result, err = toSessionCheckpoint(existing)
@@ -430,19 +505,26 @@ func (c *Client) GetSessionCheckpointForkSource(ctx context.Context, id, userID 
 	}, nil
 }
 
-// GetSessionCheckpointSnapshot returns an owned checkpoint's snapshot reference and
-// tag UID in any lifecycle state. Before finalization the URI refers to the source
-// snapshot; afterward it refers to the retained copy. Missing checkpoints and other owners
-// return ErrNotFound.
-func (c *Client) GetSessionCheckpointSnapshot(ctx context.Context, id, userID string) (*SessionTaskSnapshot, string, error) {
-	row, err := readCheckpoint(ctx, c.db, id, userID, nil)
+// GetSessionForkSnapshot returns the snapshot reference of the checkpoint a fork
+// was created from, in any lifecycle state, so a fork still starts after its
+// checkpoint is deleted. The fork's own record names the checkpoint, so the
+// caller need not own it. A session that is not a fork returns ErrNotFound.
+func (c *Client) GetSessionForkSnapshot(ctx context.Context, sessionID string) (*SessionTaskSnapshot, error) {
+	row, err := queryOne(ctx, c.db, `
+		SELECT c.id, c.source_session_id, c.user_id, c.request_id, c.head_task_id, c.history_sequence,
+		    c.snapshot_atespace, c.snapshot_uri, c.snapshot_fidelity, c.tag_uid, c.state, c.data,
+		    c.source_history_id, c.prepared_revision
+		FROM session a
+		JOIN session_checkpoint c ON c.id = a.source_checkpoint_id
+		WHERE a.id = $1
+	`, pgx.RowToStructByName[sessionCheckpointRow], sessionID)
 	if err != nil {
-		return nil, "", fmt.Errorf("get checkpoint snapshot: %w", notFoundOr(err))
+		return nil, fmt.Errorf("get fork snapshot: %w", notFoundOr(err))
 	}
 	if _, err := toSessionCheckpoint(row); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return checkpointSnapshot(row), row.TagUID, nil
+	return checkpointSnapshot(row), nil
 }
 
 // checkpointSnapshot extracts the external snapshot reference without reading or
@@ -486,8 +568,10 @@ func (c *Client) ListSessionCheckpoints(ctx context.Context, sessionID, userID, 
 
 // BeginDeleteSessionCheckpoint marks an owned READY or FAILED checkpoint DELETING and returns
 // the snapshot and tag identity for external cleanup. Retrying a DELETING checkpoint is
-// allowed. A fork reference, another lifecycle state, or a missing/unowned checkpoint
-// returns ErrNotFound.
+// allowed. Another lifecycle state, or a missing/unowned checkpoint, returns
+// ErrNotFound. A checkpoint a fork still pins is marked too, which hides it and
+// stops new forks; its tag and row must stay until SessionCheckpointPinned
+// reports false.
 func (c *Client) BeginDeleteSessionCheckpoint(ctx context.Context, id, userID string) (*SessionTaskSnapshot, string, error) {
 	var snapshot *SessionTaskSnapshot
 	var tagUID string
@@ -510,9 +594,6 @@ func (c *Client) BeginDeleteSessionCheckpoint(ctx context.Context, id, userID st
 			SET state = 'DELETING', data = $3
 			WHERE session_checkpoint.id = $1 AND session_checkpoint.user_id = $2
 			  AND session_checkpoint.state IN ('READY', 'FAILED', 'DELETING')
-			  AND NOT EXISTS (
-			      SELECT 1 FROM session i WHERE i.pinned_checkpoint_id = session_checkpoint.id
-			  )
 		`, row.ID, userID, data)
 		if err != nil {
 			return err
@@ -530,16 +611,70 @@ func (c *Client) BeginDeleteSessionCheckpoint(ctx context.Context, id, userID st
 }
 
 // DeleteSessionCheckpoint removes an owned DELETING checkpoint after the caller
-// cleans up its external tag. No matching row is a successful no-op.
+// cleans up its external tag. No matching row is a successful no-op, and so is a
+// checkpoint a fork still pins: its row outlives the fork.
 func (c *Client) DeleteSessionCheckpoint(ctx context.Context, id, userID string) error {
 	_, err := c.db.Exec(ctx, `
 		DELETE FROM session_checkpoint
 		WHERE id = $1 AND user_id = $2 AND state = 'DELETING'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM session i WHERE i.pinned_checkpoint_id = session_checkpoint.id
+		  )
 	`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete Session checkpoint: %w", err)
 	}
 	return nil
+}
+
+// SessionCheckpointPinned reports whether a fork still starts from the
+// checkpoint. Only a READY checkpoint gains pins, so false is final for a
+// DELETING one. It does not check ownership; callers authorize first.
+func (c *Client) SessionCheckpointPinned(ctx context.Context, id string) (bool, error) {
+	pinned, err := queryOne(ctx, c.db, `
+		SELECT EXISTS (SELECT 1 FROM session i WHERE i.pinned_checkpoint_id = $1)
+	`, pgx.RowTo[bool], id)
+	if err != nil {
+		return false, fmt.Errorf("get checkpoint pin: %w", err)
+	}
+	return pinned, nil
+}
+
+// DeletingSessionCheckpoint is a deleted checkpoint whose external tag and row
+// are ready to be removed.
+type DeletingSessionCheckpoint struct {
+	ID       string
+	UserID   string
+	Snapshot *SessionTaskSnapshot
+	TagUID   string
+}
+
+// ListDeletingSessionCheckpoints returns DELETING checkpoints of every owner that
+// no fork pins, in ascending ID order after afterID, up to limit. It serves
+// background cleanup, not users, and reads without locking: removal is
+// idempotent and re-checks the pin.
+func (c *Client) ListDeletingSessionCheckpoints(ctx context.Context, afterID string, limit int) ([]DeletingSessionCheckpoint, error) {
+	rows, err := queryMany(ctx, c.db, `
+		SELECT c.id, c.source_session_id, c.user_id, c.request_id, c.head_task_id, c.history_sequence,
+		    c.snapshot_atespace, c.snapshot_uri, c.snapshot_fidelity, c.tag_uid, c.state, c.data,
+		    c.source_history_id, c.prepared_revision
+		FROM session_checkpoint c
+		WHERE c.state = 'DELETING'
+		  AND NOT EXISTS (SELECT 1 FROM session i WHERE i.pinned_checkpoint_id = c.id)
+		  AND (NULLIF($1::text, '') IS NULL OR c.id > NULLIF($1::text, '')::uuid)
+		ORDER BY c.id
+		LIMIT $2
+	`, pgx.RowToStructByName[sessionCheckpointRow], afterID, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list deleting Session checkpoints: %w", err)
+	}
+	result := make([]DeletingSessionCheckpoint, len(rows))
+	for i, row := range rows {
+		result[i] = DeletingSessionCheckpoint{
+			ID: row.ID.String(), UserID: row.UserID, Snapshot: checkpointSnapshot(row), TagUID: row.TagUID,
+		}
+	}
+	return result, nil
 }
 
 // defaultCheckpointName names a boundary by the conversation it was taken from and the

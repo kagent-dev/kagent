@@ -6,12 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -45,10 +50,16 @@ type testStore struct {
 	tagUID          string
 	forkSourceErr   error
 	forked          *apiv1.Session
-	failed          string
-	deleted         bool
-	finalizeErr     error
-	reserveErr      error
+	// forkedCheckpointID and forkShareID record the last reserved fork.
+	forkedCheckpointID string
+	forkShareID        string
+	forkErr            error
+	// pinned reports a fork that still starts from the checkpoint.
+	pinned      bool
+	failed      string
+	deleted     bool
+	finalizeErr error
+	reserveErr  error
 }
 
 func (s *testStore) GetSession(_ context.Context, id, owner string) (*apiv1.Session, error) {
@@ -136,6 +147,10 @@ func (s *testStore) DeleteSessionCheckpoint(context.Context, string, string) err
 	return nil
 }
 
+func (s *testStore) SessionCheckpointPinned(context.Context, string) (bool, error) {
+	return s.pinned, nil
+}
+
 func (s *testStore) UpdateCheckpointName(_ context.Context, _, _, name string) (*apiv1.Checkpoint, error) {
 	if s.prepared == nil {
 		return nil, database.ErrNotFound
@@ -144,15 +159,33 @@ func (s *testStore) UpdateCheckpointName(_ context.Context, _, _, name string) (
 	return s.prepared, nil
 }
 
-func (s *testStore) ForkSession(_ context.Context, _ string, userID, _ string, sessionID string) (*apiv1.Session, bool, error) {
+func (s *testStore) ForkSession(_ context.Context, checkpointID, userID, _ string, sessionID string) (*apiv1.Session, bool, error) {
+	if s.forkErr != nil {
+		return nil, false, s.forkErr
+	}
 	if s.forked == nil {
 		s.forked = &apiv1.Session{
 			Id: sessionID, Creator: userID,
 			State: apiv1.RuntimeState_RUNTIME_STATE_CREATING,
+			Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}},
 		}
+		s.forkedCheckpointID = checkpointID
 		return s.forked, true, nil
 	}
 	return s.forked, false, nil
+}
+
+func (s *testStore) ForkSessionFromShare(ctx context.Context, checkpointID, shareID, forkOwner, requestID, sessionID string) (*apiv1.Session, bool, error) {
+	s.forkShareID = shareID
+	return s.ForkSession(ctx, checkpointID, forkOwner, requestID, sessionID)
+}
+
+// GetSessionForkRequest knows one request per caller, which is all these tests send.
+func (s *testStore) GetSessionForkRequest(_ context.Context, forkOwner, _ string) (*apiv1.Session, string, error) {
+	if s.forked == nil || s.forked.GetCreator() != forkOwner {
+		return nil, "", database.ErrNotFound
+	}
+	return s.forked, s.forkedCheckpointID, nil
 }
 
 type testWorkflow struct {
@@ -669,20 +702,25 @@ func TestCheckpointSharesAndCategoryDenialsProtectEveryOperation(t *testing.T) {
 		for _, operation := range []struct {
 			name string
 			verb auth.Verb
-			call func(context.Context, *Service) error
+			// store is nil where the denial must come before any read.
+			store store
+			call  func(context.Context, *Service) error
 		}{
-			{"get", auth.VerbGet, func(ctx context.Context, s *Service) error { _, err := s.Get(ctx, id); return err }},
-			{"list", auth.VerbList, func(ctx context.Context, s *Service) error {
+			{"get", auth.VerbGet, nil, func(ctx context.Context, s *Service) error { _, err := s.Get(ctx, id); return err }},
+			{"list", auth.VerbList, nil, func(ctx context.Context, s *Service) error {
 				_, err := s.List(ctx, ListRequest{SessionID: id})
 				return err
 			}},
-			{"rename", auth.VerbUpdate, func(ctx context.Context, s *Service) error { _, err := s.Rename(ctx, id, "name"); return err }},
-			{"delete", auth.VerbDelete, func(ctx context.Context, s *Service) error { return s.Delete(ctx, id) }},
-			{"create", auth.VerbCreate, func(ctx context.Context, s *Service) error {
+			{"rename", auth.VerbUpdate, nil, func(ctx context.Context, s *Service) error { _, err := s.Rename(ctx, id, "name"); return err }},
+			{"delete", auth.VerbDelete, nil, func(ctx context.Context, s *Service) error { return s.Delete(ctx, id) }},
+			{"create", auth.VerbCreate, nil, func(ctx context.Context, s *Service) error {
 				_, err := s.Create(ctx, id, "request", "head")
 				return err
 			}},
-			{"fork", auth.VerbGet, func(ctx context.Context, s *Service) error { _, err := s.Fork(ctx, id, "request"); return err }},
+			// Fork first looks for a fork this caller already reserved, which
+			// reads only the caller's own requests. The share here names no
+			// fork checkpoint, so it is read-only.
+			{"fork", auth.VerbGet, &testStore{}, func(ctx context.Context, s *Service) error { _, err := s.Fork(ctx, id, "request"); return err }},
 		} {
 			t.Run(fmt.Sprintf("%s/share=%v", operation.name, shared), func(t *testing.T) {
 				ctx := auth.AuthSessionTo(t.Context(), testSession{userID: "alice"})
@@ -691,7 +729,7 @@ func TestCheckpointSharesAndCategoryDenialsProtectEveryOperation(t *testing.T) {
 					ctx = auth.ShareContextTo(ctx, &auth.ShareContext{SessionID: id, UserID: "alice"})
 					policy.resource = ""
 				}
-				require.True(t, serviceerrors.IsCode(operation.call(ctx, NewService(nil, policy, nil, nil)), serviceerrors.CodePermissionDenied))
+				require.True(t, serviceerrors.IsCode(operation.call(ctx, NewService(operation.store, policy, nil, nil)), serviceerrors.CodePermissionDenied))
 			})
 		}
 	}
@@ -777,7 +815,12 @@ func TestCheckpointCanonicalIdentityDenialsCannotBeBypassed(t *testing.T) {
 					resource.Type = "Session"
 				}
 				policy := &exactIdentityPolicy{denied: resource}
-				svc := NewService(nil, policy, nil, nil)
+				// Fork reads the caller's own fork requests before it authorizes.
+				var forkRequests store
+				if op == "fork" {
+					forkRequests = &testStore{}
+				}
+				svc := NewService(forkRequests, policy, nil, nil)
 				ctx := auth.AuthSessionTo(t.Context(), testSession{userID: "alice"})
 				var err error
 				switch op {
@@ -852,4 +895,442 @@ func TestForkCanonicalizesSavedSourceIdentity(t *testing.T) {
 	require.Equal(t, policy.denied, policy.calls[len(policy.calls)-1])
 	require.Equal(t, 1, store.forkSourceReads)
 	require.Nil(t, store.forked)
+}
+
+const (
+	forkTestCheckpointID = "018f47a2-4efb-7c21-a848-123456789abc"
+	forkTestSessionID    = "11111111-1111-4111-8111-111111111111"
+	forkTestShareID      = "22222222-2222-4222-8222-222222222222"
+)
+
+// readyTag is the Substrate tag of a READY volume checkpoint held by store.
+func readyTag(store *testStore, checkpointID string) *ateapipb.Tag {
+	return &ateapipb.Tag{
+		Metadata: &ateapipb.ResourceMetadata{Atespace: store.snapshot.Atespace, Name: tagName(checkpointID), Uid: store.tagUID},
+		Status: &ateapipb.TagStatus{Snapshot: &ateapipb.Snapshot{Generation: 1, Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, ActorTemplateUid: "template-uid",
+			DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: store.snapshot.URI}}}},
+	}
+}
+
+type forkFixture struct {
+	store    *testStore
+	tags     *testTags
+	workflow *testWorkflow
+}
+
+// newForkFixture holds alice's READY volume checkpoint of her session.
+func newForkFixture() *forkFixture {
+	store := &testStore{
+		checkpointOwner: "alice", tagUID: "tag-uid",
+		prepared: &apiv1.Checkpoint{SessionId: forkTestSessionID, Id: forkTestCheckpointID, State: apiv1.CheckpointState_CHECKPOINT_STATE_READY},
+		snapshot: &database.SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/snapshot-1", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"},
+	}
+	return &forkFixture{store: store, tags: &testTags{created: readyTag(store, forkTestCheckpointID)}, workflow: &testWorkflow{}}
+}
+
+func (f *forkFixture) service(authorizer auth.Authorizer) *Service {
+	return NewService(f.store, authorizer, f.tags, f.workflow)
+}
+
+func callerContext(t *testing.T, userID string) context.Context {
+	return auth.AuthSessionTo(t.Context(), testSession{userID: userID})
+}
+
+// shareContext is userID reading alice's session through a share that lets its
+// reader fork from forkCheckpointID; empty makes the share read-only.
+func shareContext(t *testing.T, userID, forkCheckpointID string) context.Context {
+	return auth.ShareContextTo(callerContext(t, userID), &auth.ShareContext{
+		UserID: "alice", SessionID: forkTestSessionID, ShareID: forkTestShareID, ForkCheckpointID: forkCheckpointID,
+	})
+}
+
+func TestDeleteCheckpointAForkStartsFrom(t *testing.T) {
+	t.Run("Given a checkpoint a fork starts from, when its owner deletes it, assert that it is hidden and its tag and record are kept", func(t *testing.T) {
+		f := newForkFixture()
+		f.store.pinned = true
+
+		err := f.service(testAuthorizer{}).Delete(callerContext(t, "alice"), forkTestCheckpointID)
+
+		require.NoError(t, err)
+		require.Equal(t, apiv1.CheckpointState_CHECKPOINT_STATE_DELETING, f.store.prepared.State)
+		require.Zero(t, f.tags.getCalls+f.tags.deleteCalls, "the fork still needs the tag")
+		require.NotNil(t, f.tags.created)
+		require.False(t, f.store.deleted)
+	})
+
+	t.Run("Given a checkpoint no fork starts from, when its owner deletes it, assert that its tag and record are removed", func(t *testing.T) {
+		f := newForkFixture()
+
+		err := f.service(testAuthorizer{}).Delete(callerContext(t, "alice"), forkTestCheckpointID)
+
+		require.NoError(t, err)
+		require.Nil(t, f.tags.created)
+		require.True(t, f.store.deleted)
+	})
+}
+
+// cleanupTestStore lists deleted checkpoints and records the ones removed. Its
+// tags are keyed by name, so one failing checkpoint does not affect another.
+type cleanupTestStore struct {
+	checkpoints []database.DeletingSessionCheckpoint
+	pinned      map[string]bool
+	removed     []string
+	listErr     error
+	tags        map[string]*ateapipb.Tag
+	deleteErr   map[string]error
+	deletedTags []string
+}
+
+func (s *cleanupTestStore) ListDeletingSessionCheckpoints(_ context.Context, afterID string, limit int) ([]database.DeletingSessionCheckpoint, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	var page []database.DeletingSessionCheckpoint
+	for _, checkpoint := range s.checkpoints {
+		if checkpoint.ID > afterID && !slices.Contains(s.removed, checkpoint.ID) && len(page) < limit {
+			page = append(page, checkpoint)
+		}
+	}
+	return page, nil
+}
+
+func (s *cleanupTestStore) SessionCheckpointPinned(_ context.Context, id string) (bool, error) {
+	return s.pinned[id], nil
+}
+
+func (s *cleanupTestStore) DeleteSessionCheckpoint(_ context.Context, id, _ string) error {
+	s.removed = append(s.removed, id)
+	return nil
+}
+
+func (s *cleanupTestStore) GetTag(_ context.Context, _, name string) (*ateapipb.Tag, error) {
+	if tag, ok := s.tags[name]; ok {
+		return tag, nil
+	}
+	return nil, status.Error(codes.NotFound, "missing")
+}
+
+func (s *cleanupTestStore) DeleteTag(_ context.Context, _, name, _ string) error {
+	if err := s.deleteErr[name]; err != nil {
+		return err
+	}
+	delete(s.tags, name)
+	s.deletedTags = append(s.deletedTags, name)
+	return nil
+}
+
+// givenDeletedCheckpoints returns a store of deleted checkpoints, each with the
+// tag its record names, and a worker over it.
+func givenDeletedCheckpoints(t *testing.T, ids ...string) (*cleanupTestStore, *CleanupWorker) {
+	t.Helper()
+	store := &cleanupTestStore{pinned: map[string]bool{}, tags: map[string]*ateapipb.Tag{}, deleteErr: map[string]error{}}
+	for _, id := range ids {
+		snapshot := &database.SessionTaskSnapshot{Atespace: "team-a", URI: "s3://tags/" + id, Fidelity: "SNAPSHOT_FIDELITY_VOLUMES"}
+		store.checkpoints = append(store.checkpoints, database.DeletingSessionCheckpoint{ID: id, UserID: "alice", Snapshot: snapshot, TagUID: "uid-" + id})
+		store.tags[tagName(id)] = &ateapipb.Tag{
+			Metadata: &ateapipb.ResourceMetadata{Atespace: "team-a", Name: tagName(id), Uid: "uid-" + id},
+			Status: &ateapipb.TagStatus{Snapshot: &ateapipb.Snapshot{DurableSnapshot: &ateapipb.SnapshotStorage{
+				State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: snapshot.URI}}}},
+		}
+	}
+	worker, err := NewCleanupWorker(store, store, noop.NewMeterProvider())
+	require.NoError(t, err)
+	return store, worker
+}
+
+func TestCleanupWorkerRemovesDeletedCheckpoints(t *testing.T) {
+	const first, second, third = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"
+
+	t.Run("Given deleted checkpoints no fork starts from, when the worker sweeps, assert that each tag is deleted before its record", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first, second)
+
+		worker.sweep(t.Context())
+
+		require.Equal(t, []string{tagName(first), tagName(second)}, store.deletedTags)
+		require.Equal(t, []string{first, second}, store.removed)
+		require.Zero(t, *worker.metrics.pending.Load())
+	})
+
+	t.Run("Given a deleted checkpoint whose tag is already gone, when the worker sweeps, assert that its record is removed", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first)
+		delete(store.tags, tagName(first))
+
+		worker.sweep(t.Context())
+
+		require.Empty(t, store.deletedTags)
+		require.Equal(t, []string{first}, store.removed)
+	})
+
+	t.Run("Given a checkpoint whose tag cannot be deleted, when the worker sweeps, assert that its record is kept, later ones are removed, and the next sweep finishes it", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first, second, third)
+		store.deleteErr[tagName(second)] = status.Error(codes.Unavailable, "substrate unavailable")
+
+		worker.sweep(t.Context())
+
+		require.Equal(t, []string{first, third}, store.removed, "a record must outlive its tag")
+		require.EqualValues(t, 1, *worker.metrics.pending.Load())
+
+		delete(store.deleteErr, tagName(second))
+		worker.sweep(t.Context())
+
+		require.Equal(t, []string{first, third, second}, store.removed)
+		require.Zero(t, *worker.metrics.pending.Load())
+	})
+
+	t.Run("Given a checkpoint whose tag was replaced, when the worker sweeps, assert that neither the tag nor the record is removed", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first)
+		store.tags[tagName(first)].Metadata.Uid = "replacement-uid"
+
+		worker.sweep(t.Context())
+
+		require.Empty(t, store.deletedTags, "a tag that is not the checkpoint's is not ours to delete")
+		require.Empty(t, store.removed)
+		require.EqualValues(t, 1, *worker.metrics.pending.Load())
+	})
+
+	t.Run("Given checkpoints that fail for kagent's and for Substrate's reasons, when the worker sweeps, assert that each failure is recorded under its status code name", func(t *testing.T) {
+		store := &cleanupTestStore{pinned: map[string]bool{}, tags: map[string]*ateapipb.Tag{}, deleteErr: map[string]error{}}
+		reader := sdkmetric.NewManualReader()
+		worker, err := NewCleanupWorker(store, store, sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+		require.NoError(t, err)
+		seeded, _ := givenDeletedCheckpoints(t, first, second)
+		store.checkpoints, store.tags = seeded.checkpoints, seeded.tags
+		store.tags[tagName(first)].Metadata.Uid = "replacement-uid"
+		store.deleteErr[tagName(second)] = status.Error(codes.Unavailable, "substrate unavailable")
+
+		worker.sweep(t.Context())
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(t.Context(), &collected))
+		var errorTypes []string
+		for _, scope := range collected.ScopeMetrics {
+			for _, recorded := range scope.Metrics {
+				histogram, ok := recorded.Data.(metricdata.Histogram[float64])
+				if !ok {
+					continue
+				}
+				for _, point := range histogram.DataPoints {
+					if value, ok := point.Attributes.Value(semconv.ErrorTypeKey); ok {
+						errorTypes = append(errorTypes, value.AsString())
+					}
+				}
+			}
+		}
+		require.ElementsMatch(t, []string{codes.FailedPrecondition.String(), codes.Unavailable.String()}, errorTypes)
+	})
+
+	t.Run("Given a fork that started from a listed checkpoint, when the worker sweeps, assert that its tag and record are kept", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first)
+		store.pinned[first] = true
+
+		worker.sweep(t.Context())
+
+		require.Empty(t, store.deletedTags)
+		require.Empty(t, store.removed)
+	})
+
+	t.Run("Given discovery fails, when the worker sweeps, assert that nothing is removed and no count is reported", func(t *testing.T) {
+		store, worker := givenDeletedCheckpoints(t, first)
+		store.listErr = errors.New("database unavailable")
+
+		worker.sweep(t.Context())
+
+		require.Empty(t, store.removed)
+		require.Nil(t, worker.metrics.pending.Load())
+	})
+}
+
+func TestForkThroughShare(t *testing.T) {
+	t.Run("Given a share that lets its reader fork a checkpoint, when a reader forks it, assert that the reader owns a fork made through that share", func(t *testing.T) {
+		f := newForkFixture()
+		// The reader may not read checkpoints: the share stands in for that.
+		policy := &restrictiveAuthorizer{resource: "Checkpoint", verb: auth.VerbGet}
+
+		session, err := f.service(policy).Fork(shareContext(t, "bob", forkTestCheckpointID), forkTestCheckpointID, "bob-request")
+
+		require.NoError(t, err)
+		require.Equal(t, "bob", session.GetCreator())
+		require.Equal(t, forkTestShareID, f.store.forkShareID)
+		require.Same(t, f.store.forked, f.workflow.session)
+		require.Contains(t, policy.calls, checkpointAuthorization{verb: auth.VerbGet, resource: auth.Resource{Type: "Session", Name: forkTestSessionID}},
+			"the reader, not the owner, is asked whether they may read the shared session")
+	})
+
+	for _, scenario := range []struct {
+		name string
+		ctx  func(*testing.T) context.Context
+	}{
+		{"a share that names another checkpoint", func(t *testing.T) context.Context {
+			return shareContext(t, "bob", "33333333-3333-4333-8333-333333333333")
+		}},
+		{"a read-only share", func(t *testing.T) context.Context { return shareContext(t, "bob", "") }},
+		{"no share", func(t *testing.T) context.Context { return callerContext(t, "bob") }},
+	} {
+		t.Run("Given another user's checkpoint, when a caller forks it with "+scenario.name+", assert that nothing is forked", func(t *testing.T) {
+			f := newForkFixture()
+
+			_, err := f.service(testAuthorizer{}).Fork(scenario.ctx(t), forkTestCheckpointID, "bob-request")
+
+			require.Error(t, err)
+			require.Nil(t, f.store.forked)
+			require.Nil(t, f.workflow.session)
+			require.Zero(t, f.tags.getCalls)
+		})
+	}
+
+	for _, denied := range []checkpointAuthorization{
+		{verb: auth.VerbGet, resource: auth.Resource{Type: "Session"}},
+		{verb: auth.VerbCreate, resource: auth.Resource{Type: "Session"}},
+		{verb: auth.VerbGet, resource: auth.Resource{Type: "Agent"}},
+	} {
+		t.Run(fmt.Sprintf("Given a reader denied %s on %s, when they fork through a share, assert that nothing is forked", denied.verb, denied.resource.Type), func(t *testing.T) {
+			f := newForkFixture()
+			policy := &verbPolicy{denied: denied}
+
+			_, err := f.service(policy).Fork(shareContext(t, "bob", forkTestCheckpointID), forkTestCheckpointID, "bob-request")
+
+			require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
+			require.Nil(t, f.store.forked)
+			require.Zero(t, f.tags.getCalls)
+		})
+	}
+
+	t.Run("Given a share revoked while a reader forks, when the store refuses the fork, assert that the reader is denied", func(t *testing.T) {
+		f := newForkFixture()
+		f.store.forkErr = database.ErrShareRevoked
+
+		_, err := f.service(testAuthorizer{}).Fork(shareContext(t, "bob", forkTestCheckpointID), forkTestCheckpointID, "bob-request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
+		require.Nil(t, f.workflow.session)
+	})
+}
+
+func TestForkRetryContinuesReservedFork(t *testing.T) {
+	// reservedBy leaves caller with a fork reserved under "request" whose
+	// creation has not finished, as a lost response would.
+	reservedBy := func(t *testing.T, f *forkFixture, ctx context.Context) *apiv1.Session {
+		t.Helper()
+		session, err := f.service(testAuthorizer{}).Fork(ctx, forkTestCheckpointID, "request")
+		require.NoError(t, err)
+		f.workflow.session = nil
+		return session
+	}
+
+	t.Run("Given a reader's reserved fork and no access of their own to the checkpoint, when they retry with the share's dead token, assert that the same fork is created", func(t *testing.T) {
+		f := newForkFixture()
+		reserved := reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
+		reads, tagReads := f.store.forkSourceReads, f.tags.getCalls
+		// Without the share the reader has no access to the checkpoint at all.
+		policy := &restrictiveAuthorizer{resource: "Checkpoint", verb: auth.VerbGet}
+
+		session, err := f.service(policy).Fork(auth.RejectedShareTokenTo(callerContext(t, "bob")), forkTestCheckpointID, "request")
+
+		require.NoError(t, err)
+		require.Equal(t, reserved.GetId(), session.GetId())
+		require.Same(t, f.store.forked, f.workflow.session)
+		require.Equal(t, reads, f.store.forkSourceReads, "the checkpoint was checked when the fork was reserved")
+		require.Equal(t, tagReads, f.tags.getCalls)
+	})
+
+	t.Run("Given a reader's reserved fork and a share since revoked, when they retry with the dead token, assert that the same fork is created", func(t *testing.T) {
+		f := newForkFixture()
+		reserved := reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
+
+		session, err := f.service(testAuthorizer{}).Fork(auth.RejectedShareTokenTo(callerContext(t, "bob")), forkTestCheckpointID, "request")
+
+		require.NoError(t, err)
+		require.Equal(t, reserved.GetId(), session.GetId())
+		require.Same(t, f.store.forked, f.workflow.session)
+	})
+
+	t.Run("Given no reserved fork, when a caller forks with a dead share token, assert that the token is refused and nothing is forked", func(t *testing.T) {
+		f := newForkFixture()
+
+		// Alice owns the checkpoint: without the dead token her fork would succeed,
+		// so the refusal is the token's.
+		_, err := f.service(testAuthorizer{}).Fork(auth.RejectedShareTokenTo(callerContext(t, "alice")), forkTestCheckpointID, "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
+		require.ErrorContains(t, err, auth.InvalidShareTokenMessage)
+		require.Nil(t, f.store.forked)
+		require.Zero(t, f.tags.getCalls)
+	})
+
+	t.Run("Given a reader's reserved fork and no access of their own to the checkpoint, when they retry with no share token, assert that policy refuses before the fork is looked up", func(t *testing.T) {
+		f := newForkFixture()
+		reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
+		policy := &restrictiveAuthorizer{resource: "Checkpoint", verb: auth.VerbGet}
+		service := f.service(policy)
+		// No store: a caller policy refuses must not reach it, reserved fork or not.
+		service.store = nil
+
+		_, err := service.Fork(callerContext(t, "bob"), forkTestCheckpointID, "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
+	})
+
+	t.Run("Given an owner's reserved fork and its checkpoint since deleted, when they retry, assert that the same fork is created", func(t *testing.T) {
+		f := newForkFixture()
+		reserved := reservedBy(t, f, callerContext(t, "alice"))
+		f.store.prepared, f.tags.created = nil, nil
+
+		session, err := f.service(testAuthorizer{}).Fork(callerContext(t, "alice"), forkTestCheckpointID, "request")
+
+		require.NoError(t, err)
+		require.Equal(t, reserved.GetId(), session.GetId())
+		require.Same(t, f.store.forked, f.workflow.session)
+	})
+
+	t.Run("Given a reserved fork, when its owner retries after losing the right to create Sessions, assert that it is not created", func(t *testing.T) {
+		f := newForkFixture()
+		reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
+		policy := &verbPolicy{denied: checkpointAuthorization{verb: auth.VerbCreate, resource: auth.Resource{Type: "Session"}}}
+
+		_, err := f.service(policy).Fork(callerContext(t, "bob"), forkTestCheckpointID, "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
+		require.Nil(t, f.workflow.session)
+	})
+
+	t.Run("Given a reserved fork, when its owner reuses the request for another checkpoint, assert that the request is refused", func(t *testing.T) {
+		f := newForkFixture()
+		reservedBy(t, f, callerContext(t, "alice"))
+
+		_, err := f.service(testAuthorizer{}).Fork(callerContext(t, "alice"), "33333333-3333-4333-8333-333333333333", "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeAlreadyExists), "%v", err)
+		require.Nil(t, f.workflow.session)
+	})
+
+	t.Run("Given a reserved fork since deleted, when its owner retries, assert that the request is refused", func(t *testing.T) {
+		f := newForkFixture()
+		reservedBy(t, f, callerContext(t, "alice"))
+		f.store.forked.State = apiv1.RuntimeState_RUNTIME_STATE_DELETED
+
+		_, err := f.service(testAuthorizer{}).Fork(callerContext(t, "alice"), forkTestCheckpointID, "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeFailedPrecondition), "%v", err)
+		require.Nil(t, f.workflow.session)
+	})
+
+	t.Run("Given another caller's reserved fork, when a caller sends the same request ID without a share, assert that nothing of theirs is found", func(t *testing.T) {
+		f := newForkFixture()
+		reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
+
+		_, err := f.service(testAuthorizer{}).Fork(callerContext(t, "mallory"), forkTestCheckpointID, "request")
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeNotFound), "%v", err)
+		require.Nil(t, f.workflow.session)
+	})
+}
+
+// verbPolicy denies one verb on one resource type, whatever its name.
+type verbPolicy struct{ denied checkpointAuthorization }
+
+func (p *verbPolicy) Check(_ context.Context, _ auth.Principal, verb auth.Verb, resource auth.Resource) error {
+	if verb == p.denied.verb && resource.Type == p.denied.resource.Type {
+		return errors.New("denied")
+	}
+	return nil
 }
