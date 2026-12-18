@@ -114,6 +114,7 @@ func TestOriginOf(t *testing.T) {
 		{"a wildcard", "https://*.github.com", ungrantable},
 		{"a single-label host", "http://localhost:8080", "http://localhost:8080"},
 		{"an internal DNS name", "http://metadata.google.internal/computeMetadata/v1", "http://metadata.google.internal:80"},
+		{"a cluster service", "http://api.team-a.svc.cluster.local:8080/x", "http://api.team-a.svc.cluster.local:8080"},
 		{"a bare word", "kubectl", ""},
 		{"a Kubernetes resource", "pods/team-a", ""},
 		{"an SSH remote", "git@github.com:org/repo.git", ""},
@@ -129,6 +130,27 @@ func TestOriginOf(t *testing.T) {
 				got = ungrantable
 			}
 			require.Equal(t, s.want, got)
+		})
+	}
+}
+
+func TestClusterInternal(t *testing.T) {
+	scenarios := []struct {
+		origin string
+		want   bool
+	}{
+		{"https://api.github.com", false},
+		{"https://kubernetes.default", true},
+		{"https://kubernetes.default.svc", true},
+		{"http://api.team-a.svc.cluster.local:8080", true},
+		{"https://db.corp.internal", true},
+		{"https://internal.example.com", false},
+	}
+	for _, s := range scenarios {
+		t.Run(fmt.Sprintf("Given the origin %s, when classifying it, assert that ClusterInternal is %v", s.origin, s.want), func(t *testing.T) {
+			origin, err := ParseOrigin(s.origin)
+			require.NoError(t, err)
+			require.Equal(t, s.want, ClusterInternal(origin))
 		})
 	}
 }

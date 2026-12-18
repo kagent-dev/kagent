@@ -244,10 +244,17 @@ func TestRuntimeForkRetainsOnlyTheCheckpointBoundary(t *testing.T) {
 	later := a2a.NewSubmittedTask(newInput, newInput)
 	_, err = client.CreateRuntimeTask(t.Context(), source.Id, hash[:], later, "")
 	require.NoError(t, err)
+	_, err = client.AddSessionEgressGrant(t.Context(), source.Id, "https://api.github.com:443")
+	require.NoError(t, err)
 	fork, _, err := client.ForkSession(t.Context(), checkpoint.Id, "alice", uuid.NewString(), uuid.NewString())
 	require.NoError(t, err)
 	fork, err = markSessionReady(t.Context(), client, fork.Id, "fork.example")
 	require.NoError(t, err)
+	for id, want := range map[string]int{source.Id: 1, fork.Id: 0} {
+		grants, err := client.ListSessionEgressGrants(t.Context(), id)
+		require.NoError(t, err)
+		require.Len(t, grants, want, "a session grant stays with its session; a fork starts without it")
+	}
 	forkTasks, _, err := client.ListSessionTasks(t.Context(), fork.Id, "", a2a.TaskStateUnspecified, nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, forkTasks, 1)

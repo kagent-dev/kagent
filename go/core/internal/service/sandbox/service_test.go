@@ -86,6 +86,7 @@ type testActors struct {
 	substrate.LifecycleClient
 	mu             sync.Mutex
 	actor          *ateapipb.Actor
+	egressInstance string
 	egressRevision string
 	calls          []string
 	readErr        error
@@ -114,12 +115,14 @@ func (a *testActors) CreateActor(_ context.Context, space, name, templateSpace, 
 		Status:        &ateapipb.ActorStatus{State: ateapipb.ActorState_ACTOR_STATE_SUSPENDED}}
 	return proto.CloneOf(a.actor), a.mutationErr
 }
-func (a *testActors) CheckActorEgressPolicy(context.Context, string, string) error { return nil }
-func (a *testActors) EnsureActorEgressPolicy(_ context.Context, _, _ string, revision string) error {
+func (a *testActors) CheckActorEgressPolicy(context.Context, string, string, string) error {
+	return nil
+}
+func (a *testActors) EnsureActorEgressPolicy(_ context.Context, _, _, instance, revision string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls = append(a.calls, "policy")
-	a.egressRevision = revision
+	a.egressInstance, a.egressRevision = instance, revision
 	return a.mutationErr
 }
 func (a *testActors) ResumeActor(context.Context, string, string) (*ateapipb.Actor, error) {
@@ -259,6 +262,7 @@ func TestSandboxLifecycleClientRetriesAfterRestart(t *testing.T) {
 				}
 			}
 			require.Equal(t, 1, count, "retry must preserve the original Actor and files")
+			require.NotEmpty(t, actors.egressInstance)
 			require.NotEmpty(t, actors.egressRevision)
 		})
 	}
@@ -345,6 +349,7 @@ func TestSandboxResolvesCurrentGrantsBeforeResume(t *testing.T) {
 	instance, err := service.Create(ctx, createRequest())
 	require.NoError(t, err)
 	require.Equal(t, revision.Revision, instance.PreparedRevision)
+	require.Equal(t, instance.Id, actors.egressInstance)
 	require.Equal(t, revision.Revision, actors.egressRevision)
 	calls := actors.observedCalls()
 	require.Less(t, slices.Index(calls, "policy"), slices.Index(calls, "resume"))

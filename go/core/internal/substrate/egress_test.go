@@ -17,10 +17,11 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 )
 
-type egressPolicyStoreFunc func(context.Context, string) (egress.Access, error)
+type egressPolicyStoreFunc func(context.Context, string, string) (egress.Access, error)
 
-func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, revision string) (egress.Access, error) {
-	return f(ctx, revision)
+func (f egressPolicyStoreFunc) GetRuntimeEgressPolicy(ctx context.Context, instanceID, revision string) (egress.Access, []egress.SessionGrantStatus, error) {
+	access, err := f(ctx, instanceID, revision)
+	return access, nil, err
 }
 
 var _ egress.PolicyStore = egressPolicyStoreFunc(nil)
@@ -28,12 +29,13 @@ var _ egress.PolicyStore = egressPolicyStoreFunc(nil)
 func TestEnsureActorEgressPolicyUpdatesCurrentGrants(t *testing.T) {
 	fake := &egressPolicyFake{createErr: context.DeadlineExceeded}
 	access := egress.Access{Destinations: []string{"https://api.example.com:443"}}
-	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(_ context.Context, revision string) (egress.Access, error) {
-		require.Equal(t, "pinned-revision", revision)
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(_ context.Context, instance, revision string) (egress.Access, error) {
+		require.Equal(t, "instance", instance)
+		require.Equal(t, "revision", revision)
 		return access, nil
 	})}}
 	reconcile := func() error {
-		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "pinned-revision")
+		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "instance", "revision")
 	}
 	require.ErrorIs(t, reconcile(), context.DeadlineExceeded)
 	require.NotNil(t, fake.policy, "the server committed before the response was lost")
@@ -61,9 +63,9 @@ func TestEnsureActorEgressPolicyUpdatesCurrentGrants(t *testing.T) {
 func TestEnsureActorEgressPolicyReloadsAfterConflict(t *testing.T) {
 	fake := &egressPolicyFake{}
 	access := egress.Access{}
-	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return access, nil })}}
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string, string) (egress.Access, error) { return access, nil })}}
 	reconcile := func() error {
-		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "revision")
+		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "instance", "revision")
 	}
 	require.NoError(t, reconcile())
 	access.Destinations = []string{"https://revoked.example.com:443"}
@@ -85,7 +87,7 @@ func TestEnsureActorEgressPolicyDeniesWhenExtensionFails(t *testing.T) {
 		Destinations:            []string{kept, denied},
 		TokenPassthroughTargets: []egresspolicy.GatewayTarget{{Origin: kept, Header: "authorization", Prefix: "Bearer "}},
 	}
-	store := egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return access, nil })
+	store := egressPolicyStoreFunc(func(context.Context, string, string) (egress.Access, error) { return access, nil })
 	var failure error
 	extension := compilerFunc(func(_ context.Context, _ egresspolicy.Input, policy *ateapipb.EgressPolicy) error {
 		policy.Rules = slices.DeleteFunc(policy.Rules, func(rule *ateapipb.EgressRule) bool {
@@ -95,7 +97,9 @@ func TestEnsureActorEgressPolicyDeniesWhenExtensionFails(t *testing.T) {
 		return failure
 	})
 	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: store, EgressPolicyCompilers: []egresspolicy.Compiler{extension}}}
-	reconcile := func() error { return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "revision") }
+	reconcile := func() error {
+		return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "instance", "revision")
+	}
 
 	require.NoError(t, reconcile())
 	require.Len(t, fake.policy.GetRules(), 1, "the extension removed a destination")
@@ -161,13 +165,13 @@ func (f *egressPolicyFake) UpdateActorEgressPolicy(_ context.Context, req *ateap
 func TestEnsureActorEgressPolicyCatchesUpdateDuringCreation(t *testing.T) {
 	fake := &egressPolicyFake{}
 	access := egress.Access{Destinations: []string{"https://revoked.example.com:443"}}
-	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return access, nil })}}
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string, string) (egress.Access, error) { return access, nil })}}
 	fake.afterCreate = func() {
 		// The controller published revocation, but its actor discovery ran before
 		// creation. There is no concurrent Substrate write to cause a CAS conflict.
 		access = egress.Access{}
 	}
-	err := client.EnsureActorEgressPolicy(t.Context(), "team", "actor", "revision")
+	err := client.EnsureActorEgressPolicy(t.Context(), "team", "actor", "instance", "revision")
 	require.NoError(t, err)
 	require.Empty(t, fake.policy.Rules)
 	require.Equal(t, 1, fake.created)
@@ -177,8 +181,8 @@ func TestEnsureActorEgressPolicyCatchesUpdateDuringCreation(t *testing.T) {
 func TestEnsureActorEgressPolicyRequiresPersistedPolicy(t *testing.T) {
 	fake := &egressPolicyFake{}
 	unavailable := errors.New("intended policy unavailable")
-	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return egress.Access{}, unavailable })}}
-	err := client.EnsureActorEgressPolicy(t.Context(), "team", "actor", "revision")
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string, string) (egress.Access, error) { return egress.Access{}, unavailable })}}
+	err := client.EnsureActorEgressPolicy(t.Context(), "team", "actor", "instance", "revision")
 	require.ErrorIs(t, err, unavailable)
 	require.Zero(t, fake.created)
 	require.Zero(t, fake.updated)
