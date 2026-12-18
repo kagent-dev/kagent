@@ -55,6 +55,8 @@ func TestAgentIdentityLookupWithGatewayJWT(t *testing.T) {
 	require.Equal(t, session.Session.Id, response.SessionId)
 	require.Equal(t, session.Session.PreparedRevision, response.RuntimeRevision)
 	require.NotEmpty(t, response.RuntimeRevision)
+	require.Equal(t, session.Session.Creator, response.SessionCreator)
+	require.NotEmpty(t, response.SessionCreator)
 	_, err = apiv1.NewSessionServiceClient(connection).GetSession(ctx, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 }
