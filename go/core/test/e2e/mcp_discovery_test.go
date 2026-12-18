@@ -303,6 +303,15 @@ func createMCPDiscoveryTemplate(t *testing.T, modelURL string, serverURLs ...str
 
 func assertPersistedMCPResult(t *testing.T, fixture *interactionFixture, taskID a2atype.TaskID, toolName string, payload map[string]any) {
 	t.Helper()
+	responses := persistedToolResponses(t, fixture, taskID, toolName)
+	require.Len(t, responses, 1, "persisted artifacts must contain the original %s result", toolName)
+	require.Equal(t, map[string]any{"output": payload}, responses[0])
+}
+
+// persistedToolResponses returns toolName results from the task's artifacts;
+// Task.History holds only input messages.
+func persistedToolResponses(t *testing.T, fixture *interactionFixture, taskID a2atype.TaskID, toolName string) []any {
+	t.Helper()
 	request, err := pbconv.ToProtoGetTaskRequest(&a2atype.GetTaskRequest{Tenant: fixture.tenant, ID: taskID})
 	require.NoError(t, err)
 	response, err := fixture.client.GetTask(fixture.ctx, request)
@@ -310,8 +319,6 @@ func assertPersistedMCPResult(t *testing.T, fixture *interactionFixture, taskID 
 	task, err := pbconv.FromProtoTask(response)
 	require.NoError(t, err)
 	var responses []any
-	// The runtime publishes tool results as A2A artifacts. These are the
-	// persisted chat timeline payloads; Task.History contains input messages.
 	for _, artifact := range task.Artifacts {
 		for _, part := range artifact.Parts {
 			activity, ok := kagenta2a.ParseToolActivity(part)
@@ -320,8 +327,7 @@ func assertPersistedMCPResult(t *testing.T, fixture *interactionFixture, taskID 
 			}
 		}
 	}
-	require.Len(t, responses, 1, "persisted artifacts must contain the original %s result", toolName)
-	require.Equal(t, map[string]any{"output": payload}, responses[0])
+	return responses
 }
 
 type discoveryModelRequest struct {
@@ -382,6 +388,16 @@ func (r discoveryModelRequest) toolResults(currentTurnOnly bool) map[string]stri
 
 func startMCPDiscoveryModel(t *testing.T, respond func(discoveryModelRequest) (toolName, text string, err error)) string {
 	t.Helper()
+	return startScriptedModel(t, func(request discoveryModelRequest) (string, any, string, error) {
+		toolName, text, err := respond(request)
+		return toolName, map[string]any{}, text, err
+	})
+}
+
+// startScriptedModel serves an OpenAI chat model that answers each request
+// with respond's tool call, or with its text when toolName is empty.
+func startScriptedModel(t *testing.T, respond func(discoveryModelRequest) (toolName string, args any, text string, err error)) string {
+	t.Helper()
 	baseURL := startMCPDiscoveryHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request discoveryModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -389,7 +405,7 @@ func startMCPDiscoveryModel(t *testing.T, respond func(discoveryModelRequest) (t
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		toolName, text, err := respond(request)
+		toolName, args, text, err := respond(request)
 		if err != nil {
 			t.Logf("model mock rejected request: %v", err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -398,7 +414,13 @@ func startMCPDiscoveryModel(t *testing.T, respond func(discoveryModelRequest) (t
 		message := map[string]any{"role": "assistant", "content": text}
 		finishReason := "stop"
 		if toolName != "" {
-			message["tool_calls"] = []any{map[string]any{"id": uuid.NewString(), "type": "function", "function": map[string]any{"name": toolName, "arguments": "{}"}}}
+			arguments, err := json.Marshal(args)
+			if err != nil {
+				t.Errorf("encode %s arguments: %v", toolName, err)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			message["tool_calls"] = []any{map[string]any{"id": uuid.NewString(), "type": "function", "function": map[string]any{"name": toolName, "arguments": string(arguments)}}}
 			finishReason = "tool_calls"
 		}
 		w.Header().Set("Content-Type", "application/json")

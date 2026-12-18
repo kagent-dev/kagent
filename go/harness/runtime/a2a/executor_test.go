@@ -722,3 +722,106 @@ func TestDependencyCancellationReportsTaskFailure(t *testing.T) {
 		})
 	}
 }
+
+const pendingReport = `{"id":"req-1","kind":"egress","key":"https://api.github.com:443","status":"pending","message":"not granted"}`
+
+func TestBlockerReportEndsTurnWaitingOnAccess(t *testing.T) {
+	want := &apia2a.AccessRequestWait{Type: apia2a.HITLTypeAccessRequest, Requests: []apia2a.AccessRequest{{ID: "req-1", Kind: "egress", Key: "https://api.github.com:443"}}}
+	pending := []struct {
+		harness string
+		result  runtime.ToolResult
+	}{
+		{"Claude", runtime.ToolResult{ID: "call-1", Name: "mcp__kagent_actor__report_blocker", Result: []any{map[string]any{"type": "text", "text": pendingReport}}}},
+		{"Codex", runtime.ToolResult{ID: "call-1", Name: "kagent_actor.report_blocker", Result: map[string]any{
+			"result": &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: pendingReport}}}, "error": nil,
+		}}},
+	}
+	for _, s := range pending {
+		t.Run("Given a "+s.harness+" turn whose blocker report is pending, when it ends, assert that the task waits on the access request", func(t *testing.T) {
+			executor := newReportingExecutor(t, runtime.Outcome{}, s.result, s.result)
+
+			events, errs := collect(executor.Execute(t.Context(), requestContext("task-1", "fetch")))
+
+			require.Empty(t, errs)
+			last := events[len(events)-1].(*a2atype.TaskStatusUpdateEvent)
+			require.Equal(t, a2atype.TaskStateAuthRequired, last.Status.State)
+			require.Equal(t, want, apia2a.ParseAccessRequestWait(last.Status.Message), "a report made twice is listed once")
+			require.Equal(t, a2atype.TaskID("task-1"), last.Status.Message.TaskID)
+			require.Empty(t, reservedTaskID(t, executor), "an access wait parks no native turn")
+		})
+	}
+	t.Run("Given a turn whose blocker report found no block, when it ends, assert that the task completes", func(t *testing.T) {
+		executor := newReportingExecutor(t, runtime.Outcome{}, runtime.ToolResult{ID: "call-1", Name: "mcp__kagent_actor__report_blocker",
+			Result: `{"kind":"egress","status":"no_block_found","message":"Policy allows it."}`})
+
+		events, _ := collect(executor.Execute(t.Context(), requestContext("task-1", "fetch")))
+
+		require.Equal(t, a2atype.TaskStateCompleted, events[len(events)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+	})
+	t.Run("Given a turn with a pending blocker report, when the runtime fails, assert that the task fails", func(t *testing.T) {
+		executor := newReportingExecutor(t, runtime.Outcome{Failure: &runtime.Failure{Message: "model unavailable"}}, pending[0].result)
+
+		events, _ := collect(executor.Execute(t.Context(), requestContext("task-1", "fetch")))
+
+		require.Equal(t, a2atype.TaskStateFailed, events[len(events)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+	})
+}
+
+func TestMessageContinuesAccessWait(t *testing.T) {
+	t.Run("Given a task waiting on access, when the person sends a plain message to it, assert that it runs as a new native turn that completes", func(t *testing.T) {
+		var prompts []string
+		executor, err := New(fakeRunner{run: func(_ context.Context, turn runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+			prompts = append(prompts, turn.Prompt)
+			if len(prompts) == 1 {
+				return runtime.Outcome{}, sink.ToolResult(runtime.ToolResult{ID: "call-1", Name: "mcp__kagent_actor__report_blocker", Result: pendingReport})
+			}
+			return runtime.Outcome{}, nil
+		}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+		require.NoError(t, err)
+		first := requestContext("task-1", "fetch")
+		events, errs := collect(executor.Execute(t.Context(), first))
+		require.Empty(t, errs)
+		waiting := events[len(events)-1].(*a2atype.TaskStatusUpdateEvent).Status
+
+		next := requestContext("task-1", "Skip that origin and summarize what you have.")
+		next.StoredTask = &a2atype.Task{ID: first.TaskID, ContextID: first.ContextID, Status: waiting}
+		events, errs = collect(executor.Execute(t.Context(), next))
+
+		require.Empty(t, errs)
+		require.Equal(t, []string{"fetch", "Skip that origin and summarize what you have."}, prompts)
+		require.Equal(t, a2atype.TaskStateCompleted, events[len(events)-1].(*a2atype.TaskStatusUpdateEvent).Status.State)
+	})
+	t.Run("Given a waiting task whose status carries no request, when a plain message arrives, assert that it is rejected without a turn", func(t *testing.T) {
+		var prompts []string
+		executor, err := New(fakeRunner{run: func(_ context.Context, turn runtime.Turn, _ runtime.EventSink) (runtime.Outcome, error) {
+			prompts = append(prompts, turn.Prompt)
+			return runtime.Outcome{}, nil
+		}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+		require.NoError(t, err)
+		next := requestContext("task-1", "continue")
+		next.StoredTask = &a2atype.Task{ID: next.TaskID, ContextID: next.ContextID, Status: a2atype.TaskStatus{
+			State:   a2atype.TaskStateAuthRequired,
+			Message: a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("waiting")),
+		}}
+
+		_, errs := collect(executor.Execute(t.Context(), next))
+
+		require.NotEmpty(t, errs)
+		require.Empty(t, prompts)
+	})
+}
+
+// newReportingExecutor runs turns that report the given tool results, then end with outcome.
+func newReportingExecutor(t *testing.T, outcome runtime.Outcome, results ...runtime.ToolResult) *Executor {
+	t.Helper()
+	executor, err := New(fakeRunner{run: func(_ context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+		for _, result := range results {
+			if err := sink.ToolResult(result); err != nil {
+				return runtime.Outcome{}, err
+			}
+		}
+		return outcome, nil
+	}}, &fakeContinuation{}, tracing.RuntimeTelemetry{})
+	require.NoError(t, err)
+	return executor
+}

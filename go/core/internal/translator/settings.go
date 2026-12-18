@@ -33,6 +33,14 @@ func TelemetryConfigFromSettings(cfg *configv1.TelemetryConfig) (TelemetryConfig
 	return result, nil
 }
 
+const ActorMCPPath = "/actor/mcp"
+
+// ActorMCP returns the controller's actor-only MCP endpoint (report_blocker)
+// and its Actor JWT placeholder headers. Every agent gets it.
+func ActorMCP(controlPlaneURL string) (string, map[string]string) {
+	return controlPlaneURL + ActorMCPPath, MCPActorJWTHeaders(nil)
+}
+
 // RuntimeConfig builds the per-agent ADK or BYO process configuration from the
 // controller's validated runtime defaults, without reading process environment.
 func RuntimeConfig(cfg *configv1.RuntimeDefaultsConfig, name, namespace string) *configv1.ADKRuntimeConfig {
