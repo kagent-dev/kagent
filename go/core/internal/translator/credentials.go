@@ -30,9 +30,33 @@ func secretURI(namespace, name, key string) string {
 	return "ate-secret://k8s.io/default/" + namespace + "/" + name + "/" + key
 }
 
-// MCPActorJWTHeaders returns a copy with the placeholder for the MCP gateway
-// credential, leaving the caller's headers unchanged.
-func MCPActorJWTHeaders(headers map[string]string) map[string]string {
+// MCPGatewayCredential names the RemoteMCPServer field that makes the gateway
+// derive the Authorization header from the Actor's identity, or "" for none.
+// Such a server can only be reached from an executing Actor.
+func MCPGatewayCredential(spec v1alpha3.RemoteMCPServerSpec) string {
+	switch {
+	case spec.ActorJWT != nil:
+		return "actorJwt"
+	case spec.TokenExchange != nil:
+		return "tokenExchange"
+	}
+	return ""
+}
+
+// ModelGatewayCredential is MCPGatewayCredential for a ModelConfig.
+func ModelGatewayCredential(spec v1alpha3.ModelConfigSpec) string {
+	switch {
+	case spec.ActorJWT != nil:
+		return "actorJwt"
+	case spec.TokenExchange != nil:
+		return "tokenExchange"
+	}
+	return ""
+}
+
+// MCPGatewayCredentialHeaders returns a copy with the placeholder for the MCP
+// gateway credential, leaving the caller's headers unchanged.
+func MCPGatewayCredentialHeaders(headers map[string]string) map[string]string {
 	result := make(map[string]string, len(headers)+1)
 	maps.Copy(result, headers)
 	result[mcpActorJWTHeader] = mcpActorJWTPrefix + CredentialPlaceholder
@@ -127,20 +151,26 @@ func CompileCredentials(input *HarnessInput, extraModels []*ResolvedModelConfig,
 			models = append(models, agent.ResolvedModelConfig)
 		}
 		for _, tool := range agent.MCPTools {
-			if token := tool.Server.Spec.ActorJWT; token != nil {
-				if tool.Server.Spec.TokenPassthrough != nil {
-					return NewValidationError("actorJwt and tokenPassthrough are mutually exclusive")
+			if field := MCPGatewayCredential(tool.Server.Spec); field != "" {
+				if tool.Server.Spec.TokenPassthrough != nil || (tool.Server.Spec.ActorJWT != nil && tool.Server.Spec.TokenExchange != nil) {
+					return NewValidationError("actorJwt, tokenExchange and tokenPassthrough are mutually exclusive")
 				}
 				for _, ref := range tool.Server.Spec.HeadersFrom {
 					if strings.EqualFold(ref.Name, mcpActorJWTHeader) {
-						return NewValidationError("headersFrom cannot set Authorization when actorJwt is enabled")
+						return NewValidationError("headersFrom cannot set Authorization when %s is enabled", field)
 					}
 				}
 				origin, err := canonicalOrigin(tool.Server.Spec.URL)
 				if err != nil {
 					return err
 				}
-				bindings = append(bindings, egress.Credential{Origin: origin.String(), Header: strings.ToLower(mcpActorJWTHeader), Prefix: mcpActorJWTPrefix, ActorJWT: actorJWTSource(token)})
+				binding := egress.Credential{Origin: origin.String(), Header: strings.ToLower(mcpActorJWTHeader), Prefix: mcpActorJWTPrefix}
+				if exchange := tool.Server.Spec.TokenExchange; exchange != nil {
+					binding.TokenExchange = tokenExchangeSource(exchange)
+				} else {
+					binding.ActorJWT = actorJWTSource(tool.Server.Spec.ActorJWT)
+				}
+				bindings = append(bindings, binding)
 			}
 			if ptr.Deref(tool.Server.Spec.TokenPassthrough, false) {
 				var explicit []string
@@ -175,8 +205,8 @@ func CompileCredentials(input *HarnessInput, extraModels []*ResolvedModelConfig,
 	}
 	for _, resolved := range models {
 		model := resolved.Config
-		if model.Spec.ActorJWT != nil {
-			if _, err := ActorJWTEnvironment(resolved); err != nil {
+		if ModelGatewayCredential(model.Spec) != "" {
+			if _, err := GatewayCredentialEnvironment(resolved); err != nil {
 				return nil, nil, nil, err
 			}
 			_, endpoint, header, prefix := modelCredentialTarget(resolved)
@@ -184,7 +214,13 @@ func CompileCredentials(input *HarnessInput, extraModels []*ResolvedModelConfig,
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			bindings = append(bindings, egress.Credential{Origin: origin.String(), Header: header, Prefix: prefix, ActorJWT: actorJWTSource(model.Spec.ActorJWT)})
+			binding := egress.Credential{Origin: origin.String(), Header: header, Prefix: prefix}
+			if exchange := model.Spec.TokenExchange; exchange != nil {
+				binding.TokenExchange = tokenExchangeSource(exchange)
+			} else {
+				binding.ActorJWT = actorJWTSource(model.Spec.ActorJWT)
+			}
+			bindings = append(bindings, binding)
 			continue
 		}
 		if ptr.Deref(model.Spec.TokenPassthrough, false) || model.Spec.APIKeySecret == "" {
@@ -275,7 +311,7 @@ func modelCredentialTarget(resolved *ResolvedModelConfig) (name, endpoint, heade
 		if spec.Gemini != nil && ptr.Deref(spec.Gemini.BaseURL, "") != "" {
 			endpoint = *spec.Gemini.BaseURL
 		}
-		if spec.ActorJWT != nil {
+		if ModelGatewayCredential(spec) != "" {
 			header, prefix = "authorization", "Bearer "
 		}
 	case v1alpha3.ModelProviderMistral:
@@ -380,7 +416,7 @@ func VertexHostname(location string) string {
 // own credential header. The same target defines the gateway's replacement rule.
 func ModelCredentialHeaders(resolved *ResolvedModelConfig) map[string]string {
 	spec := resolved.Config.Spec
-	if spec.APIKeySecret == "" && spec.ActorJWT == nil {
+	if spec.APIKeySecret == "" && ModelGatewayCredential(spec) == "" {
 		return spec.DefaultHeaders
 	}
 	_, _, header, prefix := modelCredentialTarget(resolved)
@@ -394,26 +430,28 @@ func ModelCredentialHeaders(resolved *ResolvedModelConfig) map[string]string {
 	return headers
 }
 
-// ActorJWTEnvironment supplies the existing SDK credential placeholder for an
-// Actor-authenticated model. The token itself is owned by Substrate's gateway.
-func ActorJWTEnvironment(resolved *ResolvedModelConfig) (corev1.EnvVar, error) {
+// GatewayCredentialEnvironment supplies the existing SDK credential placeholder
+// for a model whose credential the gateway derives from the Actor's identity
+// (actorJwt or tokenExchange). The token itself is owned by Substrate's gateway.
+func GatewayCredentialEnvironment(resolved *ResolvedModelConfig) (corev1.EnvVar, error) {
 	spec := resolved.Config.Spec
+	field := ModelGatewayCredential(spec)
 	switch spec.Provider {
 	case v1alpha3.ModelProviderBedrock:
-		return corev1.EnvVar{}, NewValidationError("Bedrock requires AWS credentials and does not support actorJwt")
+		return corev1.EnvVar{}, NewValidationError("Bedrock requires AWS credentials and does not support %s", field)
 	case v1alpha3.ModelProviderOllama:
-		return corev1.EnvVar{}, NewValidationError("%s does not support actorJwt", spec.Provider)
+		return corev1.EnvVar{}, NewValidationError("%s does not support %s", spec.Provider, field)
 	}
-	if spec.TokenPassthrough != nil || spec.APIKeySecret != "" || spec.APIKeySecretKey != "" {
-		return corev1.EnvVar{}, NewValidationError("actorJwt, apiKeySecret and tokenPassthrough are mutually exclusive")
+	if spec.TokenPassthrough != nil || spec.APIKeySecret != "" || spec.APIKeySecretKey != "" || (spec.ActorJWT != nil && spec.TokenExchange != nil) {
+		return corev1.EnvVar{}, NewValidationError("actorJwt, apiKeySecret, tokenExchange and tokenPassthrough are mutually exclusive")
 	}
 	name, endpoint, header, _ := modelCredentialTarget(resolved)
 	if name == "" || endpoint == "" || header == "" {
-		return corev1.EnvVar{}, NewValidationError("ModelConfig %q actorJwt requires a provider with a credential header and endpoint", resolved.Config.Name)
+		return corev1.EnvVar{}, NewValidationError("ModelConfig %q %s requires a provider with a credential header and endpoint", resolved.Config.Name, field)
 	}
 	for key := range spec.DefaultHeaders {
 		if strings.EqualFold(key, header) {
-			return corev1.EnvVar{}, NewValidationError("defaultHeaders cannot override the actorJwt credential header %q", header)
+			return corev1.EnvVar{}, NewValidationError("defaultHeaders cannot override the %s credential header %q", field, header)
 		}
 	}
 	return corev1.EnvVar{Name: name, Value: CredentialPlaceholder}, nil
@@ -425,4 +463,16 @@ func actorJWTSource(config *v1alpha3.ActorJWT) *egress.ActorJWT {
 		expiration = *config.ExpirationSeconds
 	}
 	return &egress.ActorJWT{Audiences: slices.Clone(config.Audiences), ExpirationSeconds: expiration}
+}
+
+func tokenExchangeSource(config *v1alpha3.TokenExchange) *egress.TokenExchange {
+	source := &egress.TokenExchange{
+		TokenURL: config.TokenURL, Subject: *actorJWTSource(&config.SubjectActorJWT),
+		Audiences: slices.Clone(config.Audiences), Resources: slices.Clone(config.Resources), Scopes: slices.Clone(config.Scopes),
+		RequestedTokenType: ptr.Deref(config.RequestedTokenType, ""),
+	}
+	for _, parameter := range config.AdditionalParameters {
+		source.AdditionalParameters = append(source.AdditionalParameters, egress.TokenExchangeParameter{Name: parameter.Name, Value: parameter.Value})
+	}
+	return source
 }

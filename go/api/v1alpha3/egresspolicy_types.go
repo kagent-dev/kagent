@@ -51,7 +51,7 @@ type EgressDestination struct {
 
 // EgressRule replaces one request header with a prefix and credential on every
 // request to the destination's origin.
-// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt;credentialProvider
+// +kubebuilder:validation:ExactlyOneOf=secretKeyRef;actorJwt;credentialProvider;tokenExchange
 type EgressRule struct {
 	// Header is the request header carrying the credential, for example
 	// Authorization or X-API-Key.
@@ -79,6 +79,10 @@ type EgressRule struct {
 	// provider or the credential exists.
 	// +optional
 	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
+	// TokenExchange authenticates with a token the gateway obtains by exchanging
+	// the executing Actor's JWT at a token endpoint.
+	// +optional
+	TokenExchange *TokenExchange `json:"tokenExchange,omitempty"`
 }
 
 // EgressCredentialProvider names one credential of an external credential provider.

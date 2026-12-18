@@ -37,6 +37,24 @@ const policy: EgressPolicy = {
           ],
         },
         { origin: "https://*.example.org" },
+        {
+          origin: "https://cloud.example.com",
+          rules: [
+            {
+              header: "Authorization",
+              prefix: "Bearer ",
+              tokenExchange: {
+                tokenUrl: "https://sts.example.com/v1/token",
+                subjectActorJwt: { audiences: ["sts"], expirationSeconds: 600 },
+                audiences: ["cloud"],
+                resources: ["https://cloud.example.com"],
+                scopes: ["read", "write"],
+                requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
+                additionalParameters: [{ name: "options", value: "{}" }],
+              },
+            },
+          ],
+        },
         { origin: "https://git.example.com", rules: [{ header: "Authorization", prefix: "token ", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } }] },
       ],
     },
@@ -229,6 +247,35 @@ describe("rule issues", () => {
     const row = destination("https://a.example.com", good, bad);
     expect(draftFieldIssues(draftWith(row))).toEqual([
       { field: ruleFieldKey(row.id, bad.id, "audiences"), message: "Add at least one audience." },
+    ]);
+  });
+
+  it("files a token exchange's problems under the field that fixes each", () => {
+    const bad = rule({
+      auth: "tokenExchange",
+      header: "Authorization",
+      tokenUrl: "http://sts.example.com/token?x=1",
+      audiences: [],
+      resources: ["not a uri"],
+      scopes: ["a\"b"],
+      additionalParameters: [{ name: "scope", value: "read" }],
+    });
+    const row = destination("https://a.example.com", bad);
+    expect(draftFieldIssues(draftWith(row))).toEqual([
+      { field: ruleFieldKey(row.id, bad.id, "tokenUrl"), message: "The token URL must start with https:// and have no query or fragment." },
+      { field: ruleFieldKey(row.id, bad.id, "audiences"), message: "Add at least one audience." },
+      { field: ruleFieldKey(row.id, bad.id, "resources"), message: "Each resource must be an absolute URI without a fragment." },
+      { field: ruleFieldKey(row.id, bad.id, "scopes"), message: "A scope can't have spaces, quotes or backslashes." },
+      { field: ruleFieldKey(row.id, bad.id, "auth"), message: "The scope parameter is set by its own field." },
+    ]);
+  });
+
+  it("writes a token exchange with only the fields that are set", () => {
+    const card = rule({ auth: "tokenExchange", header: "Authorization", tokenUrl: " https://sts.example.com/token ", audiences: ["sts"] });
+    const draft = draftWith(destination("https://a.example.com", card));
+    expect(draftFieldIssues(draft)).toEqual([]);
+    expect(resourceFromDraft(draft).spec.destinations[0].rules).toEqual([
+      { header: "Authorization", tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } },
     ]);
   });
 
