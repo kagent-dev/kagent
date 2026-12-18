@@ -141,6 +141,19 @@ also applies to HTTP MCP and A2A. Invalid actor credentials cannot fall back to
 user authentication. See the
 [A2A gateway](a2a-gateway.md) for the runtime boundary.
 
+### CLI authentication
+
+The stock `kagent` CLI sends only `x-user-id` from `--user-id`, which
+trusted-proxy mode ignores. Binaries that embed `go/core/cli` add bearer tokens
+with unary interceptors passed to `cli.WithGRPCDialOptions`.
+`kagent sandbox proxy` tunnels are HTTP/2 CONNECT requests that gRPC
+interceptors never see. Before opening each tunnel, the proxy makes a
+`GetSandbox` call, captures the `authorization` metadata the interceptors attach,
+and sends those values as the CONNECT request's `Authorization` header, so
+refreshed tokens apply to new tunnels. Credentials from
+`grpc.WithPerRPCCredentials` are not visible to interceptors and are not sent on
+tunnels.
+
 ## Deployment configuration
 
 oauth2-proxy is an optional dependency in

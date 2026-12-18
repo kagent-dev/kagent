@@ -113,6 +113,7 @@ config:
   substrate:
     apiEndpoint: dns:///api.ate-system.svc:443
     routerUrl: https://atenet-router.ate-system.svc:443
+    routerConnectUrl: https://atenet-router.ate-system.svc:8444
   # Getting-started installs answer grpcurl without local proto files.
   # Reflection still requires whatever authentication the operator configures.
   server:
