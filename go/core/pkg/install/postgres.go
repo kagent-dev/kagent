@@ -59,7 +59,7 @@ func (p Postgres) Manifest() (string, error) {
 		"${SUBSTRATE_NAMESPACE}", substrateNamespace, "${POSTGRES_IMAGE}", p.Image).Replace(manifest), nil
 }
 
-// SetupScript returns core, Substrate and additional application setup in one transaction.
+// SetupScript returns Kagent, Substrate and additional application setup in one transaction.
 func (p Postgres) SetupScript() SQLScript {
 	var sql strings.Builder
 	sql.WriteString("BEGIN;\n" + kagentsetup.SQL() + "\n" + substratesetup.SQL() + "\n")

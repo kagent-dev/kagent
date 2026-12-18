@@ -112,7 +112,7 @@ type sqlCheck struct {
 // TestNoCrossTrackDDL verifies that no migration track modifies tables owned
 // by another track. Each track must only ALTER or index its own tables.
 func TestNoCrossTrackDDL(t *testing.T) {
-	tracks := []string{"core", "vector"}
+	tracks := []string{"core", "vector", "anthropic"}
 
 	// Build the ownership map for each track.
 	owned := make(map[string]map[string]string, len(tracks))
@@ -204,7 +204,7 @@ func schemaViolations(sql string) []string {
 // selects the schema; a hard-coded one breaks any deployment that runs the track
 // in a different schema.
 func TestSchemaAgnosticSQL(t *testing.T) {
-	tracks := []string{"core", "vector"}
+	tracks := []string{"core", "vector", "anthropic"}
 	for _, track := range tracks {
 		sub, err := fs.Sub(migrations.FS, track)
 		if err != nil {
