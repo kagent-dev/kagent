@@ -288,7 +288,7 @@ func TestToolCallSplitsTheMCPName(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &recordingSink{}
-			if _, err := emitEvent(Event{Kind: EventToolActivity, ToolID: "toolu_1", ToolName: tc.name, ToolPhase: "started"}, sink, false); err != nil {
+			if _, err := NewProcessDriver(ProcessConfig{}).emitEvent(Event{Kind: EventToolActivity, ToolID: "toolu_1", ToolName: tc.name, ToolPhase: "started"}, sink, false); err != nil {
 				t.Fatal(err)
 			}
 			if len(sink.calls) != 1 {
