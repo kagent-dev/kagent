@@ -110,5 +110,6 @@ func (s *Service) Resolve(ctx context.Context) (*apiv1.ResolveAgentIdentityRespo
 		},
 		SessionId:       session.GetId(),
 		RuntimeRevision: session.GetPreparedRevision(),
+		Creator:         session.GetCreator(),
 	}, nil
 }

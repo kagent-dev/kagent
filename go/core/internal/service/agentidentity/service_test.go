@@ -20,6 +20,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
 type identityStore struct {
@@ -92,7 +93,8 @@ func TestResolveAgentIdentity(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			id := uuid.NewString()
-			store := &identityStore{session: &apiv1.Session{Id: id, PreparedRevision: "revision", Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}, Uid: "agent-uid"}, A2AAuthority: substrate.ActorHost("team-a", substrate.ActorName(id), "")},
+			store := &identityStore{session: &apiv1.Session{Id: id, PreparedRevision: "revision", Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}, Uid: "agent-uid"}, A2AAuthority: substrate.ActorHost("team-a", substrate.ActorName(id), ""),
+				Creator: auth.PrincipalID("trusted-proxy:https://issuer.example", "alice@example.com")},
 				revision: &database.RuntimeRevision{Revision: "revision", Namespace: "team-a", AgentName: "assistant", AgentUID: "agent-uid"}}
 			agent := &v1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "assistant", UID: "agent-uid",
 				Labels: map[string]string{"team": "payments"}, Annotations: map[string]string{"description": "on-call helper", "kubectl.kubernetes.io/last-applied-configuration": `{"spec":{"example":"operator-supplied"}}`}}}
@@ -126,6 +128,7 @@ func TestResolveAgentIdentity(t *testing.T) {
 			require.Equal(t, agent.Annotations, result.Agent.Annotations)
 			require.Equal(t, store.session.Id, result.SessionId)
 			require.Equal(t, "revision", result.RuntimeRevision)
+			require.Equal(t, store.session.Creator, result.Creator)
 		})
 	}
 }

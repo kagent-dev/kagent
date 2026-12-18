@@ -26,7 +26,8 @@ spec:
 ```
 
 The response contains the current Agent's namespace, name, UID, labels, and
-annotations, alongside the bound Session ID and its pinned runtime revision:
+annotations, alongside the bound Session ID, its pinned runtime revision, and
+the principal ID of the Session's creator:
 
 ```json
 {
@@ -38,7 +39,8 @@ annotations, alongside the bound Session ID and its pinned runtime revision:
     "annotations": {"description": "Ticket triage"}
   },
   "sessionId": "<Session UUID>",
-  "runtimeRevision": "<Runtime revision digest>"
+  "runtimeRevision": "<Runtime revision digest>",
+  "creator": "<Principal ID of the Session creator>"
 }
 ```
 
@@ -57,6 +59,14 @@ and annotation edits on the same Agent UID are visible immediately.
 revision stays pinned even when the Agent's current configuration changes; live
 labels and annotations do not describe a snapshot of that revision. Returning
 the Session ID does not grant access to the Session API or its conversation.
+
+`creator` is the principal ID that kagent stored as the Session's creator: the
+caller that created the Session, or the creator of the ScheduledRun that
+started it. It lets a service that holds the Actor token, such as a gateway,
+attribute the Actor's requests to that principal for authorization or audit. It
+names the initiator and grants no authority. The principal ID encodes the
+caller's authority and subject, for example a user's UPN in trusted-proxy mode,
+so every service that can obtain a token for this audience can read it.
 
 The shared authentication interceptor selects the metadata verifier only for
 this RPC. It requires exactly one Bearer credential and passes the verified

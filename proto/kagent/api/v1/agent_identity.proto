@@ -29,4 +29,6 @@ message ResolveAgentIdentityResponse {
   string session_id = 2;
   // Immutable runtime revision pinned to that Session.
   string runtime_revision = 3;
+  // Principal ID recorded as that Session's creator.
+  string creator = 4;
 }
