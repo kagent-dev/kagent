@@ -17,6 +17,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // The suite installs the release default: the controller serves TLS beside its
@@ -38,7 +39,7 @@ func TestExclusiveControlPlaneTLSOptIn(t *testing.T) {
 	for _, harness := range e2eHarnesses() {
 		fixture := newInteractionFixture(t, harness, target, startInteractionMock(t))
 		_, _, task := fixture.send(t, "What is 2+2?")
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s task failed: %s", harness.runtimeLabel, taskText(task))
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s task failed: %s", harness.runtimeLabel, e2efixture.TaskText(task))
 		assertActorSuspended(t, fixture)
 		read, err := fixture.sessions.GetSession(fixture.ctx, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
 		require.NoError(t, err)
@@ -78,7 +79,7 @@ func TestExclusiveControlPlaneTLSOptIn(t *testing.T) {
 			t.Run("Given a Session built on the plaintext control-plane URL, when a caller sends a turn after runtimes move to HTTPS, assert that the turn completes on the original revision", func(t *testing.T) {
 				_, _, task := conversation.send(t, "What is 2+2?")
 
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task after the URL change failed: %s", taskText(task))
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task after the URL change failed: %s", e2efixture.TaskText(task))
 				read, err := conversation.sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: conversation.sessionID})
 				require.NoError(t, err)
 				require.Equal(t, session.revision, read.GetSession().GetPreparedRevision())
@@ -90,7 +91,7 @@ func TestExclusiveControlPlaneTLSOptIn(t *testing.T) {
 
 				_, _, task := conversation.send(t, "What is 2+2?")
 
-				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task over the TLS listener failed: %s", taskText(task))
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "task over the TLS listener failed: %s", e2efixture.TaskText(task))
 			})
 		})
 	}

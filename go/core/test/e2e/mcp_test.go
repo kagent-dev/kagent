@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const (
@@ -94,7 +95,7 @@ func TestMCPAgentInvocation(t *testing.T) {
 		target := interactionTarget(t)
 		// Prepare only the Agent. The first MCP invocation must create its Session.
 		agentName := createInteractionTemplate(t, harness, startInteractionMock(t))
-		conn := newControllerConn(t, target)
+		conn := e2efixture.Conn(t, target)
 		sessions := apiv1.NewSessionServiceClient(conn)
 		ctx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e")
 		endpoint := mcpEndpoint(t)
@@ -147,7 +148,7 @@ func TestMCPAgentInvocation(t *testing.T) {
 				t.Cleanup(func() {
 					cleanupCtx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 					defer cancel()
-					require.NoError(t, deleteIdleSession(cleanupCtx, sessions, sessionID))
+					require.NoError(t, e2efixture.DeleteIdleSession(cleanupCtx, sessions, sessionID))
 				})
 				require.Equal(t, sessionID, first["context_id"])
 				stored, err := sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: sessionID})
@@ -275,7 +276,7 @@ func TestMCPCheckpointFork(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), time.Minute)
 			defer cancel()
-			if err := deleteIdleSession(ctx, fixture.sessions, forkID); err != nil {
+			if err := e2efixture.DeleteIdleSession(ctx, fixture.sessions, forkID); err != nil {
 				t.Errorf("delete fork Session: %v", err)
 			}
 		})
