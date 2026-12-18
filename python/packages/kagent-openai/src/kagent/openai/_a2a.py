@@ -12,7 +12,7 @@ import os
 from collections.abc import Callable
 
 from a2a.types import AgentCard
-from agents import Agent, set_default_openai_api, set_default_openai_client, set_tracing_disabled
+from agents import Agent, RunConfig, set_default_openai_api, set_default_openai_client, set_tracing_disabled
 from google.protobuf.json_format import ParseDict
 from kagent.core import AsyncControllerClient, KAgentConfig, bootstrap, signal_enabled
 from kagent.core.a2a import A2AServer, KAgentRequestContextBuilder
@@ -154,6 +154,6 @@ class KAgentApp:
         logger.info(f"\n>>> User Query: {task}")
 
         # Run the agent
-        result = await Runner.run(agent, task)
+        result = await Runner.run(agent, task, run_config=RunConfig(workflow_name=agent.name))
 
         logger.info(f">>> Agent Response: {result.final_output}")
