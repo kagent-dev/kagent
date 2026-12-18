@@ -33,6 +33,8 @@ test("live: schedule configuration persists through the browser and controller",
     }
     await page.getByTestId("schedule-time").fill("09:00");
     await page.getByTestId("schedule-timezone").getByRole("combobox").fill("America/New_York");
+    await page.getByTestId("schedule-timeout-unit").click();
+    await page.getByTitle("seconds", { exact: true }).click();
     await page.getByTestId("schedule-timeout").fill("90.001");
     await page.getByTestId("schedule-enabled").uncheck();
     await page.getByTestId("schedule-submit").click();

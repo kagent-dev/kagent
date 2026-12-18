@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { referenceLabel } from "@/api/domain/agentTemplates";
 import { Alert, Button, Skeleton, Tooltip, Typography } from "antd";
 import { useTheme, type Theme } from "@emotion/react";
-import { ChevronsDownUp, ChevronsUpDown, FileText, Info, Share2 } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, ExternalLink, FileText, Info, Share2 } from "lucide-react";
 import { useLocation, type To } from "react-router-dom";
 import {
   bindingGroupKind,
@@ -18,6 +18,7 @@ import { ResourceLink } from "@/components/common/ResourceLink";
 import { ClampedText, ToolList } from "@/components/mcp/ToolList";
 import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerToolGroup";
 import { iconControlStyles } from "@/components/agent/controlStyles";
+import { softWrap } from "./softWrap";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, mcpServerTo, paths } from "@/router/routes";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
@@ -30,6 +31,28 @@ const { Text, Paragraph } = Typography;
 const DETAILS_MIN_HEIGHT = 328;
 // The conversation card's content once loaded (name, ID, revision, two buttons), so it loads in place.
 const CONVERSATION_MIN_HEIGHT = 137;
+
+const HARNESS_DOCS_URL = "https://kagent.dev/docs/kagent/latest/agents/agent-harness";
+
+/** A small docs link at the end of a card's label row. `&&` outranks antd's link styles. */
+const docsLink = (theme: Theme) =>
+  ({
+    "&&": {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 4,
+      marginInlineStart: "auto",
+      fontSize: 11,
+      color: theme.color.textMuted,
+      textDecoration: "underline",
+      textDecorationColor: "transparent",
+      textUnderlineOffset: 3,
+      transition: "none",
+    },
+    "&&:hover": { color: theme.color.text, textDecorationColor: `${theme.color.text}80` },
+    "&&:active": { color: theme.color.text, textDecorationColor: "currentColor" },
+    "&&:focus-visible": { outline: `2px solid ${theme.color.textMuted}`, outlineOffset: 2, borderRadius: 2 },
+  }) as const;
 
 /** The list under a server or of sub-agents: unstyled, one row per entry. */
 const toolList = (theme: Theme) =>
@@ -105,10 +128,10 @@ export function AgentContextPanel({
       data-testid="conversation-agent-context"
       css={{
         display: "grid",
-        gap: theme.space(2),
+        gap: theme.space(2.5),
         alignContent: "start",
-        paddingInlineEnd: theme.space(1),
-        paddingBlockEnd: theme.space(4),
+        paddingInlineEnd: theme.space(2.5),
+        paddingBlockEnd: theme.space(2.5),
       }}
     >
       <Field
@@ -133,6 +156,30 @@ export function AgentContextPanel({
           </ResourceLink>
         ) : (
           <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>Not reported</Text>
+        )}
+      </Field>
+
+      <Field
+        label="Harness"
+        hint="How this agent runs: the engine behind it (the built-in kagent engine, Codex or Claude) and the platform's runtime settings."
+        hintLink={{ label: "Read about harnesses", href: HARNESS_DOCS_URL }}
+      >
+        {harnessRef && namespace ? (
+          <ResourceLink
+            mono
+            css={linkCss}
+            to={buildPath(paths.harness, { namespace, name: harnessRef })}
+            state={back}
+            icon={resourceIcons.harness}
+            tooltip="Open the Harness this agent runs on"
+            data-testid="conversation-agent-context-harness"
+          >
+            {`${namespace}/${harnessRef}`}
+          </ResourceLink>
+        ) : (
+          <Text data-testid="conversation-agent-context-harness" css={{ color: theme.color.textMuted, fontSize: 12 }}>
+            Not reported
+          </Text>
         )}
       </Field>
 
@@ -165,29 +212,6 @@ export function AgentContextPanel({
         )}
       </Field>
 
-      <Field
-        label="Harness"
-        hint="How this agent runs: the engine behind it (the built-in kagent engine, Codex or Claude) and the platform's runtime settings."
-      >
-        {harnessRef && namespace ? (
-          <ResourceLink
-            mono
-            css={linkCss}
-            to={buildPath(paths.harness, { namespace, name: harnessRef })}
-            state={back}
-            icon={resourceIcons.harness}
-            tooltip="Open the Harness this agent runs on"
-            data-testid="conversation-agent-context-harness"
-          >
-            {`${namespace}/${harnessRef}`}
-          </ResourceLink>
-        ) : (
-          <Text data-testid="conversation-agent-context-harness" css={{ color: theme.color.textMuted, fontSize: 12 }}>
-            Not reported
-          </Text>
-        )}
-      </Field>
-
       {/* The skeleton holds a typical template's height; the loaded cards take only what they need. */}
       {loading ? (
         <Skeleton
@@ -207,7 +231,7 @@ export function AgentContextPanel({
       ) : spec ? (
         <div
           data-testid="conversation-agent-context-spec"
-          css={{ display: "grid", gap: theme.space(2) }}
+          css={{ display: "grid", gap: theme.space(2.5) }}
         >
           <Field label="Model" hint="The ModelConfig that determines which LLM provider and model to use.">
             {spec.modelConfig?.name ? (
@@ -289,7 +313,7 @@ export function AgentContextPanel({
                 css={{ "&&": { margin: 0 }, fontSize: 12, color: theme.color.textMuted, whiteSpace: "pre-wrap" }}
                 ellipsis={{ rows: 8, expandable: true, symbol: "more" }}
               >
-                {spec.systemPrompt}
+                {softWrap(spec.systemPrompt)}
               </Paragraph>
             </Field>
           ) : spec.systemPromptFrom ? (
@@ -388,8 +412,8 @@ function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
 function toolCountLabel({ allTools, selected, discovered }: ServerToolGroup): string {
   const total = discovered?.length;
   const tools = (n: number) => (n === 1 ? "tool" : "tools");
-  if (allTools) return total ? `All ${total}` : "All tools";
-  return total ? `${selected.length} of ${total}` : `${selected.length} ${tools(selected.length)}`;
+  if (allTools) return total ? `All ${total} ${tools(total)}` : "All tools";
+  return total ? `${selected.length} of ${total} ${tools(total)}` : `${selected.length} ${tools(selected.length)}`;
 }
 
 /** One MCP server's tools, as a collapsible group; the server name in the header is a link. */
@@ -415,20 +439,32 @@ function ServerTools({
       name={group.ref}
       open={open}
       onToggle={onToggle}
-      count={toolCountLabel(group)}
       testId="conversation-agent-context-server"
       heading={
-        <ResourceLink
-          mono
-          to={to}
-          state={back}
-          icon={resourceIcons.mcpServer}
-          aria-label={`Open MCP server ${group.ref}`}
-          data-testid="conversation-agent-context-server"
-          css={{ justifySelf: "start" }}
-        >
-          {group.ref}
-        </ResourceLink>
+        // The count sits under the name so the name has the panel's width, and the name breaks only after its namespace.
+        <span css={{ display: "grid", minWidth: 0 }}>
+          <ResourceLink
+            mono
+            to={to}
+            state={back}
+            icon={resourceIcons.mcpServer}
+            aria-label={`Open MCP server ${group.ref}`}
+            data-testid="conversation-agent-context-server"
+            css={{ justifySelf: "start", overflowWrap: "anywhere" }}
+          >
+            {group.ref.split(/(?<=\/)/).map((part) => (
+              <span key={part} css={{ whiteSpace: "nowrap" }}>
+                {part}
+              </span>
+            ))}
+          </ResourceLink>
+          <span
+            data-testid="conversation-agent-context-server-count"
+            css={{ paddingInlineStart: 20, fontSize: 11, lineHeight: "16px", fontVariantNumeric: "tabular-nums" }}
+          >
+            {toolCountLabel(group)}
+          </span>
+        </span>
       }
     >
       {names.length ? (
@@ -501,11 +537,14 @@ function SubAgentRow({
 function Field({
   label,
   hint,
+  hintLink,
   action,
   children,
 }: {
   label: string;
   hint?: string;
+  /** A docs page, linked at the label row's far end. */
+  hintLink?: { label: string; href: string };
   /** A control for the whole card, at the label row's far end. */
   action?: React.ReactNode;
   children: React.ReactNode;
@@ -529,7 +568,10 @@ function Field({
           {label}
         </Text>
         {hint ? (
-          <Tooltip title={hint} trigger={["hover", "focus"]}>
+          <Tooltip
+            title={hint}
+            trigger={["hover", "focus"]}
+          >
             <Info
               size={12}
               role="img"
@@ -539,6 +581,19 @@ function Field({
               css={hintIcon(theme)}
             />
           </Tooltip>
+        ) : null}
+        {hintLink ? (
+          <a
+            href={hintLink.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${hintLink.label} (opens in a new tab)`}
+            data-testid={`conversation-agent-context-docs-${label.toLowerCase().replace(/\s+/g, "-")}`}
+            css={docsLink(theme)}
+          >
+            {hintLink.label}
+            <ExternalLink size={11} aria-hidden />
+          </a>
         ) : null}
         {action ? <span css={{ marginInlineStart: "auto" }}>{action}</span> : null}
       </span>

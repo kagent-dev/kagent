@@ -92,16 +92,24 @@ func finishDeletedSessionTasks(ctx context.Context, tx pgx.Tx, row sessionRow) e
 	}
 	// Cancel only tasks still recorded as active after publishing saved results.
 	// Waiting and terminal tasks keep their historical state.
+	type activeTask struct {
+		Data    []byte
+		Pending [][]byte
+	}
 	tasks, err := queryMany(ctx, tx, `
-		SELECT data FROM session_task WHERE history_id = $1
-		    AND state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
+		SELECT t.data,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
+		FROM session_task t WHERE t.history_id = $1
+		    AND t.state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
 		        'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED')
-	`, pgx.RowTo[[]byte], row.HistoryID)
+	`, pgx.RowToStructByName[activeTask], row.HistoryID)
 	if err != nil {
 		return err
 	}
-	for _, data := range tasks {
-		task, err := unmarshalSessionTask(data)
+	for _, active := range tasks {
+		task, err := currentSessionTask(active.Data, active.Pending)
 		if err != nil {
 			return err
 		}

@@ -5,12 +5,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -34,6 +37,7 @@ type interactionStore interface {
 	RevokeSessionDispatch(context.Context, string, uuid.UUID, string) (bool, error)
 	GetRuntimeRevision(context.Context, string) (*database.RuntimeRevision, error)
 	GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error)
+	GetAcceptedMessage(context.Context, string, string) (string, *a2atype.Message, error)
 	GetSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
 	GetSettledSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
 	ListAgentTasks(context.Context, []string, string, a2atype.TaskState, *time.Time, int, *int) ([]*a2atype.Task, int, error)
@@ -44,6 +48,11 @@ type agentService interface {
 	Get(context.Context, types.NamespacedName) (*v1alpha3.Agent, error)
 }
 
+// crashObserver reads whether Substrate confirms a Session's runtime crashed.
+type crashObserver interface {
+	RuntimeCrashed(context.Context, *apiv1.Session) (bool, error)
+}
+
 // InteractionService owns authorization, Session resolution, and persisted A2A
 // state. It never connects to actors: the gateway owns dispatch and observation.
 // These operations form the persistence boundary for a separate API service.
@@ -51,6 +60,7 @@ type InteractionService struct {
 	store             interactionStore
 	agents            agentService
 	sessions          *Service
+	crashes           crashObserver
 	allowPushHTTP     bool
 	automaticRecovery bool
 	// recoveryWait bounds how long a send waits on the recovery it starts.
@@ -64,8 +74,8 @@ type InteractionService struct {
 // client's retry continues it.
 const sendRecoveryWait = 10 * time.Second
 
-func NewInteractionService(store interactionStore, agents agentService, sessions *Service, allowPushHTTP, automaticRecovery bool) *InteractionService {
-	return &InteractionService{store: store, agents: agents, sessions: sessions, allowPushHTTP: allowPushHTTP, automaticRecovery: automaticRecovery,
+func NewInteractionService(store interactionStore, agents agentService, sessions *Service, crashes crashObserver, allowPushHTTP, automaticRecovery bool) *InteractionService {
+	return &InteractionService{store: store, agents: agents, sessions: sessions, crashes: crashes, allowPushHTTP: allowPushHTTP, automaticRecovery: automaticRecovery,
 		recoveryWait: sendRecoveryWait, dispatchWait: 10 * time.Second}
 }
 
@@ -225,7 +235,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 		if req.Config != nil {
 			historyLength = req.Config.HistoryLength
 		}
-		task, err := s.acceptedTask(ctx, session.Id, initialID, historyLength)
+		task, err := s.acceptedTask(ctx, session.Id, req.Message, historyLength)
 		if err != nil {
 			return nil, err
 		}
@@ -337,6 +347,33 @@ var ErrRuntimeRecovering = a2atype.NewError(a2atype.ErrUnsupportedOperation, "in
 // occurred, or an unused dispatch was revoked before the runtime persisted it.
 var ErrSendNotAccepted = a2atype.NewError(a2atype.ErrUnsupportedOperation, "input was not accepted; retry after the session becomes available").
 	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED", "retryAfterMs": "100"})
+
+// Reasons a send's ErrorInfo metadata carries once the runtime may have accepted
+// the input and then returned no result for it. Clients tell them apart from
+// other internal errors; both leave the turn's result to the task and its push.
+const (
+	// ReasonRuntimeCrashed says Substrate confirmed the runtime crashed, so the
+	// turn will not finish.
+	ReasonRuntimeCrashed = "KAGENT_RUNTIME_CRASHED"
+	// ReasonRuntimeUnavailable says the runtime failed without a result and a
+	// crash is not confirmed, so the turn may still finish. It covers a lost
+	// connection and a failure the runtime reported without an A2A reason.
+	ReasonRuntimeUnavailable = "KAGENT_RUNTIME_UNAVAILABLE"
+)
+
+// ErrRuntimeCrashed answers a send whose runtime crashed mid-turn.
+var ErrRuntimeCrashed = a2atype.NewError(a2atype.ErrInternalError, "The runtime crashed before this turn completed.").
+	WithErrorInfoMeta(map[string]string{"reason": ReasonRuntimeCrashed})
+
+// RuntimeCrashed reports whether Substrate confirms that the runtime of the
+// message's Session crashed. It only reads; settling the turn is left to recovery.
+func (s *InteractionService) RuntimeCrashed(ctx context.Context, agent types.NamespacedName, message *a2atype.Message) (bool, error) {
+	session, err := s.messageSession(ctx, agent, message)
+	if err != nil {
+		return false, err
+	}
+	return s.crashes.RuntimeCrashed(ctx, session)
+}
 
 // RevokeSend releases an unused attempt. A true result proves that the input was
 // not accepted, allowing the gateway to distinguish rejection from uncertainty.
@@ -629,12 +666,44 @@ func interactionStoreError(ctx context.Context, err error) error {
 }
 
 // acceptedTask recovers an admitted first message without dispatching it again.
-func (s *InteractionService) acceptedTask(ctx context.Context, sessionID, messageID string, historyLength *int) (*a2atype.Task, error) {
-	task, err := s.store.GetSessionTaskByMessage(ctx, sessionID, "", messageID)
+func (s *InteractionService) acceptedTask(ctx context.Context, sessionID string, message *a2atype.Message, historyLength *int) (*a2atype.Task, error) {
+	// A boundary on the first save accepts the input before public history includes it.
+	taskID, saved, err := s.store.GetAcceptedMessage(ctx, sessionID, message.ID)
+	if err != nil {
+		return nil, interactionStoreError(ctx, err)
+	}
+	original, err := openingContent(saved)
+	if err != nil {
+		return nil, interactionStoreError(ctx, err)
+	}
+	retry, err := openingContent(message)
+	if err != nil {
+		return nil, a2atype.ErrInvalidParams
+	}
+	if !proto.Equal(original, retry) {
+		return nil, interactionStoreError(ctx, database.ErrIdempotencyConflict)
+	}
+	task, err := s.store.GetSessionTask(ctx, sessionID, taskID, historyLength)
 	if err != nil {
 		return nil, interactionStoreError(ctx, err)
 	}
 	return shapeTask(task, historyLength, true), nil
+}
+
+// Routing IDs and the gateway timeline stamp can be assigned after the first send.
+func openingContent(message *a2atype.Message) (proto.Message, error) {
+	content := *message
+	content.ContextID, content.TaskID = "", ""
+	content.Metadata = maps.Clone(message.Metadata)
+	delete(content.Metadata, apia2a.TimelinePositionMetadataKey)
+	if len(content.Metadata) == 0 {
+		content.Metadata = nil
+	}
+	req, err := pbconv.ToProtoSendMessageRequest(&a2atype.SendMessageRequest{Message: &content})
+	if err != nil {
+		return nil, err
+	}
+	return req.Message, nil
 }
 
 func (s *InteractionService) taskSession(ctx context.Context, agent types.NamespacedName, verb auth.Verb, taskID a2atype.TaskID) (*apiv1.Session, error) {

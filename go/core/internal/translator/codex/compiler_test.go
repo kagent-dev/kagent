@@ -110,6 +110,40 @@ func TestCompileProviderCredentials(t *testing.T) {
 	}
 }
 
+func TestCompileOpenAIReasoningEffort(t *testing.T) {
+	responses := v1alpha3.OpenAIAPIFormatResponses
+	scenarios := []struct {
+		name   string
+		effort *v1alpha3.OpenAIReasoningEffort
+		want   json.RawMessage
+	}{
+		{"Given no reasoning effort, when compiling, assert that runtime config omits effort", nil, nil},
+		{"Given medium reasoning effort, when compiling, assert that runtime config carries medium", new(v1alpha3.OpenAIReasoningEffort("medium")), json.RawMessage(`"medium"`)},
+		{"Given explicit none, when compiling, assert that runtime config preserves none", new(v1alpha3.OpenAIReasoningEffort("none")), json.RawMessage(`"none"`)},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			model := v1alpha3.ModelConfigSpec{
+				Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-5.2-codex",
+				APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+				OpenAI: &v1alpha3.OpenAIConfig{APIFormat: &responses, ReasoningEffort: scenario.effort},
+			}
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			result, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(result.ConfigJSON, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if got := wire["reasoning_effort"]; !bytes.Equal(got, scenario.want) {
+				t.Fatalf("reasoning_effort = %s, want %s", got, scenario.want)
+			}
+		})
+	}
+}
+
 func TestCompileAllowsRuntimeOTELEndpoint(t *testing.T) {
 	responses := v1alpha3.OpenAIAPIFormatResponses
 	model := v1alpha3.ModelConfigSpec{
@@ -258,7 +292,7 @@ func testInput(t *testing.T, modelSpec v1alpha3.ModelConfigSpec, secretData map[
 	t.Helper()
 	harness := &translator.HarnessConfiguration{Name: "codex", Namespace: "test", Source: metav1.ObjectMeta{Name: "codex", Namespace: "test", UID: "harness"}, Spec: v1alpha3.HarnessSpec{
 		Codex: &v1alpha3.CodexHarness{}, Workload: v1alpha3.HarnessWorkload{Image: new("example.com/codex@sha256:" + strings.Repeat("a", 64))},
-		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
+		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
 	}}
 	template := &translator.TemplateConfiguration{Name: "assistant", Namespace: "test", Source: &metav1.ObjectMeta{Name: "assistant", Namespace: "test", UID: "template"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: "model"}, Description: "assistant"}}
 	model := &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "model", Namespace: "test", UID: "model"}, Spec: modelSpec}
@@ -296,7 +330,7 @@ func TestCompileRuntimeTelemetry(t *testing.T) {
 	// Changing the Harness name must not change the Agent runtime identity.
 	want := tracing.RuntimeTelemetry{
 		Runtime: tracing.RuntimeCodex, AgentName: "runnable-agent", AgentNamespace: "test",
-		Provider: "openai", Model: "gpt-5.2-codex",
+		Provider: "openai", Model: "gpt-5.2-codex", ServerAddress: "api.openai.com", ServerPort: 443,
 		Exporters: &telemetry.Config{Traces: &telemetry.OTLPConfig{Endpoint: "http://collector:4317", Protocol: "grpc"}},
 	}
 	if !reflect.DeepEqual(config.RuntimeTelemetry, want) {

@@ -95,7 +95,7 @@ export function DeleteModal({ confirmation: { isDeleting, confirm, title, messag
   return (
     <Modal open={open} afterClose={afterClose} title={title} onOk={() => void confirm(onClose)} onCancel={onClose}
       okText={okText} okButtonProps={{ danger: true }} confirmLoading={isDeleting}
-      cancelText="Keep" cancelButtonProps={{ disabled: isDeleting }} closable={!isDeleting}
+      cancelText="Cancel" cancelButtonProps={{ disabled: isDeleting }} closable={!isDeleting}
       mask={{ closable: !isDeleting }} keyboard={!isDeleting}>
       {message}
     </Modal>

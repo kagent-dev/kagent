@@ -5,7 +5,7 @@ description: Prepare and open GitHub pull requests with clear titles and descrip
 
 # Create GitHub pull requests
 
-Give reviewers a concise explanation of the problem, the resulting behavior, and why the change works. Use Mermaid to show how the relevant pieces work together, with diagrams collapsed by default.
+Give reviewers a concise explanation of the problem, the resulting behavior, and why the change works, in the sections of the repository's PR template.
 
 ## Scope and authorization
 
@@ -18,15 +18,33 @@ Give reviewers a concise explanation of the problem, the resulting behavior, and
 
 Read applicable repository instructions and PR templates. Establish the intended repository, base, and head; inspect the complete branch diff against the base, relevant code and callers, and actual validation results. Distinguish committed changes from uncommitted work so the description matches what the PR will contain.
 
-Use the available `eitan-voice` skill when writing on Eitan's behalf. Keep the body direct and conversational: lead with the concrete problem and resulting behavior, then explain the mechanism or tradeoff that a reviewer needs to understand. A before/after example helps when the trigger is not obvious. Include relevant checks that actually ran. Do not invent testing or narrate every changed file.
+Write the body in the sections of the PR template (`.github/pull_request_template.md`), keeping its headings and order:
+
+- **Motivation**: the concrete problem and why it matters.
+- **Changes**: the resulting behavior and the mechanism or tradeoff a reviewer needs to understand, as concise bullets. A before/after example helps when the trigger is not obvious.
+- **Release notes**: user-facing or breaking changes and upgrade steps, as concise bullets, or `None`.
+- **Testing**: new or changed tests and manual verification that actually ran. Do not list CI checks that run anyway.
+- **Review notes**: from the `pr-review` author-mode review described below.
+
+Use the available `eitan-voice` skill when writing on Eitan's behalf. Keep the writing direct and conversational. Do not invent testing or narrate every changed file.
 
 In PR descriptions and completion messages, omit lists or caveats about verification that was skipped, unavailable, or blocked by the local environment. Do not imply those checks passed. Report concrete defects, meaningful failed checks, or blockers that require action; avoid routine accounts of verification attempts.
 
 Follow repository title conventions and required templates. Otherwise use a concrete action in the title and only enough structure to help the reader. When scope changes, rewrite the title and body around the final implementation.
 
-## Explain interactions with collapsed Mermaid
+## Self-review before opening
 
-Default to including a diagram when the change involves component interactions, data flow, or lifecycle behavior. Trace the actual flow before drawing it. For a trivial edit with no meaningful interaction to explain, omit the diagram unless the user asks for one.
+Before opening a PR, review the branch with the `pr-review` skill in author mode. Reuse an author-mode review from this session instead of repeating it:
+
+- If HEAD is the reviewed commit and the working tree was clean then and is clean now, skip the review.
+- If the reviewed commit is an ancestor of HEAD (`git merge-base --is-ancestor <reviewed-sha> HEAD`) and the merge base with the base branch is unchanged, review only `git diff <reviewed-sha>` plus untracked files.
+- Otherwise, for example after a rebase or amend, or with no earlier review, review the full branch diff against its base.
+
+Fix `P0` findings before opening the PR. Fix each `P1` finding or record it under "Intentional trade-offs". Fill the template's "Review notes" from the review: tick the self-review box with your agent and model, list where reviewers should focus, and record deliberate choices under "Intentional trade-offs".
+
+## Explain complex flows with collapsed Mermaid
+
+Add a Mermaid diagram if needed to show complex flows, collapsed at the end of "Changes". Trace the actual flow before drawing it.
 
 - Show the smallest relevant set of components and boundaries. Label arrows with the operation or data they carry; a list of modified files connected by arrows is not an explanation.
 - Use a flowchart for relationships or data flow, a sequence diagram when ordering or calls and responses matter, and a state diagram when transitions are the point. Include retries, failures, or before/after views when they explain this change.

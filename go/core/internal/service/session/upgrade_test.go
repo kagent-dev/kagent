@@ -165,7 +165,7 @@ func newUpgradeWorkflowFixture(t *testing.T) *upgradeWorkflowFixture {
 	t.Helper()
 	store, session := lifecycleFixture(t)
 	actors := &upgradeTestActors{lifecycleTestActors: &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}}
-	workflow := NewActorWorkflow(store.Client, actors, make(chan struct{}, 1), time.Second, noop.NewMeterProvider())
+	workflow := NewActorWorkflow(store.Client, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	workflow.upgradeSettle = 0
 	session, err := workflow.Create(t.Context(), session)
 	require.NoError(t, err)

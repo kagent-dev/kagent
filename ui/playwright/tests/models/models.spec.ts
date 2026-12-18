@@ -170,7 +170,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
     await expect(page.getByTestId("model-submit")).toHaveAttribute("aria-disabled", "true");
     await page.getByTestId("model-provider").getByRole("combobox").focus();
     await page.getByTestId("model-provider").getByRole("combobox").blur();
-    await expect(page.getByText("Choose a provider.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("Choose a provider.")).toBeVisible();
 
     // Refresh is an icon-only button, named by its label and its tooltip.
     const refresh = page.getByTestId("model-fetch");
@@ -317,14 +317,14 @@ test("models: a configuration is created, read, changed and deleted", async ({
     await expect(rowNamed(page, CREATED)).toHaveCount(1);
   });
 
-  await test.step("9. deleting asks first, and Keep leaves it alone", async () => {
+  await test.step("9. deleting asks first, and Cancel leaves it alone", async () => {
     await page.getByTestId(`row-actions-kagent/${CREATED}`).click();
     await page.getByTestId(`row-delete-kagent/${CREATED}`).click();
     const prompt = dialog(page);
     // The confirmation names the row. "Delete this model configuration?" is no help
     // in a table of five of them, and *which* is the one question the reader has.
     await expect(prompt).toContainText(CREATED);
-    await prompt.getByRole("button", { name: "Keep" }).click();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
     await expect(rowNamed(page, CREATED)).toHaveCount(1);
     // Waited out rather than assumed gone: the dialog stays visible while it animates
     // away, and the next step's click would land on it.

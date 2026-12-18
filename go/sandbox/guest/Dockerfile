@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/go/pkg/mod,rw \
 
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS anthropic-cli
 ARG TARGETARCH
-ARG ANT_VERSION=2.18.0
+ARG ANT_VERSION=2.21.0
 
 WORKDIR /download
 RUN set -eux; \

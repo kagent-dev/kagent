@@ -859,6 +859,10 @@ func deleteIdleSession(ctx context.Context, sessions apiv1.SessionServiceClient,
 			return true, nil
 		case codes.FailedPrecondition:
 			return false, nil
+		case codes.Unavailable:
+			// A controller rollout leaves this connection backing off, and
+			// gRPC fails the call with the last dial error until it reconnects.
+			return false, nil
 		default:
 			return false, err
 		}
@@ -1447,6 +1451,7 @@ type modelRecorder struct {
 
 type recordedModelRequest struct {
 	Method string
+	Path   string
 	Header http.Header
 	Body   []byte
 }
@@ -1467,7 +1472,7 @@ func startModelRecorder(t *testing.T, upstream http.Handler, inspect func(body [
 		}
 		_ = r.Body.Close()
 		recorder.mu.Lock()
-		recorder.requests = append(recorder.requests, recordedModelRequest{Method: r.Method, Header: r.Header.Clone(), Body: body})
+		recorder.requests = append(recorder.requests, recordedModelRequest{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
 		recorder.mu.Unlock()
 		if inspect != nil {
 			if err := inspect(body); err != nil {
@@ -1581,6 +1586,11 @@ func TestAgentA2ACreatesConversation(t *testing.T) {
 		retry := send(initialID)
 		if retry.ContextId != first.ContextId || retry.Id != first.Id {
 			t.Fatalf("retry created another task/conversation: %v vs %v", first, retry)
+		}
+		_, changed := newMessageRequest(t, "What is 3+3?")
+		changed.Tenant, changed.Message.MessageId = fixture.tenant, initialID
+		if _, err := fixture.client.SendMessage(fixture.ctx, changed); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("reused opening ID with changed text: got %v, want %s", err, codes.InvalidArgument)
 		}
 		second := send(uuid.NewString())
 		cleanup(second.ContextId)

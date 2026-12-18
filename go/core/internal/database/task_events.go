@@ -97,6 +97,70 @@ func taskTransition(stored *a2apb.Task, task *a2a.Task, event a2a.Event) (*a2apb
 	return result, update, nil
 }
 
+// currentTask returns the task a stored copy describes once the artifact updates
+// saved after it are applied in order. A streamed chunk is stored as its event
+// alone, so a task being streamed is its stored copy plus these updates.
+func currentTask(data []byte, pending [][]byte) (*a2apb.Task, error) {
+	task := &a2apb.Task{}
+	if err := proto.Unmarshal(data, task); err != nil {
+		return nil, fmt.Errorf("decode stored task: %w", err)
+	}
+	for _, data := range pending {
+		event := &a2apb.StreamResponse{}
+		if err := proto.Unmarshal(data, event); err != nil {
+			return nil, fmt.Errorf("decode stored artifact update: %w", err)
+		}
+		update := event.GetArtifactUpdate()
+		// Any other task event saves the task, leaving no updates to apply.
+		if update == nil || update.TaskId != task.Id || update.ContextId != task.ContextId {
+			return nil, fmt.Errorf("task %s has an event after its stored copy that is not its artifact update", task.Id)
+		}
+		if err := applyArtifactUpdate(task, update); err != nil {
+			return nil, err
+		}
+	}
+	return task, nil
+}
+
+// artifactIDsAfter returns the IDs of a task's artifacts once an update is
+// applied to a task holding ids, so the update can be checked without the task.
+func artifactIDsAfter(ids []string, update *a2a.TaskArtifactUpdateEvent) ([]string, error) {
+	id := string(update.Artifact.ID)
+	switch {
+	case slices.Contains(ids, id):
+		return ids, nil
+	case update.Append:
+		return nil, fmt.Errorf("no artifact found for append: %w", ErrFailedPrecondition)
+	default:
+		return append(slices.Clone(ids), id), nil
+	}
+}
+
+// applyArtifactUpdate adds, replaces, or extends one artifact of task in place.
+func applyArtifactUpdate(task *a2apb.Task, update *a2apb.TaskArtifactUpdateEvent) error {
+	artifact := proto.Clone(update.Artifact).(*a2apb.Artifact)
+	index := slices.IndexFunc(task.Artifacts, func(a *a2apb.Artifact) bool { return a.ArtifactId == artifact.ArtifactId })
+	switch {
+	case update.Append:
+		if index < 0 {
+			return fmt.Errorf("no artifact found for append")
+		}
+		existing := task.Artifacts[index]
+		existing.Parts = append(existing.Parts, artifact.Parts...)
+		if artifact.Metadata != nil {
+			if existing.Metadata == nil {
+				existing.Metadata = &structpb.Struct{}
+			}
+			proto.Merge(existing.Metadata, artifact.Metadata)
+		}
+	case index < 0:
+		task.Artifacts = append(task.Artifacts, artifact)
+	default:
+		task.Artifacts[index] = artifact
+	}
+	return nil
+}
+
 // applyTaskEvent computes the next task state without mutating the stored task. Messages
 // contribute to history but do not change this projection; explicit task events do. It
 // rejects identity changes, missing prerequisites, and task snapshots containing
@@ -133,26 +197,8 @@ func applyTaskEvent(stored *a2apb.Task, event *a2apb.StreamResponse) (*a2apb.Tas
 			proto.Merge(next.Metadata, metadata)
 		}
 	case *a2apb.StreamResponse_ArtifactUpdate:
-		update := payload.ArtifactUpdate
-		artifact := proto.Clone(update.Artifact).(*a2apb.Artifact)
-		index := slices.IndexFunc(next.Artifacts, func(a *a2apb.Artifact) bool { return a.ArtifactId == artifact.ArtifactId })
-		switch {
-		case update.Append:
-			if index < 0 {
-				return nil, fmt.Errorf("no artifact found for append")
-			}
-			existing := next.Artifacts[index]
-			existing.Parts = append(existing.Parts, artifact.Parts...)
-			if artifact.Metadata != nil {
-				if existing.Metadata == nil {
-					existing.Metadata = &structpb.Struct{}
-				}
-				proto.Merge(existing.Metadata, artifact.Metadata)
-			}
-		case index < 0:
-			next.Artifacts = append(next.Artifacts, artifact)
-		default:
-			next.Artifacts[index] = artifact
+		if err := applyArtifactUpdate(next, payload.ArtifactUpdate); err != nil {
+			return nil, err
 		}
 	case *a2apb.StreamResponse_Message:
 	default:
