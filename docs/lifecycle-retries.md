@@ -2,7 +2,7 @@
 
 Session and Sandbox lifecycle mutations run within the API request. The server
 records the intended operation before calling the runtime and records completion
-before returning success. Sessions expose Create, Fork, Revert, and Delete; explicit
+before returning success. Sessions expose Create, Fork, Revert, Upgrade, and Delete; explicit
 Suspend and Resume are available only for Sandboxes. Session runtime suspension and resumption
 are platform-managed. A failed request can have changed the runtime: a timeout
 does not mean that nothing happened, and canceling a request does not undo it.
@@ -12,6 +12,10 @@ does not mean that nothing happened, and canceling a request does not undo it.
 - Retry Create with the **same request ID and identical input**. Keep that ID
   across client restarts. A new request ID creates a different resource. Fork
   creation follows the same rule, including its source checkpoint reference.
+- Retry Upgrade against the same Session ID and target. A pending upgrade
+  continues from the step its Actor reached. `FAILED_PRECONDITION` means the
+  upgrade did not start or was rolled back, and the Session is on its previous
+  revision.
 - Retry Delete against the same resource ID. For Sandboxes, retry Suspend and
   Resume the same way; successful calls leave the Sandbox at the requested state.
   A repeated Create returns the current resource and does not reset its lifetime
@@ -41,25 +45,65 @@ should likewise retain the `request_id` passed to `create_sandbox`.
 
 ## Recovering a crashed Session
 
-Call `SessionService.RevertSession` with the Session ID to restore its recorded runtime to the last durable snapshot.
+By default, sends do not recover a crashed runtime, and a crashed Session still
+reads `READY` until something reverts it. Call `RevertSession`, then send again:
+
+- A turn interrupted by the crash leaves that turn open. Later sends are refused
+  with `FAILED_PRECONDITION` and ErrorInfo reason `KAGENT_TURN_ACTIVE`, which is not
+  retryable.
+- A crash while the runtime suspends after a turn makes every send wait and return
+  `KAGENT_SEND_NOT_ACCEPTED`. Once your retry budget runs out, revert.
+- While a recovery is pending, sends are refused because a lifecycle operation is
+  active. Call `RevertSession` again to finish it.
+
+A send the runtime may have accepted and then gave no result for is not
+retryable. Do not resend the message; read the task or wait for its push
+notification. The error says what is known:
+
+- Internal error with reason `KAGENT_RUNTIME_CRASHED`: the runtime crashed, so the
+  turn will not finish.
+- Internal error with reason `KAGENT_RUNTIME_UNAVAILABLE`: a crash is not
+  confirmed, so the turn may still finish.
+- `DEADLINE_EXCEEDED`: the send timed out and a crash is not confirmed, so the
+  turn may still finish.
+
+With `sessions.automaticRecovery: true` in controller config, a send recovers the
+runtime itself:
+
+- Three kinds of send start a revert: one refused for an open turn, one blocked by
+  a suspension that crashed, and one the crashed runtime refused. The send then
+  proceeds, or returns `KAGENT_SEND_NOT_ACCEPTED` so you retry.
+- A send while recovery is pending joins it.
+- A send waits at most 10 seconds for recovery. If recovery is still running, it
+  returns `KAGENT_SEND_NOT_ACCEPTED` with metadata `state: RECOVERING` and
+  `retryAfterMs: 1000`. Keep retrying; the retry continues the recovery.
+- Recovering through a send needs Session update access. Without it, or when
+  Substrate is unavailable, the send gets the answer it would get by default.
+- Crashes are also recovered in the background every
+  `sessions.automaticRecoveryInterval` (one minute by default): the task becomes
+  `FAILED` and its push notification is sent without another message.
+
+Call `SessionService.RevertSession` with the Session ID to restore the recorded runtime to its last durable snapshot without sending.
 The caller needs Session update access. The operation verifies Substrate's CRASHED state and the recorded Actor identity.
 Recovery fails interrupted turns and waiting tasks absent from the retained snapshot.
 It preserves durable terminal results and returns the Session to READY with its Actor suspended.
 It discards runtime changes since that snapshot and does not replay input.
 A runtime without a snapshot restarts from its initial state.
 
-Retry an interrupted revert against the same Session ID; nothing retries it in the background.
+Retry an interrupted revert against the same Session ID. Nothing retries it in the background unless `sessions.automaticRecovery` is on.
 Pending recovery retains its operation across API restarts, and a retry joins it.
 While recovery is pending, `GetSession` reports state `FAILED`, operation `REVERT`, and failure reason `RuntimeCrashed`.
-Interactions fail because a lifecycle operation is in progress. Call `RevertSession` again to finish the recovery.
+Call `RevertSession` again to finish the recovery. With automatic recovery on, a retried send also continues it.
 A retry after a revert whose response was lost returns the recovered Session.
 Checkpoint creation returns `ABORTED` until it finishes.
 A revert that observed the crash before another lifecycle operation began also returns `ABORTED`.
 So does a revert while another lifecycle operation is active.
 
 A revert of a runtime that is not crashed returns the Session unchanged.
-A revert that can never succeed returns `FAILED_PRECONDITION`: the recorded Actor is missing, or a same-name Actor replaced it.
-Stop retrying, delete the Session, then start another or fork one from a checkpoint. Delete succeeds even while the recovery is pending.
+When the recorded Actor is missing, or a same-name Actor replaced it, the runtime cannot be recovered.
+The Session is recorded as state `FAILED`, operation `NONE`, failure reason `RuntimeLost`, and its open tasks fail.
+From then on, `RevertSession` returns `FAILED_PRECONDITION` and sends fail with an error that is not retryable.
+Stop retrying, delete the Session, then start another or fork one from a checkpoint.
 Read the reason rather than the message text, which is not stable.
 
 ## Errors
@@ -82,7 +126,9 @@ file transfers can be interrupted.
 `DeleteSession` without `force` returns an error while the session has active
 turns, without entering `DELETING`. Use `force: true` (CLI:
 `kagent session delete ID --force`) to delete despite active turns. Authorization
-and checks for conflicting checkpoint or lifecycle work still apply. Once deletion
+and checks for conflicting checkpoint or lifecycle work still apply. A Session
+whose runtime crashed mid-turn can be deleted without `force`: the crash fails the
+turn first. Once deletion
 is admitted, client retries do not require `force` again, including after a
 preparation failure or controller restart. Both modes call `DeleteActor` directly;
 suspension is not required.

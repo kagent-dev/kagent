@@ -40,6 +40,9 @@ type readinessServer struct {
 	runtimev1.UnimplementedTaskStoreServiceServer
 	task   *a2apb.Task
 	settle func(context.Context)
+	idle   func(context.Context, *runtimev1.TaskStoreServiceReportIdleRequest)
+	// incrementalArtifactSaves is what every response reports to the runtime.
+	incrementalArtifactSaves bool
 
 	mu sync.Mutex
 	// unavailable counts the calls still to reject the way the egress proxy
@@ -66,16 +69,16 @@ func (s *readinessServer) proxy(ctx context.Context, request any, _ *grpc.UnaryS
 	return handler(ctx, request)
 }
 
-func (*readinessServer) CreateTask(context.Context, *runtimev1.TaskStoreServiceCreateTaskRequest) (*runtimev1.TaskStoreServiceCreateTaskResponse, error) {
-	return &runtimev1.TaskStoreServiceCreateTaskResponse{Version: 1}, nil
+func (s *readinessServer) CreateTask(context.Context, *runtimev1.TaskStoreServiceCreateTaskRequest) (*runtimev1.TaskStoreServiceCreateTaskResponse, error) {
+	return &runtimev1.TaskStoreServiceCreateTaskResponse{Version: 1, IncrementalArtifactSaves: s.incrementalArtifactSaves}, nil
 }
 
-func (*readinessServer) UpdateTask(context.Context, *runtimev1.TaskStoreServiceUpdateTaskRequest) (*runtimev1.TaskStoreServiceUpdateTaskResponse, error) {
-	return &runtimev1.TaskStoreServiceUpdateTaskResponse{Version: 2}, nil
+func (s *readinessServer) UpdateTask(context.Context, *runtimev1.TaskStoreServiceUpdateTaskRequest) (*runtimev1.TaskStoreServiceUpdateTaskResponse, error) {
+	return &runtimev1.TaskStoreServiceUpdateTaskResponse{Version: 2, IncrementalArtifactSaves: s.incrementalArtifactSaves}, nil
 }
 
 func (s *readinessServer) GetTask(context.Context, *runtimev1.TaskStoreServiceGetTaskRequest) (*runtimev1.TaskStoreServiceGetTaskResponse, error) {
-	return &runtimev1.TaskStoreServiceGetTaskResponse{Stored: &runtimev1.StoredTask{Task: s.task, Version: 2}}, nil
+	return &runtimev1.TaskStoreServiceGetTaskResponse{Stored: &runtimev1.StoredTask{Task: s.task, Version: 2}, IncrementalArtifactSaves: s.incrementalArtifactSaves}, nil
 }
 
 func (s *readinessServer) ListTasks(context.Context, *runtimev1.TaskStoreServiceListTasksRequest) (*runtimev1.TaskStoreServiceListTasksResponse, error) {
@@ -87,6 +90,13 @@ func (s *readinessServer) SettleTask(ctx context.Context, _ *runtimev1.TaskStore
 		s.settle(ctx)
 	}
 	return &runtimev1.TaskStoreServiceSettleTaskResponse{}, nil
+}
+
+func (s *readinessServer) ReportIdle(ctx context.Context, request *runtimev1.TaskStoreServiceReportIdleRequest) (*runtimev1.TaskStoreServiceReportIdleResponse, error) {
+	if s.idle != nil {
+		s.idle(ctx, request)
+	}
+	return &runtimev1.TaskStoreServiceReportIdleResponse{}, nil
 }
 
 func newReadinessStore(t *testing.T, api *readinessServer, available *atomic.Bool, interceptor grpc.UnaryClientInterceptor) *Store {

@@ -1,5 +1,5 @@
 # Node.js is required: https://nodejs.org/ or use nvm/brew
-# The Node version is pinned in .nvmrc; Yarn ships via corepack.
+# The Node version is pinned in .nvmrc; Yarn is committed in .yarn/releases.
 
 .PHONY: build
 build:

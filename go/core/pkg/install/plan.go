@@ -120,6 +120,9 @@ config:
 # Ready-to-reference Harnesses on the WorkerPool created below.
 harnesses:
   enabled: true
+# The example Agent and skills, which run on those Harnesses.
+examples:
+  enabled: true
 ` + fmt.Sprintf("\nsubstrateWorkerPool:\n  create: true\n  workerImage: %s\n", strconv.Quote(cfg.WorkerImage))
 	if !cfg.SkipDatabaseSetup {
 		kagent.Values = append(kagent.Values, "database.postgres.clientCertificate.enabled=true")
@@ -237,11 +240,13 @@ ateApi:
 atenetRouter:
   ingressAllowedSPIFFEIDs:
     - %s
+atenetEgress:
+  serviceDNSHostname: %s
 credentialProvider:
   namespacePolicies:
     - atespace: %s
       allowedNamespaces: [%s]
-`, controllerIdentity, controllerIdentity, strconv.Quote(namespace), strconv.Quote(namespace))
+`, controllerIdentity, controllerIdentity, strconv.Quote("*."+namespace+".svc"), strconv.Quote(namespace), strconv.Quote(namespace))
 }
 
 func clonePostgres(p Postgres) Postgres {

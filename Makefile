@@ -62,7 +62,9 @@ else
 endif
 
 KIND_CLUSTER_NAME ?= kagent
-KIND_IMAGE_VERSION ?= 1.35.0
+KIND_IMAGE_VERSION ?= 1.37.0
+# Digest from the kind release notes for the kind version CI installs; kind requires it to guarantee a matching node image.
+KIND_IMAGE_DIGEST ?= sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # Written by use-kind-cluster. CLI installs use it so they always target the Kind
 # cluster, whatever the current kubectl context is.
 KIND_KUBECONFIG ?= /tmp/kind-config
@@ -218,6 +220,29 @@ semconv-verify: semconv-check semconv-policies-test semconv-generate ## Check th
 	@if test -n "$$(git status --porcelain -- $(SEMCONV_GENERATED_PATHS))"; then \
 		echo "Generated telemetry conventions are out of date. Run 'make semconv-generate' and commit the result:"; \
 		git status --short -- $(SEMCONV_GENERATED_PATHS); \
+		exit 1; \
+	fi
+
+##@ Diagrams
+
+# Kroki's Excalidraw renderer: POST a scene, receive an SVG. The Diagram Render
+# Check service container in ci.yaml must run the same image, and CI fails when
+# it does not; that job also sets KROKI_EXCALIDRAW_URL itself.
+KROKI_EXCALIDRAW_IMAGE ?= yuzutech/kroki-excalidraw:0.35.0@sha256:9697a29506d2bea4268586c402735754fe6eb0bcff974ca37676b27b1bd48bcb
+KROKI_EXCALIDRAW_URL ?= http://localhost:8004/
+DIAGRAM_SCENES = $(shell git ls-files -- '*.excalidraw')
+DIAGRAM_SVGS = $(DIAGRAM_SCENES:.excalidraw=.svg)
+
+.PHONY: diagrams-render
+diagrams-render: ## Render every Excalidraw scene, NAME.excalidraw, to NAME.svg beside it, starting the pinned renderer for the run unless one answers at KROKI_EXCALIDRAW_URL
+	@CONTAINER_RUNTIME=$(CONTAINER_RUNTIME) KROKI_EXCALIDRAW_IMAGE=$(KROKI_EXCALIDRAW_IMAGE) KROKI_EXCALIDRAW_URL=$(KROKI_EXCALIDRAW_URL) \
+		bash scripts/render-diagrams.sh $(DIAGRAM_SCENES)
+
+.PHONY: diagrams-check
+diagrams-check: diagrams-render ## Fail when a diagram SVG is missing or differs from a fresh render of its scene
+	@if test -n "$$(git status --porcelain -- $(DIAGRAM_SVGS))"; then \
+		echo "Diagrams are out of date. Run 'make diagrams-render' and commit the result:"; \
+		git status --short -- $(DIAGRAM_SVGS); \
 		exit 1; \
 	fi
 
@@ -412,7 +437,7 @@ lint: ## Run linters for Go and Python
 .PHONY: create-kind-cluster
 
 create-kind-cluster: ## Create a local kind cluster with MetalLB
-	CONTAINER_RUNTIME=$(CONTAINER_RUNTIME) KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) KIND_IMAGE_VERSION=$(KIND_IMAGE_VERSION) bash ./scripts/kind/setup-kind.sh
+	CONTAINER_RUNTIME=$(CONTAINER_RUNTIME) KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) KIND_IMAGE_VERSION=$(KIND_IMAGE_VERSION) KIND_IMAGE_DIGEST=$(KIND_IMAGE_DIGEST) bash ./scripts/kind/setup-kind.sh
 	CONTAINER_RUNTIME=$(CONTAINER_RUNTIME) KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) bash ./scripts/kind/setup-metallb.sh
 
 .PHONY: use-kind-cluster
@@ -448,12 +473,18 @@ helm-test: helm-version
 .PHONY: helm-version
 helm-version: ## Stamp chart versions, update dependencies, and package kagent + kagent-crds
 helm-version: helm-cleanup
+	rm -rf "$(HELM_SOURCE_DIR)/kagent/charts" "$(HELM_SOURCE_DIR)/kagent-crds/charts"
 	VERSION=$(VERSION) envsubst < "$(HELM_SOURCE_DIR)/kagent-crds/Chart-template.yaml" > "$(HELM_SOURCE_DIR)/kagent-crds/Chart.yaml"
 	VERSION=$(VERSION) envsubst < "$(HELM_SOURCE_DIR)/kagent/Chart-template.yaml" > "$(HELM_SOURCE_DIR)/kagent/Chart.yaml"
 	helm dependency update "$(HELM_SOURCE_DIR)/kagent"
 	helm dependency update "$(HELM_SOURCE_DIR)/kagent-crds"
 	helm package -d "$(HELM_DIST_FOLDER)" "$(HELM_SOURCE_DIR)/kagent-crds"
 	helm package -d "$(HELM_DIST_FOLDER)" "$(HELM_SOURCE_DIR)/kagent"
+
+.PHONY: builtin-skills-catalog
+builtin-skills-catalog: ## Regenerate the built-in skills catalog from the kagent-tools image
+	bash scripts/builtin-skills-catalog.sh > "$(HELM_SOURCE_DIR)/kagent/files/builtin-skills.json.tmp"
+	mv "$(HELM_SOURCE_DIR)/kagent/files/builtin-skills.json.tmp" "$(HELM_SOURCE_DIR)/kagent/files/builtin-skills.json"
 
 .PHONY: helm-dev
 helm-dev: ## Prepare development charts with the images published by local builds
@@ -609,6 +640,15 @@ helm-publish: helm-release
 	helm push "$(HELM_DIST_FOLDER)/kagent-$(VERSION).tgz" $(HELM_REPO)/kagent/helm
 
 ##@ Dev
+
+.PHONY: setup
+setup: create-kind-cluster ## Create the kind cluster if it does not exist
+
+.PHONY: deploy
+deploy: build kagent-cli-deploy ## Build images from this checkout and install them into the kind cluster
+
+.PHONY: run
+run: setup deploy ## Bootstrap a local dev environment
 
 .PHONY: kagent-cli-install
 kagent-cli-install: ## Build CLI locally, install kagent, and open the dashboard

@@ -1,0 +1,43 @@
+name: PR Description
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  # Reports a skipped check in the merge queue, so this job can be required.
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: pr-description
+    # The merge queue has no PR body, and bot PRs, such as Dependabot's, do not use the template.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check required template sections
+        env:
+          # Passed through the environment so the body is never evaluated as shell.
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # The web form submits CRLF line endings; drop them and trailing spaces.
+          BODY=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed 's/[[:space:]]*$//')
+
+          MISSING=()
+          for SECTION in "Motivation" "Changes" "Release notes" "Testing"; do
+            if ! grep -Fxq "## $SECTION" <<<"$BODY"; then
+              MISSING+=("## $SECTION")
+            fi
+          done
+
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "ERROR: The PR description is missing these sections:"
+            printf '  %s\n' "${MISSING[@]}"
+            echo ""
+            echo "Use the template in .github/pull_request_template.md."
+            echo "See \"PR descriptions\" in CONTRIBUTING.md."
+            exit 1
+          fi
+
+          echo "OK: the PR description has all required sections."

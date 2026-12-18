@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -233,17 +235,9 @@ func TestSessionHTTPPushNotifications(t *testing.T) {
 	})
 }
 
-// Keep this parent sequential: it changes controller replica count and replaces
-// the leader. The configured API endpoint must survive pod replacement.
-func TestSessionHTTPPushFromNonleader(t *testing.T) {
-	target := interactionTarget(t)
-	followerTarget, replaceLeader := preparePushLeaderHandoff(t)
-	exerciseHTTPPush(t, testHarness{name: "kagent", runtimeLabel: "kagent"}, target, true, followerTarget, replaceLeader)
-}
-
 // preparePushLeaderHandoff leaves the test with a ready follower to receive
 // registration and a hook that replaces the current leader after disconnect.
-func preparePushLeaderHandoff(t *testing.T) (string, func()) {
+func preparePushLeaderHandoff(t *testing.T) (string, string, func()) {
 	t.Helper()
 	kube := interactionKubeClient(t)
 	deployments := &appsv1.DeploymentList{}
@@ -314,12 +308,9 @@ func preparePushLeaderHandoff(t *testing.T) (string, func()) {
 		return leaderPod != nil && follower != nil, nil
 	})
 	require.NoError(t, err, "Lease holder %q did not match a ready controller Pod", leader)
+	leaderTarget := forwardPushController(t, leaderPod)
 	followerTarget := forwardPushController(t, follower)
-	leaderKID, leaderKey := pushJWKSKey(t, forwardPushController(t, leaderPod))
-	followerKID, followerKey := pushJWKSKey(t, followerTarget)
-	require.Equal(t, leaderKID, followerKID, "scaled-up replicas must reuse the signing key")
-	require.Equal(t, leaderKey, followerKey)
-	return followerTarget, func() {
+	return leaderTarget, followerTarget, func() {
 		require.NoError(t, kube.Get(t.Context(), leaseKey, lease))
 		require.Equal(t, leader, *lease.Spec.HolderIdentity, "registration must have been accepted by a nonleader")
 		require.NoError(t, kube.Delete(t.Context(), leaderPod))
@@ -329,13 +320,18 @@ func preparePushLeaderHandoff(t *testing.T) (string, func()) {
 	}
 }
 
-func pushJWKSKey(t *testing.T, target string) (string, ed25519.PublicKey) {
+func pushPublicKeyID(key ed25519.PublicKey) string {
+	digest := sha256.Sum256(key)
+	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+func pushJWKSKeys(t *testing.T, target string) map[string]ed25519.PublicKey {
 	t.Helper()
 	response, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + target + "/.well-known/jwks.json")
 	require.NoError(t, err)
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
-		return "", nil
+		return nil
 	}
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	var set struct {
@@ -345,27 +341,66 @@ func pushJWKSKey(t *testing.T, target string) (string, ed25519.PublicKey) {
 		} `json:"keys"`
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&set))
-	require.Len(t, set.Keys, 1)
-	public, err := base64.RawURLEncoding.DecodeString(set.Keys[0].X)
-	require.NoError(t, err)
-	require.Len(t, public, ed25519.PublicKeySize)
-	return set.Keys[0].KID, ed25519.PublicKey(public)
+	keys := make(map[string]ed25519.PublicKey)
+	for _, key := range set.Keys {
+		public, err := base64.RawURLEncoding.DecodeString(key.X)
+		require.NoError(t, err)
+		require.Len(t, public, ed25519.PublicKeySize)
+		keys[key.KID] = ed25519.PublicKey(public)
+	}
+	return keys
+}
+
+func waitPushControllerPod(t *testing.T, ctx context.Context, kube ctrlclient.Client, deployment *appsv1.Deployment) *corev1.Pod {
+	t.Helper()
+	var ready *corev1.Pod
+	require.Eventually(t, func() bool {
+		current := &appsv1.Deployment{}
+		if kube.Get(ctx, ctrlclient.ObjectKeyFromObject(deployment), current) != nil ||
+			current.Status.ObservedGeneration < current.Generation || current.Status.UpdatedReplicas != 1 || current.Status.Replicas != 1 {
+			return false
+		}
+		pods := &corev1.PodList{}
+		if kube.List(ctx, pods, ctrlclient.InNamespace(deployment.Namespace), ctrlclient.MatchingLabels(deployment.Spec.Selector.MatchLabels)) != nil || len(pods.Items) != 1 {
+			return false
+		}
+		pod := &pods.Items[0]
+		if pod.DeletionTimestamp != nil || !slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
+			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+		}) {
+			return false
+		}
+		ready = pod
+		return true
+	}, 2*time.Minute, time.Second, "controller Pod must finish rollout")
+	return ready
 }
 
 // exerciseHTTPPush keeps the model blocked until the observation connection is
 // gone. The optional hook replaces the leader before allowing task completion.
-func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streaming bool, sendTarget string, afterDisconnect func()) {
+func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streaming bool, sendTarget string, afterDisconnect func()) string {
 	t.Helper()
 	modelURL, started, unblock, _ := startScheduledRecoveryModel(t)
-	// Release the model before session cleanup, including on assertion failure.
-	defer unblock()
 	fixture := newInteractionFixture(t, harness, target, modelURL)
-	keyID, publicKey := pushJWKSKey(t, target)
+	var contextID string
+	defer func() {
+		// Release the model even on assertion failure. A completed callback can
+		// precede automatic suspension, so clean up before callers restart Pods.
+		unblock()
+		if contextID == "" {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(fixture.ctx), time.Minute)
+		defer cancel()
+		require.NoError(t, deleteIdleSession(cleanup, fixture.sessions, contextID), "delete push session %s", contextID)
+	}()
+	publicKeys := pushJWKSKeys(t, target)
+	signingKeys := make(chan string, 8)
 	callbacks := make(chan *a2atype.TaskStatusUpdateEvent, 8)
 	var callbackURL string
 	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var verified *jwt.Token
-		if publicKey != nil {
+		if len(publicKeys) != 0 {
 			credential, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !found {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -373,7 +408,9 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 			}
 			var err error
 			verified, err = jwt.Parse(credential, func(token *jwt.Token) (any, error) {
-				if token.Header["kid"] != keyID {
+				id, _ := token.Header["kid"].(string)
+				publicKey, found := publicKeys[id]
+				if !found {
 					return nil, fmt.Errorf("unexpected push signing key")
 				}
 				return publicKey, nil
@@ -397,6 +434,9 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 			http.Error(w, "wrong task", http.StatusUnauthorized)
 			return
 		}
+		if verified != nil {
+			signingKeys <- verified.Header["kid"].(string)
+		}
 		callbacks <- envelope.StatusUpdate
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -418,7 +458,6 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 	observation, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var taskID a2atype.TaskID
-	var contextID string
 	if streaming {
 		next, stop := iter.Pull2(sendHTTPStreamingMessageWithRetry(observation, client, request))
 		defer stop()
@@ -435,11 +474,6 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 		taskID, contextID = task.ID, task.ContextID
 		cancel()
 	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(fixture.ctx), time.Minute)
-		defer cancel()
-		require.NoError(t, deleteIdleSession(cleanup, fixture.sessions, contextID))
-	})
 	select {
 	case <-started:
 	case <-ctx.Done():
@@ -460,6 +494,10 @@ func exerciseHTTPPush(t *testing.T, harness testHarness, target string, streamin
 	task, err := client.GetTask(ctx, &a2atype.GetTaskRequest{ID: taskID})
 	require.NoError(t, err)
 	require.Contains(t, taskText(task), "The answer is 4.")
+	if len(publicKeys) != 0 {
+		return <-signingKeys
+	}
+	return ""
 }
 
 func forwardPushController(t *testing.T, pod *corev1.Pod) string {

@@ -131,6 +131,37 @@ func TestGeminiAuthenticationIndependentOfEndpoint(t *testing.T) {
 	}
 }
 
+func TestGeminiDefaultEndpointAPIVersion(t *testing.T) {
+	scenarios := []struct {
+		name       string
+		configured string
+		wantPath   string
+	}{
+		{"Given no configured API version, when the model generates content, assert that the request uses v1beta", "", "/v1beta/models/gemini-test:generateContent"},
+		{"Given GOOGLE_GENAI_API_VERSION=v1, when the model generates content, assert that the request uses v1", "v1", "/v1/models/gemini-test:generateContent"},
+		{"Given GOOGLE_GENAI_API_VERSION=beta, when the model generates content, assert that the request uses v1beta", "beta", "/v1beta/models/gemini-test:generateContent"},
+	}
+	originalTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
+			t.Setenv("GOOGLE_GENAI_API_VERSION", scenario.configured)
+			var paths []string
+			http.DefaultTransport = geminiTestTransport(func(req *http.Request) (*http.Response, error) {
+				paths = append(paths, req.URL.Path)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`))}, nil
+			})
+			llm, err := NewGeminiModel(t.Context(), GeminiConfig{Model: "gemini-test", APIKey: "configured-key"})
+			require.NoError(t, err)
+			for _, err := range llm.GenerateContent(t.Context(), &model.LLMRequest{Contents: genai.Text("hello")}, false) {
+				require.NoError(t, err)
+			}
+			require.Equal(t, []string{scenario.wantPath}, paths)
+		})
+	}
+}
+
 type geminiTestTransport func(*http.Request) (*http.Response, error)
 
 func (f geminiTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -38,10 +38,14 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, err
 	}
 	template, harness := input.Root.Template, input.Harness
-	configJSON, err := runtimeconfig.Marshal(&configv1.ADKConfig{
+	adkConfig := &configv1.ADKConfig{
 		Runtime: translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
 		Agent:   compiled.Config,
-	})
+	}
+	if err := adkconfig.ValidateSubAgentMode(adkConfig); err != nil {
+		return nil, err
+	}
+	configJSON, err := runtimeconfig.Marshal(adkConfig)
 	if err != nil {
 		var invalid *protovalidate.ValidationError
 		if errors.As(err, &invalid) {
@@ -58,8 +62,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(harness); err != nil {
+		return nil, err
+	}
 	environment := append([]corev1.EnvVar(nil), compiled.Environment...)
 	environment = append(environment, adkconfig.HarnessEnvironment(harness)...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	environment = adkconfig.DedupeEnv(environment)
 	if telemetryConfig.Enabled() {
 		environment = telemetryConfig.TelemetryEnvironment(tracing.RuntimeTelemetry{
@@ -83,8 +91,8 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		Namespace:       template.Namespace,
 		Command:         harness.Spec.Workload.Command, Args: harness.Spec.Workload.Args,
 		Environment: environment, ConfigJSON: configJSON, AgentCard: card,
-		SkillImages:    compiled.SkillImages,
-		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
+		SkillImages:             compiled.SkillImages,
+		SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: slices.Compact(compiled.Egress),
 	}}, nil
 }

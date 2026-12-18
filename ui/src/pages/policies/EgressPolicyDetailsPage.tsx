@@ -1,12 +1,18 @@
-import { Alert, Button, Card, Skeleton, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Descriptions, Skeleton, Space, Table, Tag, Typography } from "antd";
+import type { DescriptionsProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
-import { CircleCheck, CircleDashed, TriangleAlert, Pencil } from "lucide-react";
+import { CircleCheck, CircleDashed, Copy, TriangleAlert, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { durationLabel } from "@/components/form/duration";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
-import { linkInk } from "@/components/common/linkStyles";
+import { copyPath } from "@/components/table/copyFrom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { ReturnBackLink } from "@/components/form/BackLink";
+import { useGoBack } from "@/router/backLink";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import {
@@ -18,6 +24,8 @@ import {
   useInvalidateEgressPolicies,
   useSandboxTemplates,
   type EgressAppliedState,
+  destinationRules,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicyUser,
 } from "@/api";
@@ -26,6 +34,102 @@ import { buildPath, egressPoliciesTab, paths } from "@/router/routes";
 const { Text } = Typography;
 
 // region Helpers
+
+/** The CRD's token lifetime when `expirationSeconds` is unset. */
+const DEFAULT_LIFETIME_SECONDS = 900;
+
+/** One rule's fields, labelled as the form labels them. Secrets show only their name and key. */
+function RuleDetails({ rule, number, testId }: { rule: EgressRule; number: number; testId: string }) {
+  const theme = useTheme();
+  const mono = { fontFamily: theme.font.mono };
+  const credential = rule.secretKeyRef
+    ? egressCopy.auth.secret
+    : rule.actorJwt
+      ? egressCopy.auth.actorJwt
+      : rule.credentialProvider
+        ? egressCopy.auth.credentialProvider
+        : egressCopy.auth.none;
+  const lifetime = rule.actorJwt?.expirationSeconds;
+  const items: DescriptionsProps["items"] = [
+    { key: "credential", label: egressCopy.destinationColumns.credential, children: <Tag>{credential}</Tag> },
+    { key: "header", label: egressCopy.form.header, children: <Text css={mono}>{rule.header}</Text> },
+    // Quoted, so a trailing space stays visible.
+    { key: "prefix", label: egressCopy.form.prefix, children: rule.prefix ? <Text css={mono}>"{rule.prefix}"</Text> : "—" },
+    ...(rule.secretKeyRef
+      ? [
+          { key: "secretName", label: egressCopy.form.secretName, children: <Text css={mono}>{rule.secretKeyRef.name}</Text> },
+          { key: "secretKey", label: egressCopy.form.secretKey, children: <Text css={mono}>{rule.secretKeyRef.key}</Text> },
+        ]
+      : []),
+    ...(rule.credentialProvider
+      ? [
+          { key: "providerName", label: egressCopy.form.providerName, children: <Text css={mono}>{rule.credentialProvider.name}</Text> },
+          { key: "providerPath", label: egressCopy.form.providerPath, children: <Text css={mono}>{rule.credentialProvider.path}</Text> },
+        ]
+      : []),
+    ...(rule.actorJwt
+      ? [
+          {
+            key: "audiences",
+            label: egressCopy.form.audiences,
+            children: (
+              <Space size={4} wrap>
+                {rule.actorJwt.audiences.map((audience) => <Tag key={audience} css={mono}>{audience}</Tag>)}
+              </Space>
+            ),
+          },
+          {
+            key: "lifetime",
+            label: egressCopy.form.lifetime,
+            children:
+              lifetime === undefined
+                ? egressCopy.details.defaultLifetime(durationLabel(DEFAULT_LIFETIME_SECONDS))
+                : durationLabel(lifetime),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Descriptions
+      bordered
+      size="small"
+      column={1}
+      title={egressCopy.form.ruleTitle(number)}
+      items={items}
+      styles={{ label: { width: 180 } }}
+      data-testid={testId}
+    />
+  );
+}
+
+function DestinationDetails({ destination, number }: { destination: EgressDestination; number: number }) {
+  const theme = useTheme();
+  const rules = destinationRules(destination);
+  const testId = `egress-policy-destination-${number - 1}`;
+  return (
+    <Card
+      size="small"
+      type="inner"
+      title={
+        <span css={{ display: "inline-flex", gap: theme.space(2), alignItems: "baseline", flexWrap: "wrap" }}>
+          {egressCopy.form.destinationTitle(number)}
+          <Text css={{ fontFamily: theme.font.mono, fontWeight: "normal" }}>{destination.origin}</Text>
+        </span>
+      }
+      data-testid={testId}
+    >
+      {rules.length === 0 ? (
+        <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noRules}</Text>
+      ) : (
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+          {rules.map((rule, index) => (
+            <RuleDetails key={index} rule={rule} number={index + 1} testId={`${testId}-rule-${index}`} />
+          ))}
+        </Space>
+      )}
+    </Card>
+  );
+}
 
 function AppliedStatus({ user }: { user: EgressPolicyUser }) {
   const theme = useTheme();
@@ -55,61 +159,17 @@ export function EgressPolicyDetailsPage() {
   const navigate = useNavigate();
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const policy = useEgressPolicy(namespace, name);
+  const back = useGoBack({ to: egressPoliciesTab, label: egressCopy.page.title });
   const invalidate = useInvalidateEgressPolicies();
   const agents = useAgentsAcrossNamespaces(namespace ? [namespace] : undefined);
   const sandboxTemplates = useSandboxTemplates(namespace);
   const missing = policy.error !== undefined && isNotFound(policy.error);
   const users =
     namespace && name && agents.data && sandboxTemplates.data
-      ? policyUsers({ namespace, name }, agents.data.agents, sandboxTemplates.data)
+      ? policyUsers({ namespace, name }, agents.data, sandboxTemplates.data)
       : undefined;
   const usersError = agents.error ?? sandboxTemplates.error;
   const mono = { fontFamily: theme.font.mono };
-
-  const destinationColumns: ColumnsType<EgressDestination> = [
-    {
-      title: egressCopy.destinationColumns.origin,
-      key: "origin",
-      render: (_, row) => <Text css={mono}>{row.origin}</Text>,
-    },
-    {
-      title: egressCopy.destinationColumns.header,
-      key: "header",
-      render: (_, row) => (row.authentication ? <Text css={mono}>{row.authentication.header}</Text> : "—"),
-    },
-    {
-      title: egressCopy.destinationColumns.prefix,
-      key: "prefix",
-      // Quoted, so a trailing space stays visible.
-      render: (_, row) => (row.authentication?.prefix ? <Text css={mono}>"{row.authentication.prefix}"</Text> : "—"),
-    },
-    {
-      title: egressCopy.destinationColumns.credential,
-      key: "credential",
-      render: (_, row) => {
-        const auth = row.authentication;
-        if (auth?.secretKeyRef) {
-          return (
-            <Space size={4} wrap>
-              <Tag>{egressCopy.auth.secret}</Tag>
-              <Text css={mono}>
-                {auth.secretKeyRef.name}/{auth.secretKeyRef.key}
-              </Text>
-            </Space>
-          );
-        }
-        if (auth?.actorJwt) {
-          return (
-            <Space size={4} wrap>
-              <Tag>{egressCopy.auth.actorJwt}</Tag>
-              <Text css={mono}>{auth.actorJwt.audiences.join(", ")}</Text>
-            </Space>
-          );
-        }
-        return <Text css={{ color: theme.color.textMuted }}>{egressCopy.details.noAuth}</Text>;
-      },
-    },
-  ];
 
   const userColumns: ColumnsType<EgressPolicyUser> = [
     {
@@ -118,9 +178,9 @@ export function EgressPolicyDetailsPage() {
       render: (_, user) => {
         const href = user.kind === "Agent" ? agentPageUrl(user) : undefined;
         return href ? (
-          <Link to={href} css={{ ...mono, ...linkInk(theme) }} data-testid={`egress-user-link-${user.name}`}>
+          <ResourceLink to={href} mono icon={resourceIcons.agent} data-testid={`egress-user-link-${user.name}`}>
             {user.name}
-          </Link>
+          </ResourceLink>
         ) : (
           <Text css={mono}>{user.name}</Text>
         );
@@ -131,38 +191,42 @@ export function EgressPolicyDetailsPage() {
   ];
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="egress-policy-back" />
     <PageFrame
-      title={name ?? egressCopy.list.title}
+      title={name || egressCopy.list.title}
+      kind={name ? "Egress Policy" : undefined}
+      icon={resourceIcons.egressPolicy}
       description={namespace && !missing ? egressCopy.details.description(namespace) : undefined}
       actions={
         <Space size={8} wrap>
           {policy.data && namespace && name ? (
             <>
-              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
-                <Button icon={<Pencil size={14} />} data-testid="egress-policy-edit">
-                  {egressCopy.details.edit}
-                </Button>
-              </Link>
               <DeleteResourceButton
                 kind={egressCopy.kind}
                 name={name}
                 outlined
-                confirmation="modal"
                 label="Delete"
-                // A refused namespace would undercount, so the warning falls back to the generic one.
-                description={egressCopy.deleteWarning(agents.data?.refused.length ? undefined : users?.length)}
+                description={egressCopy.deleteWarning(users?.length)}
                 onDelete={() => apiClient.egressPolicies.remove(namespace, name)}
                 onDeleted={async () => {
                   await invalidate().catch(() => {});
                   await navigate(egressPoliciesTab);
                 }}
               />
+              <Link to={copyPath(paths.egressPolicyNew, { namespace, name })}>
+                <Button icon={<Copy size={14} />} data-testid="egress-policy-copy">
+                  New {egressCopy.kind} from this
+                </Button>
+              </Link>
+              <Link to={buildPath(paths.egressPolicyEdit, { namespace, name })}>
+                <Button type="primary" icon={<Pencil size={14} />} data-testid="egress-policy-edit">
+                  {egressCopy.details.edit}
+                </Button>
+              </Link>
             </>
           ) : null}
-          <Link to={egressPoliciesTab}>
-            <Button>{egressCopy.details.back}</Button>
-          </Link>
-          <RefreshButton onRefresh={policy.refresh} what="Egress policy" loading={policy.isLoading} disabled={missing} />
+          <RefreshButton onRefresh={policy.refresh} what="Egress policy" loading={policy.isLoading} disabled={missing} iconOnly />
         </Space>
       }
     >
@@ -194,14 +258,11 @@ export function EgressPolicyDetailsPage() {
         {!missing && !policy.error ? (
           <Card title={egressCopy.details.destinations} data-testid="egress-policy-destinations">
             {policy.data ? (
-              <Table<EgressDestination>
-                rowKey="origin"
-                size="small"
-                columns={destinationColumns}
-                dataSource={policy.data.resource.spec.destinations}
-                pagination={false}
-                scroll={{ x: "max-content" }}
-              />
+              <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+                {policy.data.resource.spec.destinations.map((destination, index) => (
+                  <DestinationDetails key={index} destination={destination} number={index + 1} />
+                ))}
+              </Space>
             ) : (
               <Skeleton active paragraph={{ rows: 3 }} data-testid="egress-policy-loading" />
             )}
@@ -231,5 +292,6 @@ export function EgressPolicyDetailsPage() {
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

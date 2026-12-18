@@ -7,15 +7,18 @@ import {
   extensionFormFields,
   extensionNavItems,
   extensionNavOverrides,
-  extensionChatPartRenderers,
+  extensionConversationPartRenderers,
   extensionProviderIcons,
   extensionRoutes,
   extensionShell,
   extensionSlotComponents,
+  extensionRowActions,
   extensionTableColumns,
+  extensionAgentPageTabs,
   extensionAgentRailItems,
   extensionAgentRailOverrides,
 } from "./selectors";
+import type { ExtensionRowAction, ExtensionRowMenuId } from "./rowActions";
 import type { ExtensionTableColumn, ExtensionTableId } from "./tableColumns";
 import type { ExtensionFormFieldContribution, ExtensionFormId } from "./formFields";
 import type { ExtensionNavOverrides } from "./navOverrides";
@@ -26,7 +29,8 @@ import type { ExtensionPointId, ExtensionPointProps } from "./extensionPoints";
 import type {
   AppExtensionConfig,
   ExtensionAgentLinks,
-  ExtensionChatPartRenderers,
+  ExtensionConversationPartRenderers,
+  ExtensionAgentPageTabContribution,
   ExtensionAgentRailItemContribution,
   ExtensionNavItemContribution,
   ExtensionRouteContribution,
@@ -72,6 +76,12 @@ export function useExtensionAgentRailItems(): readonly ExtensionAgentRailItemCon
   return useMemo(() => extensionAgentRailItems(extensions), [extensions]);
 }
 
+/** Agent page tabs from every extension, in `order`. */
+export function useExtensionAgentPageTabs(): readonly ExtensionAgentPageTabContribution[] {
+  const extensions = useAppExtensions();
+  return useMemo(() => extensionAgentPageTabs(extensions), [extensions]);
+}
+
 /** Every extension's changes to the rail entries the application ships. */
 export function useExtensionAgentRailOverrides(): ExtensionAgentRailOverrides {
   const extensions = useAppExtensions();
@@ -106,6 +116,12 @@ export function useExtensionTableColumns<TRow>(
     () => extensionTableColumns<TRow>(extensions, tableId),
     [extensions, tableId],
   );
+}
+
+/** Items contributed to one list row menu. */
+export function useExtensionRowActions(menuId: ExtensionRowMenuId): ExtensionRowAction[] {
+  const extensions = useAppExtensions();
+  return useMemo(() => extensionRowActions(extensions, menuId), [extensions, menuId]);
 }
 
 /** Each extension's API overrides, for the fetch layer to resolve calls against. */
@@ -146,8 +162,8 @@ export function useExtensionProviderIcons(): Readonly<
   return useMemo(() => extensionProviderIcons(extensions), [extensions]);
 }
 
-/** Chat part renderers from every extension, later ones replacing earlier keys. */
-export function useExtensionChatPartRenderers(): ExtensionChatPartRenderers {
+/** Conversation part renderers from every extension, later ones replacing earlier keys. */
+export function useExtensionConversationPartRenderers(): ExtensionConversationPartRenderers {
   const extensions = useAppExtensions();
-  return useMemo(() => extensionChatPartRenderers(extensions), [extensions]);
+  return useMemo(() => extensionConversationPartRenderers(extensions), [extensions]);
 }

@@ -1,6 +1,6 @@
 import { test, expect } from "../../fixtures/test";
 import {
-  agentNewChat,
+  agentNewConversation,
   agentPage,
   agents,
   dataRows,
@@ -18,10 +18,15 @@ test("agents: an empty Harness selector offers Harness creation in place", async
   await loadPage(page, routes.agentNew, { scenario: "empty", title: "New agent" });
   await page.getByTestId("agent-form-harness-ref").click();
 
-  await page.getByRole("button", { name: "Create a harness" }).click();
+  await page.getByTestId("agent-form-harness-empty-create").click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByTestId("harness-intro")).toBeVisible();
-  await expect(dialog(page).getByTestId("harness-create")).toBeDisabled();
+  // Create is held back beside a note until the required fields are filled.
+  await expect(dialog(page).getByTestId("harness-submit")).toHaveAttribute("aria-disabled", "true");
+  await expect(dialog(page).getByTestId("harness-blocked")).toBeVisible();
+  await dialog(page).getByTestId("harness-name").focus();
+  await dialog(page).getByTestId("harness-name").blur();
+  await expect(dialog(page).locator(".ant-form-item-explain-error").getByText("A name is required.")).toBeVisible();
 });
 
 test("agents: a harness made from the agent form is selected for the agent", async ({ page }) => {
@@ -34,8 +39,8 @@ test("agents: a harness made from the agent form is selected for the agent", asy
   await expect(form).toBeVisible();
   await expect(form.getByTestId("harness-namespace")).toContainText("kagent");
   await form.getByTestId("harness-name").fill("made-inline");
-  await expect(form.getByTestId("harness-worker-pool").locator("input")).toHaveValue("kagent-default");
-  await form.getByTestId("harness-create").click();
+  await expect(form.getByTestId("harness-worker-pool")).toContainText("kagent-default");
+  await form.getByTestId("harness-submit").click();
 
   await expect(anyDialog(page)).toBeHidden();
   await expect(page.getByTestId("agent-form-harness-ref")).toContainText("made-inline");
@@ -50,8 +55,8 @@ test("agents: the list is Agent resources with explicit template and harness sou
   await test.step("1. every namespace by default", async () => {
     await loadPage(page, routes.agents, { title: "Agents" });
     await expectSettled(page);
-    await expect(dataRows(page)).toHaveCount(9);
-    await expect(page.getByTestId("agents-summary")).toHaveText("9 of 9 agents");
+    await expect(dataRows(page)).toHaveCount(10);
+    await expect(page.getByTestId("agents-summary")).toHaveText("10 of 10 agents");
     await expect(page.getByTestId("agents-table")).toContainText("analytics");
   });
 
@@ -70,10 +75,10 @@ test("agents: the list is Agent resources with explicit template and harness sou
 
   await test.step("3. two Agents with identical refs are two rows with two addresses", async () => {
     await expect(page.getByTestId("agent-link-kagent-shared-brain")).toHaveAttribute(
-      "href", agentNewChat(agents.sharedOnK8s),
+      "href", agentNewConversation(agents.sharedOnK8s),
     );
     await expect(page.getByTestId("agent-link-kagent-shared-brain-twin")).toHaveAttribute(
-      "href", agentNewChat({ name: "shared-brain-twin", template: "", harness: "" }),
+      "href", agentNewConversation({ name: "shared-brain-twin", template: "", harness: "" }),
     );
   });
 
@@ -97,6 +102,7 @@ test("agents: the list is Agent resources with explicit template and harness sou
   await test.step("6. conversation counts are per Agent, not per template", async () => {
     await expect(page.getByTestId(`agent-conversations-kagent/${agents.k8s.name}`)).toHaveText("4 conversations");
     await expect(page.getByTestId(`agent-conversations-kagent/${agents.sharedOnK8s.name}`)).toHaveText("1 conversation");
+    await expect(page.getByTestId(`agent-conversations-kagent/${agents.sharedMirror.name}`)).toHaveText("1 conversation");
     await expect(page.getByTestId("agent-conversations-kagent/shared-brain-twin")).toHaveText("0 conversations");
   });
 
@@ -105,9 +111,9 @@ test("agents: the list is Agent resources with explicit template and harness sou
   });
 
   await test.step("8. a shared template's description shows on its Agents and is searchable", async () => {
-    await expect(page.getByText("One configuration, run on two different runtimes.", { exact: true })).toHaveCount(3);
+    await expect(page.getByText("One configuration, run on two different runtimes.", { exact: true })).toHaveCount(4);
     await page.getByPlaceholder("Search agents").fill("One configuration");
-    await expect(dataRows(page)).toHaveCount(3);
+    await expect(dataRows(page)).toHaveCount(4);
     await expect(rowNamed(page, "support-triage-2b91d0e")).toHaveCount(0);
   });
 });
@@ -127,7 +133,7 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
   await expectSettled(page);
 
   await test.step("1. nothing selected is every namespace", async () => {
-    await expect(dataRows(page)).toHaveCount(9);
+    await expect(dataRows(page)).toHaveCount(10);
     // No pills, because nothing is narrowing: a pill row over an unfiltered list
     // would be a control saying something is hidden when nothing is.
     await expect(page.getByTestId("agents-filters-pills")).toHaveCount(0);
@@ -146,8 +152,11 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
   });
 
   await test.step("3. the pill removes exactly that filter", async () => {
-    await page.getByTestId("agents-filters-pill-ns-analytics").click();
-    await expect(dataRows(page)).toHaveCount(9);
+    // The pill itself is the remove button.
+    const pill = page.getByTestId("agents-filters-pill-ns-analytics");
+    await expect(pill).toHaveAccessibleName(/^Remove filter/);
+    await pill.click();
+    await expect(dataRows(page)).toHaveCount(10);
     await expect(page).not.toHaveURL(/ns=analytics/);
   });
 
@@ -156,13 +165,13 @@ test("agents: selecting no namespace means every namespace, and a pill undoes on
     // Matched on the harness, which is half of what an agent *is* — a search over
     // template names alone could never find one of two agents cut from one template.
     await expect(dataRows(page)).toHaveCount(1);
-    await expect(page.getByTestId("agents-summary")).toHaveText("1 of 9 agents");
+    await expect(page.getByTestId("agents-summary")).toHaveText("1 of 10 agents");
 
     // The search term is a filter like any other, so it has a pill and "clear
     // filters" means it.
     await expect(page.getByTestId("agents-filters-pill-search")).toBeVisible();
     await page.getByTestId("agents-filters-pill-clear").click();
-    await expect(dataRows(page)).toHaveCount(9);
+    await expect(dataRows(page)).toHaveCount(10);
   });
 });
 
@@ -230,9 +239,61 @@ test("agents: the landing page is three tabs, and the tab is in the address", as
 
   await test.step("4. the header creates each of the three resources", async () => {
     await page.getByRole("tab", { name: "Agents" }).click();
+    await page.getByTestId("agents-create").click();
     await expect(page.getByTestId("agents-new")).toBeVisible();
     await expect(page.getByTestId("agents-new-template")).toBeVisible();
     await expect(page.getByTestId("agents-new-harness")).toBeVisible();
+    await expect(page.getByTestId("agents-create-quickstart")).toContainText("Quickstart");
+    // Closed again: the modal's mask would make the diagram's "+" inert.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("agents-new")).toBeHidden();
+    for (const k of ["Agent", "AgentTemplate", "Harness"]) {
+      await expect(page.getByTestId(`concept-create-${k}`)).toBeVisible();
+    }
+    // The Quickstart is one of Create's options, not a header button.
+    await expect(page.getByTestId("agents-quickstart")).toHaveCount(0);
+  });
+});
+
+/**
+ * An empty install: each tab says there is nothing yet and points to the Quickstart, as
+ * does the Create dialog, and the Quickstart leads back.
+ */
+test("agents: an empty install points to the Quickstart, and it leads back", async ({ page }) => {
+  await loadPage(page, routes.agents, { scenario: "empty", title: "Agents" });
+
+  await test.step("1. each tab shows its own empty state", async () => {
+    await expect(page.getByTestId("agents-empty")).toContainText("No agents yet");
+    await expect(page.getByTestId("agents-table")).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "Templates" }).click();
+    await expect(page.getByTestId("templates-empty")).toContainText("No agent templates yet");
+
+    await page.getByRole("tab", { name: "Harnesses" }).click();
+    await expect(page.getByTestId("harnesses-empty")).toContainText("No harnesses yet");
+  });
+
+  await test.step("2. a tab's button opens the Quickstart", async () => {
+    await page.getByTestId("harnesses-empty-quickstart").click();
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
+    await expect(page.getByTestId("quickstart")).toBeVisible();
+    await expect(page.getByTestId("quickstart-step-harness")).toBeVisible();
+  });
+
+  await test.step("3. the Quickstart links back to the tab that opened it", async () => {
+    await page.getByTestId("quickstart-back").click();
+    await expect(page).toHaveURL(/\/agents\?.*tab=harnesses$/);
+    await expect(page.getByTestId("harnesses-empty")).toBeVisible();
+    await page.getByRole("tab", { name: "Agents" }).click();
+    await expect(page.getByTestId("agents-empty")).toBeVisible();
+  });
+
+  await test.step("4. the Create dialog opens the Quickstart and closes", async () => {
+    await page.getByTestId("agents-create").click();
+    await page.getByTestId("agents-create-quickstart").click();
+    await expect(page).toHaveURL(/\/agents\/quickstart$/);
+    await expect(page.getByTestId("page-title")).toHaveText("Quickstart");
+    await expect(page.getByTestId("agents-new")).toHaveCount(0);
   });
 });
 
@@ -279,7 +340,7 @@ test("agents: pressing a row looks different from hovering it", async ({ page })
 /** Ordered by name by default, not by the order namespaces answered in. */
 test("agents: the list is ordered by name", async ({ page }) => {
   await loadPage(page, routes.agents, { title: "Agents" });
-  await expect(dataRows(page)).toHaveCount(9);
+  await expect(dataRows(page)).toHaveCount(10);
   const names = (await page.locator('[data-testid^="agent-link-"]').allTextContents()).map((name) => name.trim());
   expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
 });
@@ -291,8 +352,7 @@ test("agents: the list is ordered by name", async ({ page }) => {
  * and that it does not quietly report "there are no agents" when the truth is that
  * it could not find out.
  *
- * AgentService lists one namespace at a time. A failed namespace discovery must
- * report its error because the Agent read cannot run without those namespaces.
+ * A transient namespace discovery failure is surfaced so the reader can retry it.
  */
 
 test("agents: a failed load is reported, not disguised as an empty list", async ({
@@ -320,6 +380,7 @@ test("agents: a failed load is reported, not disguised as an empty list", async 
     // Every wording the empty state can take, because reporting a failed read as
     // "there are none" is the specific bug this step exists for.
     await expect(page.getByText(/No agents/)).toHaveCount(0);
+    await expect(page.getByTestId("agents-empty")).toHaveCount(0);
     await expect(dataRows(page)).toHaveCount(0);
   });
 
@@ -420,3 +481,54 @@ test("agents: an agent whose conversations cannot be read says so, and is not em
     await expect(missing).toContainText("keep running");
   });
 });
+
+/** Every tab of the agents page opens a row's details the same way. */
+for (const tab of [
+  { route: routes.agents, link: `agent-link-kagent-${agents.k8s.name}`, to: new RegExp(`/agents/kagent/${agents.k8s.name}/new$`) },
+  { route: routes.agentTemplates, link: `template-link-${agents.k8s.template}`, to: new RegExp(`/agent-templates/kagent/${agents.k8s.template}$`) },
+  { route: routes.harnesses, link: `harness-link-${agents.k8s.harness}`, to: new RegExp(`/harnesses/kagent/${agents.k8s.harness}$`) },
+]) {
+  test(`agents: a ${tab.route} row works as the link in its name`, async ({ page, context }) => {
+    await loadPage(page, tab.route, { title: "Agents" });
+    const name = page.getByTestId(tab.link);
+    const row = page.locator("tbody tr").filter({ has: name });
+    const cell = row.locator("td").nth(1);
+    await expect(row).toHaveClass(/link-table-row/, { timeout: 30_000 });
+
+    await test.step("the name is bold, not underlined", async () => {
+      await row.hover();
+      await expect(name).toHaveCSS("font-weight", "600");
+      await expect(name).toHaveCSS("text-decoration-line", "none");
+    });
+
+    await test.step("pressing the actions button does not press the row", async () => {
+      await page.mouse.move(0, 0);
+      await expect.poll(() => row.evaluate((el) => el.matches(":hover"))).toBe(false);
+      const resting = await background(cell);
+      await row.getByRole("button", { name: /^Actions for/ }).hover();
+      await expect.poll(() => background(cell)).not.toBe(resting);
+      const hovered = await background(cell);
+      await page.mouse.down();
+      try {
+        expect(await background(cell)).toBe(hovered);
+      } finally {
+        await page.mouse.up();
+      }
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("a modified click opens it in a new tab", async () => {
+      const opened = context.waitForEvent("page");
+      await cell.click({ modifiers: ["ControlOrMeta"] });
+      const tabPage = await opened;
+      await expect(tabPage).toHaveURL(tab.to);
+      await tabPage.close();
+      await expect(page).not.toHaveURL(tab.to);
+    });
+
+    await test.step("a plain click anywhere on the row opens it", async () => {
+      await cell.click();
+      await expect(page).toHaveURL(tab.to);
+    });
+  });
+}

@@ -381,7 +381,7 @@ func linkAttribute(link sdktrace.Link, key string) string {
 	return ""
 }
 
-// Cancel publishes its canceled event as soon as the executor releases the
+// Execute publishes its canceled event as soon as the executor releases the
 // Actor, and the gateway may suspend the Actor on that event. The segment has
 // to be exported before the event is yielded, not merely before execution
 // returns.
@@ -397,27 +397,30 @@ func TestCancellationExportsBeforeYieldingItsEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	done := make(chan struct{})
+	cancelDone := make(chan []error, 1)
 	go func() {
-		defer close(done)
-		collect(executor.Execute(recorder.segment(context.Background()), requestContext("task-cancel-order", "hello")))
+		<-started
+		_, errs := collect(executor.Cancel(t.Context(), requestContext("task-cancel-order", "ignored")))
+		cancelDone <- errs
 	}()
-	<-started
 
 	events := 0
-	for event, err := range executor.Cancel(t.Context(), requestContext("task-cancel-order", "ignored")) {
+	for event, err := range executor.Execute(recorder.segment(t.Context()), requestContext("task-cancel-order", "hello")) {
 		if err != nil {
-			t.Fatalf("cancellation error = %v", err)
+			t.Fatalf("execution error = %v", err)
+		}
+		update, ok := event.(*a2atype.TaskStatusUpdateEvent)
+		if !ok || update.Status.State != a2atype.TaskStateCanceled {
+			continue
 		}
 		events++
-		if _, ok := event.(*a2atype.TaskStatusUpdateEvent); !ok {
-			t.Fatalf("cancellation event = %#v", event)
-		}
 		if exported := len(recorder.exporter.GetSpans()); exported != 1 {
 			t.Fatalf("exported %d spans when the canceled event was published, want the segment already exported", exported)
 		}
 	}
-	<-done
+	if errs := <-cancelDone; len(errs) != 0 {
+		t.Fatalf("cancel errors = %v", errs)
+	}
 	if events != 1 {
 		t.Fatalf("cancellation yielded %d events, want one", events)
 	}
@@ -678,6 +681,46 @@ func TestModelCallRecordsChatSpan(t *testing.T) {
 				if _, ok := attributeOf(chat, key); ok {
 					t.Errorf("%s present, want absent", key)
 				}
+			}
+		})
+	}
+}
+
+func TestModelCallRecordsTheModelEndpoint(t *testing.T) {
+	start := time.Unix(100, 0)
+	compiled := tracing.RuntimeTelemetry{Provider: "openai", Model: "gpt-5", ServerAddress: "api.openai.com", ServerPort: 443}
+	for _, tc := range []struct {
+		name        string
+		compiled    tracing.RuntimeTelemetry
+		call        runtime.ModelCall
+		wantAddress string
+		wantPort    int64
+	}{
+		{name: "compiled endpoint", compiled: compiled, call: runtime.ModelCall{Start: start, End: start}, wantAddress: "api.openai.com", wantPort: 443},
+		{
+			name: "driver endpoint wins", compiled: compiled, wantAddress: "llm.internal", wantPort: 8443,
+			call: runtime.ModelCall{ServerAddress: "llm.internal", ServerPort: 8443, Start: start, End: start},
+		},
+		{name: "no endpoint", call: runtime.ModelCall{Start: start, End: start}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := newTraceRecorder(t)
+			run := func(_ context.Context, _ runtime.Turn, sink runtime.EventSink) (runtime.Outcome, error) {
+				sink.ModelCall(tc.call)
+				return runtime.Outcome{}, nil
+			}
+			executor := newExecutor(t, run, tc.compiled)
+			for range executor.Execute(recorder.segment(t.Context()), requestContext("task-endpoint", "hello")) {
+			}
+
+			chat := recorder.spans(t, 2)[0]
+			address, hasAddress := attributeOf(chat, "server.address")
+			port, hasPort := attributeOf(chat, "server.port")
+			if hasAddress != (tc.wantAddress != "") || address.AsString() != tc.wantAddress {
+				t.Errorf("server.address = %q (present %v), want %q", address.AsString(), hasAddress, tc.wantAddress)
+			}
+			if hasPort != (tc.wantPort != 0) || port.AsInt64() != tc.wantPort {
+				t.Errorf("server.port = %d (present %v), want %d", port.AsInt64(), hasPort, tc.wantPort)
 			}
 		})
 	}

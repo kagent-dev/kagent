@@ -1,5 +1,77 @@
 file_format: definition/2
 metrics:
+  - name: kagent.session.quiescence.claimed
+    requirement_level: recommended
+    instrument: counter
+    unit: "{session}"
+    brief: Number of session quiescence claims acquired.
+    note: >
+      A synchronous integer counter incremented before runtime I/O. Each returned
+      claim adds one, even if processing later fails. Every trigger series is
+      initialized to zero at worker startup. Repeated quiescence of the
+      same session counts separately; this is not a count of unique sessions or
+      successful suspensions. Empty scans and failed claim requests add nothing.
+      Only the first claim after startup, a settlement signal, a recovery timer,
+      or a retry recheck uses that trigger. Continued claims and worker handoffs
+      use backlog. Recovery therefore counts timer-driven discoveries of work,
+      not all items processed afterward or items proven to have missed a signal.
+      An unchanged counter does not establish that scans ran successfully.
+      Session, task, and error identities are excluded.
+    stability: development
+    attributes:
+      - ref: kagent.worker.trigger
+        requirement_level: required
+
+  - name: kagent.session.quiescence.failed
+    requirement_level: recommended
+    instrument: counter
+    unit: "{attempt}"
+    brief: Number of session suspension attempts that failed.
+    note: >-
+      Each claimed suspension whose Substrate suspend fails adds one; the claim is
+      retaken after its lease expires and fails again while the cause persists, so
+      a steadily rising count points to a session that cannot suspend and refuses
+      sends meanwhile. Controller shutdown and failures to record a successful
+      suspension are excluded.
+      Session and error identities are excluded; the error log names the session.
+    stability: development
+
+  - name: kagent.session.resume.abandoned
+    requirement_level: recommended
+    instrument: counter
+    unit: "{resume}"
+    brief: Number of interrupted actor resumes a controller replica abandoned.
+    note: >-
+      An abandoned actor can stay RESUMING and hold runtime capacity until a later send
+      resumes it. Count each queue refusal or exhausted retry budget once. Controller
+      shutdown, deleted sessions, and actors that left RESUMING are excluded.
+    stability: development
+    attributes:
+      - ref: kagent.session.resume.drop_reason
+        requirement_level: required
+
+  - name: kagent.push.delivery.claimed
+    requirement_level: recommended
+    instrument: counter
+    unit: "{attempt}"
+    brief: Number of push delivery attempts claimed.
+    note: >
+      A synchronous integer counter incremented before delivery I/O. Each returned
+      claim adds one, even if processing later fails. Push retries count as
+      separate attempts. Every trigger series is initialized to zero at worker
+      startup. Empty scans and failed claim requests add nothing.
+      Only the first claim after startup, a settlement signal, a recovery timer,
+      or a retry recheck uses that trigger. Continued claims, including capacity
+      refills, use backlog until a claim finds no work or fails. Recovery therefore
+      counts timer-driven discoveries of work, not all items processed afterward
+      or items proven to have missed a signal. An unchanged counter does not
+      establish that scans ran successfully. Task, registration, destination,
+      and error identities are excluded.
+    stability: development
+    attributes:
+      - ref: kagent.worker.trigger
+        requirement_level: required
+
   - name: kagent.runtime_revision.gc.pending
     requirement_level: recommended
     instrument: gauge
@@ -322,6 +394,19 @@ span_refinements:
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
         note: The model the agent is compiled against.
+      - ref: server.address
+        requirement_level:
+          conditionally_required: The compiled ModelConfig names or defaults a model endpoint.
+        note: >
+          The host of the model endpoint. The runtime knows it from the
+          ModelConfig base URL or the provider default, or from the driver. It
+          is the configured endpoint, not one observed per request. When the
+          base URL points at a gateway, this is the gateway, since the harness
+          cannot see past it (kagent-dev/kagent#3983).
+      - ref: server.port
+        requirement_level:
+          conditionally_required: If `server.address` is set.
+        note: The port of the endpoint that `server.address` names.
       - ref: error.type
         requirement_level:
           conditionally_required: The call ended with finish reason `error` and was not canceled.

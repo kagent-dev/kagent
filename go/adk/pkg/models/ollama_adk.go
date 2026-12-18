@@ -14,6 +14,10 @@ import (
 	"google.golang.org/genai"
 )
 
+func (m *OllamaModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 // GenerateContent implements model.LLM for Ollama models using the native SDK.
 // It converts genai.Content to Ollama message format and handles tool conversion.
 func (m *OllamaModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {

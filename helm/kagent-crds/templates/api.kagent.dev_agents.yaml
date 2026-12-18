@@ -57,40 +57,52 @@ spec:
                   EgressPolicyRefs grants additional access to the whole runtime, including
                   shared subagents. Policies resolve in this Agent's namespace. Integration
                   access inferred from models and tools is always included. Changes update
-                  existing Sessions without a new invocation or runtime restart.
+                  existing Sessions without a new invocation or runtime restart. Names are
+                  unique across kinds.
                 items:
-                  description: |-
-                    LocalObjectReference contains enough information to let you locate the
-                    referenced object inside the same namespace.
+                  description: EgressPolicyReference identifies an egress policy in
+                    the owner's namespace.
                   properties:
-                    name:
-                      default: ""
-                      description: |-
-                        Name of the referent.
-                        This field is effectively required, but due to backwards compatibility is
-                        allowed to be empty. Instances of this type with an empty value here are
-                        almost certainly wrong.
-                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    group:
+                      description: Group is the referenced API group. It defaults
+                        to api.kagent.dev.
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
+                    kind:
+                      description: Kind is the referenced kind. It defaults to EgressPolicy.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                      type: string
+                    name:
+                      description: Name is the referenced policy's name.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                  required:
+                  - name
                   type: object
-                  x-kubernetes-map-type: atomic
+                  x-kubernetes-validations:
+                  - message: a group other than api.kagent.dev requires its own kind
+                    rule: '!has(self.group) || self.group == ''api.kagent.dev'' ||
+                      (has(self.kind) && self.kind != ''EgressPolicy'')'
                 maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-                x-kubernetes-validations:
-                - message: egressPolicyRefs requires non-empty names
-                  rule: self.all(ref, has(ref.name) && ref.name != '')
               harnessRef:
                 description: |-
                   HarnessRef selects the platform-managed runtime configuration that executes
-                  the behavior.
+                  the behavior. It is immutable: an existing Session can only be upgraded to
+                  a revision that runs on the Harness its conversation was written under.
                 properties:
                   name:
                     default: ""
                     description: |-
-                      Name of the referent.
+                      name of the referent.
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
@@ -101,6 +113,8 @@ spec:
                 x-kubernetes-validations:
                 - message: harnessRef.name must not be empty
                   rule: has(self.name) && self.name != ''
+                - message: harnessRef is immutable
+                  rule: self.name == oldSelf.name
               template:
                 description: Template selects the portable behavior this Agent exposes.
                 properties:
@@ -115,12 +129,28 @@ spec:
                         description: ModelConfig is required by managed harnesses
                           and optional for BYO harnesses.
                         properties:
+                          group:
+                            description: Group is the referenced API group. It defaults
+                              to api.kagent.dev.
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          kind:
+                            description: Kind is the referenced kind. It defaults
+                              to ModelConfig.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                            type: string
                           name:
+                            description: Name is the referenced model's name.
                             maxLength: 253
                             minLength: 1
                             pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                             type: string
                           namespace:
+                            description: Namespace is the referenced model's namespace.
+                              Empty means the owner's namespace.
                             maxLength: 63
                             pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                             type: string
@@ -128,8 +158,10 @@ spec:
                         - name
                         type: object
                         x-kubernetes-validations:
-                        - message: name must not be empty
-                          rule: has(self.name) && self.name != ''
+                        - message: a group other than api.kagent.dev requires its
+                            own kind
+                          rule: '!has(self.group) || self.group == ''api.kagent.dev''
+                            || (has(self.kind) && self.kind != ''ModelConfig'')'
                       outputSchema:
                         description: |-
                           OutputSchema constrains successful terminal output when this template is
@@ -398,47 +430,50 @@ spec:
                                     Tools is omitted or empty.
                                   type: boolean
                                 server:
-                                  description: TypedObjectReference contains enough
-                                    information to let you locate the typed referenced
-                                    object
+                                  description: Server is the MCP server that provides
+                                    the tools.
                                   properties:
                                     apiGroup:
                                       description: |-
-                                        APIGroup is the group for the resource being referenced.
-                                        If APIGroup is not specified, the specified Kind must be in the core API group.
-                                        For any other third-party types, APIGroup is required.
+                                        APIGroup is not supported.
+
+                                        Deprecated: use Group.
+                                      type: string
+                                    group:
+                                      description: Group is the referenced API group.
+                                        It defaults to api.kagent.dev.
+                                      maxLength: 253
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                       type: string
                                     kind:
-                                      description: Kind is the type of resource being
-                                        referenced
+                                      default: RemoteMCPServer
+                                      description: Kind is the referenced kind. It
+                                        defaults to RemoteMCPServer.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
                                       type: string
                                     name:
-                                      description: Name is the name of resource being
-                                        referenced
+                                      description: Name is the referenced server's
+                                        name.
+                                      maxLength: 253
+                                      minLength: 1
                                       type: string
                                     namespace:
-                                      description: |-
-                                        Namespace is the namespace of resource being referenced
-                                        Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
-                                        (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
+                                      description: Namespace is the referenced server's
+                                        namespace. Empty means the owner's namespace.
+                                      maxLength: 63
                                       type: string
                                   required:
-                                  - kind
                                   - name
                                   type: object
                                   x-kubernetes-validations:
-                                  - message: kind must be RemoteMCPServer
-                                    rule: self.kind == 'RemoteMCPServer'
-                                  - message: apiGroup must be omitted
+                                  - message: use group instead of apiGroup
                                     rule: '!has(self.apiGroup)'
-                                  - fieldPath: .name
-                                    message: name must contain between 1 and 253 characters
-                                    rule: size(self.name) > 0 && size(self.name) <=
-                                      253
-                                  - fieldPath: .namespace
-                                    message: namespace must contain at most 63 characters
-                                    rule: '!has(self.namespace) || size(self.namespace)
-                                      <= 63'
+                                  - message: a group other than api.kagent.dev requires
+                                      its own kind
+                                    rule: '!has(self.group) || self.group == ''api.kagent.dev''
+                                      || (has(self.kind) && self.kind != ''RemoteMCPServer'')'
                                 tools:
                                   description: |-
                                     Tools optionally limits which server tools are exposed. An omitted or empty
@@ -462,6 +497,17 @@ spec:
                                     route work to this binding.
                                   minLength: 1
                                   type: string
+                                mode:
+                                  description: |-
+                                    Mode selects how the parent runs the subagent. Omitting it selects Handoff.
+                                    AsTool returns each call's result to the parent from a fresh in-memory ADK
+                                    session in the same Actor. An MCP request for URL elicitation fails the
+                                    call. The Go ADK implements this mode. BYO images
+                                    must implement the binding themselves.
+                                  enum:
+                                  - Handoff
+                                  - AsTool
+                                  type: string
                                 name:
                                   minLength: 1
                                   type: string
@@ -472,7 +518,7 @@ spec:
                                     name:
                                       default: ""
                                       description: |-
-                                        Name of the referent.
+                                        name of the referent.
                                         This field is effectively required, but due to backwards compatibility is
                                         allowed to be empty. Instances of this type with an empty value here are
                                         almost certainly wrong.
@@ -517,7 +563,7 @@ spec:
                       name:
                         default: ""
                         description: |-
-                          Name of the referent.
+                          name of the referent.
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
@@ -532,6 +578,110 @@ spec:
                 x-kubernetes-validations:
                 - message: exactly one of the fields in [inline ref] must be set
                   rule: (has(self.inline)?1:0)+(has(self.ref)?1:0) == 1
+              workspace:
+                description: |-
+                  Workspace selects the initial repository captured during preparation.
+                  Omit it to start with an empty workspace.
+                properties:
+                  repositories:
+                    description: |-
+                      Repositories selects the Git repositories to check out during preparation.
+                      Currently, at most one repository is supported. It is checked out directly
+                      into /data/workspace. An empty list leaves the workspace empty.
+                    items:
+                      description: |-
+                        GitWorkspaceSource prepares one repository. New instances reuse the prepared
+                        commit; resumes and forks preserve their saved files without fetching again.
+                      properties:
+                        credentialProvider:
+                          description: |-
+                            CredentialProvider selects a credential of an external credential provider
+                            that returns the complete Git HTTPS Authorization value. The provider
+                            must be registered with the egress gateway. Only golden preparation receives this grant.
+                          properties:
+                            name:
+                              description: |-
+                                Name is the provider's name as registered with the egress gateway, a
+                                lowercase DNS name. k8s.io and kagent.dev names are reserved.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: this credential provider name is reserved
+                                rule: self != 'k8s.io' && self != 'kagent.dev' &&
+                                  !self.endsWith('.kagent.dev')
+                            path:
+                              description: |-
+                                Path identifies the credential within the provider, as one or more
+                                segments separated by "/". The provider defines its meaning. The
+                                namespace of the resource naming the provider always precedes it and
+                                cannot be overridden.
+                              maxLength: 512
+                              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$
+                              type: string
+                          required:
+                          - name
+                          - path
+                          type: object
+                        credentialRef:
+                          description: |-
+                            CredentialRef selects a same-namespace Secret key containing the complete
+                            Git HTTPS Authorization value. Only golden preparation receives this grant.
+                          properties:
+                            key:
+                              description: key is the key of the secret to select
+                                from.  Must be a valid secret key.
+                              type: string
+                            name:
+                              default: ""
+                              description: |-
+                                name of the referent.
+                                This field is effectively required, but due to backwards compatibility is
+                                allowed to be empty. Instances of this type with an empty value here are
+                                almost certainly wrong.
+                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                              type: string
+                            optional:
+                              description: optional specifies whether the Secret or
+                                its key must be defined
+                              type: boolean
+                          required:
+                          - key
+                          type: object
+                          x-kubernetes-map-type: atomic
+                          x-kubernetes-validations:
+                          - message: credentialRef requires a Secret name and key
+                              and cannot be optional
+                            rule: has(self.name) && self.name != '' && self.key !=
+                              '' && (!has(self.optional) || !self.optional)
+                        ref:
+                          description: |-
+                            Ref selects a full commit SHA (recommended), branch, or tag.
+                            Branches and tags are resolved during preparation; moving them does not
+                            update the prepared workspace automatically. Use a SHA for reproducibility.
+                          maxLength: 256
+                          minLength: 1
+                          pattern: ^[A-Za-z0-9][A-Za-z0-9._/-]*$
+                          type: string
+                        url:
+                          description: URL is an HTTPS repository URL without embedded
+                            credentials or a query.
+                          maxLength: 2048
+                          pattern: ^https://[^[:space:]@?#]+$
+                          type: string
+                      required:
+                      - ref
+                      - url
+                      type: object
+                      x-kubernetes-validations:
+                      - message: at most one of the fields in [credentialRef credentialProvider]
+                          may be set
+                        rule: (has(self.credentialRef)?1:0)+(has(self.credentialProvider)?1:0)
+                          <= 1
+                    maxItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
             required:
             - harnessRef
             - template
@@ -543,8 +693,8 @@ spec:
                 description: |-
                   Conditions report runtime readiness and independent egress grant admission.
                   EgressPoliciesApplied is False for EgressPolicyNotFound, InvalidEgressPolicy,
-                  or EgressGrantConflict; Applied means all grants are admitted. Grant issues
-                  do not affect Ready.
+                  InvalidKind, or EgressGrantConflict; Applied means all grants are admitted.
+                  Grant issues do not affect Ready.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -556,6 +706,7 @@ spec:
                       format: date-time
                       type: string
                     message:
+                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -594,7 +745,6 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
-                  - message
                   - reason
                   - status
                   - type

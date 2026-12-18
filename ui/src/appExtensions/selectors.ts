@@ -1,11 +1,13 @@
 import { defined, mergeDefined } from "./merge";
+import { extensionRowActionsForMenu } from "./rowActions";
+import type { ExtensionRowAction, ExtensionRowMenuId } from "./rowActions";
 import { extensionColumnsForTable } from "./tableColumns";
 import type { ExtensionTableColumn, ExtensionTableId } from "./tableColumns";
 import { extensionFieldsForForm } from "./formFields";
 import type { ExtensionFormFieldContribution, ExtensionFormId } from "./formFields";
 import { mergeExtensionNavOverrides } from "./navOverrides";
 import type { ExtensionNavOverrides } from "./navOverrides";
-import type { ExtensionAgentRailItemContribution } from "./types";
+import type { ExtensionAgentPageTabContribution, ExtensionAgentRailItemContribution } from "./types";
 import { mergeExtensionAgentRailOverrides } from "./railOverrides";
 import type { ExtensionAgentRailOverrides } from "./railOverrides";
 import type { ExtensionBranding } from "./branding";
@@ -15,7 +17,7 @@ import type { ExtensionPointId, ExtensionPointProps } from "./extensionPoints";
 import type {
   AppExtensionConfig,
   ExtensionAgentLinks,
-  ExtensionChatPartRenderers,
+  ExtensionConversationPartRenderers,
   ExtensionNavItemContribution,
   ExtensionRouteContribution,
   ExtensionRouteHandle,
@@ -70,6 +72,15 @@ export function extensionAgentRailItems(
     .sort((a, b) => a.order - b.order);
 }
 
+/** Agent page tabs from every extension, in `order`. */
+export function extensionAgentPageTabs(
+  extensions: readonly AppExtensionConfig[],
+): ExtensionAgentPageTabContribution[] {
+  return extensions
+    .flatMap((extension) => extension.agentPageTabs ?? [])
+    .sort((a, b) => a.order - b.order);
+}
+
 /** Every extension's rail overrides, flattened into one table. */
 export function extensionAgentRailOverrides(
   extensions: readonly AppExtensionConfig[],
@@ -112,6 +123,17 @@ export function extensionTableColumns<TRow>(
   return extensionColumnsForTable<TRow>(
     extensions.flatMap((extension) => extension.tableColumns ?? []),
     tableId,
+  );
+}
+
+/** The contributed items for one row menu, in install order. */
+export function extensionRowActions(
+  extensions: readonly AppExtensionConfig[],
+  menuId: ExtensionRowMenuId,
+): ExtensionRowAction[] {
+  return extensionRowActionsForMenu(
+    extensions.flatMap((extension) => extension.rowActions ?? []),
+    menuId,
   );
 }
 
@@ -173,9 +195,9 @@ export function extensionProviderIcons(
   return mergeDefined(extensions.map((extension) => extension.providerIcons));
 }
 
-/** Chat part renderers from every extension, later ones replacing earlier keys. */
-export function extensionChatPartRenderers(
+/** Conversation part renderers from every extension, later ones replacing earlier keys. */
+export function extensionConversationPartRenderers(
   extensions: readonly AppExtensionConfig[],
-): ExtensionChatPartRenderers {
-  return mergeDefined(extensions.map((extension) => extension.chatPartRenderers));
+): ExtensionConversationPartRenderers {
+  return mergeDefined(extensions.map((extension) => extension.conversationPartRenderers));
 }

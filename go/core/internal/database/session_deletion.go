@@ -58,7 +58,9 @@ func beginSessionDeletion(ctx context.Context, tx pgx.Tx, row sessionRow, reason
 }
 
 // admitForcedSessionDeletion checks work that force must not interrupt:
-// checkpoint snapshot copying and idle suspension already claimed by a worker.
+// checkpoint snapshot copying, idle suspension under an unexpired lease, and
+// suspension claimed by an older controller, which has no lease.
+// TODO(remove-legacy): see mirrorQuiescenceClaim; removable in release v1.2.x.
 // It skips turn, dispatch, and runtime-cleanup checks. These are kagent work
 // records, not the Substrate actor state; RESUMING alone does not block deletion.
 // The caller holds the session lock. runtimeOperationNeeded checks other
@@ -66,8 +68,11 @@ func beginSessionDeletion(ctx context.Context, tx pgx.Tx, row sessionRow, reason
 func admitForcedSessionDeletion(ctx context.Context, tx pgx.Tx, row sessionRow) error {
 	busy, err := queryOne(ctx, tx, `
 		SELECT EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = $1 AND state = 'CREATING')
-		    OR EXISTS (SELECT 1 FROM session_task_event WHERE history_id = $2
-		        AND quiescence_pending AND quiescence_executor_id IS NOT NULL)
+		    OR EXISTS (SELECT 1 FROM session_task_event e JOIN session s ON s.history_id = e.history_id
+		        WHERE e.history_id = $2 AND e.quiescence_pending AND e.quiescence_executor_id IS NOT NULL
+		        AND (s.quiescence_executor_id IS NULL OR e.quiescence_executor_id <> s.quiescence_executor_id))
+		    OR EXISTS (SELECT 1 FROM session WHERE id = $1
+		        AND quiescence_executor_expires_at > clock_timestamp())
 	`, pgx.RowTo[bool], row.ID, row.HistoryID)
 	if err != nil {
 		return err
@@ -87,16 +92,24 @@ func finishDeletedSessionTasks(ctx context.Context, tx pgx.Tx, row sessionRow) e
 	}
 	// Cancel only tasks still recorded as active after publishing saved results.
 	// Waiting and terminal tasks keep their historical state.
+	type activeTask struct {
+		Data    []byte
+		Pending [][]byte
+	}
 	tasks, err := queryMany(ctx, tx, `
-		SELECT data FROM session_task WHERE history_id = $1
-		    AND state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
+		SELECT t.data,
+		    ARRAY(SELECT e.data FROM session_task_event e
+		      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
+		        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
+		FROM session_task t WHERE t.history_id = $1
+		    AND t.state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
 		        'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED')
-	`, pgx.RowTo[[]byte], row.HistoryID)
+	`, pgx.RowToStructByName[activeTask], row.HistoryID)
 	if err != nil {
 		return err
 	}
-	for _, data := range tasks {
-		task, err := unmarshalSessionTask(data)
+	for _, active := range tasks {
+		task, err := currentSessionTask(active.Data, active.Pending)
 		if err != nil {
 			return err
 		}
@@ -108,7 +121,7 @@ func finishDeletedSessionTasks(ctx context.Context, tx pgx.Tx, row sessionRow) e
 			return err
 		}
 	}
-	return retireSessionQuiescence(ctx, tx, row)
+	return clearSessionQuiescence(ctx, tx, row)
 }
 
 // finishSessionDeletion removes idle-expired sessions and their creation receipts.

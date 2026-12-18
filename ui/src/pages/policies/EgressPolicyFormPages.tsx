@@ -1,8 +1,13 @@
 import { useState } from "react";
-import { Alert, Button, Card, Skeleton } from "antd";
-import toast from "react-hot-toast";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { ReadError } from "@/components/common/ReadError";
+import { Alert, Card, Skeleton } from "antd";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { CopyNotice } from "@/components/table/CopyNotice";
+import { copyName, copySource, useMountedBlank } from "@/components/table/copyFrom";
+import { BackLink } from "@/components/form/BackLink";
+import { toastSaved } from "@/components/form/saveToast";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { EgressPolicyForm } from "@/components/egress-policy-form/EgressPolicyForm";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { draftFromPolicy, emptyPolicyDraft } from "@/components/egress-policy-form/egressPolicyDraft";
@@ -15,23 +20,44 @@ import { buildPath, egressPoliciesTab, paths } from "@/router/routes";
 export function EgressPolicyNewPage() {
   const navigate = useNavigate();
   const invalidate = useInvalidateEgressPolicies();
+  // `?from=namespace/name` opens the form as a copy of that policy.
+  const from = copySource(useSearchParams()[0]);
+  const source = useEgressPolicy(from?.namespace, from?.name);
+  const waiting = Boolean(from) && !source.error && !source.data;
+  const key = from && `${from.namespace}/${from.name}`;
+  const mountedBlank = useMountedBlank(key, !waiting, Boolean(source.data));
+  const initial = from && source.data
+    ? { ...draftFromPolicy(source.data), name: copyName(source.data.name) }
+    : emptyPolicyDraft(DEFAULT_NAMESPACE);
 
   async function create(resource: EgressPolicyResource) {
     const { name, namespace = "" } = resource.metadata;
     const created = await apiClient.egressPolicies.create({ namespace, name, resource });
     await invalidate().catch(() => {});
-    toast.success(egressCopy.form.created(created.name));
-    await navigate(buildPath(paths.egressPolicyDetail, { namespace: created.namespace, name: created.name }));
+    toastSaved("created", egressCopy.kind, created.name);
+    return created;
   }
 
   return (
-    <PageFrame title={egressCopy.form.newTitle} description={egressCopy.form.newDescription}>
-      <EgressPolicyForm
-        initial={emptyPolicyDraft(DEFAULT_NAMESPACE)}
-        onSubmit={create}
-        onCancel={() => void navigate(egressPoliciesTab)}
-      />
-    </PageFrame>
+    <>
+      <BackLink to={egressPoliciesTab} resource={egressCopy.page.title} />
+      <PageFrame title={egressCopy.form.newTitle} icon={resourceIcons.egressPolicy} description={egressCopy.form.newDescription}>
+        {from && <CopyNotice kind={egressCopy.kind} from={from} error={source.error?.message} loaded={Boolean(source.data)} mountedBlank={mountedBlank} testId="egress-copy" />}
+        {waiting ? (
+          <Card css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </Card>
+        ) : (
+          <EgressPolicyForm
+            key={key ?? "new"}
+            initial={initial}
+            onSubmit={create}
+            onSaved={(created) => void navigate(buildPath(paths.egressPolicyDetail, { namespace: created.namespace, name: created.name }))}
+            cancelTo={egressPoliciesTab}
+          />
+        )}
+      </PageFrame>
+    </>
   );
 }
 
@@ -47,10 +73,10 @@ export function EgressPolicyEditPage() {
 
   async function save(resource: EgressPolicyResource) {
     if (!namespace || !name) throw new Error("An egress policy needs a namespace and a name.");
-    await apiClient.egressPolicies.update({ namespace, name, resource });
+    const updated = await apiClient.egressPolicies.update({ namespace, name, resource });
     await invalidate().catch(() => {});
-    toast.success(egressCopy.form.saved(name));
-    await navigate(detail);
+    toastSaved("saved", egressCopy.kind, name);
+    return updated;
   }
 
   async function reload() {
@@ -59,14 +85,12 @@ export function EgressPolicyEditPage() {
   }
 
   return (
+    <>
+    <BackLink to={egressPoliciesTab} resource={egressCopy.page.title} />
     <PageFrame
       title={egressCopy.form.editTitle(name ?? "")}
+      icon={resourceIcons.egressPolicy}
       description={missing ? undefined : egressCopy.form.editDescription}
-      actions={
-        <Link to={detail}>
-          <Button>{egressCopy.details.back}</Button>
-        </Link>
-      }
     >
       {missing ? (
         <Alert
@@ -77,13 +101,12 @@ export function EgressPolicyEditPage() {
           data-testid="egress-edit-not-found"
         />
       ) : policy.error ? (
-        <Alert
-          type="error"
-          showIcon
+        <ReadError
+          resource="this egress policy"
+          error={policy.error}
+          testId="egress-edit-load-error"
           title={egressCopy.details.loadError}
-          description={policy.error.message}
-          data-testid="egress-edit-load-error"
-          action={<Button size="small" onClick={() => void policy.refresh()}>Try again</Button>}
+          onRetry={policy.refresh}
         />
       ) : policy.data ? (
         <EgressPolicyForm
@@ -91,14 +114,16 @@ export function EgressPolicyEditPage() {
           initial={draftFromPolicy(policy.data)}
           existing={policy.data.resource}
           onSubmit={save}
-          onCancel={() => void navigate(detail)}
+          onSaved={() => void navigate(detail)}
+          cancelTo={detail}
           onReload={() => void reload()}
         />
       ) : (
-        <Card css={{ maxWidth: 860 }}>
+        <Card css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
           <Skeleton active paragraph={{ rows: 8 }} data-testid="egress-edit-loading" />
         </Card>
       )}
     </PageFrame>
+    </>
   );
 }

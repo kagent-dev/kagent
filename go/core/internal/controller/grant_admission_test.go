@@ -32,12 +32,12 @@ func TestGrantAdmissionAcrossSources(t *testing.T) {
 				var conditions func() []metav1.Condition
 				switch kind {
 				case "agent":
-					collections, _ := newPreparationTestCollections(t, "gvisor")
+					collections, inputs := newPreparationTestCollections(t, "gvisor")
 					initial := collections.Reconciliations.List()[0]
 					agent := initial.Agent.DeepCopy()
-					agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "a"}, {Name: "b"}}
-					collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
-					policies = collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy])
+					agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "a"}, {Name: "b"}}
+					inputs.Agents.UpdateObject(agent)
+					policies = inputs.EgressPolicies
 					template := proto.CloneOf(initial.Target.ActorTemplate)
 					template.Metadata.Uid, template.Status = "prepared", sandboxGoldenStatus()
 					store := &fakeRuntimeRevisionStore{}
@@ -53,13 +53,13 @@ func TestGrantAdmissionAcrossSources(t *testing.T) {
 				case "sandbox":
 					template := sandboxTestTemplate()
 					template.Finalizers = []string{sandboxPreparationFinalizer}
-					template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "a"}, {Name: "b"}}
+					template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "a"}, {Name: "b"}}
 					templates := krt.NewStaticCollection(nil, []*v1alpha3.SandboxTemplate{template}, opts.WithName("templates")...)
-					policies = krt.NewStaticCollection[*v1alpha3.EgressPolicy](nil, nil, opts.WithName("policies")...)
+					policies = krt.NewMutableCollection[*v1alpha3.EgressPolicy](nil, nil, opts.WithName("policies")...)
 					pools := krt.NewStaticCollection(nil, []*atev1.WorkerPool{{ObjectMeta: metav1.ObjectMeta{Namespace: template.Namespace, Name: "default"}}}, opts.WithName("pools")...)
 					store := &sandboxTestStore{}
 					actors := &sandboxTestActors{store: store, templates: map[string]*ateapipb.ActorTemplate{}, autoReady: true}
-					s := &SandboxReconciler{collections: newSandboxCollections(Collections{SandboxTemplates: templates, WorkerPools: pools, EgressPolicies: policies}, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("b", 64), CPU: "1", Memory: "1Gi"}, opts),
+					s := &SandboxReconciler{collections: newSandboxCollections(Collections{SandboxTemplates: templates, WorkerPools: pools, EgressPolicies: policies.AsCollection()}, substrate.SandboxPolicy{GuestImage: "guest@sha256:" + strings.Repeat("b", 64), CPU: "1", Memory: "1Gi"}, opts),
 						store: store, actors: actors, client: kagentfake.NewSimpleClientset(template).ApiV1alpha3()}
 					reconcile = func() error { return s.reconcile(t.Context(), "team-a/scratch") }
 					stored = func() egress.Access { return store.desired.EgressGrant }
@@ -123,25 +123,25 @@ func TestAgentGrantAdmissionReservesTokenPassthroughOrigins(t *testing.T) {
 		const origin = "https://mcp.example.com:443"
 		server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "user"}, Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.example.com/mcp", TokenPassthrough: new(true)}}
 		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "assistant", UID: "template-uid"}, Spec: v1alpha3.AgentTemplateSpec{
-			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: server.Name}, Tools: []string{"lookup"}}}},
+			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}, Tools: []string{"lookup"}}}},
 		}}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "auth"}, Data: map[string][]byte{"token": []byte("value")}}
-		collections, _ := newPreparationTestCollectionsFor(t, "gvisor", template, server, secret)
+		collections, inputs := newPreparationTestCollectionsFor(t, "gvisor", template, server, secret)
 		initial := collections.Reconciliations.List()[0]
 		target := egresspolicy.GatewayTarget{Origin: origin, Header: "authorization", Prefix: "Bearer "}
 		require.Equal(t, []egresspolicy.GatewayTarget{target}, initial.Target.Revision.TokenPassthroughTargets)
 		agent := initial.Agent.DeepCopy()
-		agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "keys"}}
-		collections.Agents.(krt.StaticCollection[*v1alpha3.Agent]).UpdateObject(agent)
+		agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "keys"}}
+		inputs.Agents.UpdateObject(agent)
 		prepared := proto.CloneOf(initial.Target.ActorTemplate)
 		prepared.Metadata.Uid, prepared.Status = "prepared", sandboxGoldenStatus()
 		store := &fakeRuntimeRevisionStore{}
 		r := &Reconciler{collections: collections, templates: &fakeActorTemplates{template: prepared}, store: store}
-		policies := collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy])
+		policies := inputs.EgressPolicies
 		// Any Secret header on a passthrough origin conflicts, not just the target's.
 		for _, header := range []string{"Authorization", "X-API-Key"} {
 			policies.UpdateObject(&v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "keys"}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{
-				Origin: origin, Authentication: &v1alpha3.EgressAuthentication{Header: header, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}},
+				Origin: origin, Authentication: &v1alpha3.EgressRule{Header: header, SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "auth"}, Key: "token"}},
 			}}}})
 			synctest.Wait()
 			require.NotEmpty(t, collections.Reconciliations.GetKey(initial.ResourceName()).EgressConflict, header)
@@ -154,19 +154,19 @@ func TestAgentGrantAdmissionReservesTokenPassthroughOrigins(t *testing.T) {
 
 func TestAgentGrantAdmissionWithAndWithoutCompiledBase(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		collections, harnesses := newPreparationTestCollections(t, "gvisor")
+		collections, inputs := newPreparationTestCollections(t, "gvisor")
 		initial := collections.Reconciliations.List()[0]
 		template := proto.CloneOf(initial.Target.ActorTemplate)
 		template.Metadata.Uid, template.Status = "prepared", sandboxGoldenStatus()
 		store := &fakeRuntimeRevisionStore{}
 		r := &Reconciler{collections: collections, templates: &fakeActorTemplates{template: template}, store: store}
-		policies := collections.EgressPolicies.(krt.StaticCollection[*v1alpha3.EgressPolicy])
-		agents := collections.Agents.(krt.StaticCollection[*v1alpha3.Agent])
+		policies := inputs.EgressPolicies
+		agents := inputs.Agents
 		agent := initial.Agent.DeepCopy()
-		agent.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: "a"}, {Name: "b"}}
+		agent.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: "a"}, {Name: "b"}}
 		agents.UpdateObject(agent)
-		harness := harnesses.List()[0]
-		harnesses.DeleteObject("team-a/byo")
+		harness := inputs.Harnesses.List()[0]
+		inputs.Harnesses.DeleteObject("team-a/byo")
 
 		const tickets = "https://tickets.example.com:443"
 		const controller = "https://kagent-controller.kagent:8083"
@@ -189,10 +189,10 @@ func TestAgentGrantAdmissionWithAndWithoutCompiledBase(t *testing.T) {
 		check(false, false, tickets, controller)
 		// Restoring compilation introduces an HTTP base that conflicts with the
 		// previously admitted HTTPS grant on the same host and port.
-		harnesses.UpdateObject(harness)
+		inputs.Harnesses.UpdateObject(harness)
 		check(true, true, tickets)
 
-		harnesses.DeleteObject("team-a/byo")
+		inputs.Harnesses.DeleteObject("team-a/byo")
 		conflicting := policy("b", "http://tickets.example.com:443")
 		conflicting.Spec.Destinations = append(conflicting.Spec.Destinations, v1alpha3.EgressDestination{Origin: "https://new.example.com"})
 		policies.UpdateObject(conflicting)

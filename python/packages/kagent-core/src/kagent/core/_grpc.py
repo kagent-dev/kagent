@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -12,6 +12,24 @@ from kagent.runtime.v1 import memory_pb2_grpc, task_store_pb2_grpc
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_MESSAGE_BYTES = 16 << 20
 DEFAULT_TOKEN_PATH = "/var/run/secrets/tokens/kagent-token"
+
+
+def controller_channel_credentials() -> grpc.ChannelCredentials:
+    """Trust what the rest of the runtime trusts for a secure controller channel.
+
+    gRPC ignores ``SSL_CERT_FILE`` and uses its bundled public roots. Inside an
+    Actor the peer is the Substrate egress gateway, whose interception CA is
+    only in that file.
+    """
+    ca_file = os.getenv("SSL_CERT_FILE")
+    if not ca_file:
+        return grpc.ssl_channel_credentials()
+    roots = Path(ca_file).read_bytes()
+    if not roots.strip():
+        # gRPC treats empty roots as "use the public roots", which would hide a
+        # broken trust bundle behind an unrelated handshake failure.
+        raise ValueError(f"SSL_CERT_FILE {ca_file} contains no certificates")
+    return grpc.ssl_channel_credentials(root_certificates=roots)
 
 
 class AsyncTokenProvider(Protocol):
@@ -73,7 +91,7 @@ class AsyncControllerClient:
             if self.credentials is not None:
                 self._channel = grpc.aio.secure_channel(self.target, self.credentials, options=options)
             elif self.secure:
-                self._channel = grpc.aio.secure_channel(self.target, grpc.ssl_channel_credentials(), options=options)
+                self._channel = grpc.aio.secure_channel(self.target, controller_channel_credentials(), options=options)
             else:
                 self._channel = grpc.aio.insecure_channel(self.target, options=options)
         return self._channel
@@ -110,16 +128,6 @@ class AsyncControllerClient:
         self._closed = True
         if self._owns_channel and self._channel is not None:
             await self._channel.close()
-
-    def lifespan(self):
-        @asynccontextmanager
-        async def _lifespan(_: Any):
-            try:
-                yield
-            finally:
-                await self.close()
-
-        return _lifespan
 
     async def __aenter__(self) -> AsyncControllerClient:
         return self

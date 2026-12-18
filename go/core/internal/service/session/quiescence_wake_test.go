@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
@@ -106,7 +107,7 @@ func startQuiescenceWorker(t *testing.T, workflow *ActorWorkflow) {
 func TestQuiescenceDrainsConcurrentSettlementsAcrossReplicas(t *testing.T) {
 	store, first := lifecycleFixture(t)
 	base := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-	creator := NewActorWorkflow(store, base, make(chan struct{}, 1), time.Hour)
+	creator := NewActorWorkflow(store, base, make(chan struct{}, 1), nil, time.Hour, noop.NewMeterProvider())
 	var sessions []*apiv1.Session
 	var requests []*runtimev1.TaskStoreServiceSettleTaskRequest
 	states := []a2a.TaskState{a2a.TaskStateCompleted, a2a.TaskStateInputRequired, a2a.TaskStateAuthRequired}
@@ -132,10 +133,10 @@ func TestQuiescenceDrainsConcurrentSettlementsAcrossReplicas(t *testing.T) {
 	var services []*taskstore.Service
 	for _, runtime := range actors {
 		wake := make(chan struct{}, 1)
-		workflow := NewActorWorkflow(writes, runtime, wake, time.Hour)
+		workflow := NewActorWorkflow(writes, runtime, wake, nil, time.Hour, noop.NewMeterProvider())
 		startQuiescenceWorker(t, workflow)
 		workflows = append(workflows, workflow)
-		services = append(services, taskstore.NewService(store, wake, nil))
+		services = append(services, taskstore.NewService(store, wake, nil, false))
 	}
 	require.Eventually(t, func() bool { return writes.idle.Load() >= 8 }, 5*time.Second, 10*time.Millisecond)
 	// Failed settlement leaves the task unpublished and no eligible work.
@@ -149,7 +150,7 @@ func TestQuiescenceDrainsConcurrentSettlementsAcrossReplicas(t *testing.T) {
 	// Fill one replica before waking the other. PostgreSQL does not promise
 	// fair assignment when both replicas compete for the same small burst.
 	// Deliver one coalesced hint per burst to exercise the workers' handoff.
-	coalesced := taskstore.NewService(store, nil, nil)
+	coalesced := taskstore.NewService(store, nil, nil, false)
 	for replica := range 2 {
 		for i := replica * 4; i < (replica+1)*4; i++ {
 			_, err := coalesced.SettleTask(settlementContext(t, sessions[i]), requests[i])
@@ -199,18 +200,20 @@ func TestQuiescenceDrainsConcurrentSettlementsAcrossReplicas(t *testing.T) {
 }
 
 func TestQuiescenceRecoversMissedSignal(t *testing.T) {
+	_, provider, reader, _ := captureWorkTelemetry(t)
 	store, session := lifecycleFixture(t)
 	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-	session, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Hour).Create(t.Context(), session)
+	session, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Hour, provider).Create(t.Context(), session)
 	require.NoError(t, err)
 	request := stageQuiescenceTask(t, store.Client, session, a2a.TaskStateInputRequired)
 	writes := &observedQuiescenceStore{lifecycleTestStore: store}
-	startQuiescenceWorker(t, NewActorWorkflow(writes, actors, make(chan struct{}, 1), 100*time.Millisecond))
+	startQuiescenceWorker(t, NewActorWorkflow(writes, actors, make(chan struct{}, 1), nil, 100*time.Millisecond, provider))
 	require.Eventually(t, func() bool { return writes.idle.Load() >= 4 }, 5*time.Second, time.Millisecond)
 	// This simulates a commit on a replica that dies before sending its hint.
-	_, err = taskstore.NewService(store, nil, nil).SettleTask(settlementContext(t, session), request)
+	_, err = taskstore.NewService(store, nil, nil, false).SettleTask(settlementContext(t, session), request)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return writes.finished.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, wantWorkClaims("recovery", 1), workClaimValues(t, reader, "kagent.session.quiescence.claimed"))
 }
 
 func TestQuiescenceRetriesTemporaryBlockers(t *testing.T) {
@@ -218,7 +221,7 @@ func TestQuiescenceRetriesTemporaryBlockers(t *testing.T) {
 		t.Run(blocker, func(t *testing.T) {
 			store, session := lifecycleFixture(t)
 			actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-			session, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Hour).Create(t.Context(), session)
+			session, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Hour, noop.NewMeterProvider()).Create(t.Context(), session)
 			require.NoError(t, err)
 			request := stageQuiescenceTask(t, store.Client, session, a2a.TaskStateInputRequired)
 			require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, request.TaskId, request.Version))
@@ -240,7 +243,7 @@ func TestQuiescenceRetriesTemporaryBlockers(t *testing.T) {
 				}
 			}
 			writes := &observedQuiescenceStore{lifecycleTestStore: store}
-			startQuiescenceWorker(t, NewActorWorkflow(writes, actors, make(chan struct{}, 1), time.Hour))
+			startQuiescenceWorker(t, NewActorWorkflow(writes, actors, make(chan struct{}, 1), nil, time.Hour, noop.NewMeterProvider()))
 			require.Eventually(t, func() bool { return writes.idle.Load() >= 4 }, 5*time.Second, 10*time.Millisecond)
 			require.Zero(t, writes.finished.Load())
 			pending, err := store.HasPendingSessionQuiescence(t.Context())
@@ -255,7 +258,7 @@ func TestQuiescenceRetriesTemporaryBlockers(t *testing.T) {
 func TestQuiescenceCancellationRetainsClaim(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	base := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-	session, err := NewActorWorkflow(store, base, make(chan struct{}, 1), time.Hour).Create(t.Context(), session)
+	session, err := NewActorWorkflow(store, base, make(chan struct{}, 1), nil, time.Hour, noop.NewMeterProvider()).Create(t.Context(), session)
 	require.NoError(t, err)
 	request := stageQuiescenceTask(t, store.Client, session, a2a.TaskStateCompleted)
 	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, request.TaskId, request.Version))
@@ -263,7 +266,9 @@ func TestQuiescenceCancellationRetainsClaim(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Hour).Start(ctx) }()
+	go func() {
+		done <- NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Hour, noop.NewMeterProvider()).Start(ctx)
+	}()
 	require.Eventually(t, func() bool { return actors.entered.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 	cancel()
 	select {

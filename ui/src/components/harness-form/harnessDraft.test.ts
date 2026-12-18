@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyHarnessDraft, harnessDraftFromSpec, harnessDraftProblems, harnessSpecFromDraft } from "./harnessDraft";
+import { emptyHarnessDraft, harnessDraftFromSpec, harnessDraftIssues, harnessSpecFromDraft } from "./harnessDraft";
 import type { HarnessSpec } from "@/api/domain/harnesses";
 
 const image = `ghcr.io/example/runtime@sha256:${"a".repeat(64)}`;
@@ -13,8 +13,16 @@ const spec: HarnessSpec = {
 describe("harness draft", () => {
   it("round-trips a spec and keeps fields the form does not author", () => {
     const draft = harnessDraftFromSpec(spec);
-    expect(harnessDraftProblems(draft)).toEqual([]);
+    expect(harnessDraftIssues(draft)).toEqual([]);
     expect(harnessSpecFromDraft(draft, spec)).toEqual(spec);
+  });
+  it("keeps the worker pool namespace only while the pool is unchanged", () => {
+    const shared: HarnessSpec = { ...spec, substrate: { ...spec.substrate, workerPoolRef: { name: "pool", namespace: "ate-workers" } } };
+    const draft = harnessDraftFromSpec(shared);
+    expect(draft.workerPoolNamespace).toBe("ate-workers");
+    expect(harnessDraftFromSpec(spec)).not.toHaveProperty("workerPoolNamespace");
+    expect(harnessSpecFromDraft(draft, shared).substrate.workerPoolRef).toEqual({ name: "pool", namespace: "ate-workers" });
+    expect(harnessSpecFromDraft({ ...draft, workerPool: "local" }, shared).substrate.workerPoolRef).toEqual({ name: "local" });
   });
   it("switching adapter drops the old one so exactly one remains", () => {
     const next = harnessSpecFromDraft({ ...harnessDraftFromSpec(spec), adapter: "codex" }, spec);
@@ -30,7 +38,7 @@ describe("harness draft", () => {
   });
   it("starts on the release image and the default snapshot location", () => {
     const draft = { ...emptyHarnessDraft(), workerPool: "kagent-default" };
-    expect(harnessDraftProblems(draft)).toEqual([]);
+    expect(harnessDraftIssues(draft)).toEqual([]);
     expect(harnessSpecFromDraft(draft)).toEqual({
       kagent: {},
       substrate: {
@@ -49,16 +57,16 @@ describe("harness draft", () => {
     expect(next.workload).toEqual({ command: ["run"] });
   });
   it("rejects a tag but not an empty image on a built-in adapter", () => {
-    expect(harnessDraftProblems({ ...harnessDraftFromSpec(spec), image: "x:latest" })).toEqual([
-      "The workload image must be pinned by sha256 digest.",
+    expect(harnessDraftIssues({ ...harnessDraftFromSpec(spec), image: "x:latest" })).toEqual([
+      { field: "image", message: "The workload image must be pinned by sha256 digest." },
     ]);
-    expect(harnessDraftProblems({ ...harnessDraftFromSpec(spec), image: "" })).toEqual([]);
+    expect(harnessDraftIssues({ ...harnessDraftFromSpec(spec), image: "" })).toEqual([]);
   });
   it("requires an image and a command for byo", () => {
     const draft = { ...harnessDraftFromSpec(spec), image: "", adapter: "byo" as const };
-    expect(harnessDraftProblems(draft)).toEqual([
-      "A bring-your-own harness needs a workload image.",
-      "A bring-your-own harness needs a command.",
+    expect(harnessDraftIssues(draft)).toEqual([
+      { field: "image", message: "A bring-your-own harness needs a workload image." },
+      { field: "command", message: "A bring-your-own harness needs a command." },
     ]);
   });
 });

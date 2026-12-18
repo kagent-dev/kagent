@@ -47,13 +47,6 @@ var (
 		ComponentAgentRuntime, ComponentCLI,
 	)
 
-	AzureADToken = RegisterStringVar(
-		"AZURE_AD_TOKEN",
-		"",
-		"Azure Active Directory authentication token for Azure OpenAI.",
-		ComponentAgentRuntime,
-	)
-
 	OpenAIAPIVersion = RegisterStringVar(
 		"OPENAI_API_VERSION",
 		"",
@@ -96,6 +89,13 @@ var (
 		"GOOGLE_GENAI_USE_VERTEXAI",
 		"",
 		"When set to 'true', use Vertex AI for Gemini models.",
+		ComponentAgentRuntime,
+	)
+
+	GoogleGenAIAPIVersion = RegisterStringVar(
+		"GOOGLE_GENAI_API_VERSION",
+		"",
+		"Gemini API version for the default endpoint (for example 'v1'). Defaults to v1beta when unset.",
 		ComponentAgentRuntime,
 	)
 

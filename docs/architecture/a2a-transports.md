@@ -16,9 +16,22 @@ the standard A2A `tenant` field (`namespace/name`), advertised only on the card'
 gRPC interface. If an HTTP request supplies a tenant, it must match its URL.
 The message `contextId` is the Session ID;
 omitting both context and task IDs creates a new conversation. Retrying that first
-message with the same message ID reuses the conversation. Task-only requests resolve
+message as the same authenticated creator on the same Agent with the same
+`messageId` reuses the conversation. Task-only requests resolve
 the conversation from the globally unique task ID.
 There is no deployment-wide Agent Card because the gateway serves multiple agents.
+
+For `SendMessage` and `SendStreamingMessage`, use a fresh `messageId` for each
+new task and keep it if you retry after a lost response. This applies whenever
+`taskId` is omitted, including when you supply an existing `contextId`. Once the
+opening message is saved, retrying it in that conversation returns or follows
+the original task instead of running the input again, even after the task ends.
+If you reuse that `messageId` with different message content, the gateway returns
+an invalid request error instead of replaying the original task.
+There is no fixed retry window: the ID is recognized while the message remains
+in that conversation’s history. The two-minute dispatch timeout limits an
+attempt to save the first input, not how long a saved ID is recognized.
+Messages that supply a `taskId` continue a task and do not have this retry guarantee.
 
 Cards and JSON-RPC calls require the same authentication as the core API. A
 validated `X-Share-Token` supplements the authenticated user's access to its
@@ -27,7 +40,9 @@ cancellation, and lifecycle mutations are denied. Cards are not publicly cached.
 
 The card comes from the Agent's latest successful revision (or the shared
 session's pinned revision) and advertises
-JSON-RPC first, followed by gRPC. It retains runtime extensions while reporting
+JSON-RPC first, followed by gRPC, both with `protocolVersion: "1.0"`. When the
+gateway adds a protocol version, it must keep serving and advertising `1.0`
+alongside it. The card retains runtime extensions while reporting
 the gateway's streaming capabilities. JSON-RPC uses the pinned upstream A2A v1
 SDK and supports `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`,
 `CancelTask`, `SubscribeToTask`, and `GetExtendedAgentCard`. These are the v1
@@ -55,9 +70,11 @@ curl -H 'X-User-Id: alice' \
 
 Use the returned JSON-RPC interface URL with an A2A v1 client, supplying the
 credentials required by the deployment on discovery and subsequent requests.
-A2A calls must include `A2A-Version: 1.0` as an HTTP header or gRPC metadata.
-The upstream Go A2A client supplies it automatically; callers using generated
-protobuf clients or raw transports must set it explicitly.
+Send `A2A-Version: 1.0` as an HTTP header or gRPC metadata on A2A calls. The
+upstream Go A2A client supplies it automatically. The gateway interprets an
+omitted or empty version as `0.3` and rejects it because the gateway serves
+`1.0`. Unsupported versions return JSON-RPC error `-32009` or gRPC status
+`FAILED_PRECONDITION` with reason `VERSION_NOT_SUPPORTED`.
 
 For example, the initial JSON-RPC send body is:
 

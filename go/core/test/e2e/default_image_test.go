@@ -16,6 +16,7 @@ import (
 )
 
 func TestBuiltinHarnessDefaultImages(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	forEachHarness(t, func(t *testing.T, runtime testHarness) {
 		if runtime.runtimeLabel == "byo-adk" {
@@ -30,7 +31,7 @@ func TestBuiltinHarnessDefaultImages(t *testing.T) {
 		harness.Spec.Workload.Image = nil
 		agent := &v1alpha3.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "default-image-", Namespace: source.Namespace},
-			Spec:       v1alpha3.AgentSpec{Template: v1alpha3.AgentTemplateSource{Inline: &v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: model.Name}, SystemPrompt: "Be helpful."}}},
+			Spec:       v1alpha3.AgentSpec{Template: v1alpha3.AgentTemplateSource{Inline: &v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Be helpful."}}},
 		}
 		require.NoError(t, kube.Create(t.Context(), harness))
 		t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), harness)) })
@@ -49,6 +50,7 @@ func TestBuiltinHarnessDefaultImages(t *testing.T) {
 const installedDefaultModelConfig = "default-model-config"
 
 func TestInstalledDefaultHarnesses(t *testing.T) {
+	t.Parallel()
 	interactionTarget(t)
 	scenarios := []struct {
 		name    string
@@ -99,7 +101,7 @@ func TestInstalledDefaultHarnesses(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{GenerateName: "default-harness-", Namespace: harness.Namespace},
 				Spec: v1alpha3.AgentSpec{
 					HarnessRef: corev1.LocalObjectReference{Name: harness.Name},
-					Template:   v1alpha3.AgentTemplateSource{Inline: &v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: scenario.model(t, kube)}, SystemPrompt: "Be helpful."}},
+					Template:   v1alpha3.AgentTemplateSource{Inline: &v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: scenario.model(t, kube)}, SystemPrompt: "Be helpful."}},
 				},
 			}
 			require.NoError(t, kube.Create(t.Context(), agent))

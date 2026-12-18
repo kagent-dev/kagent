@@ -105,6 +105,7 @@ gateway:
   publicUrl: https://kagent.example.com
 push:
   signingPrivateKeyFile: secrets/push-private-key.pem
+  signingKeyActivationDelay: 300s
 sessions:
   idleTtl: 604800s
 runtimeDefaults:
@@ -114,17 +115,49 @@ runtimeDefaults:
     level: info
 ```
 
+`sessions.automaticRecovery` enables recovery of crashed runtimes during sends
+and in the background, every `sessions.automaticRecoveryInterval` (one minute by
+default). It defaults to false. The chart renders both only when set, so a
+rollback to a release that predates the settings can still read the default
+config. Explicit
+`RevertSession` calls remain available with either value. The setting does not
+change migrations or stored data.
+
+`sessions.incrementalArtifactSaves` lets runtimes save a streamed artifact update
+without its task; see [Durable ordering](a2a-gateway.md#durable-ordering). It
+defaults to false and the chart renders it only when set. Releases that predate
+it reject such a save and cannot read a task that still has updates to apply, so
+enable it only once every controller replica runs a release with the setting,
+and before rolling back to a release without it, disable it and let running
+turns finish. The controller reports the setting in its TaskStore responses, so
+it applies to running sessions from their next save, without a new runtime
+revision.
+
 The controller connects with two logins. `database.owner` applies migrations at
 startup; `database.readWrite` serves every runtime query. Each assumes its `role`
 after connecting. Set `database.skipMigrations: true` when migrations are applied
 out-of-band; the owner login is then not needed, and startup still verifies,
 through the read/write login, that all required migrations are applied.
 
-The controller owns callback delivery through the top-level `push` section
-(`config.push` in Helm). Push JWT signing is optional:
-`push.signingPrivateKeyFile` names an
-unencrypted PKCS#8 Ed25519 PEM key when enabled. Helm projects the operator-managed
-Secret selected by `controller.push.signing.secretName`.
+Before applying or verifying migrations, the controller waits up to two minutes
+for PostgreSQL to accept the corresponding login. It retries transient
+connection failures and returns authentication, schema, and migration errors
+immediately. The controller remains unready until database setup completes.
+The Helm chart's startup probe allows about ten minutes for the connection
+checks, migrations, and controller startup. The readiness probe controls when
+the pod receives Service traffic.
+
+Push settings live under `push` (`config.push` in Helm). Set
+`push.signingPrivateKeyFile` to an unencrypted PKCS#8 Ed25519 PEM key to enable
+JWT signing. Helm mounts the Secret named by `controller.push.signing.secretName`.
+For restart handoff, optionally set `push.previousSigningPrivateKeyFile`, or
+`controller.push.signing.previousSecretName` in Helm. Current is hot reloaded;
+previous is read only at startup. The existing `push.signingKeyActivationDelay`
+applies to startup staging when a distinct previous key is available and current
+is not the latest database activation. Without previous, startup uses current
+immediately. Signing-state migrations must complete before signer initialization.
+See [push notifications](a2a-push-notifications.md) for mounts, rotation timing,
+and retry behavior.
 
 Config files use `sigs.k8s.io/yaml.YAMLToJSONStrict` followed by Go's
 `protojson.Unmarshal`. Protovalidate checks the schema after command-line overrides
@@ -168,6 +201,87 @@ for compilation and upgrade behavior.
 The controller loads and validates once, then passes typed settings to owners.
 Reconciliation and request handling do not read application settings from env.
 Configuration changes require a process restart.
+
+## Controller TLS listener
+
+The controller serves its API on a plaintext listener, `server.bindAddress`.
+Setting `server.tls` adds a second listener that serves the same gRPC and HTTP
+API over TLS:
+
+```yaml
+server:
+  bindAddress: :8083
+  tls:
+    bindAddress: :8444
+    certFile: /run/kagent-controller-tls/credential-bundle.pem
+    keyFile: /run/kagent-controller-tls/credential-bundle.pem
+```
+
+`certFile` and `keyFile` may name the same PEM bundle. The controller reloads
+them when they change and keeps the last working pair if a new one cannot be
+loaded, so a rotating certificate needs no restart.
+
+TLS authenticates the server only. Callers authenticate as they do on the
+plaintext listener: runtimes present the Actor JWT that the Substrate egress
+gateway injects.
+
+The Helm chart always enables the listener. It mounts a Substrate ServiceDNS pod
+certificate for `<fullname>-controller.<namespace>.svc` and serves TLS on
+`controller.tls.port` (8444), which must differ from the plaintext and metrics
+ports. Runtimes still default to the plaintext URL.
+
+### Moving runtimes to HTTPS
+
+Set `config.runtimeDefaults.controlPlaneUrl` to
+`https://<fullname>-controller.<namespace>.svc:8444`. Use the `.svc` name
+without the cluster domain; the certificate covers only that name. Changing
+`controlPlaneUrl` does not change `gatewayUrl`.
+
+Existing Sessions are not interrupted, in either direction:
+
+- A Session keeps calling the URL its revision was built with, and both
+  listeners keep serving.
+- The egress gateway injects the Actor JWT for every URL in a revision that is
+  on the current control-plane host, whatever its scheme or port.
+  `<service>.<namespace>.svc` and `<service>.<namespace>.svc.<clusterDomain>`
+  count as the same host.
+- The change produces a new revision for every Agent. Each Session reports it as
+  `available_revision`, and
+  [`kagent session upgrade`](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision)
+  moves the Session onto the new URL.
+
+Moving the control plane to a different host is the exception: Sessions built
+with the old host lose the Actor JWT and must be upgraded.
+
+### Gateway trust
+
+A runtime never connects to the controller directly. The Substrate egress
+gateway terminates the runtime's TLS with its interception certificate, which
+the runtime trusts through `SSL_CERT_FILE`, and opens its own TLS connection to
+the controller. The gateway therefore has to trust the ServiceDNS CA.
+
+The Substrate chart's `atenetEgress.serviceDNSHostname` names the hosts the
+gateway verifies against that CA. It defaults to `*.kagent.svc`, and the kagent
+CLI sets it to `*.<namespace>.svc` for the namespace it installs into. A Helm
+install into another namespace has to set it on the Substrate release before
+moving runtimes to HTTPS; otherwise new Sessions cannot reach the control plane.
+
+### Control-plane DNS name
+
+Cluster DNS answers only the full name,
+`<service>.<namespace>.svc.<clusterDomain>`, and the sandbox DNS relay refuses
+any name the egress policy does not list. A runtime's resolver reaches the full
+name from the `.svc` name through its search domains, so the policy has to list
+both. When a revision's control-plane URL uses the `.svc` name, its egress rule
+gets a copy for the full name, built from `runtimeDefaults.clusterDomain`
+(`global.clusterDomain` in Helm, default `cluster.local`).
+
+- The copy injects the same Actor JWT, so neither name reaches the control plane
+  without it.
+- Only the control-plane rule gets a copy. Other destinations still need full
+  names.
+- A revision that does not list the control plane, such as a Sandbox's, gets
+  neither rule.
 
 ## Runtimes
 
@@ -262,6 +376,15 @@ Managed runtimes receive configuration and the Agent Card through the
 [prepared revision's bootstrap bundle](configuration-and-compilation.md#configuration-delivery).
 The controller supplies `KAGENT_BOOTSTRAP_JSON`; configuration payloads are not
 passed through environment variables.
+
+Runtimes ignore unknown fields in the compiled configuration (Python logs a
+warning), so a newer controller can add settings that a pinned image predates. Runtime images
+built before that change reject unknown fields, so a setting those images must
+tolerate is passed as an environment variable instead. These transitional
+variables, currently `KAGENT_IDLE_TIMEOUT` and `KAGENT_DRAIN_TIMEOUT`, are listed in
+`go/core/pkg/env/runtime.go` and `kagent/core/_runtime_env.py`, and move to typed
+fields once supported images ignore unknown fields. The controller config itself
+stays strict, so typos in operator-written settings fail at startup.
 
 ## OpenTelemetry
 

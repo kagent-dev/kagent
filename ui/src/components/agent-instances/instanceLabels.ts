@@ -110,6 +110,7 @@ const OPERATIONS: Record<AgentInstanceOperation, OperationAppearance> = {
   resume: { label: "Resuming", tone: "processing", inProgress: true },
   delete: { label: "Deleting", tone: "warning", inProgress: true },
   revert: { label: "Reverting", tone: "warning", inProgress: true },
+  upgrade: { label: "Upgrading", tone: "processing", inProgress: true },
   unknown: { label: "Unrecognised operation", tone: "warning", inProgress: true },
 };
 
@@ -148,6 +149,15 @@ export function relativeAge(timestamp: string): string {
   return `${formatDistanceToNow(parsed)} ago`;
 }
 
+const SHORT_UNITS: Record<string, string> = { second: "s", minute: "min", hour: "h", day: "d", month: "mo", year: "y" };
+
+/** `relativeAge` with short units, "22min ago" or "about 23h ago", for a narrow column. */
+export function shortRelativeAge(timestamp: string): string {
+  return relativeAge(timestamp)
+    .replace("less than a minute", "under 1min")
+    .replace(/(\d+) (second|minute|hour|day|month|year)s?/, (_, count: string, unit: string) => `${count}${SHORT_UNITS[unit]}`);
+}
+
 /**
  * The short identifier a table shows for an instance.
  *
@@ -169,7 +179,7 @@ const AUTO_TITLE_LENGTH = 60;
  * whole of why this is a separate function rather than something `conversationTitle`
  * does for itself. Deriving it needs `ListTasks` for that one conversation, so a
  * *list* of conversations would pay one round trip per row to put a title on each;
- * the chat page has the messages in hand already, and passes what it found.
+ * the conversation page has the messages in hand already, and passes what it found.
  *
  * Cut on a word boundary where there is one within reach, because a title broken
  * mid-word reads as a rendering fault rather than as a summary. Returns `undefined`
@@ -207,10 +217,28 @@ export function autoTitleFrom(firstMessage: string | undefined): string | undefi
 export function conversationTitle(
   instance: AgentInstance,
   autoTitle?: string,
+  isTitleLoading = false,
 ): string {
   if (instance.name.trim() !== "") return instance.name;
   if (autoTitle && autoTitle.trim() !== "") return autoTitle;
+  // Not "Untitled" until the read says so; text contexts name it by id meanwhile.
+  if (isTitleLoading) return `Conversation ${shortInstanceId(instance.id)}`;
   return `Untitled · ${shortInstanceId(instance.id)}`;
+}
+
+/** The title alone, for places that show the full id beside it. */
+export function conversationHeading(instance: AgentInstance, autoTitle?: string): string {
+  if (hasConversationName(instance)) return instance.name;
+  return autoTitle?.trim() ? autoTitle : "Untitled";
+}
+
+/** Whether a row should show the title placeholder: unnamed, untitled, and its read in flight. */
+export function isConversationTitlePending(
+  instance: AgentInstance,
+  autoTitle: string | undefined,
+  loading: ReadonlySet<string>,
+): boolean {
+  return !hasConversationName(instance) && !autoTitle?.trim() && loading.has(instance.id);
 }
 
 /**

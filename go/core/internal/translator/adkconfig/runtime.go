@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	runtimeconfig "github.com/kagent-dev/kagent/go/adk/pkg/config"
 	adkoutputschema "github.com/kagent-dev/kagent/go/adk/pkg/outputschema"
@@ -23,7 +22,7 @@ type modelResult struct {
 }
 
 // buildModel translates a standalone ModelConfig without building an agent.
-func (c *Builder) buildModel(namespace string, ref v1alpha3.ObjectReference) (*modelResult, error) {
+func (c *Builder) buildModel(namespace string, ref v1alpha3.ModelConfigReference) (*modelResult, error) {
 	resolved, err := translator.ResolveModelReference(c.ctx, c.collections, namespace, ref)
 	if err != nil {
 		return nil, err
@@ -70,7 +69,7 @@ func (c *Builder) applyCompaction(result *Result, harness *translator.HarnessCon
 	}
 	if summarizer := spec.Summarizer; summarizer != nil {
 		compaction.PromptTemplate = summarizer.PromptTemplate
-		if ref := summarizer.ModelConfigRef; ref != nil && !isAgentModel(template, ref.NamespacedName(harness.Namespace)) {
+		if ref := summarizer.ModelConfigRef; ref != nil && !isAgentModel(template, harness.Namespace, *ref) {
 			model, err := c.buildModel(harness.Namespace, *ref)
 			if err != nil {
 				return fmt.Errorf("resolve summarizer ModelConfig %q: %w", ref.Name, err)
@@ -85,8 +84,13 @@ func (c *Builder) applyCompaction(result *Result, harness *translator.HarnessCon
 	return nil
 }
 
-func isAgentModel(template *translator.TemplateConfiguration, key types.NamespacedName) bool {
-	return template.Spec.ModelConfig != nil && template.Spec.ModelConfig.NamespacedName(template.Namespace) == key
+func isAgentModel(template *translator.TemplateConfiguration, namespace string, ref v1alpha3.ModelConfigReference) bool {
+	if template.Spec.ModelConfig == nil {
+		return false
+	}
+	kind, key := ref.Target(namespace)
+	agentKind, agentKey := template.Spec.ModelConfig.Target(template.Namespace)
+	return kind == agentKind && key == agentKey
 }
 
 func applyOutputSchema(config *configv1.ADKAgentConfig, output *translator.ResolvedOutputSchema) error {
@@ -150,5 +154,23 @@ func (c *Builder) applyMemory(result *Result, harness *translator.HarnessConfigu
 	result.Models = append(result.Models, model.Resolved)
 	result.Environment = append(result.Environment, model.Environment...)
 	result.Egress = append(result.Egress, model.Egress...)
+	return nil
+}
+
+// ValidateSubAgentMode rejects combinations the runtime cannot honor.
+//
+// STS token exchange caches the exchanged token by session ID. An AsTool
+// subagent runs in a new session, so its MCP requests would find no token and
+// fall back to the caller's own credential, which the exchange exists to
+// replace. Refuse the combination instead of sending the wrong credential.
+func ValidateSubAgentMode(config *configv1.ADKConfig) error {
+	if config.GetRuntime().GetTokenPropagation().GetStsWellKnownUri() == "" {
+		return nil
+	}
+	for _, sub := range config.GetAgent().GetSubAgents() {
+		if sub.GetMode() == configv1.ADKAgentMode_ADK_AGENT_MODE_AS_TOOL {
+			return translator.NewValidationError("subagent %q uses AsTool mode, which cannot be combined with in-process STS token exchange: the exchanged token is cached per session", sub.GetName())
+		}
+	}
 	return nil
 }

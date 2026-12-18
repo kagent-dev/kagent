@@ -14,6 +14,7 @@ option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;co
 message ADKConfig {
   ADKRuntimeConfig runtime = 1;
   ADKAgentConfig agent = 2;
+  GitWorkspaceConfig workspace = 3;
 }
 
 // ADKAgentConfig defines an agent and its subagents within one runtime.
@@ -35,6 +36,22 @@ message ADKAgentConfig {
   string skills_directory = 16;
   repeated ADKAgentConfig sub_agents = 17;
   ADKOutputConfig output = 18;
+  // mode applies to a subagent and says how its parent runs it. Unspecified
+  // selects handoff. The root agent must leave it unspecified.
+  ADKAgentMode mode = 20 [(buf.validate.field).enum.defined_only = true];
+}
+
+// ADKAgentMode selects how the parent invokes the subagent.
+enum ADKAgentMode {
+  ADK_AGENT_MODE_UNSPECIFIED = 0;
+  // HANDOFF hands the conversation to the subagent in the parent's session: the
+  // parent transfers control and the subagent answers in the same history.
+  ADK_AGENT_MODE_HANDOFF = 1;
+  // AS_TOOL calls the subagent as a tool in a new session seeded with a copy of
+  // the parent's state. It never sees the parent's history, parallel calls get
+  // one session each, and a tool that pauses for human input (such as MCP URL
+  // elicitation) fails the call.
+  ADK_AGENT_MODE_AS_TOOL = 2;
 }
 
 // ADKModelConfig shares transport settings across a single selected provider.
@@ -281,6 +298,9 @@ message ADKHTTPMCPServerConfig {
   bool require_approval = 4;
   // Forward the incoming A2A bearer token as this server's Authorization header.
   bool token_passthrough = 5;
+  // The server's configured name, which the person is shown when the server
+  // asks them to open a URL. The server's self-reported name is never used.
+  string name = 6;
 }
 message ADKSSEMCPServerConfig {
   ADKSSEConnectionParams params = 1 [(buf.validate.field).required = true];
@@ -289,12 +309,17 @@ message ADKSSEMCPServerConfig {
   bool require_approval = 4;
   // Forward the incoming A2A bearer token as this server's Authorization header.
   bool token_passthrough = 5;
+  // The server's configured name, which the person is shown when the server
+  // asks them to open a URL. The server's self-reported name is never used.
+  string name = 6;
 }
 message ADKStdioMCPServerConfig {
   string command = 1;
   repeated string args = 2;
   map<string, string> env = 3;
   string dir = 4;
+  // The server's configured name, as on ADKHTTPMCPServerConfig.
+  string name = 5;
 }
 message ADKRemoteAgentConfig {
   string name = 1;
@@ -431,4 +456,21 @@ message ADKRuntimeConfig {
     expression: "!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)"
   }];
   BuiltinToolsConfig builtin_tools = 11;
+}
+
+// GitWorkspaceConfig initializes a private repository before golden readiness.
+// It contains no credentials. Authorization is an inert header replaced by the
+// golden actor's egress gateway. Restored instances reuse the saved checkout.
+message GitWorkspaceConfig {
+  string url = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 2048
+    prefix: "https://"
+  }];
+  string ref = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+  }];
+  bool authorization = 3;
 }

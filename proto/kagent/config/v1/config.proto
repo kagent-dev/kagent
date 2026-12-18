@@ -4,6 +4,7 @@ package kagent.config.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
 
 option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1;configv1";
 
@@ -97,6 +98,9 @@ message ChartConfig {
   optional string repository = 1 [(buf.validate.field).string.min_len = 1];
   optional string version = 2 [(buf.validate.field).string.min_len = 1];
   repeated string values_files = 3 [(buf.validate.field).repeated.items.string.min_len = 1];
+  // Inline chart values override values_files, but not installer-generated --set
+  // values.
+  google.protobuf.Struct values = 4;
 }
 
 // ControllerConfig configures one controller process. Runtime defaults are
@@ -149,6 +153,17 @@ message ControllerServerConfig {
   optional string bind_address = 1 [(buf.validate.field).string.min_len = 1];
   bool grpc_reflection = 2;
   AuthenticationConfig auth = 3;
+  // Serves the same API over TLS on a second listener. The plaintext listener
+  // on bind_address keeps serving.
+  ControllerServerTLSConfig tls = 4;
+}
+
+message ControllerServerTLSConfig {
+  string bind_address = 1 [(buf.validate.field).string.min_len = 1];
+  // PEM certificate chain and private key. Both may name one bundle file. The
+  // files are re-read when they change.
+  string cert_file = 2 [(buf.validate.field).string.min_len = 1];
+  string key_file = 3 [(buf.validate.field).string.min_len = 1];
 }
 
 message AuthenticationConfig {
@@ -213,6 +228,12 @@ message PostgresPoolConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // connect_retry_timeout is how long a database call retries a failed login,
+  // such as while a paused database resumes. 0s turns the retry off. Default 90s.
+  google.protobuf.Duration connect_retry_timeout = 5 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {seconds: 600}
+  }];
 }
 
 message SubstrateConfig {
@@ -231,6 +252,13 @@ message SubstrateConfig {
 }
 
 message SessionsConfig {
+  // Recover crashed runtimes during sends and in the background. Disabled by default; explicit revert remains available.
+  bool automatic_recovery = 5;
+  // How often background recovery looks for crashed runtimes while automatic_recovery is on.
+  google.protobuf.Duration automatic_recovery_interval = 7 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
   // Zero disables idle expiration.
   google.protobuf.Duration idle_ttl = 1 [(buf.validate.field).duration = {
     gte: {}
@@ -249,6 +277,11 @@ message SessionsConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // Let runtimes save a streamed artifact update without its task, and store it
+  // as its event alone. Disabled by default: enable it only once every
+  // controller replica runs a release with this setting, and disable it and let
+  // running turns finish before rolling back to a release without it.
+  bool incremental_artifact_saves = 6;
 }
 
 message GatewayConfig {
@@ -260,7 +293,12 @@ message GatewayConfig {
 
 // PushConfig controls callback delivery and authentication in the controller.
 message PushConfig {
-  // Optional unencrypted PKCS#8 Ed25519 PEM key. Empty disables JWT signing.
+  option (buf.validate.message).cel = {
+    id: "push.previous_requires_current"
+    message: "previous_signing_private_key_file requires signing_private_key_file"
+    expression: "this.previous_signing_private_key_file == '' || this.signing_private_key_file != ''"
+  };
+  // Optional unencrypted PKCS#8 Ed25519 PEM key, polled for changes. Empty disables signing.
   string signing_private_key_file = 1;
   optional string issuer = 2 [(buf.validate.field).string = {
     uri: true
@@ -280,6 +318,15 @@ message PushConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // Prepublication wait before using a replacement key, plus a fixed 30s buffer.
+  // Defaults to 300s, at most 86400s (24h). Must cover receivers' JWKS refresh intervals.
+  google.protobuf.Duration signing_key_activation_delay = 8 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 86400}
+  }];
+  // Optional previous PKCS#8 Ed25519 PEM key, read only at startup. If configured,
+  // the file may be missing only after the current key's activation is recorded.
+  string previous_signing_private_key_file = 9;
 }
 
 message SandboxConfig {
@@ -344,6 +391,9 @@ message TelemetryConfig {
     lte: 65536
   }];
   bool openai_native_tracing = 8;
+  // Also send the process's own logs to the logs exporter, with severity and
+  // trace context. It has no effect without a logs exporter. Stdout logs stay on.
+  bool bridge_logs = 9;
 }
 
 message OTLPConfig {
@@ -384,6 +434,23 @@ message RuntimeDefaultsConfig {
   // Per-agent runtime limits, in Kubernetes quantity notation.
   optional string cpu = 8 [(buf.validate.field).string.min_len = 1];
   optional string memory = 9 [(buf.validate.field).string.min_len = 1];
+  // How long a session runtime may stay awake without receiving work before it
+  // asks the control plane to suspend it. Zero disables idle reporting.
+  google.protobuf.Duration idle_timeout = 10 [(buf.validate.field).cel = {
+    id: "runtime_defaults.idle_timeout"
+    message: "idle_timeout must be zero or at least 1s"
+    expression: "this == duration('0s') || this >= duration('1s')"
+  }];
+  // How long a session runtime that receives SIGTERM keeps running its
+  // in-flight turn before it fails the turn. It must end before the worker's
+  // own shutdown budget, so the runtime can still be suspended.
+  google.protobuf.Duration drain_timeout = 11 [(buf.validate.field).duration = {
+    gte: {seconds: 1}
+    lte: {seconds: 1500}
+  }];
+  // Cluster DNS domain. An egress rule for <service>.<namespace>.svc also
+  // allows the name under this domain, so a runtime can resolve the short name.
+  optional string cluster_domain = 12 [(buf.validate.field).string.hostname = true];
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.

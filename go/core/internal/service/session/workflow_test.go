@@ -15,9 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
+	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -52,7 +54,7 @@ func TestMain(m *testing.M) {
 func TestActorWorkflowLifecycle(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second)
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 	created, err := workflow.Create(context.Background(), session)
 	if err != nil {
@@ -99,12 +101,68 @@ func TestActorWorkflowLifecycle(t *testing.T) {
 	}
 }
 
+func TestPrepareSendRetriesAcrossSettlement(t *testing.T) {
+	store, session := lifecycleFixture(t)
+	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
+	session, err := workflow.Create(t.Context(), session)
+	require.NoError(t, err)
+	service := NewInteractionService(store, nil, NewService(store, serviceTestAuthorizer{}, workflow), nil, false, false)
+	agent := types.NamespacedName{Namespace: session.Agent.Ref.Namespace, Name: session.Agent.Ref.Name}
+	messageID := uuid.NewString()
+	request := func(text string) *a2a.SendMessageRequest {
+		message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(text))
+		message.ID, message.ContextID = messageID, session.ContextId
+		return &a2a.SendMessageRequest{Message: message}
+	}
+	ctx := serviceTestContext(session.Creator)
+	original := request("hello")
+	first, err := service.PrepareSend(ctx, agent, original)
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, first.DispatchID)
+	task := a2a.NewSubmittedTask(original.Message, original.Message)
+	task.Status.State = a2a.TaskStateCompleted
+	digest := sha256.Sum256([]byte("completed"))
+	version, err := store.CreateRuntimeTask(ctx, session.Id, digest[:], task, first.DispatchID.String())
+	require.NoError(t, err)
+
+	t.Run("Given an unpublished opening, when the caller retries it, assert that the public task is returned without dispatch or pending history", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("hello"))
+		require.NoError(t, err)
+		require.Equal(t, uuid.Nil, replay.DispatchID)
+		require.NotNil(t, replay.AcceptedTask)
+		require.Equal(t, task.ID, replay.AcceptedTask.ID)
+		require.Empty(t, replay.AcceptedTask.History)
+	})
+	t.Run("Given an unpublished opening, when different text reuses its ID, assert that the send is rejected", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("changed"))
+		require.ErrorIs(t, err, a2a.ErrInvalidRequest)
+		require.Nil(t, replay)
+	})
+
+	require.NoError(t, store.SettleSessionTask(ctx, session.Id, string(task.ID), version))
+
+	t.Run("Given a settled task, when the opening is repeated, assert that the completed task is returned without dispatch", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("hello"))
+		require.NoError(t, err)
+		require.Equal(t, uuid.Nil, replay.DispatchID)
+		require.NotNil(t, replay.AcceptedTask)
+		require.Equal(t, task.ID, replay.AcceptedTask.ID)
+		require.Equal(t, a2a.TaskStateCompleted, replay.AcceptedTask.Status.State)
+	})
+	t.Run("Given a settled task, when different text reuses the opening ID, assert that the send is rejected", func(t *testing.T) {
+		replay, err := service.PrepareSend(ctx, agent, request("changed"))
+		require.ErrorIs(t, err, a2a.ErrInvalidRequest)
+		require.Nil(t, replay)
+	})
+}
+
 func TestActorWorkflowRejectsReplacedRuntime(t *testing.T) {
 	for _, operation := range []string{"quiesce", "suspend", "delete"} {
 		t.Run(operation, func(t *testing.T) {
 			store, session := lifecycleFixture(t)
 			actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second)
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			session, err := workflow.Create(t.Context(), session)
 			require.NoError(t, err)
 			actor := actors.actors[actorKey("team-a", substrate.ActorName(session.Id))]
@@ -129,7 +187,7 @@ func TestActorWorkflowForkCreatesSuspendedActorFromCheckpoint(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	actors := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}
 	session, checkpointID := lifecycleForkFixture(t, store, actors, session)
-	fork, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second).Create(t.Context(), session)
+	fork, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Create(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +198,7 @@ func TestActorWorkflowForkCreatesSuspendedActorFromCheckpoint(t *testing.T) {
 		t.Fatalf("fork = %+v, actor = %+v", fork, actor)
 	}
 	actor.Status.Snapshots[0].DurableSnapshot.Object.SnapshotUri = "s3://snapshots/later-turn"
-	replayed, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second).Create(t.Context(), session)
+	replayed, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Create(t.Context(), session)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(fork, replayed), "a retry returns the current session without revalidating later Actor state")
 }
@@ -270,7 +328,7 @@ func TestQuiesceRejectsWrongActorIdentity(t *testing.T) {
 			Status:   &ateapipb.ActorStatus{},
 		},
 	}}
-	if _, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second).Quiesce(t.Context(), session); err == nil {
+	if _, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Quiesce(t.Context(), session); err == nil {
 		t.Fatal("Quiesce() accepted the wrong Actor")
 	}
 }
@@ -291,7 +349,7 @@ func (a *snapshotTestActors) SuspendActor(ctx context.Context, atespace, name st
 func TestQuiesceRequiresDurableVolumesSnapshot(t *testing.T) {
 	store, session := lifecycleFixture(t)
 	actors := &snapshotTestActors{lifecycleTestActors: &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}}
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second)
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 	created, err := workflow.Create(t.Context(), session)
 	require.NoError(t, err)
 
@@ -330,7 +388,7 @@ func TestQuiesceRequiresDurableVolumesSnapshot(t *testing.T) {
 // lifecycleForkFixture retains a real checkpoint and its independent fork history.
 func lifecycleForkFixture(t *testing.T, store *lifecycleTestStore, actors *lifecycleTestActors, source *apiv1.Session) (*apiv1.Session, string) {
 	t.Helper()
-	source, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second).Create(t.Context(), source)
+	source, err := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()).Create(t.Context(), source)
 	require.NoError(t, err)
 	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hello"))
 	message.ContextID = source.ContextId
@@ -384,7 +442,7 @@ func TestActorCreationRetainsEgressPolicyFailure(t *testing.T) {
 				session, _ = lifecycleForkFixture(t, store, base, session)
 			}
 			actors := &retryTestActors{lifecycleTestActors: base}
-			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second)
+			workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 			callsBefore := base.policyCalls
 			base.policyErr = context.DeadlineExceeded
 			_, err := workflow.Create(t.Context(), session)
@@ -411,7 +469,7 @@ func TestActorCreationFailsBeforeIssueWhenEgressPolicyCannotCompile(t *testing.T
 	store, session := lifecycleFixture(t)
 	base := &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}, checkErr: errors.New("target not bound")}
 	actors := &retryTestActors{lifecycleTestActors: base}
-	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second)
+	workflow := NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider())
 
 	_, err := workflow.Create(t.Context(), session)
 	require.ErrorContains(t, err, "target not bound")
@@ -428,7 +486,7 @@ func TestActorCreationFailsBeforeIssueWhenEgressPolicyCannotCompile(t *testing.T
 const testControlPlaneURL = "http://kagent-controller.kagent.svc:8083"
 
 func TestActorEgressPolicy(t *testing.T) {
-	policy, err := substrate.ActorEgressPolicy("team-a", []string{"https://API.Example.com.", "https://api.example.com:443", "https://api.example.com:0443", "http://api.example.com:8080"}, nil, testControlPlaneURL)
+	policy, err := substrate.ActorEgressPolicy("team-a", []string{"https://API.Example.com.", "https://api.example.com:443", "https://api.example.com:0443", "http://api.example.com:8080"}, nil, testControlPlaneURL, "")
 	require.NoError(t, err)
 	require.Equal(t, &ateapipb.ResourceMetadata{Atespace: "team-a", Name: "default"}, policy.Metadata)
 	require.Len(t, policy.Rules, 2)
@@ -436,20 +494,20 @@ func TestActorEgressPolicy(t *testing.T) {
 	require.Equal(t, []int32{8080}, policy.Rules[0].GetHttp().GetPorts().GetNumbers())
 	require.Equal(t, []string{"api.example.com"}, policy.Rules[1].GetHttps().GetHostnames())
 	require.Equal(t, []int32{443}, policy.Rules[1].GetHttps().GetPorts().GetNumbers())
-	policy, err = substrate.ActorEgressPolicy("team-a", nil, nil, testControlPlaneURL)
+	policy, err = substrate.ActorEgressPolicy("team-a", nil, nil, testControlPlaneURL, "")
 	require.NoError(t, err)
 	require.Empty(t, policy.Rules, "no destinations must deny all egress")
 	for _, destination := range []string{"", "*", "api.example.com", "https://api.example.com/path", "http://api.example.com:0", "http://api.example.com:65536", "http://user@api.example.com", "http://api.example.com?key=value"} {
 		t.Run(destination, func(t *testing.T) {
-			_, err := substrate.ActorEgressPolicy("team-a", []string{destination}, nil, testControlPlaneURL)
+			_, err := substrate.ActorEgressPolicy("team-a", []string{destination}, nil, testControlPlaneURL, "")
 			require.Error(t, err)
 		})
 	}
 	for _, destination := range []string{"http://192.0.2.1", "http://[2001:db8::1]", "http://[::ffff:192.0.2.1]"} {
-		_, err := substrate.ActorEgressPolicy("team-a", []string{destination}, nil, testControlPlaneURL)
+		_, err := substrate.ActorEgressPolicy("team-a", []string{destination}, nil, testControlPlaneURL, "")
 		require.ErrorContains(t, err, "expected a DNS name")
 	}
-	_, err = substrate.ActorEgressPolicy("team-a", []string{"http://api.example.com:8443", "https://api.example.com:8443"}, nil, testControlPlaneURL)
+	_, err = substrate.ActorEgressPolicy("team-a", []string{"http://api.example.com:8443", "https://api.example.com:8443"}, nil, testControlPlaneURL, "")
 	require.ErrorContains(t, err, "both HTTP and HTTPS on the same port")
 }
 
@@ -458,9 +516,9 @@ func TestActorEgressCredentialsRequireAllowedDestination(t *testing.T) {
 		{Origin: "https://api.example.com:8443", Header: "authorization", Prefix: "Bearer ", URI: "ate-secret://k8s.io/default/team/auth/token"},
 		{Origin: "https://api.example.com:8443", Header: "x-api-key", URI: "ate-secret://k8s.io/default/team/auth/key"},
 	}
-	_, err := substrate.ActorEgressPolicy("team", []string{"https://other.example.com"}, bindings, testControlPlaneURL)
+	_, err := substrate.ActorEgressPolicy("team", []string{"https://other.example.com"}, bindings, testControlPlaneURL, "")
 	require.ErrorContains(t, err, "is not explicitly allowed")
-	policy, err := substrate.ActorEgressPolicy("team", []string{"http://api.example.com:8080", "https://api.example.com:8443", "https://other.example.com"}, bindings, testControlPlaneURL)
+	policy, err := substrate.ActorEgressPolicy("team", []string{"http://api.example.com:8080", "https://api.example.com:8443", "https://other.example.com"}, bindings, testControlPlaneURL, "")
 	require.NoError(t, err)
 	require.Len(t, policy.Rules, 3)
 	require.Empty(t, policy.Rules[0].GetHttp().GetEffects().GetReplaceHeaders(), "credentials must not cross schemes or ports")
@@ -473,7 +531,7 @@ func TestActorEgressCredentialsRequireAllowedDestination(t *testing.T) {
 func TestServiceLifecycleRetriesUseCurrentStateAndRespectDeletion(t *testing.T) {
 	store, fixture := lifecycleFixture(t)
 	actors := &retryTestActors{lifecycleTestActors: &lifecycleTestActors{actors: map[string]*ateapipb.Actor{}}}
-	service := NewService(store, serviceTestAuthorizer{}, NewActorWorkflow(store, actors, make(chan struct{}, 1), time.Second))
+	service := NewService(store, serviceTestAuthorizer{}, NewActorWorkflow(store, actors, make(chan struct{}, 1), nil, time.Second, noop.NewMeterProvider()))
 	ctx := serviceTestContext("alice")
 	session, err := service.Create(ctx, fixture.Agent.Ref, "retry-request", "conversation")
 	require.NoError(t, err)

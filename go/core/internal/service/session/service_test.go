@@ -133,9 +133,15 @@ func (w serviceTestWorkflow) Revert(_ context.Context, session *apiv1.Session) (
 	return session, w.err
 }
 
+func (w serviceTestWorkflow) Upgrade(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	return session, w.err
+}
+
 func (w serviceTestWorkflow) Delete(_ context.Context, session *apiv1.Session, _ bool) (*apiv1.Session, error) {
 	return session, w.err
 }
+
+func (serviceTestWorkflow) QueueResumeRecovery(context.Context, string) {}
 
 func serviceTestContext(userID string) context.Context {
 	return auth.AuthSessionTo(context.Background(), serviceTestSession{userID: userID})
@@ -219,6 +225,9 @@ func TestServiceLifecycleMethodsPreserveContentionErrors(t *testing.T) {
 		call func(*Service, context.Context, string) (*apiv1.Session, error)
 	}{
 		{name: "revert", call: (*Service).Revert},
+		{name: "upgrade", call: func(service *Service, ctx context.Context, id string) (*apiv1.Session, error) {
+			return service.Upgrade(ctx, id)
+		}},
 		{name: "delete", call: func(service *Service, ctx context.Context, id string) (*apiv1.Session, error) {
 			return service.Delete(ctx, id, false)
 		}},
@@ -578,6 +587,7 @@ func TestServiceRejectsReadOnlyShareMutationsWithoutTransport(t *testing.T) {
 		call func() error
 	}{
 		{name: "revert", call: func() error { _, err := service.Revert(ctx, id); return err }},
+		{name: "upgrade", call: func() error { _, err := service.Upgrade(ctx, id); return err }},
 		{name: "delete", call: func() error { _, err := service.Delete(ctx, id, false); return err }},
 		{name: "rename", call: func() error { _, err := service.Rename(ctx, id, "title"); return err }},
 		{name: "share listing", call: func() error { _, err := service.ListShares(ctx, id, 0, ""); return err }},

@@ -21,6 +21,11 @@ service TaskStoreService {
   // at this saved version and publishes its task state and history atomically.
   // Runtime pause/suspend and checkpoint snapshot readiness are independent.
   rpc SettleTask(TaskStoreServiceSettleTaskRequest) returns (TaskStoreServiceSettleTaskResponse);
+  // ReportIdle asks the control plane to suspend a session whose runtime woke
+  // without receiving work. It also settles results the runtime saved but never
+  // settled. OK means the suspension request is durably queued. Aborted and
+  // FailedPrecondition mean the session is busy; retry while idle.
+  rpc ReportIdle(TaskStoreServiceReportIdleRequest) returns (TaskStoreServiceReportIdleResponse);
 }
 
 message StoredTask {
@@ -44,6 +49,10 @@ message TaskStoreServiceCreateTaskRequest {
 
 message TaskStoreServiceCreateTaskResponse {
   int64 version = 1;
+  // Whether the control plane accepts an artifact update saved without its task.
+  // A runtime omits the task from such an update only while the most recent
+  // response it received says so; control planes that predate this never do.
+  bool incremental_artifact_saves = 2;
 }
 
 message TaskStoreServiceGetTaskRequest {
@@ -53,20 +62,40 @@ message TaskStoreServiceGetTaskRequest {
 
 message TaskStoreServiceGetTaskResponse {
   StoredTask stored = 1;
+  // Whether the control plane accepts an artifact update saved without its task.
+  // A runtime omits the task from such an update only while the most recent
+  // response it received says so; control planes that predate this never do.
+  bool incremental_artifact_saves = 2;
 }
 
 message TaskStoreServiceUpdateTaskRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
-  lf.a2a.v1.Task task = 2 [(buf.validate.field).required = true];
+  // The complete task after this update. A runtime may omit it when the event
+  // is an artifact update and the control plane's last response reported
+  // incremental_artifact_saves: the service applies that event to the task it
+  // has stored, so the task is not sent again for every streamed chunk.
+  lf.a2a.v1.Task task = 2;
   int64 expected_version = 3 [(buf.validate.field).int64.gt = 0];
-  // Go's SDK supplies the triggering event. Snapshot-only SDKs omit it; the
-  // task then describes the complete update. History is archived separately.
+  // The change that produced this update. Go's SDK supplies every triggering
+  // event. Python's SDK saves task snapshots, so its runtime supplies only an
+  // artifact update, and only when it omits the task; otherwise the task
+  // describes the complete update. History is archived separately.
   lf.a2a.v1.StreamResponse event = 4;
   optional string dispatch_id = 5 [(buf.validate.field).string.uuid = true];
   option (buf.validate.message).cel = {
     id: "task_store.task_identity"
     message: "task and context IDs are required"
-    expression: "this.task.id != '' && this.task.context_id != ''"
+    expression: "!has(this.task) || (this.task.id != '' && this.task.context_id != '')"
+  };
+  option (buf.validate.message).cel = {
+    id: "task_store.task_or_artifact_update"
+    message: "task is required unless the event is an artifact update"
+    expression: "has(this.task) || has(this.event.artifact_update)"
+  };
+  option (buf.validate.message).cel = {
+    id: "task_store.artifact_update_identity"
+    message: "an artifact update requires task, context, and artifact IDs"
+    expression: "!has(this.event.artifact_update) || (this.event.artifact_update.task_id != '' && this.event.artifact_update.context_id != '' && this.event.artifact_update.artifact.artifact_id != '')"
   };
 }
 
@@ -74,6 +103,10 @@ message TaskStoreServiceUpdateTaskResponse {
   // Retrying the same expected version and payload returns the original
   // committed version, including after subsequent updates have committed.
   int64 version = 1;
+  // Whether the control plane accepts an artifact update saved without its task.
+  // A runtime omits the task from such an update only while the most recent
+  // response it received says so; control planes that predate this never do.
+  bool incremental_artifact_saves = 2;
 }
 
 message TaskStoreServiceListTasksRequest {
@@ -92,3 +125,9 @@ message TaskStoreServiceSettleTaskRequest {
 }
 
 message TaskStoreServiceSettleTaskResponse {}
+
+message TaskStoreServiceReportIdleRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message TaskStoreServiceReportIdleResponse {}

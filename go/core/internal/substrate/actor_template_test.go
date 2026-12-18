@@ -32,7 +32,7 @@ func TestActorTemplateSkillVolumeLimit(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			actor, err := ActorTemplateForRevision(spec, id, bundle)
+			actor, err := ActorTemplateForRevision(spec, id, bundle, "")
 			if count > 29 {
 				require.ErrorContains(t, err, "33 volumes and 33 container mounts")
 				require.ErrorContains(t, err, "at most 32 volumes and 32 mounts per container")
@@ -73,7 +73,7 @@ func TestActorTemplateForRevision(t *testing.T) {
 	}
 	bundle, err := spec.BootstrapBundle(revisionID)
 	require.NoError(t, err)
-	template, err := ActorTemplateForRevision(spec, revisionID, bundle)
+	template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestActorTemplateStampsTheRevisionOnTheResource(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(revisionID)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, revisionID, bundle)
+			template, err := ActorTemplateForRevision(spec, revisionID, bundle, "")
 			require.NoError(t, err)
 			require.Equal(t, test.environment, spec.Environment, "stamping the revision must not change the compiled revision")
 			for _, variable := range template.GetContainers()[0].Env {
@@ -220,7 +220,7 @@ func TestActorTemplateEnvironmentValueSize(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := spec.BootstrapBundle(id)
 			require.NoError(t, err)
-			template, err := ActorTemplateForRevision(spec, id, bundle)
+			template, err := ActorTemplateForRevision(spec, id, bundle, "")
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, template)
@@ -269,8 +269,145 @@ func TestActorResources(t *testing.T) {
 	}
 }
 
+func TestActorTemplateContainerCapabilities(t *testing.T) {
+	build := func(t *testing.T, add, drop []string) (*ateapipb.ActorTemplate, error) {
+		t.Helper()
+		spec := &translator.Revision{ControlPlaneURL: testControlPlaneURL, CPU: "1", Memory: "1Gi",
+			Namespace: "agents", AgentName: "helper",
+			Image:          "agent.example/image@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			WorkerPoolName: "default", SnapshotLocation: "snapshots",
+			ConfigJSON: []byte(`{"instruction":"help"}`), AgentCard: &a2apb.AgentCard{Name: "helper", Version: "v1", Capabilities: &a2apb.AgentCapabilities{},
+				SupportedInterfaces: []*a2apb.AgentInterface{{Url: "http://127.0.0.1:80", ProtocolBinding: "GRPC", ProtocolVersion: "1.0"}}, DefaultInputModes: []string{"text"}, DefaultOutputModes: []string{"text"}},
+			AddCapabilities: add, DropCapabilities: drop,
+		}
+		revisionID, err := spec.Digest()
+		require.NoError(t, err)
+		bundle, err := spec.BootstrapBundle(revisionID)
+		require.NoError(t, err)
+		return ActorTemplateForRevision(spec, revisionID, bundle, "")
+	}
+
+	for _, scenario := range []struct {
+		name      string
+		add, drop []string
+	}{
+		{name: "without capabilities"},
+		{name: "with empty capability lists", add: []string{}, drop: []string{}},
+	} {
+		t.Run("Given a revision "+scenario.name+", when its ActorTemplate is built, assert that the container has no security context", func(t *testing.T) {
+			template, err := build(t, scenario.add, scenario.drop)
+
+			require.NoError(t, err)
+			require.Nil(t, template.GetContainers()[0].GetSecurityContext(),
+				"an empty security context would differ from templates built before the field existed")
+		})
+	}
+
+	for _, scenario := range []struct {
+		name      string
+		add, drop []string
+	}{
+		{name: "adds capabilities", add: []string{"SETGID", "SETUID"}},
+		{name: "drops capabilities", drop: []string{"KILL"}},
+		{name: "drops ALL and adds capabilities", add: []string{"SETGID", "SETUID"}, drop: []string{"ALL"}},
+		// kagent checks how a dropped name is spelled. Whether it is a Linux
+		// capability is for Substrate to say.
+		{name: "drops a well-formed name kagent does not know", drop: []string{"NOT_A_CAPABILITY"}},
+	} {
+		t.Run("Given a revision that "+scenario.name+", when its ActorTemplate is built, assert that the container carries them", func(t *testing.T) {
+			template, err := build(t, scenario.add, scenario.drop)
+
+			require.NoError(t, err)
+			capabilities := template.GetContainers()[0].GetSecurityContext().GetCapabilities()
+			require.Equal(t, scenario.add, capabilities.GetAdd())
+			require.Equal(t, scenario.drop, capabilities.GetDrop())
+		})
+	}
+
+	for _, scenario := range []struct{ name, capability string }{
+		{name: "a capability Substrate does not allow", capability: "NET_ADMIN"},
+		{name: "ALL", capability: "ALL"},
+		{name: "a lowercase name", capability: "setuid"},
+		{name: "a name with the CAP_ prefix", capability: "CAP_SETUID"},
+	} {
+		t.Run("Given a revision that adds "+scenario.name+", when its ActorTemplate is built, assert that the error names the capability", func(t *testing.T) {
+			template, err := build(t, []string{"SETUID", scenario.capability}, nil)
+
+			require.ErrorContains(t, err, fmt.Sprintf("capability %q cannot be added", scenario.capability))
+			require.Nil(t, template)
+		})
+	}
+
+	for _, scenario := range []struct{ name, capability string }{
+		{name: "a lowercase name", capability: "kill"},
+		{name: "a name with the CAP_ prefix", capability: "CAP_KILL"},
+	} {
+		t.Run("Given a revision that drops "+scenario.name+", when its ActorTemplate is built, assert that the error names the capability", func(t *testing.T) {
+			template, err := build(t, nil, []string{"KILL", scenario.capability})
+
+			require.ErrorContains(t, err, fmt.Sprintf("capability %q cannot be dropped", scenario.capability))
+			require.Nil(t, template)
+		})
+	}
+
+	names := func(count int) []string {
+		result := make([]string, count)
+		for i := range result {
+			result[i] = fmt.Sprintf("NAME_%d", i)
+		}
+		return result
+	}
+
+	t.Run("Given a revision that drops as many capabilities as Substrate accepts, when its ActorTemplate is built, assert that the container carries them all", func(t *testing.T) {
+		template, err := build(t, nil, names(64))
+
+		require.NoError(t, err)
+		require.Len(t, template.GetContainers()[0].GetSecurityContext().GetCapabilities().GetDrop(), 64)
+	})
+
+	t.Run("Given a revision that drops more capabilities than Substrate accepts, when its ActorTemplate is built, assert that the error gives the count and the limit", func(t *testing.T) {
+		template, err := build(t, nil, names(65))
+
+		require.ErrorContains(t, err, "65 capabilities are dropped; Substrate supports at most 64")
+		require.Nil(t, template)
+	})
+}
+
+func TestActorTemplatePreparationEgressNamesTheControlPlane(t *testing.T) {
+	const shortName, fullName = "kagent-controller.kagent.svc", "kagent-controller.kagent.svc.cluster.local"
+	preparationHTTPSHosts := func(t *testing.T, clusterDomain string) []string {
+		t.Helper()
+		spec := &translator.Revision{ControlPlaneURL: "https://" + shortName + ":8444", CPU: "1", Memory: "1Gi",
+			Namespace: "agents", AgentName: "helper",
+			Image:          "agent.example/image@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			WorkerPoolName: "default", SnapshotLocation: "snapshots",
+			ConfigJSON: []byte(`{"instruction":"help"}`), AgentCard: &a2apb.AgentCard{Name: "helper", Version: "v1", Capabilities: &a2apb.AgentCapabilities{},
+				SupportedInterfaces: []*a2apb.AgentInterface{{Url: "http://127.0.0.1:80", ProtocolBinding: "GRPC", ProtocolVersion: "1.0"}}, DefaultInputModes: []string{"text"}, DefaultOutputModes: []string{"text"}},
+		}
+		revisionID, err := spec.Digest()
+		require.NoError(t, err)
+		bundle, err := spec.BootstrapBundle(revisionID)
+		require.NoError(t, err)
+		template, err := ActorTemplateForRevision(spec, revisionID, bundle, clusterDomain)
+		require.NoError(t, err)
+		var hosts []string
+		for _, rule := range template.GetGoldenEgressPolicy().GetRules() {
+			hosts = append(hosts, rule.GetHttps().GetHostnames()...)
+		}
+		return hosts
+	}
+
+	t.Run("Given a control plane named by its .svc name, when its ActorTemplate is built for a cluster domain, assert that preparation egress also allows the name under that domain", func(t *testing.T) {
+		require.Equal(t, []string{shortName, fullName}, preparationHTTPSHosts(t, "cluster.local"))
+	})
+
+	t.Run("Given a control plane named by its .svc name, when its ActorTemplate is built without a cluster domain, assert that preparation egress allows only the .svc name", func(t *testing.T) {
+		require.Equal(t, []string{shortName}, preparationHTTPSHosts(t, ""))
+	})
+}
+
 func TestGoldenEgressPolicyIsPartOfTemplateIdentity(t *testing.T) {
-	policy, err := bootstrapEgressPolicy("team-a", "https://controller.example")
+	policy, err := bootstrapEgressPolicy("team-a", "https://controller.example", "", nil)
 	require.NoError(t, err)
 	original := &ateapipb.ActorTemplate{GoldenEgressPolicy: policy}
 	for _, scenario := range []struct {
@@ -294,4 +431,21 @@ func TestGoldenEgressPolicyIsPartOfTemplateIdentity(t *testing.T) {
 			require.NotEqual(t, mustSpecDigest(t, original), mustSpecDigest(t, changed))
 		})
 	}
+}
+
+func TestActorTemplateForRevisionSelectsPoolNamespace(t *testing.T) {
+	spec := &translator.Revision{ControlPlaneURL: testControlPlaneURL, CPU: "1", Memory: "1Gi", Namespace: "agents", AgentName: "helper",
+		WorkerPoolName: "shared", WorkerPoolNamespace: "ate-workers", ConfigJSON: []byte(`{}`), AgentCard: &a2apb.AgentCard{
+			Name: "helper", Version: "v1", Capabilities: &a2apb.AgentCapabilities{},
+			DefaultInputModes: []string{"text"}, DefaultOutputModes: []string{"text"},
+			SupportedInterfaces: []*a2apb.AgentInterface{{Url: "http://127.0.0.1:80", ProtocolBinding: "GRPC", ProtocolVersion: "1.0"}},
+		}}
+	id, err := spec.Digest()
+	require.NoError(t, err)
+	bundle, err := spec.BootstrapBundle(id)
+	require.NoError(t, err)
+	template, err := ActorTemplateForRevision(spec, id, bundle, "")
+	require.NoError(t, err)
+	require.Equal(t, "agents", template.GetMetadata().GetAtespace(), "the Actor stays in the Agent's Atespace")
+	testWorkerPoolSelection(t, template, "ate-workers", "shared")
 }

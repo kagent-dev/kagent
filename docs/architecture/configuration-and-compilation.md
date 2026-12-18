@@ -4,7 +4,8 @@
 
 `Harness` describes how to run a class of agents. It selects exactly one runtime
 variant—kagent, Codex, Claude, or BYO—and contains workload image/command/args,
-literal environment values, WorkerPool configuration, and snapshot location.
+literal environment values, Linux capabilities, runtime CPU and memory limits,
+WorkerPool configuration, and snapshot location.
 Harness has no status subresource; compilation and runtime readiness are reported
 on each Agent that selects it.
 
@@ -16,7 +17,11 @@ Agent compilation rejects managed harness combinations without one.
 `Agent` pairs one template and one Harness. The required `template` field selects
 either `inline` for a complete embedded spec or `ref` for a local AgentTemplate.
 The required `harnessRef` selects a Harness in the Agent's namespace; Harness
-configuration cannot be embedded in an Agent. This boundary lets platform owners
+configuration cannot be embedded in an Agent. `harnessRef` and the type of a
+Harness (`kagent`, `codex`, `claude`, or `byo`) are immutable, so every revision
+of an Agent runs on the same kind of harness and an existing Session can be
+[upgraded](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision) to
+any of them. This boundary lets platform owners
 manage runtime policy independently from Agent authors. Inline template specs are
 complete values, not overrides. References, including those inside inline specs,
 resolve in the Agent's namespace. The reusable resources have no binding to each other. Child templates are selected
@@ -194,6 +199,9 @@ flowchart TD
    to become ready.
 8. Advance the Agent's latest-successful pointer.
 
+[Creating an Agent](agent-creation.md) traces these steps, including the SQL and
+gRPC calls each one makes.
+
 Agent owns readiness, warnings, the desired revision, and the latest successful
 revision. AgentTemplate is shared context with no runtime status. Child template
 references are resolved under the root Agent's Harness; they do not require
@@ -202,7 +210,9 @@ separate Agents or matching Harness references.
 A failed compile or apply retains the previous successful revision, which
 remains available for fresh Sessions during pending or failed edits. Initial
 creation requires a successful revision. Existing Sessions and creation retries
-keep their pinned revision. Explicit egress grants use current policies
+keep their pinned revision until a caller
+[upgrades the Session](runtime-and-lifecycle.md#upgrading-a-session-to-a-newer-revision).
+Explicit egress grants use current policies
 independently of runtime preparation.
 
 Harness compilers only translate inputs. The controller and Substrate adapter own
@@ -238,16 +248,20 @@ bootstrap version participate in revision identity; changing the URL creates new
 revisions and golden snapshots for affected agents. The controller creates the
 template, then atomically records its identity and publishes the bundle.
 The bootstrap service returns only the bundle bound to the authenticated actor's
-template. It uses a separate `kagent-bootstrap` JWT audience and requires no
-Session; this credential grants no user, TaskStore, or Memory authority.
+template. Golden initialization presents a separate `kagent-bootstrap` JWT
+audience, which requires no Session and grants no user, TaskStore, or Memory
+authority. The service also accepts the runtime audience, the only one normal
+Session egress mints, so an upgraded Session can fetch its new revision's bundle.
 
 During golden initialization, the runtime fetches and verifies the bundle, then
 atomically saves it at `/data/kagent/bootstrap/bundle.pb` before becoming ready.
 Transient failures, including a pending template binding, retry within the startup
 deadline. New Sessions and forks inherit the saved bundle through snapshots;
 process restarts and volume restores load it without contacting bootstrap.
-A corrupt or mismatched bundle fails startup. Existing Sessions keep their pinned
-configuration after Agent edits. Bundles are collected with their revisions once
+A corrupt bundle fails startup. An intact saved bundle of another revision means
+the Session was upgraded: the runtime fetches the bundle of its current template
+and replaces the saved one atomically. Existing Sessions otherwise keep their
+pinned configuration after Agent edits. Bundles are collected with their revisions once
 sources, runtimes, and checkpoints no longer retain them.
 
 Go ADK, Python ADK, Codex, Claude, and supported BYO images use this contract.
@@ -267,19 +281,57 @@ expect configuration in environment variables cannot consume the descriptor.
 ### WorkerPool sandbox selection
 
 For every harness type, the controller resolves `spec.substrate.workerPoolRef`
-in the Agent namespace. Substrate v1.0.0 chooses the sandbox runtime from
+in the Agent namespace unless the reference names another namespace (see
+below). Substrate v1.0.0 chooses the sandbox runtime from
 the selected WorkerPool's `spec.sandboxClasses[]` and `configRef`; ActorTemplates
 no longer specify a SandboxConfig. Operators must install the referenced
 cluster-scoped SandboxConfig and provision compatible workers and runtime assets.
 Selecting `microvm` does not install those prerequisites or configure a Kubernetes
 RuntimeClass. The standard configurations are `gvisor-default` and `microvm`.
 
-The central compiler also resolves operator-owned `runtimeDefaults.cpu` and
-`runtimeDefaults.memory` into each agent revision. Both limits are required by
-Substrate, default to 1 CPU and 1 GiB, and participate in the digest. The Substrate
+The central compiler also resolves each runtime's CPU and memory limits into the
+agent revision. `Harness.spec.resources.cpu` and `Harness.spec.resources.memory`
+override the operator-owned `runtimeDefaults.cpu` and `runtimeDefaults.memory`
+independently; an omitted limit uses the default, and admission rejects a
+non-positive one. Both limits are required by Substrate, default to 1 CPU and
+1 GiB, and participate in the digest, so changing a Harness limit prepares a new
+revision for its Agents while existing Sessions keep their pinned one. The Substrate
 adapter validates their quantities and emits ActorTemplate limits in CPU
 millicores and memory bytes for every harness, rounding positive fractions up
 to the next unit. Standalone sandbox limits remain under `sandboxes` configuration.
+
+`Harness.spec.securityContext.capabilities` adds and drops Linux capabilities
+for the runtime container, with the fields of a Kubernetes container's
+`securityContext.capabilities`:
+
+```yaml
+spec:
+  securityContext:
+    capabilities:
+      add: [SETUID, SETGID]
+```
+
+Admission accepts in `add` only the names Substrate allows a container to add,
+and refuses a repeated name or more than 64 names in either list, so a Harness
+with such a list is rejected when it is applied.
+
+The central compiler copies both lists into the revision, sorted and without
+repeats, so they participate in the digest and their order does not. A Harness
+without the field compiles to the revision it had before. Substrate applies
+`drop` first, then `add`, to the container's default set; `drop: [ALL]` with an
+`add` list gives exactly that list.
+
+What the runtime's process holds depends on the user its image runs as.
+Substrate writes the resulting capabilities into the container's bounding,
+effective and permitted sets. A process that runs as root, as a BYO image or a
+`workload.image` override may, therefore holds them itself: adding
+`DAC_OVERRIDE` or `SYS_CHROOT` gives that process the capability directly.
+
+The built-in runtimes run as a non-root user, so their process holds none of
+them. For it the capabilities are the bounding set: what a setuid-root program
+it starts can gain. Adding `SETUID` and `SETGID` is what lets `newuidmap` and
+`newgidmap` work, which a rootless container engine needs. This non-root
+behaviour was verified on the gVisor sandbox class only.
 
 Harness and SandboxTemplate snapshot locations require Substrate's
 `PerTemplateSnapshotLocation` preview gate; configuration bootstrap requires
@@ -303,6 +355,48 @@ name and namespace. The Helm chart sets both labels on the pool it creates, and
 externally managed pools must carry both. Substrate matches worker labels without
 checking them against the pool's namespace. Placement therefore stays within a
 namespace only while every pool's labels name the pool's own namespace.
+
+#### WorkerPools in another namespace
+
+Workers run with more privileges than Pod Security `baseline` allows, so an
+operator may keep them in a separate `privileged` namespace while Agents stay in
+`baseline` namespaces. `workerPoolRef.namespace` on a Harness or SandboxTemplate
+names such a pool. The controller does not restrict the reference. Unlike
+[shared models and MCP servers](cross-namespace-references.md#target-controlled-access),
+WorkerPools belong to Substrate and have no `spec.allowedNamespaces`. A Harness or
+SandboxTemplate is platform configuration at the same level as the WorkerPool, so
+RBAC on those resources decides who can choose a pool. Where tenants write their
+own, pin the allowed pools with an admission policy, for example a
+ValidatingAdmissionPolicy on `spec.substrate.workerPoolRef`. A pool that does
+not exist reports `WorkerPoolNotFound` for Agents and SandboxTemplates.
+
+```yaml
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: runner
+  namespace: team-a
+spec:
+  kagent: {}
+  substrate:
+    workerPoolRef:
+      name: shared
+      namespace: kagent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/kagent/
+```
+
+Only placement moves: Actors, Sessions and sandboxes stay in the Atespace of the
+Agent or SandboxTemplate namespace, and credential-provider policies remain keyed
+on that namespace. The pool's namespace participates in the revision digest, so
+moving to another pool prepares a new revision, while references without a
+namespace keep their digests.
+
+A controller that watches all namespaces finds a pool in any namespace. With
+`kubernetes.watchNamespaces` set, it watches WorkerPools only in those
+namespaces, so the pool's namespace must be in that list (and in the Helm
+chart's `rbac.namespaces`). A pool outside that scope reports
+`WorkerPoolNotFound`.
 
 Substrate and persistence failures during preparation report
 `Ready=False` with reason `RuntimePreparationFailed`, rather than remaining
@@ -329,7 +423,13 @@ against Substrate's 32,768-character limit. Configuration and Agent Card
 payloads use the separate [bootstrap bundle](#configuration-delivery) budget.
 The environment-value check counts Unicode code points after JSON encoding,
 including its escaping.
-Oversized values produce `Compatible=False` with reason
+ActorTemplate construction checks capabilities again at the Substrate boundary,
+and its error names the capability. An added capability must be one Substrate
+allows, which admission already enforces for a Harness applied with the current
+CRD. A dropped capability is checked for its spelling: upper case, without the
+`CAP_` prefix, and at most 64 of them. Whether it is a Linux capability is left
+to Substrate.
+Oversized values and refused capabilities produce `Compatible=False` with reason
 `ActorTemplateInvalid` before any Substrate call. A subsequent `InvalidArgument`
 from `CreateActorTemplate` is recorded as a terminal `ActorTemplateRejected`
 preparation failure. Its backend message is not copied into status because it
@@ -391,8 +491,9 @@ load these skills; the Go ADK BYO fixture does so.
 - **kagent** emits configuration for the Go or Python ADK, the Harness's memory and context
   compaction policy, Shared native subagents, and the kagent HITL extension.
 - **Codex** emits native App Server configuration, OpenAI or Bedrock model setup,
-  Streamable HTTP MCP servers, Shared agents, and skills. Approvals are currently
-  disabled by policy.
+  Streamable HTTP MCP servers, Shared agents, and skills. Codex's own sandbox,
+  rule, and skill approval prompts are disabled; MCP tools on a binding with
+  `requireApproval` prompt for approval.
 - **Claude** emits Anthropic, Bedrock, or Vertex model setup, HTTP/SSE MCP
   servers, Shared agents, and skills.
 - **BYO** runs a digest-pinned user image that implements private A2A gRPC and
@@ -424,10 +525,9 @@ Dedicated agent bindings are not compiled yet.
 
 The Python ADK image's default entrypoint runs a named Python agent module. To
 consume the kagent compiler's configuration, set `spec.workload.command` to
-`["/.kagent/.venv/bin/kagent-adk", "static", "--host", "0.0.0.0", "--port", "8080"]`.
+`["/.kagent/.venv/bin/kagent-adk", "static"]`.
 The compiler sets `runtime.port="80"` for private A2A traffic in both ADKs. Go uses
-that port for its shared HTTP/gRPC listener; Python uses it for gRPC and keeps
-the HTTP port separate.
+that port for its shared HTTP/gRPC listener; Python uses it for gRPC and serves its HTTP readiness probe on port 8081.
 
 `spec.kagent.compaction` on the Harness is runtime policy, like `spec.kagent.memory`:
 it belongs to the runner that drives the root agent and is not part of the

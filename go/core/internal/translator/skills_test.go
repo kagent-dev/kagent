@@ -25,7 +25,7 @@ func TestCompileSkillImageVolumes(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			harness := &v1alpha3.Harness{ObjectMeta: metav1.ObjectMeta{Name: "runtime", Namespace: "test"}, Spec: v1alpha3.HarnessSpec{
 				Workload:  v1alpha3.HarnessWorkload{Image: new(image), Command: []string{"/agent"}},
-				Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
+				Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
 			}}
 			model := modelConfig()
 			model.Spec.APIKeySecret, model.Spec.APIKeySecretKey = "model-auth", "api-key"
@@ -43,7 +43,7 @@ func TestCompileSkillImageVolumes(t *testing.T) {
 			}
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "model-auth", Namespace: "test"}, Data: map[string][]byte{"api-key": []byte("test")}}
 			template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Name: "skills", Namespace: "test"}, Spec: v1alpha3.AgentTemplateSpec{
-				ModelConfig: &v1alpha3.ObjectReference{Name: model.Name}, SystemPrompt: "help",
+				ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "help",
 				Skills:  []v1alpha3.AgentTemplateSkill{{Name: "review", Source: v1alpha3.ArtifactSource{OCI: image, Path: "skills/review"}}},
 				Plugins: []v1alpha3.PluginBundle{{Source: v1alpha3.ArtifactSource{OCI: image, Path: "plugin"}, Skills: []string{"deploy"}}},
 			}}
@@ -78,7 +78,7 @@ func TestCompileSkillImageVolumes(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := result.BootstrapBundle(id)
 			require.NoError(t, err)
-			actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle)
+			actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle, "")
 			require.NoError(t, err)
 			require.Len(t, actor.Volumes, 4)
 			require.Equal(t, image, actor.Volumes[3].Image.Reference)

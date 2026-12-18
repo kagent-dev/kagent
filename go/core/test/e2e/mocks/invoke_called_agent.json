@@ -1,0 +1,111 @@
+{
+  "openai": [
+    {
+      "name": "parent_receives_result",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "role": "tool",
+          "tool_call_id": "call_review",
+          "content": "risk-amber"
+        },
+        "headers": [
+          {
+            "name": "X-Kagent-E2E-Agent",
+            "value": "root"
+          }
+        ]
+      },
+      "response": {
+        "id": "chatcmpl-coordinator-final",
+        "object": "chat.completion",
+        "created": 1677652288,
+        "model": "gpt-4.1-mini",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "content": "Coordinator received the amber assessment.",
+              "role": "assistant"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    {
+      "name": "call_specialist",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "content": "Ask the specialist",
+          "role": "user"
+        },
+        "headers": [
+          {
+            "name": "X-Kagent-E2E-Agent",
+            "value": "root"
+          }
+        ]
+      },
+      "response": {
+        "id": "chatcmpl-coordinator-call",
+        "object": "chat.completion",
+        "created": 1677652288,
+        "model": "gpt-4.1-mini",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "id": "call_review",
+                  "type": "function",
+                  "function": {
+                    "name": "specialist",
+                    "arguments": "{\"request\":\"Assess the risk\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "specialist_result",
+      "match": {
+        "match_type": "contains",
+        "message": {
+          "content": "Assess the risk",
+          "role": "user"
+        },
+        "headers": [
+          {
+            "name": "X-Kagent-E2E-Agent",
+            "value": "child"
+          }
+        ]
+      },
+      "response": {
+        "id": "chatcmpl-specialist",
+        "object": "chat.completion",
+        "created": 1677652288,
+        "model": "gpt-4.1-mini",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "content": "risk-amber",
+              "role": "assistant"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2apb/v1/pbconv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	sdktaskstore "github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 	"github.com/google/uuid"
@@ -28,6 +29,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -112,7 +114,12 @@ func TestInvocationOwnershipWhenNativeNeverStarts(t *testing.T) {
 				return nil
 			})
 			wrapper := (&Store{}).WrapExecutor(native, test.runtime, nil)
-			wrapper.Execute(ctx, input)(func(_ a2a.Event, err error) bool {
+			var canceledBoundary bool
+			wrapper.Execute(ctx, input)(func(event a2a.Event, err error) bool {
+				if update, ok := event.(*a2a.TaskStatusUpdateEvent); ok && update.Status.State == a2a.TaskStateCanceled {
+					canceledBoundary = true
+					return true
+				}
 				if err != nil {
 					require.ErrorIs(t, err, sdktaskstore.ErrConcurrentModification)
 					return false
@@ -128,6 +135,7 @@ func TestInvocationOwnershipWhenNativeNeverStarts(t *testing.T) {
 				}
 				return !test.stopYield
 			})
+			require.Equal(t, test.canceled, canceledBoundary)
 			if test.runtime == tracing.RuntimeADKGo {
 				require.Empty(t, exporter.GetSpans(), "the wrapper must not finish ADK's transport span")
 				ended, err := invocation.EndTransport(ctx, tracing.Result{})
@@ -423,4 +431,360 @@ func TestSendAdmissionReportsUnusableSessionBeforeAcceptingInput(t *testing.T) {
 	require.ErrorContains(t, err, "start a new session")
 	require.Nil(t, wrapper.admitted)
 	require.Empty(t, wrapper.pending)
+}
+
+// blockingCanceler holds Cancel open until finish closes.
+type blockingCanceler struct {
+	a2asrv.AgentExecutor
+	started, finish chan struct{}
+}
+
+func (c blockingCanceler) Cancel(_ context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(yield func(a2a.Event, error) bool) {
+		close(c.started)
+		<-c.finish
+		yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCanceled, nil), nil)
+	}
+}
+
+func TestIdleMonitorFollowsExecutorActivity(t *testing.T) {
+	sendRequest := func(message *a2a.Message) *a2asrv.Request {
+		return &a2asrv.Request{Payload: &a2a.SendMessageRequest{Message: message}}
+	}
+	for _, rejected := range []struct {
+		name     string
+		executor a2asrv.AgentExecutor
+		request  *a2asrv.Request
+	}{
+		{name: "fails validation", executor: a2asrv.AgentExecutorFunc(nil), request: sendRequest(nil)},
+		{name: "cannot use the native session", executor: unavailableExecutor{}, request: sendRequest(a2a.NewMessage(a2a.MessageRoleUser))},
+	} {
+		t.Run("Given a woken runtime, when a send "+rejected.name+" before admission, assert that the idle timer keeps running", func(t *testing.T) {
+			idle := newIdleFixture(t, testIdleTimeout)
+			wrapper := (&Store{}).WrapExecutor(rejected.executor, "", nil, WithIdleMonitor(idle.monitor))
+			idle.monitor.OnReady()
+			ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+			_, _, err := wrapper.Before(ctx, call, rejected.request)
+			require.Error(t, err)
+			idle.clock.Advance(testIdleTimeout)
+			require.Len(t, idle.reports(), 1)
+		})
+	}
+
+	t.Run("Given an admitted send, when its call ends before execution, assert that a fresh timeout starts", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		wrapper := (&Store{}).WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		idle.monitor.OnReady()
+		ctx, end := context.WithCancel(t.Context())
+		ctx, call := a2asrv.NewCallContext(ctx, nil)
+		_, _, err := wrapper.Before(ctx, call, sendRequest(a2a.NewMessage(a2a.MessageRoleUser)))
+		require.NoError(t, err)
+		idle.clock.Advance(testIdleTimeout)
+		require.Empty(t, idle.reports(), "admission must pause the timer")
+		end()
+		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
+		idle.clock.Advance(testIdleTimeout)
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given a send whose call ended before execution, when the SDK executes it later, assert that the timer pauses until cleanup", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		wrapper := (&Store{}).WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		ctx, _, err := wrapper.Before(ctx, call, sendRequest(a2a.NewMessage(a2a.MessageRoleUser)))
+		require.NoError(t, err)
+		state := ctx.Value(executionKey{}).(*execution)
+		wrapper.release(state)
+		require.Equal(t, 1, idle.clock.pending())
+		wrapper.track(ctx, "task")
+		idle.clock.Advance(time.Hour)
+		require.Empty(t, idle.reports(), "detached execution is local activity")
+		wrapper.Cleanup(ctx, &a2asrv.ExecutorContext{TaskID: "task"}, nil, nil)
+		idle.clock.Advance(testIdleTimeout)
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given an executed send, when cleanup settles its boundary, assert that the timer stays disarmed", func(t *testing.T) {
+		store := newReadinessStore(t, &readinessServer{}, nil, nil)
+		idle := newIdleFixture(t, testIdleTimeout).withStore(store)
+		wrapper := store.WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		idle.monitor.OnReady()
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		ctx, _, err := wrapper.Before(ctx, call, sendRequest(a2a.NewMessage(a2a.MessageRoleUser)))
+		require.NoError(t, err)
+		wrapper.track(ctx, "task")
+		recordSave(ctx, &a2a.Task{Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}}, 2)
+		wrapper.Cleanup(ctx, &a2asrv.ExecutorContext{TaskID: "task"}, nil, nil)
+		idle.clock.Advance(time.Hour)
+		require.Empty(t, idle.reports())
+		require.Zero(t, idle.clock.pending())
+	})
+
+	t.Run("Given an executed send, when cleanup has no boundary to settle, assert that a fresh timeout starts", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		wrapper := (&Store{}).WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		ctx, _, err := wrapper.Before(ctx, call, sendRequest(a2a.NewMessage(a2a.MessageRoleUser)))
+		require.NoError(t, err)
+		wrapper.track(ctx, "task")
+		recordSave(ctx, &a2a.Task{Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}, 2)
+		wrapper.Cleanup(ctx, &a2asrv.ExecutorContext{TaskID: "task"}, nil, nil)
+		idle.clock.Advance(testIdleTimeout)
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given a woken runtime, when a CancelTask call runs and ends without executor work, assert that the timer pauses and then restarts", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		wrapper := (&Store{}).WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		idle.monitor.OnReady()
+		ctx, end := context.WithCancel(t.Context())
+		ctx, call := a2asrv.NewCallContext(ctx, nil)
+		_, _, err := wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.CancelTaskRequest{ID: "task"}})
+		require.NoError(t, err)
+		idle.clock.Advance(time.Hour)
+		require.Empty(t, idle.reports(), "CancelTask admission must pause the timer")
+		end()
+		require.Eventually(t, func() bool { return idle.clock.pending() == 1 }, 5*time.Second, time.Millisecond)
+		idle.clock.Advance(testIdleTimeout)
+		require.Len(t, idle.reports(), 1)
+	})
+
+	t.Run("Given a waiting task, when the caller disconnects while CancelTask runs, assert that the timer stays paused through settlement", func(t *testing.T) {
+		waiting := &a2a.Task{ID: "task", ContextID: "conversation", Status: a2a.TaskStatus{State: a2a.TaskStateInputRequired}}
+		wire, err := pbconv.ToProtoTask(waiting)
+		require.NoError(t, err)
+		settled := make(chan struct{})
+		store := newReadinessStore(t, &readinessServer{task: wire, settle: func(context.Context) { close(settled) }}, nil, nil)
+		idle := newIdleFixture(t, testIdleTimeout).withStore(store)
+		executor := blockingCanceler{started: make(chan struct{}), finish: make(chan struct{})}
+		finishCancel := sync.OnceFunc(func() { close(executor.finish) })
+		t.Cleanup(finishCancel)
+		wrapper := store.WrapExecutor(executor, "", nil, WithIdleMonitor(idle.monitor))
+		handler := a2asrv.NewHandler(wrapper, a2asrv.WithTaskStore(store), a2asrv.WithCallInterceptors(wrapper))
+		idle.monitor.OnReady()
+		caller, disconnect := context.WithCancel(t.Context())
+		defer disconnect()
+		returned := make(chan error, 1)
+		go func() {
+			_, err := handler.CancelTask(caller, &a2a.CancelTaskRequest{ID: waiting.ID})
+			returned <- err
+		}()
+		receive(t, executor.started)
+
+		disconnect()
+
+		require.Error(t, receive(t, returned))
+		// The call's end runs its callback on another goroutine.
+		require.Never(t, func() bool { return idle.clock.pending() != 0 }, 200*time.Millisecond, time.Millisecond,
+			"a running cancellation is local activity after its caller leaves")
+		idle.clock.Advance(time.Hour)
+		require.Empty(t, idle.reports())
+		finishCancel()
+		receive(t, settled)
+		require.Eventually(t, func() bool {
+			idle.monitor.mu.Lock()
+			defer idle.monitor.mu.Unlock()
+			return idle.monitor.active == 0
+		}, 5*time.Second, time.Millisecond, "cleanup must end the cancellation's activity")
+		require.Zero(t, idle.clock.pending(), "post-turn suspension follows the settled cancellation")
+		idle.clock.Advance(time.Hour)
+		require.Empty(t, idle.reports())
+	})
+
+	t.Run("Given overlapping send and cancel cleanups, when both end without a boundary, assert that the timer restarts only after the last", func(t *testing.T) {
+		idle := newIdleFixture(t, testIdleTimeout)
+		wrapper := (&Store{}).WrapExecutor(a2asrv.AgentExecutorFunc(nil), "", nil, WithIdleMonitor(idle.monitor))
+		sendCtx, sendCall := a2asrv.NewCallContext(t.Context(), nil)
+		sendCtx, _, err := wrapper.Before(sendCtx, sendCall, sendRequest(a2a.NewMessage(a2a.MessageRoleUser)))
+		require.NoError(t, err)
+		cancelCtx, cancelCall := a2asrv.NewCallContext(t.Context(), nil)
+		cancelCtx, _, err = wrapper.Before(cancelCtx, cancelCall, &a2asrv.Request{Payload: &a2a.CancelTaskRequest{ID: "task"}})
+		require.NoError(t, err)
+		wrapper.track(sendCtx, "task")
+		wrapper.track(cancelCtx, "task")
+		input := &a2asrv.ExecutorContext{TaskID: "task"}
+		wrapper.Cleanup(sendCtx, input, nil, nil)
+		require.Zero(t, idle.clock.pending(), "the cancellation is still running")
+		wrapper.Cleanup(cancelCtx, input, nil, nil)
+		idle.clock.Advance(testIdleTimeout)
+		require.Len(t, idle.reports(), 1, "the earlier cleanup must end its own activity")
+	})
+}
+
+func TestDrain(t *testing.T) {
+	t.Run("Given a running turn, when the runtime drains, assert that new sends are refused and the turn finishes before the runtime reports idle", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drained := drain.drain(time.Hour)
+
+		_, err := drain.handler.SendMessage(t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("late"))})
+		require.ErrorIs(t, err, a2a.ErrUnsupportedOperation)
+		refusal, ok := errors.AsType[*a2a.Error](err)
+		require.True(t, ok)
+		require.Equal(t, apia2a.RuntimeDrainingReason, refusal.Message, "the gateway recognizes a draining refusal by its message")
+		require.Empty(t, drain.idle.reports(), "the runtime must not ask for suspension while its turn runs")
+		close(drain.release)
+		require.Equal(t, a2a.TaskStateCompleted, receive(t, turn).Status.State)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+		require.Never(t, func() bool { return len(drained) != 0 }, 50*time.Millisecond, time.Millisecond,
+			"an accepted report leaves the runtime serving until it is suspended")
+	})
+
+	t.Run("Given a turn that outlasts the drain timeout, when the runtime drains, assert that the turn fails with the drain message and the runtime reports idle", func(t *testing.T) {
+		drain := newDrainFixture(t, drainRunsUntilCanceled)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drain.drain(10 * time.Millisecond)
+
+		task := receive(t, turn)
+		require.Equal(t, a2a.TaskStateFailed, task.Status.State)
+		require.Equal(t, a2a.Text(apia2a.RuntimeDrainAbortedMessage), task.Status.Message.Parts[0].Content)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+	})
+
+	t.Run("Given a turn that reaches its boundary before the drain timeout, when its teardown outlasts the timeout, assert that the turn keeps its result", func(t *testing.T) {
+		drain := newDrainFixture(t, drainFinishesThenTearsDown)
+		turn := drain.send("turn")
+		receive(t, drain.started)
+
+		drain.drain(10 * time.Millisecond)
+
+		task := receive(t, turn)
+		require.Equal(t, a2a.TaskStateCompleted, task.Status.State)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+	})
+
+	for _, code := range []codes.Code{codes.NotFound, codes.PermissionDenied, codes.InvalidArgument} {
+		t.Run("Given an idle runtime, when it drains and ReportIdle returns "+code.String()+", assert that nothing will suspend it and the runtime may exit", func(t *testing.T) {
+			drain := newDrainFixture(t, drainCompletes)
+			drain.idle.respond(func(int, time.Duration) error { return status.Error(code, "gone") })
+
+			drained := drain.drain(time.Hour)
+
+			receive(t, drained)
+			require.Len(t, drain.idle.reports(), 1)
+		})
+	}
+
+	t.Run("Given a runtime without a session identity, when it drains, assert that it exits at once and keeps admitting sends", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		drain.idle.writeIdentity(nil)
+
+		// Drain returns at once, or this test times out.
+		drain.wrapper.drainTimeout = time.Hour
+		drain.wrapper.Drain(t.Context())
+
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		_, _, err := drain.wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser)}})
+		require.NoError(t, err)
+		require.Empty(t, drain.idle.reports())
+	})
+
+	t.Run("Given a draining runtime, when a CancelTask call arrives, assert that it is admitted", func(t *testing.T) {
+		drain := newDrainFixture(t, drainCompletes)
+		drain.drain(time.Hour)
+		require.Eventually(t, func() bool { return len(drain.idle.reports()) == 1 }, 5*time.Second, time.Millisecond)
+
+		ctx, call := a2asrv.NewCallContext(t.Context(), nil)
+		_, _, err := drain.wrapper.Before(ctx, call, &a2asrv.Request{Payload: &a2a.CancelTaskRequest{ID: "task"}})
+
+		require.NoError(t, err)
+	})
+}
+
+// drainBehavior is how a drain fixture's native turn ends.
+type drainBehavior int
+
+const (
+	// drainCompletes completes the turn once the fixture releases it.
+	drainCompletes drainBehavior = iota
+	// drainRunsUntilCanceled ends the turn only when its context ends, with
+	// its own failure, as a native executor would.
+	drainRunsUntilCanceled
+	// drainFinishesThenTearsDown completes the turn at once, then returns only
+	// when its context ends, as a native executor still cleaning up would.
+	drainFinishesThenTearsDown
+)
+
+type drainFixture struct {
+	t        *testing.T
+	idle     *idleFixture
+	wrapper  *settledExecutor
+	handler  a2asrv.RequestHandler
+	started  chan struct{}
+	release  chan struct{}
+	stopping context.CancelFunc
+	ctx      context.Context
+}
+
+func newDrainFixture(t *testing.T, behavior drainBehavior) *drainFixture {
+	t.Helper()
+	store := newReadinessStore(t, &readinessServer{}, nil, nil)
+	f := &drainFixture{t: t, idle: newIdleFixture(t, 0).withStore(store), started: make(chan struct{}, 1), release: make(chan struct{})}
+	f.ctx, f.stopping = context.WithCancel(t.Context())
+	t.Cleanup(f.stopping)
+	f.wrapper = store.WrapExecutor(a2asrv.AgentExecutorFunc(func(ctx context.Context, input *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+		return func(yield func(a2a.Event, error) bool) {
+			if behavior == drainFinishesThenTearsDown {
+				// The boundary precedes started, so the drain begins after it.
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCompleted, nil), nil)
+				f.started <- struct{}{}
+				<-ctx.Done()
+				return
+			}
+			f.started <- struct{}{}
+			switch behavior {
+			case drainCompletes:
+				<-f.release
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateCompleted, nil), nil)
+			case drainRunsUntilCanceled:
+				<-ctx.Done()
+				yield(a2a.NewStatusUpdateEvent(input, a2a.TaskStateFailed, nil), nil)
+			}
+		}
+	}), "", nil, WithIdleMonitor(f.idle.monitor))
+	tasks := recordingStore{sdktaskstore.NewInMemory(nil), &sync.Mutex{}, map[a2a.Text][]a2a.TaskState{}}
+	f.handler = a2asrv.NewHandler(f.wrapper, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(f.wrapper))
+	return f
+}
+
+// send starts a blocking send and returns its final task.
+func (f *drainFixture) send(body string) <-chan *a2a.Task {
+	result := make(chan *a2a.Task, 1)
+	go func() {
+		sent, err := f.handler.SendMessage(f.t.Context(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(body))})
+		if err != nil {
+			f.t.Errorf("send %q: %v", body, err)
+			close(result)
+			return
+		}
+		task, _ := sent.(*a2a.Task)
+		result <- task
+	}()
+	return result
+}
+
+// drain starts Drain and returns a channel that closes when it returns. Drain
+// is stopped when the test ends.
+func (f *drainFixture) drain(timeout time.Duration) <-chan struct{} {
+	f.wrapper.drainTimeout = timeout
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.wrapper.Drain(f.ctx)
+	}()
+	f.t.Cleanup(func() {
+		f.stopping()
+		<-done
+	})
+	// Drain refuses sends before anything else, so wait for that.
+	require.Eventually(f.t, func() bool {
+		f.wrapper.mu.Lock()
+		defer f.wrapper.mu.Unlock()
+		return f.wrapper.draining
+	}, 5*time.Second, time.Millisecond)
+	return done
 }

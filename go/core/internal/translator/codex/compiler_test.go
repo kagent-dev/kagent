@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,7 @@ import (
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	codexconfig "github.com/kagent-dev/kagent/go/harness/codex/config"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -177,7 +179,7 @@ func TestCompileMCPAndSharedAgent(t *testing.T) {
 	childModel := model
 	childModel.Model = "gpt-child"
 	input.Root.Shared = []translator.AgentInputBinding{{Name: "reviewer", Description: "Reviews", Agent: &translator.AgentInput{
-		Template: &translator.TemplateConfiguration{Name: "child", Namespace: "test", Source: &metav1.ObjectMeta{Name: "child", Namespace: "test"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: "child-model"}}},
+		Template: &translator.TemplateConfiguration{Name: "child", Namespace: "test", Source: &metav1.ObjectMeta{Name: "child", Namespace: "test"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: "child-model"}}},
 		ResolvedModelConfig: &translator.ResolvedModelConfig{
 			Config: &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "child-model", Namespace: "test"}, Spec: childModel},
 		},
@@ -256,9 +258,9 @@ func testInput(t *testing.T, modelSpec v1alpha3.ModelConfigSpec, secretData map[
 	t.Helper()
 	harness := &translator.HarnessConfiguration{Name: "codex", Namespace: "test", Source: metav1.ObjectMeta{Name: "codex", Namespace: "test", UID: "harness"}, Spec: v1alpha3.HarnessSpec{
 		Codex: &v1alpha3.CodexHarness{}, Workload: v1alpha3.HarnessWorkload{Image: new("example.com/codex@sha256:" + strings.Repeat("a", 64))},
-		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
+		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
 	}}
-	template := &translator.TemplateConfiguration{Name: "assistant", Namespace: "test", Source: &metav1.ObjectMeta{Name: "assistant", Namespace: "test", UID: "template"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: "model"}, Description: "assistant"}}
+	template := &translator.TemplateConfiguration{Name: "assistant", Namespace: "test", Source: &metav1.ObjectMeta{Name: "assistant", Namespace: "test", UID: "template"}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: "model"}, Description: "assistant"}}
 	model := &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "model", Namespace: "test", UID: "model"}, Spec: modelSpec}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "model-auth", Namespace: "test", UID: "secret"}, Data: secretData}
 	mock := krttest.NewMock(t, []any{secret})
@@ -294,7 +296,7 @@ func TestCompileRuntimeTelemetry(t *testing.T) {
 	// Changing the Harness name must not change the Agent runtime identity.
 	want := tracing.RuntimeTelemetry{
 		Runtime: tracing.RuntimeCodex, AgentName: "runnable-agent", AgentNamespace: "test",
-		Provider: "openai", Model: "gpt-5.2-codex",
+		Provider: "openai", Model: "gpt-5.2-codex", ServerAddress: "api.openai.com", ServerPort: 443,
 		Exporters: &telemetry.Config{Traces: &telemetry.OTLPConfig{Endpoint: "http://collector:4317", Protocol: "grpc"}},
 	}
 	if !reflect.DeepEqual(config.RuntimeTelemetry, want) {
@@ -351,4 +353,52 @@ func TestCompileMCPRejectsTokenPassthrough(t *testing.T) {
 	if want := "Codex does not support RemoteMCPServer \"user\" tokenPassthrough"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("expected %q, got %v", want, err)
 	}
+}
+
+func TestCompileIdleTimeout(t *testing.T) {
+	responses := v1alpha3.OpenAIAPIFormatResponses
+	model := v1alpha3.ModelConfigSpec{
+		Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-5.2-codex",
+		APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+		OpenAI: &v1alpha3.OpenAIConfig{APIFormat: &responses},
+	}
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    []string
+	}{
+		{name: "Given no runtime idle timeout, when the harness compiles, assert that idle reporting is omitted"},
+		{name: "Given a zero runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", timeout: durationpb.New(0)},
+		{name: "Given a five minute runtime idle timeout, when the harness compiles, assert that the runtime receives it as an environment variable", timeout: durationpb.New(5 * time.Minute), want: []string{"300s"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			settings := testRuntimeDefaults()
+			settings.IdleTimeout = scenario.timeout
+			revision, err := NewCompiler(krt.TestingDummyContext{}, reader, settings).Compile(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(revision.ConfigJSON, []byte("idle_timeout")) {
+				t.Fatalf("idle timeout must not be a config field older images reject: %s", revision.ConfigJSON)
+			}
+			var got []string
+			for _, variable := range revision.Environment {
+				if variable.Name == env.RuntimeIdleTimeout.Name() {
+					got = append(got, variable.Value)
+				}
+			}
+			if !slices.Equal(got, scenario.want) {
+				t.Fatalf("%s = %v, want %v", env.RuntimeIdleTimeout.Name(), got, scenario.want)
+			}
+		})
+	}
+
+	t.Run("Given a Harness env entry for the idle timeout, when the harness compiles, assert that it is rejected", func(t *testing.T) {
+		input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+		input.Harness.Spec.Env = []v1alpha3.RuntimeEnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "1s"}}
+		if _, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(context.Background(), input); err == nil {
+			t.Fatal("a Harness must not override the controller-owned idle timeout")
+		}
+	})
 }

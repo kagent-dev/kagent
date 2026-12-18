@@ -38,7 +38,7 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
  * `CheckpointService` is reached through the `agentInstances.checkpoints.*` ids, and
  * **`agentInstances.fork`** composes two of them — a checkpoint of the conversation
  * as it stands, then a fork of it. `GetCheckpoint` and `DeleteCheckpoint` have no id:
- * the chat reads boundaries from the list and nothing removes one yet.
+ * the conversation page reads boundaries from the list and nothing removes one yet.
  */
 
 import { ModelService } from "@/generated/kagent/api/v1/models_pb";
@@ -108,7 +108,7 @@ import type {
   AgentInstanceState,
 } from "../domain/agentInstances";
 import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
-import type { EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
 import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 import type {
   ApiOperations,
@@ -117,7 +117,7 @@ import type {
 } from "../operations";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { createContextValues } from "@connectrpc/connect";
-import { getChatClient } from "../chat";
+import { getConversationClient } from "../conversation";
 
 /**
  * The call options every RPC is given.
@@ -566,6 +566,7 @@ const INSTANCE_OPERATION_BY_ENUM: Record<
   [RuntimeOperation.RESUME]: "resume",
   [RuntimeOperation.DELETE]: "delete",
   [RuntimeOperation.REVERT]: "revert",
+  [RuntimeOperation.UPGRADE]: "upgrade",
 };
 
 /**
@@ -646,7 +647,7 @@ const CHECKPOINT_STATE_FROM_PB: Partial<Record<PbCheckpointState, CheckpointStat
  * One saved turn boundary.
  *
  * A state this build has not heard of becomes `unknown` rather than `ready`: the
- * chat offers a fork from anything ready, and a newer controller adding a state must
+ * the conversation page offers a fork from anything ready, and a newer controller adding a state must
  * not have that read as an invitation.
  */
 function toCheckpoint(checkpoint: PbCheckpoint): Checkpoint {
@@ -677,6 +678,7 @@ const agentInstances: Pick<
   | "agentInstances.rename"
   | "agentInstances.fork"
   | "agentInstances.delete"
+  | "agentInstances.revert"
 > = {
   "agentInstances.list": async (input, options) => {
     const name = "SessionService/ListSessions";
@@ -729,7 +731,7 @@ const agentInstances: Pick<
           agent: input.agent,
           requestId: input.requestId,
           // Optional, and empty means unnamed rather than untitled-by-mistake: a
-          // conversation started from a "New chat" button has nothing to be called
+          // conversation started from a "New conversation" button has nothing to be called
           // yet, and inventing a name for it would be putting words in the reader's
           // mouth that they would then have to clear.
           name: input.name ?? "",
@@ -804,7 +806,7 @@ const agentInstances: Pick<
   },
 
   /*
-   * Newest first, because that is the order the chat needs them in and the controller
+   * Newest first, because that is the order the conversation page needs them in and the controller
    * does not promise one. One page: a conversation's boundaries are counted in
    * handfuls, and paging a list this short would be machinery with nothing to do.
    */
@@ -824,7 +826,7 @@ const agentInstances: Pick<
   /*
    * The fork of a boundary saved earlier, which is where the history it holds stops.
    *
-   * `ForkSession` names the fork after the snapshot, so the chat sends no name
+   * `ForkSession` names the fork after the snapshot, so the conversation page sends no name
    * and takes that. `name` is for the caller that wants something else — duplicating a
    * conversation from the rail, which titles the copy after the conversation — and it
    * costs a second call because the fork RPC has nowhere to put it.
@@ -876,7 +878,7 @@ const agentInstances: Pick<
   "agentInstances.fork": async (input, options) => {
     const source = await agentInstances["agentInstances.get"]({ id: input.id }, options);
     const agent = required(source.agent, "SessionService/GetSession", "agent reference");
-    const history = await getChatClient().history({ id: input.id, agent }, options);
+    const history = await getConversationClient().history({ id: input.id, agent }, options);
     const expectedHeadTaskId = history.messages.at(-1)?.taskId;
     if (!expectedHeadTaskId) throw new ApiError("There is no completed turn to fork.", { kind: "http", url: "CheckpointService/CreateCheckpoint", status: 400 });
     const checkpoint = await agentInstances["agentInstances.checkpoints.create"](
@@ -952,6 +954,16 @@ const agentInstances: Pick<
     return toAgentInstance(required(response.session, name, "agent instance"));
   },
 
+  "agentInstances.revert": async (input, options) => {
+    const name = "SessionService/RevertSession";
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).revertSession(
+        { sessionId: input.id },
+        call("agentInstances.revert", options),
+      ),
+    );
+    return toAgentInstance(required(response.session, name, "agent instance"));
+  },
 };
 
 // endregion
@@ -1203,12 +1215,14 @@ const agentBuildingBlocks: Pick<
 /** Go marshals nil slices as null, so lists are normalised here once. */
 function toEgressPolicy(policy: PbEgressPolicy, rpcName: string): EgressPolicy {
   const resource = unwrap<EgressPolicyResource>(policy.resource, rpcName, `egress policy ${policy.ref?.name ?? ""}`);
-  const destinations = list(resource.spec?.destinations ?? undefined).map((destination) => {
-    const actorJwt = destination.authentication?.actorJwt;
-    return actorJwt
-      ? { ...destination, authentication: { ...destination.authentication!, actorJwt: { ...actorJwt, audiences: list(actorJwt.audiences ?? undefined) } } }
-      : destination;
-  });
+  const withAudiences = (rule: EgressRule): EgressRule =>
+    rule.actorJwt ? { ...rule, actorJwt: { ...rule.actorJwt, audiences: list(rule.actorJwt.audiences ?? undefined) } } : rule;
+  const destinations = list(resource.spec?.destinations ?? undefined).map(({ authentication, rules, ...destination }) => ({
+    ...destination,
+    ...(authentication ? { authentication: withAudiences(authentication) } : {}),
+    // A null list is the same as none; an empty one is kept so it reads as the invalid spec it is.
+    ...(rules ? { rules: rules.map(withAudiences) } : {}),
+  }));
   return {
     ref: refToString(policy.ref),
     namespace: policy.ref?.namespace ?? "",

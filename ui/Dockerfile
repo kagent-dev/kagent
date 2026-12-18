@@ -1,7 +1,7 @@
 ### STAGE 1: Dependencies
 ARG BASE_IMAGE_REGISTRY=cgr.dev
-ARG NGINX_DIGEST=sha256:16d0e55ffe62f55744d9b903d8eb57e533d0f660332a9fbb967d78b4e77c8bdb
-ARG GO_IMAGE=golang:1.27.3-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c
+ARG NGINX_DIGEST=sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
+ARG GO_IMAGE=golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
 ARG NODE_IMAGE=node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
 ARG BUILDPLATFORM
 FROM --platform=$BUILDPLATFORM $NODE_IMAGE AS deps
@@ -10,14 +10,13 @@ ENV DO_NOT_TRACK=1
 
 WORKDIR /app/ui
 
-# Yarn 4, pinned to package.json's "packageManager" so the image and a developer
-# machine resolve the lockfile identically. Corepack, bundled with the Node image,
-# fetches it. `--immutable` fails the build if yarn.lock would have to change.
+# Yarn 4 is committed at the yarnPath in .yarnrc.yml, and the image's bundled
+# yarn hands off to it, so the build never downloads Yarn and the image and a
+# developer machine resolve the lockfile identically. `--immutable` fails the
+# build if yarn.lock would have to change.
 COPY package.json yarn.lock .yarnrc.yml ./
-RUN YARN_VERSION="$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"yarn@\([0-9.]*\)".*/\1/p' package.json)" \
-    && corepack enable \
-    && corepack prepare "yarn@${YARN_VERSION}" --activate \
-    && yarn install --immutable
+COPY .yarn/releases .yarn/releases
+RUN yarn install --immutable
 
 ### STAGE 2: Build
 FROM --platform=$BUILDPLATFORM deps AS builder

@@ -1,55 +1,57 @@
-import { useMemo } from "react";
-import { Link } from "react-router-dom";
-import { Pencil } from "lucide-react";
-import { RefreshButton } from "@/components/table/RefreshButton";
-import { Alert, Button, Skeleton, Space, Table, Tag, Typography } from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { useTheme } from "@emotion/react";
+import { useLocation } from "react-router-dom";
 import {
+  apiClient, useAgentsAcrossNamespaces,
   useHarnessesAcrossNamespaces,
   useInvalidateAgentTemplates,
   useNamespaces,
   type Harness,
 } from "@/api";
-import { apiClient, useAgentsAcrossNamespaces } from "@/api";
+import { isPermissionDenied } from "@/api/ApiError";
+import { ReadError } from "@/components/common/ReadError";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyPath } from "@/components/table/copyFrom";
 import { FilterBar } from "@/components/table/FilterBar";
-import { useListView } from "@/components/table/useListView";
 import { matchesQuery } from "@/components/table/listTable";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RefreshButton } from "@/components/table/RefreshButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { useListView } from "@/components/table/useListView";
 import { buildPath, paths } from "@/router/routes";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
+import { backLinkState } from "@/router/backLink";
+import { useTheme } from "@emotion/react";
+import { Skeleton, Space, Table, Tag, Typography } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { useMemo } from "react";
+import { harnessDeleteWarning } from "./harnessDeleteWarning";
+import { QuickstartEmptyState } from "./QuickstartEmptyState";
 
 /** The filters this tab offers, which `useListView` keeps in the URL. */
 const FILTER_IDS = ["ns"] as const;
 
-
-function describeLoss(count: number): string {
-  return `${count} Agent(s) directly reference this Harness. They cannot prepare updated configuration until it is restored or replaced. Their last successful revisions and existing conversations are retained.`;
-}
 
 const { Text } = Typography;
 
 
 export function HarnessesTab() {
   const theme = useTheme();
-  /*
-   * Read one namespace at a time, like the templates beside them.
-   *
-   * `ListHarnesses` validates its namespace and refuses an empty one rather than
-   * treating it as a wildcard, so asking for "all harnesses" returns nothing at all —
-   * and the fixtures answer that happily, which is why this looked fine until a
-   * cluster showed an empty table.
-   */
   const namespaces = useNamespaces();
-  const harnesses = useHarnessesAcrossNamespaces(namespaces.data?.map((row) => row.name));
+  const namespaceDenied = isPermissionDenied(namespaces.error);
+  const harnesses = useHarnessesAcrossNamespaces(namespaceDenied ? null : namespaces.data?.map((row) => row.name));
 
-  // `ListHarnesses` needs a namespace, so a failed namespace read means the harness read
-  // is never issued and `harnesses.error` stays empty — an empty table, not a failure.
-  const loadFailure = namespaces.error ?? harnesses.error;
+  const namespaceFailure = namespaceDenied ? undefined : namespaces.error;
+  const loadFailure = namespaceFailure ?? harnesses.error;
 
   const view = useListView(FILTER_IDS);
+  const location = useLocation();
   const selectedNamespaces = view.selected("ns");
 
   const rows = harnesses.data ?? [];
+  // Only a successful, unfiltered read can say there are none. With no namespaces to read
+  // the read never starts, and the namespace list alone answers.
+  const listed = harnesses.data !== undefined || (!namespaceDenied && namespaces.data?.length === 0);
+  const showEmpty = !loadFailure && listed && !view.isNarrowed && rows.length === 0;
   const filtered = useMemo(
     () =>
       rows
@@ -69,8 +71,8 @@ export function HarnessesTab() {
   );
 
 
-  const agents = useAgentsAcrossNamespaces(namespaces.data?.map(row => row.name));
-  const referenced = (harness: Harness) => (agents.data?.agents ?? []).filter(agent =>
+  const agents = useAgentsAcrossNamespaces(namespaceDenied ? null : namespaces.data?.map(row => row.name));
+  const referenced = (harness: Harness) => (agents.data ?? []).filter(agent =>
     agent.namespace === harness.namespace && agent.resource.spec.harnessRef.name === harness.name);
 
   const invalidateTemplates = useInvalidateAgentTemplates();
@@ -82,7 +84,13 @@ export function HarnessesTab() {
       key: "name",
       render: (_: unknown, row: Harness) => (
         <Space orientation="vertical" size={0}>
-          <Text css={{ fontFamily: theme.font.mono }}>{row.name}</Text>
+          <RowLink
+            to={buildPath(paths.harness, { namespace: row.namespace, name: row.name })}
+            state={backLinkState(location, "Harnesses")}
+            data-testid={`harness-link-${row.name}`}
+          >
+            {row.name}
+          </RowLink>
           <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{row.namespace}</Text>
         </Space>
       ),
@@ -108,29 +116,24 @@ export function HarnessesTab() {
       ),
     },
     {
-      title: "",
+      title: actionsColumnTitle,
       key: "actions",
-      width: 96,
+      width: 64, align: "center",
       render: (_: unknown, row: Harness) => (
-        <Space size={4}>
-          <Link to={buildPath(paths.harnessEdit, { namespace: row.namespace, name: row.name })}>
-            <Button
-              type="text"
-              icon={<Pencil size={16} />}
-              data-testid={`harness-edit-${row.ref}`}
-              aria-label={`Edit harness ${row.name}`}
-            />
-          </Link>
-          <DeleteResourceButton
-            kind="harness"
-            name={row.name}
-            onDelete={() => apiClient.agentBuildingBlocks.removeHarness(row.namespace, row.name)}
-            onDeleted={async () => {
+        <RowActionsMenu
+          kind="harness"
+          namespace={row.namespace}
+          name={row.name}
+          editTo={buildPath(paths.harnessEdit, { namespace: row.namespace, name: row.name })}
+          copyTo={copyPath(paths.harnessNew, row)}
+          remove={{
+            onDelete: () => apiClient.agentBuildingBlocks.removeHarness(row.namespace, row.name),
+            onDeleted: async () => {
               await Promise.allSettled([harnesses.refresh(), invalidateTemplates()]);
-            }}
-            description={agents.error || !agents.data || agents.data.refused.length ? "Could not determine every Agent using this Harness. Existing revisions are retained; Agents using it cannot prepare updated configuration." : describeLoss(referenced(row).length)}
-          />
-        </Space>
+            },
+            description: harnessDeleteWarning(agents.error || !agents.data ? undefined : referenced(row).length),
+          }}
+        />
       ),
     },
   ];
@@ -152,12 +155,12 @@ export function HarnessesTab() {
             id: "ns",
             label: "Namespace",
             allLabel: "All namespaces",
-            options: (namespaces.data ?? []).map((entry) => ({ value: entry.name })),
+            options: (namespaceDenied ? [...new Set(rows.map((row) => row.namespace))] : (namespaces.data ?? []).map((row) => row.name)).map((value) => ({ value })),
           },
         ]}
         trailing={
           <Space size={8}>
-            {!harnesses.error && !harnesses.isLoading ? (
+            {!loadFailure && !harnesses.isLoading ? (
               <Text data-testid="harnesses-summary" css={{ color: theme.color.textMuted }}>
                 {filtered.length} of {rows.length}{" "}
                 {rows.length === 1 ? "harness" : "harnesses"}
@@ -166,31 +169,40 @@ export function HarnessesTab() {
             {/* Beside the controls that narrow this list, and it refreshes this list:
                 a control in a table's own filter row that quietly re-read two other
                 tabs would be doing more than it appears to. */}
-            <RefreshButton onRefresh={refreshThisTab} what="Harnesses" />
+            <RefreshButton onRefresh={refreshThisTab} what="Harnesses" iconOnly />
           </Space>
         }
       />
 
       {loadFailure ? (
-        <Alert
-          type="error"
-          showIcon
-          data-testid="harnesses-error"
-          title="Could not load harnesses"
-          description={loadFailure.message}
+        <ReadError
+          resource="harnesses"
+          error={loadFailure}
+          testId="harnesses-error"
+          onRetry={namespaceFailure ? namespaces.refresh : harnesses.refresh}
         />
       ) : null}
 
-      {harnesses.isLoading ? (
+      {namespaces.isLoading || harnesses.isLoading ? (
         <Skeleton active paragraph={{ rows: 4 }} data-testid="harnesses-loading" />
+      ) : showEmpty ? (
+        <QuickstartEmptyState
+          testId="harnesses-empty"
+          icon={resourceIcons.harness}
+          title="No harnesses yet"
+          description="Create the example harness with the Quickstart."
+        />
       ) : (
         <Table<Harness>
           data-testid="harnesses-table"
           rowKey={(row) => row.ref}
           columns={columns}
           dataSource={loadFailure ? [] : filtered}
+          locale={{
+            emptyText: loadFailure || !view.isNarrowed ? " " : "No harnesses match those filters.",
+          }}
           pagination={false}
-          size="small"
+          onRow={() => linkRow()}
         />
       )}
     </Space>

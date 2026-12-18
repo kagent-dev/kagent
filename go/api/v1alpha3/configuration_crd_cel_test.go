@@ -26,8 +26,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -73,30 +74,82 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	const namespace = "configuration-crd-cel"
 	require.NoError(t, cl.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))
 
+	for _, scenario := range []struct {
+		validation string
+		options    []ctrlclient.CreateOption
+	}{
+		{validation: "default"},
+		{validation: "strict", options: []ctrlclient.CreateOption{ctrlclient.FieldValidation("Strict")}},
+	} {
+		t.Run("Given references as a v1.0.x Go client encodes them, when they are created with "+scenario.validation+" field validation, assert that they are admitted unchanged", func(t *testing.T) {
+			// corev1.TypedObjectReference encodes an unset apiGroup as null.
+			template := jsonObject(t, namespace, `{"apiVersion":"api.kagent.dev/v1alpha3","kind":"AgentTemplate","metadata":{"generateName":"v1-refs-"},"spec":{
+				"modelConfig":{"name":"model"},
+				"tools":[{"mcp":{"server":{"apiGroup":null,"kind":"RemoteMCPServer","name":"tools","namespace":""}}}]}}`)
+			require.NoError(t, cl.Create(ctx, template, scenario.options...))
+
+			storedTemplate := &AgentTemplate{}
+			require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(template), storedTemplate))
+			require.Equal(t, &ModelConfigReference{Name: "model"}, storedTemplate.Spec.ModelConfig)
+			require.Equal(t, MCPServerReference{Kind: new("RemoteMCPServer"), Name: "tools"}, storedTemplate.Spec.Tools[0].MCP.Server)
+		})
+	}
+	t.Run("Given an MCP server reference without kind, when it is created, assert that the stored reference names RemoteMCPServer", func(t *testing.T) {
+		// v1.0.x required kind, so a v1.0.x CRD or Go client needs it on every stored reference.
+		for _, ref := range []MCPServerReference{{Name: "tools"}, {Group: new("api.kagent.dev"), Name: "tools"}} {
+			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "kindless-mcp-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{
+				Tools: []ToolBinding{{MCP: &MCPToolBinding{Server: ref}}},
+			}}
+			require.NoError(t, cl.Create(ctx, template))
+			stored := &AgentTemplate{}
+			require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(template), stored))
+			want := ref
+			want.Kind = new("RemoteMCPServer")
+			require.Equal(t, want, stored.Spec.Tools[0].MCP.Server)
+		}
+	})
+	t.Run("Given an MCP server reference to another group, when it omits kind or names RemoteMCPServer, assert that admission rejects it", func(t *testing.T) {
+		// The kind default must not admit a group/kind pair that can never resolve.
+		for _, ref := range []MCPServerReference{{Group: new("example.com"), Name: "tools"}, {Group: new("example.com"), Kind: new("RemoteMCPServer"), Name: "tools"}} {
+			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "foreign-group-mcp-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{
+				Tools: []ToolBinding{{MCP: &MCPToolBinding{Server: ref}}},
+			}}
+			err := cl.Create(ctx, template)
+			require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
+			require.ErrorContains(t, err, "a group other than api.kagent.dev requires its own kind")
+		}
+	})
+	t.Run("Given a model reference to another group, when it omits kind or names ModelConfig, assert that admission rejects it", func(t *testing.T) {
+		for _, ref := range []ModelConfigReference{{Group: new("example.com"), Name: "model"}, {Group: new("example.com"), Kind: new("ModelConfig"), Name: "model"}} {
+			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "foreign-group-model-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}
+			err := cl.Create(ctx, template)
+			require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
+			require.ErrorContains(t, err, "a group other than api.kagent.dev requires its own kind")
+		}
+	})
 	t.Run("model discovery configuration", func(t *testing.T) { testModelDiscoveryValidation(t, cl, namespace) })
 	t.Run("Actor JWT credentials", func(t *testing.T) { testActorJWTValidation(t, cl, namespace) })
 	t.Run("cross namespace references survive admission", func(t *testing.T) {
-		for _, ref := range []ObjectReference{{Name: "model"}, {Name: "model", Namespace: namespace}, {Name: "model", Namespace: "shared"}} {
+		for _, ref := range []ModelConfigReference{{Name: "model"}, {Name: "model", Namespace: namespace}, {Name: "model", Namespace: "shared"}, {Group: new("api.kagent.dev"), Name: "model"}, {Group: new("example.com"), Kind: new("Model"), Name: "model"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-", Namespace: namespace}, Spec: AgentTemplateSpec{
 				ModelConfig: &ref,
-				Tools:       []ToolBinding{{MCP: &MCPToolBinding{Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: "tools", Namespace: new(ref.Namespace)}}}},
+				Tools:       []ToolBinding{{MCP: &MCPToolBinding{Server: MCPServerReference{Kind: new("RemoteMCPServer"), Name: "tools", Namespace: ref.Namespace}}}},
 			}}
 			require.NoError(t, cl.Create(ctx, template))
 			stored := &AgentTemplate{}
 			require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(template), stored))
 			require.Equal(t, ref, *stored.Spec.ModelConfig)
-			require.NotNil(t, stored.Spec.Tools[0].MCP.Server.Namespace)
-			require.Equal(t, ref.Namespace, *stored.Spec.Tools[0].MCP.Server.Namespace)
+			require.Equal(t, ref.Namespace, stored.Spec.Tools[0].MCP.Server.Namespace)
 		}
-		for _, ref := range []ObjectReference{{Name: "shared/model"}, {Name: "model", Namespace: "bad/namespace"}, {Name: "model", Namespace: "Uppercase"}, {Name: "bad..name"}} {
+		for _, ref := range []ModelConfigReference{{Name: "shared/model"}, {Name: "model", Namespace: "bad/namespace"}, {Name: "model", Namespace: "Uppercase"}, {Name: "bad..name"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "invalid-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}
 			require.True(t, apierrors.IsInvalid(cl.Create(ctx, template)), "invalid reference: %+v", ref)
 		}
-		for _, ref := range []corev1.TypedObjectReference{
-			{Kind: "RemoteMCPServer", Name: ""},
-			{Kind: "RemoteMCPServer", Name: strings.Repeat("a", 254)},
-			{Kind: "RemoteMCPServer", Name: "tools", Namespace: new(strings.Repeat("a", 64))},
-			{Kind: "RemoteMCPServer", Name: "tools", APIGroup: new("api.kagent.dev")},
+		for _, ref := range []MCPServerReference{
+			{Kind: new("RemoteMCPServer"), Name: ""},
+			{Kind: new("RemoteMCPServer"), Name: strings.Repeat("a", 254)},
+			{Kind: new("RemoteMCPServer"), Name: "tools", Namespace: strings.Repeat("a", 64)},
+			{APIGroup: new("api.kagent.dev"), Kind: new("RemoteMCPServer"), Name: "tools"},
 		} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "invalid-mcp-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{
 				Tools: []ToolBinding{{MCP: &MCPToolBinding{Server: ref}}},
@@ -157,6 +210,32 @@ func TestConfigurationCRDValidation(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("Given an Agent, when its harnessRef is changed, assert that the update is rejected and other edits are accepted", func(t *testing.T) {
+		agent := &Agent{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "immutable-harness-ref"}, Spec: AgentSpec{Template: AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: "behavior"}}, HarnessRef: corev1.LocalObjectReference{Name: "runtime"}}}
+		require.NoError(t, cl.Create(ctx, agent))
+
+		agent.Spec.Template.Ref.Name = "other-behavior"
+		edited := cl.Update(ctx, agent)
+		agent.Spec.HarnessRef.Name = "other-runtime"
+		moved := cl.Update(ctx, agent)
+
+		require.NoError(t, edited)
+		require.ErrorContains(t, moved, "harnessRef is immutable")
+	})
+
+	t.Run("Given a Harness, when its type is changed, assert that the update is rejected and other edits are accepted", func(t *testing.T) {
+		harness := validHarness(namespace, "immutable-harness-type", HarnessSpec{Codex: &CodexHarness{}})
+		require.NoError(t, cl.Create(ctx, harness))
+
+		harness.Spec.Workload.Image = new("registry.example.com/codex@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+		edited := cl.Update(ctx, harness)
+		harness.Spec.Codex, harness.Spec.Claude = nil, &ClaudeHarness{}
+		retyped := cl.Update(ctx, harness)
+
+		require.NoError(t, edited)
+		require.ErrorContains(t, retyped, "the harness type (kagent, codex, claude, or byo) is immutable")
 	})
 
 	t.Run("optional Harness workload", func(t *testing.T) {
@@ -251,6 +330,148 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("Given a Harness that adds and drops capabilities, when it is created, assert that both lists are stored", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities", HarnessSpec{
+			Kagent: &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{
+				Add: []corev1.Capability{"SETUID", "SETGID"}, Drop: []corev1.Capability{"ALL"},
+			}},
+		})
+		want := harness.Spec.SecurityContext.DeepCopy()
+
+		require.NoError(t, cl.Create(ctx, harness))
+
+		stored := &Harness{}
+		require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(harness), stored))
+		require.Equal(t, want, stored.Spec.SecurityContext)
+	})
+
+	manyCapabilities := make([]corev1.Capability, 65)
+	for i := range manyCapabilities {
+		manyCapabilities[i] = corev1.Capability(fmt.Sprintf("NAME_%d", i))
+	}
+	for _, scenario := range []struct {
+		name, id     string
+		capabilities HarnessCapabilities
+		want         string
+	}{
+		{
+			name: "adds a capability Substrate does not allow", id: "add-not-allowed",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "NET_ADMIN"}},
+			want:         `Unsupported value: "NET_ADMIN"`,
+		},
+		{
+			name: "adds ALL", id: "add-all",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"ALL"}},
+			want:         `Unsupported value: "ALL"`,
+		},
+		{
+			name: "adds a capability twice", id: "add-twice",
+			capabilities: HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETUID"}},
+			want:         `Duplicate value: "SETUID"`,
+		},
+		{
+			name: "drops a capability twice", id: "drop-twice",
+			capabilities: HarnessCapabilities{Drop: []corev1.Capability{"KILL", "KILL"}},
+			want:         `Duplicate value: "KILL"`,
+		},
+		{
+			name: "drops more capabilities than Substrate accepts", id: "drop-too-many",
+			capabilities: HarnessCapabilities{Drop: manyCapabilities},
+			want:         "must have at most 64 items",
+		},
+	} {
+		t.Run("Given a Harness that "+scenario.name+", when it is created, assert that admission rejects it", func(t *testing.T) {
+			harness := validHarness(namespace, "capabilities-"+scenario.id, HarnessSpec{
+				Kagent:          &KagentHarness{},
+				SecurityContext: &HarnessSecurityContext{Capabilities: &scenario.capabilities},
+			})
+
+			err := cl.Create(ctx, harness)
+
+			require.ErrorContains(t, err, scenario.want)
+		})
+	}
+
+	t.Run("Given a Harness that drops a name that is not a Linux capability, when it is created, assert that it is stored for Substrate to judge", func(t *testing.T) {
+		harness := validHarness(namespace, "capabilities-drop-unknown", HarnessSpec{
+			Kagent:          &KagentHarness{},
+			SecurityContext: &HarnessSecurityContext{Capabilities: &HarnessCapabilities{Drop: []corev1.Capability{"NOT_A_CAPABILITY"}}},
+		})
+
+		require.NoError(t, cl.Create(ctx, harness))
+	})
+
+	t.Run("Harness runtime resources", func(t *testing.T) {
+		createHarness := func(t *testing.T, name string, resources map[string]any) (*unstructured.Unstructured, error) {
+			t.Helper()
+			harness := validHarness(namespace, name, HarnessSpec{Kagent: &KagentHarness{}})
+			harness.SetGroupVersionKind(GroupVersion.WithKind("Harness"))
+			data, err := json.Marshal(harness)
+			require.NoError(t, err)
+			object := &unstructured.Unstructured{}
+			require.NoError(t, object.UnmarshalJSON(data))
+			require.NoError(t, unstructured.SetNestedMap(object.Object, resources, "spec", "resources"))
+			return object, cl.Create(ctx, object)
+		}
+		quantity := func(value *resource.Quantity) string {
+			if value == nil {
+				return ""
+			}
+			return value.String()
+		}
+
+		for i, scenario := range []struct {
+			name       string
+			resources  map[string]any
+			wantCPU    string
+			wantMemory string
+		}{
+			{
+				name:      "Given a kagent Harness, when it is created with CPU and memory limits, assert that both limits are stored",
+				resources: map[string]any{"cpu": "500m", "memory": "2Gi"},
+				wantCPU:   "500m", wantMemory: "2Gi",
+			},
+			{
+				name:      "Given a kagent Harness, when it is created with an integer CPU limit, assert that only the CPU limit is stored",
+				resources: map[string]any{"cpu": int64(2)},
+				wantCPU:   "2",
+			},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				object, err := createHarness(t, fmt.Sprintf("resources-accepted-%d", i), scenario.resources)
+				require.NoError(t, err)
+				stored := &Harness{}
+				require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(object), stored))
+				require.NotNil(t, stored.Spec.Resources)
+				require.Equal(t, scenario.wantCPU, quantity(stored.Spec.Resources.CPU))
+				require.Equal(t, scenario.wantMemory, quantity(stored.Spec.Resources.Memory))
+			})
+		}
+
+		for i, scenario := range []struct {
+			name       string
+			resources  map[string]any
+			wantReject string
+		}{
+			{
+				name:       "Given a kagent Harness, when it is created with a zero CPU limit, assert that admission rejects it",
+				resources:  map[string]any{"cpu": "0"},
+				wantReject: "cpu must be positive",
+			},
+			{
+				name:       "Given a kagent Harness, when it is created with a negative memory limit, assert that admission rejects it",
+				resources:  map[string]any{"memory": "-1Gi"},
+				wantReject: "memory must be positive",
+			},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				_, err := createHarness(t, fmt.Sprintf("resources-rejected-%d", i), scenario.resources)
+				require.ErrorContains(t, err, scenario.wantReject)
+			})
+		}
+	})
+
 	cases := []struct {
 		name       string
 		object     ctrlclient.Object
@@ -282,13 +503,13 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			object: validHarness(namespace, "harness-empty-memory-model", HarnessSpec{
 				Kagent: &KagentHarness{Memory: &KagentHarnessMemory{}},
 			}),
-			wantReject: "modelConfigRef name must not be empty",
+			wantReject: "spec.kagent.memory.modelConfigRef.name",
 		},
 		{
 			name: "valid kagent memory Harness",
 			object: validHarness(namespace, "valid-memory-harness", HarnessSpec{
 				Kagent: &KagentHarness{Memory: &KagentHarnessMemory{
-					ModelConfigRef: ObjectReference{Name: "embedding-model"}, TTLDays: 7,
+					ModelConfigRef: ModelConfigReference{Name: "embedding-model"}, TTLDays: 7,
 				}},
 			}),
 		},
@@ -345,7 +566,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			name: "AgentTemplate tool rejects two sources",
 			object: validAgentTemplate(namespace, "template-two-tools", []ToolBinding{{
 				MCP: &MCPToolBinding{
-					Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: "tools"},
+					Server: MCPServerReference{Kind: new("RemoteMCPServer"), Name: "tools"},
 					Tools:  []string{"search"},
 				},
 				SubAgent: &SubAgentToolBinding{
@@ -372,9 +593,9 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			name: "AgentTemplate rejects empty ModelConfig reference",
 			object: &AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{Name: "empty-model-reference", Namespace: namespace},
-				Spec:       AgentTemplateSpec{ModelConfig: &ObjectReference{}},
+				Spec:       AgentTemplateSpec{ModelConfig: &ModelConfigReference{}},
 			},
-			wantReject: "name must not be empty",
+			wantReject: "spec.modelConfig.name",
 		},
 		{
 			name:       "AgentTemplate rejects outputSchemaStrict true without a schema",
@@ -394,11 +615,27 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			object: unstructuredStrictTemplate(namespace, "strict-true-schema-from", true, nil, &ConfigMapKeyReference{Name: "schemas", Key: "output.json"}),
 		},
 		{
-			name: "AgentTemplate rejects unsupported MCP server kind",
-			object: validAgentTemplate(namespace, "unsupported-mcp-kind", []ToolBinding{{
-				MCP: &MCPToolBinding{Server: corev1.TypedObjectReference{Kind: "Service", Name: "tools"}},
+			name:   "AgentTemplate accepts an AsTool subagent",
+			object: subAgentTemplate(namespace, "subagent-call", SubAgentModeAsTool),
+		},
+		{
+			name:   "AgentTemplate accepts a Handoff subagent",
+			object: subAgentTemplate(namespace, "subagent-handoff", SubAgentModeHandoff),
+		},
+		{
+			name:   "AgentTemplate accepts a subagent without mode",
+			object: subAgentTemplate(namespace, "subagent-default", ""),
+		},
+		{
+			name:       "AgentTemplate rejects an unknown subagent mode",
+			object:     subAgentTemplate(namespace, "subagent-isolated", SubAgentMode("Isolated")),
+			wantReject: "Unsupported value",
+		},
+		{
+			name: "AgentTemplate admits other MCP server kinds for the controller to reject",
+			object: validAgentTemplate(namespace, "other-mcp-kind", []ToolBinding{{
+				MCP: &MCPToolBinding{Server: MCPServerReference{Group: new("example.com"), Kind: new("Service"), Name: "tools"}},
 			}}),
-			wantReject: "kind must be RemoteMCPServer",
 		},
 		{
 			name: "Harness compaction requires a strategy",
@@ -429,16 +666,16 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name: "Harness rejects empty summarizer ModelConfig reference",
 			object: compactionHarness(namespace, "compaction-empty-summarizer-model", KagentHarnessCompaction{
-				CompactionInterval: new(5), Summarizer: &KagentHarnessSummarizer{ModelConfigRef: &ObjectReference{}},
+				CompactionInterval: new(5), Summarizer: &KagentHarnessSummarizer{ModelConfigRef: &ModelConfigReference{}},
 			}),
-			wantReject: "name must not be empty",
+			wantReject: "spec.kagent.compaction.summarizer.modelConfigRef.name",
 		},
 		{
 			name: "valid Harness compaction",
 			object: compactionHarness(namespace, "compaction-valid", KagentHarnessCompaction{
 				CompactionInterval: new(5), OverlapSize: new(2), TokenThreshold: new(50000), EventRetentionSize: new(10),
 				Summarizer: &KagentHarnessSummarizer{
-					ModelConfigRef: &ObjectReference{Name: "summarizer"}, PromptTemplate: "Summarize.\n\n{conversation_history}",
+					ModelConfigRef: &ModelConfigReference{Name: "summarizer"}, PromptTemplate: "Summarize.\n\n{conversation_history}",
 				},
 			}),
 		},
@@ -454,7 +691,21 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name:       "SandboxTemplate requires a worker pool",
 			object:     sandboxTemplateForValidation(namespace, "sandbox-empty-pool", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "" }),
-			wantReject: "workerPoolRef name must not be empty",
+			wantReject: "spec.substrate.workerPoolRef.name",
+		},
+		{
+			name:   "SandboxTemplate accepts a WorkerPool in another namespace",
+			object: sandboxTemplateForValidation(namespace, "sandbox-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "kagent-workers" }),
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool namespace",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "Team_A" }),
+			wantReject: "spec.substrate.workerPoolRef.namespace",
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool name",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-name", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "Bad_Name" }),
+			wantReject: "spec.substrate.workerPoolRef.name",
 		},
 		{
 			name:       "SandboxTemplate rejects whitespace in snapshot location",
@@ -586,6 +837,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	}
 
 	t.Run("egress policies", func(t *testing.T) { testEgressPolicyValidation(t, cl, namespace) })
+	t.Run("workspace sources", func(t *testing.T) { testWorkspaceValidation(t, cl, namespace) })
 	t.Run("MCP credential headers", func(t *testing.T) { testMCPCredentialHeaderValidation(t, cl, namespace) })
 
 	t.Run("literal runtime environment", func(t *testing.T) {
@@ -638,7 +890,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 func sandboxTemplateForValidation(namespace, name string, mutate func(*SandboxTemplateSpec)) *SandboxTemplate {
 	spec := SandboxTemplateSpec{
 		Workload:  SandboxTemplateWorkload{Image: "registry.example.com/guest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		Substrate: RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: RuntimeSnapshotPolicy{Location: "s3://snapshots"}},
+		Substrate: RuntimeSubstratePolicy{WorkerPoolRef: WorkerPoolReference{Name: "default"}, SnapshotPolicy: RuntimeSnapshotPolicy{Location: "s3://snapshots"}},
 	}
 	if mutate != nil {
 		mutate(&spec)
@@ -663,10 +915,16 @@ func validAgentTemplate(namespace, name string, tools []ToolBinding) *AgentTempl
 	return &AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: AgentTemplateSpec{
-			ModelConfig: &ObjectReference{Name: "default"},
+			ModelConfig: &ModelConfigReference{Name: "default"},
 			Tools:       tools,
 		},
 	}
+}
+
+func subAgentTemplate(namespace, name string, mode SubAgentMode) *AgentTemplate {
+	return validAgentTemplate(namespace, name, []ToolBinding{{SubAgent: &SubAgentToolBinding{
+		Name: "reviewer", Description: "Reviews work.", TemplateRef: &corev1.LocalObjectReference{Name: "reviewer"}, Mode: mode,
+	}}})
 }
 
 func unstructuredStrictTemplate(namespace, name string, strict bool, schema *apiextensionsv1.JSON, schemaFrom *ConfigMapKeyReference) ctrlclient.Object {
@@ -683,6 +941,15 @@ func unstructuredStrictTemplate(namespace, name string, strict bool, schema *api
 	if err := unstructured.SetNestedField(data, strict, "spec", "outputSchemaStrict"); err != nil {
 		panic(err)
 	}
+	return object
+}
+
+// jsonObject keeps fields the Go types no longer have, so they still reach the API server.
+func jsonObject(t *testing.T, namespace, raw string) *unstructured.Unstructured {
+	t.Helper()
+	object := &unstructured.Unstructured{}
+	require.NoError(t, object.UnmarshalJSON([]byte(raw)))
+	object.SetNamespace(namespace)
 	return object
 }
 

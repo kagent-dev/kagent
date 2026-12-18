@@ -24,6 +24,8 @@ This page lists what the [registry](../../telemetry/registry) defines.
 | `kagent.invocation.segment` | enum | `initial`, `resumed` | Whether an execution starts a task or continues it. A task that pauses for an approval or a question runs as several segments. Count turns by this attribute, not by invoke_agent spans. |
 | `kagent.mcp.server.name` | string |  | The name of the MCP server that serves a tool call. The value is the server name in the runtime's MCP configuration. A `.` in a RemoteMCPServer name shows as `_`. The `gen_ai.tool.name` attribute holds the tool name without the server, so the same tool groups together in all runtimes. |
 | `kagent.runtime` | enum | `adk-go`, `adk-python`, `claude`, `codex`, `langgraph`, `crewai`, `openai-agents`, `byo` | The framework or harness that runs an agent. Every runtime declares it on its resource. The name of a Harness object is not its runtime. |
+| `kagent.session.resume.drop_reason` | enum | `queue_full`, `retry_budget_exhausted` | Why a controller abandoned an interrupted actor resume. |
+| `kagent.worker.trigger` | enum | `signal`, `recovery`, `startup`, `retry`, `backlog` | What prompted a work claim, either initial discovery or continued backlog processing. |
 
 ## Metrics
 
@@ -174,6 +176,14 @@ Refines `gen_ai.invoke_agent.tool_calls` as `kagent.invoke_agent.tool_calls`. In
 | --- | --- | --- |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
 
+### `kagent.push.delivery.claimed`
+
+Instrument: counter. Unit: `{attempt}`. Number of push delivery attempts claimed. A synchronous integer counter incremented before delivery I/O. Each returned claim adds one, even if processing later fails. Push retries count as separate attempts. Every trigger series is initialized to zero at worker startup. Empty scans and failed claim requests add nothing. Only the first claim after startup, a settlement signal, a recovery timer, or a retry recheck uses that trigger. Continued claims, including capacity refills, use backlog until a claim finds no work or fails. Recovery therefore counts timer-driven discoveries of work, not all items processed afterward or items proven to have missed a signal. An unchanged counter does not establish that scans ran successfully. Task, registration, destination, and error identities are excluded.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `kagent.worker.trigger` | required |  |
+
 ### `kagent.runtime_revision.gc.duration`
 
 Instrument: histogram. Unit: `s`. Duration of a runtime revision garbage collection attempt. Records each discovery and each collection attempt, including the database claim, Substrate read and deletion, and database finalization. A no-op claim is a successful attempt. Parent cancellation is excluded; an operation deadline while the parent remains active is recorded as a failure. Explicit bucket boundaries in seconds are 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, and 60.
@@ -189,6 +199,29 @@ Instrument: gauge. Unit: `{revision}`. Number of cleanup-eligible runtime revisi
 
 | Attribute | Requirement | Note |
 | --- | --- | --- |
+
+### `kagent.session.quiescence.claimed`
+
+Instrument: counter. Unit: `{session}`. Number of session quiescence claims acquired. A synchronous integer counter incremented before runtime I/O. Each returned claim adds one, even if processing later fails. Every trigger series is initialized to zero at worker startup. Repeated quiescence of the same session counts separately; this is not a count of unique sessions or successful suspensions. Empty scans and failed claim requests add nothing. Only the first claim after startup, a settlement signal, a recovery timer, or a retry recheck uses that trigger. Continued claims and worker handoffs use backlog. Recovery therefore counts timer-driven discoveries of work, not all items processed afterward or items proven to have missed a signal. An unchanged counter does not establish that scans ran successfully. Session, task, and error identities are excluded.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `kagent.worker.trigger` | required |  |
+
+### `kagent.session.quiescence.failed`
+
+Instrument: counter. Unit: `{attempt}`. Number of session suspension attempts that failed. Each claimed suspension whose Substrate suspend fails adds one; the claim is retaken after its lease expires and fails again while the cause persists, so a steadily rising count points to a session that cannot suspend and refuses sends meanwhile. Controller shutdown and failures to record a successful suspension are excluded. Session and error identities are excluded; the error log names the session.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+
+### `kagent.session.resume.abandoned`
+
+Instrument: counter. Unit: `{resume}`. Number of interrupted actor resumes a controller replica abandoned. An abandoned actor can stay RESUMING and hold runtime capacity until a later send resumes it. Count each queue refusal or exhausted retry budget once. Controller shutdown, deleted sessions, and actors that left RESUMING are excluded.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `kagent.session.resume.drop_reason` | required |  |
 
 ## Attribute groups
 
@@ -350,6 +383,8 @@ Refines `gen_ai.client.inference`, kind `client`. One model request of a harness
 | `kagent.inference.request_id` | recommended: The runtime reported it. | The Claude request ID. Codex reports none. |
 | `kagent.inference.retry.count` | conditionally required: The harness retried the call. | Set only when the call was retried. The chat span covers all attempts. Codex counts its reported retries, not the HTTP retries inside each one. Over a WebSocket, Codex does not report its first retry. Claude also counts a new stream that replaces one cut off mid-response. |
 | `kagent.inference.usage_partial` | conditionally required: The call ended without final usage. | Set only when true. Input tokens, when present, stay exact. Calls cut short and Claude subagent calls can set it. |
+| `server.address` | conditionally required: The compiled ModelConfig names or defaults a model endpoint. | The host of the model endpoint. The runtime knows it from the ModelConfig base URL or the provider default, or from the driver. It is the configured endpoint, not one observed per request. When the base URL points at a gateway, this is the gateway, since the harness cannot see past it (kagent-dev/kagent#3983). |
+| `server.port` | conditionally required: If `server.address` is set. | The port of the endpoint that `server.address` names. |
 
 ### `kagent.invoke_agent.internal`
 

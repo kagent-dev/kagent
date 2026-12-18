@@ -1,3 +1,4 @@
+{{- if .Values.ui.enabled -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,6 +36,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "kagent.fullname" . }}-ui
+      automountServiceAccountToken: false
       volumes:
         - name: tmp
           emptyDir:
@@ -107,3 +109,4 @@ spec:
               port: http
             periodSeconds: 30
           {{- end }}
+{{- end }}

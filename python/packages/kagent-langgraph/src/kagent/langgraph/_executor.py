@@ -7,7 +7,7 @@ within the A2A (Agent-to-Agent) protocol, converting graph events to A2A events.
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 try:
@@ -65,6 +65,59 @@ class LangGraphAgentExecutorConfig(BaseModel):
     # Whether to stream intermediate results
     enable_streaming: bool = True
 
+    # LangSmith/LangChain run name of each turn (default: kagent-langgraph-exec/-resume)
+    run_name: str | None = None
+
+    # Send pending LangChain tracer runs before a turn ends. kagent suspends the
+    # Actor at every turn boundary, so runs still queued in the background
+    # thread would otherwise never be sent (they stay "pending" in LangSmith).
+    flush_traces: bool = True
+
+
+#: Correlation ids this executor assigns to LangChain ``HumanInTheLoopMiddleware``
+#: action requests, which carry no id of their own: ``lc-hitl:<interrupt id>:<index>``.
+MIDDLEWARE_ID_PREFIX = "lc-hitl:"
+
+
+def _middleware_id(interrupt_id: str, index: int) -> str:
+    return f"{MIDDLEWARE_ID_PREFIX}{interrupt_id}:{index}"
+
+
+def _to_middleware_resume(resume_value: dict[str, Any]) -> Any:
+    """Turn a hitl/v1 ``tool_approval_response`` into ``HumanInTheLoopMiddleware``'s resume value.
+
+    The middleware expects ``{"decisions": [...]}`` with one decision per action
+    request, in order. The index in each generated id gives the order. Several
+    pending interrupts resume with LangGraph's map keyed by interrupt id.
+    Responses for graphs that set their own ids are returned unchanged.
+    """
+    approvals = resume_value.get("approvals") or []
+    if not approvals or not all(str(a.get("id", "")).startswith(MIDDLEWARE_ID_PREFIX) for a in approvals):
+        return resume_value
+    by_interrupt: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for approval in approvals:
+        interrupt_id, _, index = str(approval["id"])[len(MIDDLEWARE_ID_PREFIX) :].rpartition(":")
+        if approval.get("approved"):
+            decision: dict[str, Any] = {"type": "approve"}
+        else:
+            decision = {"type": "reject"}
+            if approval.get("rejection_reason"):
+                decision["message"] = approval["rejection_reason"]
+        by_interrupt.setdefault(interrupt_id, []).append((int(index), decision))
+    resumes = {iid: {"decisions": [d for _, d in sorted(items)]} for iid, items in by_interrupt.items()}
+    return next(iter(resumes.values())) if len(resumes) == 1 else resumes
+
+
+async def _flush_traces() -> None:
+    try:
+        from langchain_core.tracers.langchain import wait_for_all_tracers
+    except ImportError:  # pragma: no cover
+        return
+    try:
+        await asyncio.to_thread(wait_for_all_tracers)
+    except Exception:  # noqa: BLE001 - tracing must never fail a turn
+        logger.warning("Flushing LangChain tracers failed", exc_info=True)
+
 
 def _hitl_request(tools: list[HitlTool], text: str) -> AskUserRequest | ToolApprovalRequest:
     """An ask_user interrupt becomes a question; anything else becomes an approval.
@@ -92,6 +145,7 @@ class LangGraphAgentExecutor(AgentExecutor):
         graph: CompiledStateGraph,
         app_name: str,
         config: LangGraphAgentExecutorConfig | None = None,
+        context_factory: Callable[[RequestContext], Any] | None = None,
     ):
         """Initialize the executor.
 
@@ -99,11 +153,15 @@ class LangGraphAgentExecutor(AgentExecutor):
             graph: Compiled LangGraph
             app_name: Application name for session management
             config: Optional executor configuration
+            context_factory: Optional callable that builds the graph's runtime
+                context (``context_schema``) for a request, passed to
+                ``astream(context=...)``. ``None`` from it means no context.
         """
         super().__init__()
         self._graph = graph
         self.app_name = app_name
         self._config = config or LangGraphAgentExecutorConfig()
+        self._context_factory = context_factory
 
     def _create_graph_config(self, context: RequestContext) -> RunnableConfig:
         """Create LangGraph config from A2A request context."""
@@ -115,7 +173,7 @@ class LangGraphAgentExecutor(AgentExecutor):
                 "app_name": self.app_name,
             },
             "project_name": self.app_name,
-            "run_name": "kagent-langgraph-exec",
+            "run_name": self._config.run_name or "kagent-langgraph-exec",
             "tags": [
                 "kagent",
                 "langgraph",
@@ -147,21 +205,34 @@ class LangGraphAgentExecutor(AgentExecutor):
         # Track message IDs we've already sent to avoid duplicates
         sent_message_ids: set[str] = set()
 
-        # Stream events from the graph
-        async for event in graph.astream(
-            input_data,
-            config,
-            stream_mode="updates",
-        ):
-            # Store final state
-            final_state = event
+        stream_kwargs: dict[str, Any] = {}
+        if self._context_factory is not None:
+            graph_context = self._context_factory(context)
+            if graph_context is not None:
+                stream_kwargs["context"] = graph_context
 
-            # Convert LangGraph events to A2A events
-            a2a_events = await _convert_langgraph_event_to_a2a(
-                event, context.task_id, context.context_id, sent_message_ids
-            )
-            for a2a_event in a2a_events:
-                await event_queue.enqueue_event(a2a_event)
+        # Stream events from the graph
+        try:
+            async for event in graph.astream(
+                input_data,
+                config,
+                stream_mode="updates",
+                **stream_kwargs,
+            ):
+                # Store final state
+                final_state = event
+
+                # Convert LangGraph events to A2A events
+                a2a_events = await _convert_langgraph_event_to_a2a(
+                    event, context.task_id, context.context_id, sent_message_ids
+                )
+                for a2a_event in a2a_events:
+                    await event_queue.enqueue_event(a2a_event)
+        finally:
+            # Before the final status: that status ends the turn, and kagent then
+            # suspends the Actor.
+            if self._config.flush_traces:
+                await _flush_traces()
 
         # Check for interrupts after streaming completes
         if final_state and final_state.get("__interrupt__"):
@@ -202,56 +273,69 @@ class LangGraphAgentExecutor(AgentExecutor):
         need approval. ``action_requests[].id`` is the HITL correlation id (and
         usually the tool call id); the same id comes back in the resume value's
         ``tool_approval_response.approvals[].id``.
+
+        LangChain's ``HumanInTheLoopMiddleware`` interrupts with the same
+        ``action_requests`` key but no ids. Those get ``lc-hitl:<interrupt id>:<index>``
+        (see ``_to_middleware_resume``), and their ``description`` becomes the hint.
+        Every pending interrupt is included (parallel tool calls can raise several).
         """
         if not interrupt_data:
             logger.warning("Empty interrupt data received")
             return
 
-        # Safely extract interrupt value (LangGraph-specific format)
-        first_item = interrupt_data[0]
-        if hasattr(first_item, "value"):
-            interrupt_value = first_item.value
-        elif isinstance(first_item, dict):
-            interrupt_value = first_item
-        else:
-            logger.error(f"Unexpected interrupt data type: {type(first_item)}")
-            return
-
-        action_requests_raw = interrupt_value.get("action_requests", [])
-        if not action_requests_raw:
-            logger.warning("Interrupt has no action_requests, ignoring")
-            return
-
         tools: list[HitlTool] = []
-        for action in action_requests_raw:
-            if not isinstance(action, Mapping):
-                logger.warning(
-                    "Skipping malformed action_request entry of type %s: %r",
-                    type(action),
-                    action,
-                )
+        hints: list[str] = []
+        for n, item in enumerate(interrupt_data):
+            # Safely extract interrupt value (LangGraph-specific format)
+            if hasattr(item, "value"):
+                interrupt_value = item.value
+            elif isinstance(item, dict):
+                interrupt_value = item
+            else:
+                logger.error(f"Unexpected interrupt data type: {type(item)}")
                 continue
-            tool_name = str(action.get("name") or "")
-            # id is the opaque HITL correlation id; call_id is the tool call id.
-            # Graphs typically set both to the LangChain tool call id.
-            correlation_id = str(action.get("id") or "")
-            if not tool_name or not correlation_id:
-                logger.warning("Skipping an action_request without a tool name or id: %r", action)
+            if not isinstance(interrupt_value, Mapping):
+                logger.warning("Interrupt value is not a mapping, ignoring: %r", interrupt_value)
                 continue
-            tool_args = action.get("args")
-            call_id = str(action.get("call_id") or correlation_id)
-            tools.append(
-                HitlTool(
-                    id=correlation_id,
-                    call_id=call_id,
-                    name=tool_name,
-                    args=tool_args if isinstance(tool_args, dict) else {},
-                )
-            )
+            interrupt_id = str(getattr(item, "id", None) or f"interrupt{n}")
 
-        # The text part names the tools so a client that did not activate the
-        # extension still learns what it is being asked.
-        text = hitl_status_text(tools)
+            action_requests_raw = interrupt_value.get("action_requests", [])
+            if not action_requests_raw:
+                logger.warning("Interrupt has no action_requests, ignoring")
+                continue
+
+            for index, action in enumerate(action_requests_raw):
+                if not isinstance(action, Mapping):
+                    logger.warning(
+                        "Skipping malformed action_request entry of type %s: %r",
+                        type(action),
+                        action,
+                    )
+                    continue
+                tool_name = str(action.get("name") or "")
+                # id is the opaque HITL correlation id; call_id is the tool call id.
+                # Graphs typically set both to the LangChain tool call id.
+                correlation_id = str(action.get("id") or "") or _middleware_id(interrupt_id, index)
+                if not tool_name:
+                    logger.warning("Skipping an action_request without a tool name: %r", action)
+                    continue
+                tool_args = action.get("args")
+                call_id = str(action.get("call_id") or correlation_id)
+                tools.append(
+                    HitlTool(
+                        id=correlation_id,
+                        call_id=call_id,
+                        name=tool_name,
+                        args=tool_args if isinstance(tool_args, dict) else {},
+                    )
+                )
+                if action.get("description"):
+                    hints.append(str(action["description"]))
+
+        # The text part names the tools (or carries the graph's own description)
+        # so a client that did not activate the extension still learns what it
+        # is being asked.
+        text = "\n\n".join(hints) or hitl_status_text(tools)
         status_message = Message(
             message_id=str(uuid.uuid4()),
             role=Role.ROLE_AGENT,
@@ -308,6 +392,7 @@ class LangGraphAgentExecutor(AgentExecutor):
 
         if tool_request is not None:
             resume_value = require_tool_approval_response(tool_request, approval_response).model_dump(exclude_none=True)
+            resume_value = _to_middleware_resume(resume_value)
         elif ask_request is not None:
             resume_value = require_ask_user_response(ask_request, ask_response).model_dump(exclude_none=True)
         else:
@@ -319,7 +404,7 @@ class LangGraphAgentExecutor(AgentExecutor):
             "Resuming after interrupt - task_id=%s, thread_id=%s, type=%s",
             context.task_id,
             thread_id,
-            resume_value.get("type"),
+            resume_value.get("type") or ("decisions" if "decisions" in resume_value else "interrupt map"),
         )
 
         resume_input = Command(resume=resume_value)
@@ -330,7 +415,7 @@ class LangGraphAgentExecutor(AgentExecutor):
                 "app_name": self.app_name,
             },
             "project_name": self.app_name,
-            "run_name": "kagent-langgraph-resume",
+            "run_name": self._config.run_name or "kagent-langgraph-resume",
             "tags": [
                 "kagent",
                 "langgraph",

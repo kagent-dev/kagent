@@ -1,9 +1,11 @@
 import { isExtensionPointId } from "./extensionPoints";
 import { isExtensionFormId } from "./formFields";
+import { isExtensionRowMenuId } from "./rowActions";
 import { isExtensionTableId } from "./tableColumns";
 import { coreRouteKeys } from "@/router/router";
 import type { AppExtensionConfig } from "./types";
 import { CORE_RAIL_KEYS } from "@/components/agent/railItems";
+import { CORE_AGENT_PAGE_TAB_KEYS } from "@/components/agent/agentPageTabs";
 
 /**
  * Thrown when an install is malformed. A broken extension config is a deployment
@@ -122,6 +124,25 @@ function problemsIn(
     seenColumnIds.add(scoped);
   }
 
+  const seenRowActionIds = new Set<string>();
+  for (const [index, action] of (config.rowActions ?? []).entries()) {
+    // Named by position until it has an id, so the message can be traced to the entry.
+    const name = action.id ? `row action "${action.id}"` : `row action #${index + 1}`;
+    if (!action.id || !action.label || (typeof action.onClick === "function") === (typeof action.link === "function")) {
+      problems.push(`${name} needs an id, a label and exactly one of link or onClick`);
+    }
+    if (!isExtensionRowMenuId(action.menuId)) {
+      problems.push(`${name} targets unknown menu "${action.menuId}"`);
+    }
+    // Checked even when the entry has other problems, so one pass reports them all.
+    if (!action.id) continue;
+    const scoped = `${action.menuId}:${action.id}`;
+    if (seenRowActionIds.has(scoped)) {
+      problems.push(`${name} is declared twice`);
+    }
+    seenRowActionIds.add(scoped);
+  }
+
   for (const item of config.navItems ?? []) {
     if (seenNavKeys.has(item.key)) {
       problems.push(`nav item key "${item.key}" is declared twice`);
@@ -130,7 +151,7 @@ function problemsIn(
   }
 
   // Rail keys are checked against the application's own as well as each other: an
-  // entry keyed `newChat` would sit beside the entry it was probably meant to
+  // entry keyed `newConversation` would sit beside the entry it was probably meant to
   // replace, and `agentRailOverrides` is how a product changes that one.
   const seenRailKeys = new Set<string>();
   for (const item of config.agentRailItems ?? []) {
@@ -143,6 +164,18 @@ function problemsIn(
       );
     }
     seenRailKeys.add(item.key);
+  }
+
+  // A tab's key is its `?tab=` value, so one sharing a core key would duplicate that tab.
+  const seenTabKeys = new Set<string>();
+  for (const tab of config.agentPageTabs ?? []) {
+    if (seenTabKeys.has(tab.key)) {
+      problems.push(`agent page tab key "${tab.key}" is declared twice`);
+    }
+    if (CORE_AGENT_PAGE_TAB_KEYS.includes(tab.key)) {
+      problems.push(`agent page tab key "${tab.key}" is one of the application's own`);
+    }
+    seenTabKeys.add(tab.key);
   }
 
   const reserved = new Set(reservedPaths);
@@ -195,6 +228,21 @@ function collisionsAcross(extensions: readonly AppExtensionConfig[]): string[] {
   problems.push(
     ...duplicates(
       extensions.flatMap((extension) =>
+        // Once per extension: a repeat inside one is the per-config check's to report.
+        [...new Set((extension.rowActions ?? []).filter((action) => action.id).map((action) => `${action.menuId}:${action.id}`))].map((value) => ({
+          owner: extension.id,
+          value,
+        })),
+      ),
+    ).map(
+      ([key, owners]) =>
+        `row action "${key}" is contributed by more than one extension (${owners.join(", ")})`,
+    ),
+  );
+
+  problems.push(
+    ...duplicates(
+      extensions.flatMap((extension) =>
         (extension.agentRailItems ?? []).map((item) => ({
           owner: extension.id,
           value: item.key,
@@ -203,6 +251,20 @@ function collisionsAcross(extensions: readonly AppExtensionConfig[]): string[] {
     ).map(
       ([key, owners]) =>
         `agent rail item key "${key}" is contributed by more than one extension (${owners.join(", ")})`,
+    ),
+  );
+
+  problems.push(
+    ...duplicates(
+      extensions.flatMap((extension) =>
+        (extension.agentPageTabs ?? []).map((tab) => ({
+          owner: extension.id,
+          value: tab.key,
+        })),
+      ),
+    ).map(
+      ([key, owners]) =>
+        `agent page tab key "${key}" is contributed by more than one extension (${owners.join(", ")})`,
     ),
   );
 

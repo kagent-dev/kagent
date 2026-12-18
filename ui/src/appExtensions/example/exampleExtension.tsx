@@ -1,4 +1,5 @@
 import { css } from "@emotion/react";
+import { Puzzle } from "lucide-react";
 import type { AppExtensionConfig } from "@/appExtensions";
 import { ExamplePage } from "./ExamplePage";
 import { ExampleNavItem } from "./ExampleNavItem";
@@ -6,9 +7,11 @@ import { ExampleRailItem } from "./ExampleRailItem";
 import { ExampleTenantProvider } from "./ExampleTenantProvider";
 import { exampleTeamField } from "./exampleFormFields";
 import { exampleAgentCreatorColumn } from "./exampleTableColumns";
+import { exampleEditInWindowAction } from "./exampleRowActions";
 import { EXAMPLE_PATH } from "./paths";
 import {
   ExampleAgentBadge,
+  ExampleAgentPageTab,
   ExampleAgentsHeaderAction,
   ExampleBanner,
   ExampleDashboardCard,
@@ -36,10 +39,21 @@ export const exampleAppExtension: AppExtensionConfig = {
     { key: "example", order: 250, path: EXAMPLE_PATH, Component: ExampleNavItem },
   ],
 
-  // The agent rail: an entry between Agent Details (100) and New chat (200), which
+  // The agent rail: an entry between Agent Details (100) and New conversation (200), which
   // is what `order` is for. `agentRailOverrides` would change those two.
   agentRailItems: [
     { key: "exampleRail", order: 150, path: EXAMPLE_PATH, Component: ExampleRailItem },
+  ],
+
+  // A tab on the agent page, after Overview (100), Conversations (200) and Schedules (300).
+  agentPageTabs: [
+    {
+      key: "example",
+      order: 400,
+      label: "Example",
+      icon: <Puzzle size={14} aria-hidden />,
+      Component: ExampleAgentPageTab,
+    },
   ],
 
   // Retargets the rail's "Agent Details" for a distribution serving that surface
@@ -60,7 +74,7 @@ export const exampleAppExtension: AppExtensionConfig = {
     app_shell_appLayout_appSidebar_footer: ExampleSidebarFooter,
     app_agents_agentsList_pageHeader_actions: ExampleAgentsHeaderAction,
     app_agents_agentsList_agentListItem_badge: ExampleAgentBadge,
-    app_agents_agentChat_agentChatMessage_additionalActionsButton: ExampleMessageAction,
+    app_agents_agentConversation_agentConversationMessage_additionalActionsButton: ExampleMessageAction,
     app_dashboard_dashboardOverview_summaryGrid_leadingCard: ExampleDashboardCard,
   },
 
@@ -70,6 +84,10 @@ export const exampleAppExtension: AppExtensionConfig = {
   // A column on a core table. The application has no concept of the dimension
   // this adds, which is the case a column contribution exists for.
   tableColumns: [exampleAgentCreatorColumn],
+
+  // An item in a list row's actions menu, which a slot could not give keyboard
+  // navigation or a per-row "not for this one".
+  rowActions: [exampleEditInWindowAction],
 
   // Restyling the host, not just the contributions. The application's own pages
   // pick these up because every one of its components reads its colours and

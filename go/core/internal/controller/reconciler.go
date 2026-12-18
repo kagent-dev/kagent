@@ -157,7 +157,7 @@ func compileAgentTarget(ctx krt.HandlerContext, collections translator.Collectio
 	if err != nil {
 		return nil, warnings, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "RevisionInvalid", Message: err.Error()}
 	}
-	actorTemplate, err := substrate.ActorTemplateForRevision(revision, revisionID, bundle)
+	actorTemplate, err := substrate.ActorTemplateForRevision(revision, revisionID, bundle, settings.GetClusterDomain())
 	if err != nil {
 		return nil, warnings, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "ActorTemplateInvalid", Message: err.Error()}
 	}
@@ -169,6 +169,8 @@ func compilationFailure(err error) *ReconciliationFailure {
 	var validation *translator.ValidationError
 	var missingPool *translator.WorkerPoolNotFoundError
 	switch {
+	case errors.Is(err, translator.ErrInvalidKind):
+		reason = "InvalidKind"
 	case errors.As(err, &validation):
 		// TODO(tim): Separate structural Agent validation from resolved
 		// compatibility failures so invalid sources do not report Accepted=True
@@ -411,6 +413,7 @@ func (r *Reconciler) reconcileAgent(ctx context.Context, key string) error {
 	revision := database.RuntimeRevision{
 		Revision: target.RevisionID.String(), Namespace: definition.Namespace,
 		AgentName: definition.AgentName, AgentUID: definition.AgentUID,
+		HarnessType:    string(target.Revision.HarnessType),
 		SourceSnapshot: target.Revision.Provenance, AgentCard: target.Revision.AgentCard,
 		EgressDestinations:      target.Revision.EgressDestinations,
 		Credentials:             target.Revision.Credentials,

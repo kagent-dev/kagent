@@ -4,13 +4,23 @@ set -o errexit
 set -o pipefail
 
 KIND_CLUSTER_NAME=${KIND_CLUSTER_NAME:-kagent}
-KIND_IMAGE_VERSION=${KIND_IMAGE_VERSION:-1.35.0}
+KIND_IMAGE_VERSION=${KIND_IMAGE_VERSION:-1.37.0}
+# Set KIND_IMAGE_DIGEST to match when overriding KIND_IMAGE_VERSION, or to empty to use the tag alone.
+KIND_IMAGE_DIGEST=${KIND_IMAGE_DIGEST-sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}
 
 # Auto-detect container runtime: prefer CONTAINER_RUNTIME env var,
 # fall back to podman if available, then docker.
 CONTAINER_RUNTIME=${CONTAINER_RUNTIME:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 
-kind_config=scripts/kind/kind-config.yaml
+base_kind_config=scripts/kind/kind-config.yaml
+kind_config=$base_kind_config
+if [ "${KIND_SANDBOX_CLASS:-gvisor}" = microvm ] || [ -n "${KIND_KUBELET_SYNC_FREQUENCY:-}" ]; then
+  # Append overrides to a copy to avoid editing the checked-in config.
+  kind_config=$(mktemp "${TMPDIR:-/var/tmp}/kagent-kind.XXXXXX.yaml")
+  trap 'rm -f "$kind_config"' EXIT
+  cp "$base_kind_config" "$kind_config"
+fi
+
 if [ "${KIND_SANDBOX_CLASS:-gvisor}" = microvm ]; then
   # A virtualized host must expose nested KVM, not just the device node.
   sudo python3 - <<'PY'
@@ -30,14 +40,21 @@ except OSError as error:
 print("KVM_CREATE_VM succeeded; continuing with Cloud Hypervisor")
 PY
 
-  kind_config=$(mktemp "${TMPDIR:-/var/tmp}/kagent-kind-microvm.XXXXXX.yaml")
-  trap 'rm -f "$kind_config"' EXIT
-  cp scripts/kind/kind-config.yaml "$kind_config"
   # The shared Kind config has one control-plane node.
   cat >> "$kind_config" <<'YAML'
     extraMounts:
       - hostPath: /dev/kvm
         containerPath: /dev/kvm
+YAML
+fi
+
+if [ -n "${KIND_KUBELET_SYNC_FREQUENCY:-}" ]; then
+  # Shorten projected Secret refreshes on CI nodes.
+  cat >> "$kind_config" <<YAML
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    syncFrequency: "${KIND_KUBELET_SYNC_FREQUENCY}"
 YAML
 fi
 
@@ -61,7 +78,7 @@ else
   export KIND_EXPERIMENTAL_PROVIDER="${CONTAINER_RUNTIME}"
   kind create cluster --name "${KIND_CLUSTER_NAME}" \
     --config "$kind_config" \
-    --image="kindest/node:v${KIND_IMAGE_VERSION}" \
+    --image="kindest/node:v${KIND_IMAGE_VERSION}${KIND_IMAGE_DIGEST:+@${KIND_IMAGE_DIGEST}}" \
     --wait 60s
 fi
 

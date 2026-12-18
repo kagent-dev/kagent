@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/krt/krttest"
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
+	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	claudeconfig "github.com/kagent-dev/kagent/go/harness/claude/config"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
@@ -282,7 +284,7 @@ func TestCompileDirectWholeServerMCP(t *testing.T) {
 		}},
 	}
 	input.Root.Template.Spec.Tools = []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-		Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: server.Name},
+		Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name},
 		Tools:  []string{"get_time", "echo", "add_numbers"},
 	}}}
 	input.Root.MCPTools = []translator.ResolvedMCPTool{{Binding: *input.Root.Template.Spec.Tools[0].MCP.DeepCopy(), Server: server}}
@@ -336,7 +338,7 @@ func TestCompileWholeServerMCPSelectionWarnings(t *testing.T) {
 			{Name: "one"}, {Name: "two"},
 		}},
 	}
-	binding := v1alpha3.MCPToolBinding{Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: server.Name}}
+	binding := v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}}
 	input.Root.MCPTools = []translator.ResolvedMCPTool{{Binding: binding, Server: server}}
 	revision, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(context.Background(), input)
 	if err != nil {
@@ -423,7 +425,7 @@ func TestCompileLocalSharedAgent(t *testing.T) {
 		Template: &translator.TemplateConfiguration{
 			Name: "specialist-template", Namespace: "test", Source: &metav1.ObjectMeta{Name: "specialist-template", Namespace: "test", UID: "child-template-uid"},
 			Spec: v1alpha3.AgentTemplateSpec{
-				ModelConfig: &v1alpha3.ObjectReference{Name: "child-model"},
+				ModelConfig: &v1alpha3.ModelConfigReference{Name: "child-model"},
 				Description: "template description", SystemPrompt: "specialize",
 			},
 		},
@@ -495,7 +497,7 @@ func TestCompileRejectsUnsupportedLocalAgentConfiguration(t *testing.T) {
 				Agent: &translator.AgentInput{
 					Template: &translator.TemplateConfiguration{
 						Name: "child", Namespace: "test", Source: &metav1.ObjectMeta{Name: "child", Namespace: "test"},
-						Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: "child-model"}},
+						Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: "child-model"}},
 					},
 					ResolvedModelConfig: &translator.ResolvedModelConfig{Config: &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "child-model", Namespace: "test"}, Spec: childSpec}},
 					Instruction:         "specialize",
@@ -515,10 +517,10 @@ func testInput(t *testing.T, modelSpec v1alpha3.ModelConfigSpec, secretData map[
 	t.Helper()
 	harness := &translator.HarnessConfiguration{Name: "claude", Namespace: "test", Source: metav1.ObjectMeta{Name: "claude", Namespace: "test", UID: "harness-uid"}, Spec: v1alpha3.HarnessSpec{
 		Claude: &v1alpha3.ClaudeHarness{}, Workload: v1alpha3.HarnessWorkload{Image: new("example.com/claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")},
-		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
+		Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
 	}}
 	template := &translator.TemplateConfiguration{Name: "assistant", Namespace: "test", Source: &metav1.ObjectMeta{Name: "assistant", Namespace: "test", UID: "template-uid"}, Spec: v1alpha3.AgentTemplateSpec{
-		ModelConfig: &v1alpha3.ObjectReference{Name: "model"}, Description: "assistant", SystemPrompt: "help carefully",
+		ModelConfig: &v1alpha3.ModelConfigReference{Name: "model"}, Description: "assistant", SystemPrompt: "help carefully",
 	}}
 	model := &v1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Name: "model", Namespace: "test", UID: "model-uid"}, Spec: modelSpec}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "model-auth", Namespace: "test", UID: "secret-uid"}, Data: secretData}
@@ -550,7 +552,7 @@ func TestCompileRuntimeTelemetry(t *testing.T) {
 	// Changing the Harness name must not change the Agent runtime identity.
 	want := tracing.RuntimeTelemetry{
 		Runtime: tracing.RuntimeClaude, AgentName: "runnable-agent", AgentNamespace: "test",
-		Provider: "anthropic", Model: "claude-sonnet-4-5",
+		Provider: "anthropic", Model: "claude-sonnet-4-5", ServerAddress: "api.anthropic.com", ServerPort: 443,
 	}
 	if config.RuntimeTelemetry != want {
 		t.Fatalf("runtime telemetry = %#v, want %#v", config.RuntimeTelemetry, want)
@@ -608,7 +610,7 @@ func TestCompiledTelemetryFitsTheActorEnvironmentBudget(t *testing.T) {
 		Status: v1alpha3.RemoteMCPServerStatus{ObservedGeneration: 1, DiscoveredTools: []*v1alpha3.MCPTool{{Name: "echo"}}},
 	}
 	input.Root.Template.Spec.Tools = []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-		Server: corev1.TypedObjectReference{Kind: "RemoteMCPServer", Name: server.Name}, Tools: []string{"echo"},
+		Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}, Tools: []string{"echo"},
 	}}}
 	input.Root.MCPTools = []translator.ResolvedMCPTool{{Binding: *input.Root.Template.Spec.Tools[0].MCP.DeepCopy(), Server: server}}
 
@@ -626,7 +628,7 @@ func TestCompiledTelemetryFitsTheActorEnvironmentBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template, err := substrate.ActorTemplateForRevision(&revision.Revision, revisionID, bundle)
+	template, err := substrate.ActorTemplateForRevision(&revision.Revision, revisionID, bundle, "")
 	if err != nil {
 		t.Fatalf("worst-case Claude actor does not fit Substrate: %v", err)
 	}
@@ -645,4 +647,50 @@ func TestCompileMCPRejectsTokenPassthrough(t *testing.T) {
 	if want := "Claude does not support RemoteMCPServer \"user\" tokenPassthrough"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("expected %q, got %v", want, err)
 	}
+}
+
+func TestCompileIdleTimeout(t *testing.T) {
+	model := v1alpha3.ModelConfigSpec{
+		Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-sonnet-4-5",
+		APIKeySecret: "model-auth", APIKeySecretKey: "api-key",
+	}
+	for _, scenario := range []struct {
+		name    string
+		timeout *durationpb.Duration
+		want    []string
+	}{
+		{name: "Given no runtime idle timeout, when the harness compiles, assert that idle reporting is omitted"},
+		{name: "Given a zero runtime idle timeout, when the harness compiles, assert that idle reporting is omitted", timeout: durationpb.New(0)},
+		{name: "Given a five minute runtime idle timeout, when the harness compiles, assert that the runtime receives it as an environment variable", timeout: durationpb.New(5 * time.Minute), want: []string{"300s"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+			settings := testRuntimeDefaults()
+			settings.IdleTimeout = scenario.timeout
+			revision, err := NewCompiler(krt.TestingDummyContext{}, reader, settings).Compile(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(revision.ConfigJSON, []byte("idle_timeout")) {
+				t.Fatalf("idle timeout must not be a config field older images reject: %s", revision.ConfigJSON)
+			}
+			var got []string
+			for _, variable := range revision.Environment {
+				if variable.Name == env.RuntimeIdleTimeout.Name() {
+					got = append(got, variable.Value)
+				}
+			}
+			if !slices.Equal(got, scenario.want) {
+				t.Fatalf("%s = %v, want %v", env.RuntimeIdleTimeout.Name(), got, scenario.want)
+			}
+		})
+	}
+
+	t.Run("Given a Harness env entry for the idle timeout, when the harness compiles, assert that it is rejected", func(t *testing.T) {
+		input, reader := testInput(t, model, map[string][]byte{"api-key": []byte("secret")})
+		input.Harness.Spec.Env = []v1alpha3.RuntimeEnvVar{{Name: env.RuntimeIdleTimeout.Name(), Value: "1s"}}
+		if _, err := NewCompiler(krt.TestingDummyContext{}, reader, testRuntimeDefaults()).Compile(context.Background(), input); err == nil {
+			t.Fatal("a Harness must not override the controller-owned idle timeout")
+		}
+	})
 }

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import grpc
 from kagent.runtime.v1 import bootstrap_pb2, bootstrap_pb2_grpc
 
-from ._grpc import _target_from_url
+from ._grpc import _target_from_url, controller_channel_credentials
 
 FORMAT_VERSION = 1
 MAX_PAYLOAD_BYTES = 256 << 10
@@ -34,19 +34,31 @@ def _is_digest(value) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def _verify(bundle, descriptor) -> None:
-    if bundle.format_version != FORMAT_VERSION or bundle.revision != descriptor["revision"]:
-        raise ValueError("bootstrap bundle version or revision mismatch")
+def _validate(bundle) -> None:
+    if bundle.format_version != FORMAT_VERSION or not _is_digest(bundle.revision):
+        raise ValueError("invalid bootstrap bundle version or revision")
     if len(bundle.config_json) + len(bundle.agent_card_json) > MAX_PAYLOAD_BYTES:
         raise ValueError("bootstrap configuration and Agent Card exceed size limit")
     json.loads(bundle.config_json)
     json.loads(bundle.agent_card_json)
-    if bundle.sha256 != descriptor["sha256"] or _digest(bundle) != bundle.sha256:
+    if _digest(bundle) != bundle.sha256:
+        raise ValueError("bootstrap bundle digest mismatch")
+
+
+def _verify(bundle, descriptor) -> None:
+    _validate(bundle)
+    if bundle.revision != descriptor["revision"]:
+        raise ValueError("bootstrap bundle version or revision mismatch")
+    if bundle.sha256 != descriptor["sha256"]:
         raise ValueError("bootstrap bundle digest mismatch")
 
 
 def load_bundle(raw_descriptor: str, directory: Path = BOOTSTRAP_DIRECTORY):
-    """Use the pinned local bundle, or fetch and atomically save it before readiness."""
+    """Use the pinned local bundle, or fetch and atomically save it before readiness.
+
+    A valid local bundle of another revision is replaced the same way, which is
+    how an upgraded Session adopts its new revision.
+    """
     descriptor = json.loads(raw_descriptor)
     if (
         descriptor.get("format_version") != FORMAT_VERSION
@@ -69,16 +81,18 @@ def load_bundle(raw_descriptor: str, directory: Path = BOOTSTRAP_DIRECTORY):
         if len(raw) > MAX_BUNDLE_BYTES:
             raise ValueError("durable bootstrap bundle exceeds size limit")
         bundle = bootstrap_pb2.BootstrapBundle.FromString(raw)
-        _verify(bundle, descriptor)
-        return bundle
+        # A corrupt bundle stays fatal: only an intact bundle of another revision
+        # shows that the Session moved to a newer revision of its Agent.
+        _validate(bundle)
+        if bundle.revision == descriptor["revision"]:
+            _verify(bundle, descriptor)
+            return bundle
     except FileNotFoundError:
         pass
 
     options = (("grpc.max_receive_message_length", MAX_BUNDLE_BYTES),)
     if secure:
-        ca_file = os.getenv("SSL_CERT_FILE")
-        roots = Path(ca_file).read_bytes() if ca_file else None
-        channel = grpc.secure_channel(target, grpc.ssl_channel_credentials(root_certificates=roots), options)
+        channel = grpc.secure_channel(target, controller_channel_credentials(), options)
     else:
         channel = grpc.insecure_channel(target, options)
     # Leave headroom within the 30-second wakeup probe. Exhaustion fails startup;

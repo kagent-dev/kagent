@@ -50,6 +50,11 @@ type Revision struct {
 	AgentUID  string
 	Namespace string
 
+	// HarnessType names the runtime that owns the Actor's durable state. It is
+	// not part of the revision's identity, which the image and configuration
+	// already determine.
+	HarnessType HarnessType
+
 	// Image and Environment describe the runtime container.
 	Image       string
 	Command     []string
@@ -57,16 +62,22 @@ type Revision struct {
 	Environment []corev1.EnvVar
 	CPU         string
 	Memory      string
+	// AddCapabilities and DropCapabilities change the container's Linux
+	// capabilities. Both are sorted and hold each name once.
+	AddCapabilities  []string
+	DropCapabilities []string
 	// ConfigJSON is delivered in the immutable bootstrap bundle.
 	// AgentCard stays typed until a runtime or public protocol boundary renders it.
 	ConfigJSON  []byte
 	AgentCard   *a2apb.AgentCard
 	SkillImages []SkillImage
 
-	// WorkerPoolName, SandboxClass and SnapshotLocation control Substrate placement and state.
-	WorkerPoolName   string
-	SandboxClass     atev1.SandboxClass
-	SnapshotLocation string
+	// WorkerPoolName, WorkerPoolNamespace, SandboxClass and SnapshotLocation
+	// control Substrate placement and state.
+	WorkerPoolName      string
+	WorkerPoolNamespace string
+	SandboxClass        atev1.SandboxClass
+	SnapshotLocation    string
 
 	// Provenance records non-secret source configuration for diagnostics. Revision
 	// identity comes from compiled runtime inputs, not this source snapshot.
@@ -77,6 +88,9 @@ type Revision struct {
 	TokenPassthroughTargets []egresspolicy.GatewayTarget
 	// EgressDestinations is the HTTP(S) origin allowlist required by this revision.
 	EgressDestinations []string
+	// GoldenAccess grants repository access only during preparation. It is
+	// immutable and never contributes to an instance's live egress policy.
+	GoldenAccess *egress.Access
 }
 
 // Equals compares the Agent Card's contents without inspecting protobuf caches.
@@ -111,6 +125,8 @@ func (r *Revision) Digest() (RevisionID, error) {
 		Image                   string                       `json:"image"`
 		Command                 []string                     `json:"command,omitempty"`
 		Args                    []string                     `json:"args,omitempty"`
+		AddCapabilities         []string                     `json:"addCapabilities,omitempty"`
+		DropCapabilities        []string                     `json:"dropCapabilities,omitempty"`
 		Environment             []corev1.EnvVar              `json:"environment"`
 		ConfigJSON              json.RawMessage              `json:"config"`
 		SkillImages             []SkillImage                 `json:"skillImages,omitempty"`
@@ -120,6 +136,7 @@ func (r *Revision) Digest() (RevisionID, error) {
 		TokenPassthroughTargets []egresspolicy.GatewayTarget `json:"tokenPassthroughTargets,omitempty"`
 		EgressDestinations      []string                     `json:"egressDestinations"`
 		SandboxClass            atev1.SandboxClass           `json:"sandboxClass"`
+		GoldenAccess            *egress.Access               `json:"goldenAccess,omitempty"`
 
 		// Placement now matches the pool's namespace as well as its name.
 		// Hash it explicitly so existing immutable templates do not conflict after upgrades.
@@ -128,11 +145,13 @@ func (r *Revision) Digest() (RevisionID, error) {
 		BootstrapVersion: bootstrap.FormatVersion, ControlPlaneURL: r.ControlPlaneURL,
 		AgentName: r.AgentName, AgentUID: r.AgentUID, Namespace: r.Namespace,
 		CPU: r.CPU, Memory: r.Memory,
+		AddCapabilities: r.AddCapabilities, DropCapabilities: r.DropCapabilities,
 		Image: r.Image, Command: r.Command, Args: r.Args, Environment: r.Environment, ConfigJSON: r.ConfigJSON,
 		SkillImages:    r.SkillImages,
 		WorkerPoolName: r.WorkerPoolName, SnapshotLocation: r.SnapshotLocation,
 		TokenPassthroughTargets: r.TokenPassthroughTargets, Credentials: r.Credentials, EgressDestinations: r.EgressDestinations,
-		SandboxClass: sandboxClass, WorkerPoolNamespace: r.Namespace,
+		SandboxClass: sandboxClass, WorkerPoolNamespace: r.WorkerPoolNamespace,
+		GoldenAccess: r.GoldenAccess,
 	})
 	if err != nil {
 		return RevisionID{}, fmt.Errorf("marshal runtime revision inputs: %w", err)

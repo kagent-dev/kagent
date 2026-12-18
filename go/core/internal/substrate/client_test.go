@@ -171,12 +171,22 @@ func (f *createActorFake) CreateActor(_ context.Context, in *ateapipb.CreateActo
 	return f.actor, nil
 }
 
-func TestCreateActorUsesStableTemplateRef(t *testing.T) {
+func TestCreateActorUsesTemplateDefault(t *testing.T) {
 	fake := &createActorFake{}
 	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 	_, err := client.CreateActor(t.Context(), "team-a", "actor", "team-a", "template")
 	require.NoError(t, err)
 	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
+	require.Nil(t, fake.actor.GetSourceTag(), "Substrate selects the template's golden snapshot")
+}
+
+func TestCreateActorFromTagUsesCheckpoint(t *testing.T) {
+	fake := &createActorFake{}
+	client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+	_, err := client.CreateActorFromTag(t.Context(), "team-a", "fork", "team-a", "template", "team-a", "checkpoint")
+	require.NoError(t, err)
+	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "template"}, fake.actor.GetActorTemplate())
+	require.Equal(t, &ateapipb.ObjectRef{Atespace: "team-a", Name: "checkpoint"}, fake.actor.GetSourceTag())
 }
 
 func (f *listActorTemplatesFake) ListActorTemplates(_ context.Context, in *ateapipb.ListActorTemplatesRequest, _ ...grpc.CallOption) (*ateapipb.ListActorTemplatesResponse, error) {
@@ -412,28 +422,42 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 	pending := &ateapipb.Snapshot{Generation: 2, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING}}
 	actor := &ateapipb.Actor{Metadata: &ateapipb.ResourceMetadata{Uid: "original"}, Status: &ateapipb.ActorStatus{State: ateapipb.ActorState_ACTOR_STATE_SUSPENDED, Snapshots: []*ateapipb.Snapshot{pending, completed}}}
 	for _, test := range []struct {
-		name      string
-		change    func(*ateapipb.Actor)
-		wantError string
+		name             string
+		change           func(*ateapipb.Actor)
+		unavailableReads int
+		readErr          error
+		wantError        string
 	}{
 		{name: "upload completed", change: func(a *ateapipb.Actor) {
 			a.Status.Snapshots[0].DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/new"}}
 		}},
+		{name: "Given a pending upload, when a status read is unavailable, assert that suspension waits for completion", unavailableReads: 1, change: func(a *ateapipb.Actor) {
+			a.Status.Snapshots[0].DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/new"}}
+		}},
+		{name: "Given a pending upload, when a status read is denied, assert that suspension returns the error", readErr: status.Error(codes.PermissionDenied, "lookup denied"), wantError: "lookup denied"},
 		{name: "actor replaced", change: func(a *ateapipb.Actor) { a.Metadata.Uid = "replacement" }, wantError: "changed"},
 		{name: "actor crashed", change: func(a *ateapipb.Actor) { a.Status.State = ateapipb.ActorState_ACTOR_STATE_CRASHED }, wantError: "changed"},
 		{name: "generation changed", change: func(a *ateapipb.Actor) { a.Status.Snapshots[0].Generation++ }, wantError: "changed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			next := proto.CloneOf(actor)
-			test.change(next)
+			if test.change != nil {
+				test.change(next)
+			}
 			reads := 0
-			fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) { reads++; return next, nil }}
+			fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) {
+				reads++
+				if reads <= test.unavailableReads {
+					return nil, status.Error(codes.Unavailable, "lookup unavailable")
+				}
+				return next, test.readErr
+			}}
 			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 			got, err := client.SuspendActor(t.Context(), "team", "actor")
 			// Crash recovery depends on this: with no upload left in progress, a
 			// revert restores the snapshot admission settled against (applyRevert).
 			require.Equal(t, ateapipb.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS, fake.request.GetOptions().GetMode())
-			require.Equal(t, 1, reads)
+			require.Equal(t, 1+test.unavailableReads, reads)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, got)
@@ -445,7 +469,10 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 	}
 	t.Run("cancel pending upload", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) { cancel(); return actor, nil }}
+		fake := &suspendActorFake{actor: actor, get: func(context.Context) (*ateapipb.Actor, error) {
+			cancel()
+			return nil, status.Error(codes.Unavailable, "lookup unavailable")
+		}}
 		client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
 		_, err := client.SuspendActor(ctx, "team", "actor")
 		cancel()
@@ -459,4 +486,48 @@ func TestSuspendActorWaitsForLatestDurableSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, durable, got)
 	})
+}
+
+type resumeDeadlineFake struct {
+	ateapipb.ControlClient
+	remaining time.Duration
+}
+
+func (f *resumeDeadlineFake) ResumeActor(ctx context.Context, _ *ateapipb.ResumeActorRequest, _ ...grpc.CallOption) (*ateapipb.ResumeActorResponse, error) {
+	deadline, _ := ctx.Deadline()
+	f.remaining = time.Until(deadline)
+	return &ateapipb.ResumeActorResponse{}, nil
+}
+
+func TestResumeActorHonorsCallerDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		caller   time.Duration
+		optIn    bool
+		min, max time.Duration
+	}{
+		{name: "Given an opted-in caller deadline, when resuming, assert that it replaces the call timeout", caller: time.Minute, optIn: true, min: 50 * time.Second, max: time.Minute},
+		{name: "Given a caller deadline without opting in, when resuming, assert that the call timeout still applies", caller: time.Minute, min: 0, max: time.Second},
+		{name: "Given no caller deadline, when resuming, assert that the call timeout applies", optIn: true, min: 0, max: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &resumeDeadlineFake{}
+			client := &Client{ControlClient: fake, cfg: Config{CallTimeout: time.Second}}
+			ctx := t.Context()
+			if tc.caller > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.caller)
+				defer cancel()
+			}
+			if tc.optIn {
+				ctx = WithCallerDeadline(ctx)
+			}
+
+			_, err := client.ResumeActor(ctx, "team-a", "session")
+
+			require.NoError(t, err)
+			require.Greater(t, fake.remaining, tc.min)
+			require.LessOrEqual(t, fake.remaining, tc.max)
+		})
+	}
 }

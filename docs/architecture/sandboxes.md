@@ -33,6 +33,9 @@ recovery decisions; there is no public generic runtime-instance API.
 
 `SandboxTemplate` is a namespaced `api.kagent.dev/v1alpha3` Kubernetes resource.
 Creating one prepares a reusable runtime; it does not allocate a user Sandbox.
+An optional [workspace source](workspace-sources.md) checks out a repository
+before golden readiness. New Sandboxes reuse that prepared commit; restored
+Sandboxes retain their own files.
 The workload image must be pinned by SHA-256 digest. The template has no startup
 command or guest toggle: kagent supplies the guest entrypoint.
 
@@ -58,7 +61,9 @@ spec:
 
 SandboxTemplate preparation uses the shared KRT informer runtime and the same
 queue pattern as Agent preparation. A pure collection resolves the WorkerPool in
-the template's namespace, tracks that dependency, and combines its sandbox class
+the template's namespace, or in the namespace that `workerPoolRef.namespace`
+names (see [WorkerPools in another namespace](configuration-and-compilation.md#workerpools-in-another-namespace)),
+tracks that dependency, and combines its sandbox class
 with the template and operator-controlled CPU, memory, and guest-image
 settings to compute an immutable revision. WorkerPool changes and deletion
 recompute affected templates without waiting for a polling interval.

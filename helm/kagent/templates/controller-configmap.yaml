@@ -12,8 +12,20 @@
   "database" $database
   "gateway" (dict "publicUrl" $apiURL)
   "push" (dict)
-  "runtimeDefaults" (dict "controlPlaneUrl" $apiURL "gatewayUrl" $apiURL)
+  "runtimeDefaults" (dict "controlPlaneUrl" $apiURL "gatewayUrl" $apiURL "clusterDomain" (.Values.global.clusterDomain | default "cluster.local"))
 -}}
+{{- $tlsPort := .Values.controller.tls.port | toString -}}
+{{- if or (eq $tlsPort (.Values.controller.service.ports.targetPort | toString)) (eq $tlsPort (.Values.controller.service.ports.port | toString)) -}}
+{{- fail "controller.tls.port must differ from the controller's plaintext port" -}}
+{{- end -}}
+{{- if and (include "kagent.controller.metricsEnabled" .) (eq $tlsPort (include "kagent.controller.metricsPort" .)) -}}
+{{- fail "controller.tls.port must differ from the metrics port in config.metrics.bindAddress" -}}
+{{- end -}}
+{{- $_ := set $base.server "tls" (dict
+  "bindAddress" (printf ":%v" .Values.controller.tls.port)
+  "certFile" "/run/kagent-controller-tls/credential-bundle.pem"
+  "keyFile" "/run/kagent-controller-tls/credential-bundle.pem"
+) -}}
 {{- $config := mergeOverwrite $base (deepCopy .Values.config) -}}
 {{- if and $config.sandboxes $config.sandboxes.guestImage -}}
 {{- $_ := set $config.sandboxes "guestImage" (include "kagent.mirroredImage" (dict "root" . "image" $config.sandboxes.guestImage)) -}}
@@ -22,8 +34,14 @@
 {{- if .Values.controller.push.signing.secretName -}}
 {{- $_ := set $config.push "signingPrivateKeyFile" "/etc/kagent/secrets/push-private-key.pem" -}}
 {{- end -}}
+{{- if .Values.controller.push.signing.previousSecretName -}}
+{{- $_ := set $config.push "previousSigningPrivateKeyFile" "/etc/kagent/secrets/push-previous-private-key.pem" -}}
+{{- end -}}
+{{- if and $config.push.previousSigningPrivateKeyFile (not $config.push.signingPrivateKeyFile) -}}
+{{- fail "push signing with a previous key requires controller.push.signing.secretName or config.push.signingPrivateKeyFile" -}}
+{{- end -}}
 {{- if not (hasKey $config.push "issuer") -}}
-{{- $_ := set $config.push "issuer" (coalesce .Values.ui.externalUrl $config.gateway.publicUrl | trimSuffix "/") -}}
+{{- $_ := set $config.push "issuer" (coalesce (ternary .Values.ui.externalUrl "" .Values.ui.enabled) $config.gateway.publicUrl | trimSuffix "/") -}}
 {{- end -}}
 {{- if not (include "kagent.controller.metricsEnabled" .) -}}
 {{- $_ := set $config.metrics "bindAddress" "0" -}}

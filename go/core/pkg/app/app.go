@@ -16,7 +16,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -152,8 +151,8 @@ func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
 }
 
 // SetupLogger installs the explicitly configured controller logger.
-func SetupLogger(level string) error {
-	logger, err := logging.New(os.Stderr, level)
+func SetupLogger(level string, opts ...logging.Option) error {
+	logger, err := logging.New(os.Stderr, level, opts...)
 	if err != nil {
 		return fmt.Errorf("invalid logging level: %w", err)
 	}
@@ -191,14 +190,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 			return err
 		}
 	}
-	var pushPrivateKey string
-	if cfg.GetPush().GetSigningPrivateKeyFile() != "" {
-		pushPrivateKey, err = config.ReadSecret(cfg.GetPush().GetSigningPrivateKeyFile())
-		if err != nil {
-			return fmt.Errorf("push.signingPrivateKeyFile: %w", err)
-		}
-	}
-	if err := SetupLogger(cfg.GetLogging().GetLevel()); err != nil {
+	if err := SetupLogger(cfg.GetLogging().GetLevel(), logging.WithOTLP(cfg.GetTelemetry().GetBridgeLogs())); err != nil {
 		return err
 	}
 	quiescenceInterval := cfg.GetSessions().GetQuiescenceRecoveryInterval().AsDuration()
@@ -233,18 +225,36 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 
 	sources := migrationSources(cfg.GetDatabase(), opts.ExtraMigrations)
 	if cfg.GetDatabase().GetSkipMigrations() {
+		if err := database.WaitForPostgres(ctx, readWriteConfig); err != nil {
+			return fmt.Errorf("wait for PostgreSQL using database.readWrite: %w", err)
+		}
 		if err := migrations.VerifyMigrated(ctx, readWriteConfig, sources); err != nil {
 			return fmt.Errorf("verify database migrations: %w", err)
 		}
-	} else if err := migrations.RunUp(ctx, ownerConfig, sources); err != nil {
-		return fmt.Errorf("run database migrations: %w", err)
+	} else {
+		if err := database.WaitForPostgres(ctx, ownerConfig); err != nil {
+			return fmt.Errorf("wait for PostgreSQL using database.owner: %w", err)
+		}
+		if err := migrations.RunUp(ctx, ownerConfig, sources); err != nil {
+			return fmt.Errorf("run database migrations: %w", err)
+		}
 	}
 	db, err := database.Connect(ctx, postgresConfig(cfg.GetDatabase(), readWriteConfig))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema())
+	store := database.NewClient(db, cfg.GetDatabase().GetVectorSchema(),
+		database.WithConnectRetry(cfg.GetDatabase().GetPool().GetConnectRetryTimeout().AsDuration()))
+	pushSigner, err := sessionsvc.NewPushJWTSigner(ctx, store, sessionsvc.PushJWTSignerConfig{
+		PrivateKeyFile:         cfg.GetPush().GetSigningPrivateKeyFile(),
+		PreviousPrivateKeyFile: cfg.GetPush().GetPreviousSigningPrivateKeyFile(),
+		Issuer:                 cfg.GetPush().GetIssuer(),
+		ActivationDelay:        cfg.GetPush().GetSigningKeyActivationDelay().AsDuration(),
+	})
+	if err != nil {
+		return fmt.Errorf("configure push JWT signing: %w", err)
+	}
 
 	kubeConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
@@ -305,6 +315,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		EgressPolicies:        store,
 		EgressPolicyCompilers: opts.EgressPolicyCompilers,
 		ControlPlaneURL:       cfg.GetRuntimeDefaults().GetControlPlaneUrl(),
+		ClusterDomain:         cfg.GetRuntimeDefaults().GetClusterDomain(),
 		AteAPIEndpoint:        cfg.GetSubstrate().GetApiEndpoint(),
 		CAFile:                cfg.GetSubstrate().GetCaFile(),
 		ClientCertFile:        cfg.GetSubstrate().GetClientCertFile(),
@@ -361,8 +372,8 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	memory := memoryservice.NewService(store, authorizer)
 	quiescenceWake := make(chan struct{}, 1)
 	pushWake := make(chan struct{}, 1)
-	sessionWorkflow := sessionsvc.NewActorWorkflow(store, actors, quiescenceWake, quiescenceInterval)
-	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake)
+	sessionWorkflow := sessionsvc.NewActorWorkflow(store, actors, quiescenceWake, pushWake, quiescenceInterval, otel.GetMeterProvider())
+	runtimeTasks := taskstore.NewService(store, quiescenceWake, pushWake, cfg.GetSessions().GetIncrementalArtifactSaves())
 	if err := manager.Add(sessionWorkflow); err != nil {
 		return fmt.Errorf("register idle session worker: %w", err)
 	}
@@ -372,6 +383,15 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	}
 	if err := manager.Add(expiration); err != nil {
 		return fmt.Errorf("register session expiration worker: %w", err)
+	}
+	if cfg.GetSessions().GetAutomaticRecovery() {
+		crashSweeper, err := sessionsvc.NewCrashSweeper(store, sessionWorkflow, cfg.GetSessions().GetAutomaticRecoveryInterval().AsDuration())
+		if err != nil {
+			return err
+		}
+		if err := manager.Add(crashSweeper); err != nil {
+			return fmt.Errorf("register session crash sweeper: %w", err)
+		}
 	}
 	shareMaxTTL := cfg.GetSessions().GetShareMaxTtl().AsDuration()
 	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionsvc.WithShareMaxTTL(shareMaxTTL))
@@ -384,19 +404,19 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	agents := kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.Agent{}, &kagentv1alpha3.AgentList{}, "Agent")
-	interactions := sessionsvc.NewInteractionService(store, agents, sessions, cfg.GetPush().GetAllowHttp())
+	interactions := sessionsvc.NewInteractionService(store, agents, sessions, sessionWorkflow, cfg.GetPush().GetAllowHttp(), cfg.GetSessions().GetAutomaticRecovery())
 	pushSender := sessionsvc.NewHTTPPushSender(cfg.GetPush().GetSendTimeout().AsDuration(),
 		cfg.GetPush().GetAllowHttp(), cfg.GetPush().GetAllowPrivateNetworks())
-	pushIssuer := cfg.GetPush().GetIssuer()
-	pushSigner, err := sessionsvc.NewPushJWTSigner(pushPrivateKey, strings.TrimRight(pushIssuer, "/"))
-	if err != nil {
-		return fmt.Errorf("configure push JWT signing: %w", err)
+	if pushSigner != nil {
+		if err := manager.Add(pushSigner); err != nil {
+			return fmt.Errorf("add push signing key reloader: %w", err)
+		}
 	}
 	if err := manager.Add(sessionsvc.NewPushWorker(store, pushSender, pushSigner, pushWake, sessionsvc.PushWorkerConfig{
 		RecoveryInterval: cfg.GetPush().GetRecoveryInterval().AsDuration(),
 		MaxConcurrency:   int(cfg.GetPush().GetMaxConcurrency()),
 		SendTimeout:      cfg.GetPush().GetSendTimeout().AsDuration(),
-	})); err != nil {
+	}, otel.GetMeterProvider())); err != nil {
 		return fmt.Errorf("failed to add push worker: %w", err)
 	}
 	gateway := a2agateway.New(interactions, gatewayDialer, cfg.GetGateway().GetPublicUrl())
@@ -470,6 +490,9 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		MethodPolicies:        policies,
 		RegisterServices:      opts.GRPCServices,
 		BindAddress:           cfg.GetServer().GetBindAddress(),
+		TLSBindAddress:        cfg.GetServer().GetTls().GetBindAddress(),
+		TLSCertFile:           cfg.GetServer().GetTls().GetCertFile(),
+		TLSKeyFile:            cfg.GetServer().GetTls().GetKeyFile(),
 		Reflection:            cfg.GetServer().GetGrpcReflection(),
 		Authenticator:         authenticator,
 		ShareStore:            store,

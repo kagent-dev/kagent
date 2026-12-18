@@ -118,6 +118,12 @@ KAGENT_MCP_SERVER_NAME: Final = "kagent.mcp.server.name"
 KAGENT_RUNTIME: Final = "kagent.runtime"
 """The framework or harness that runs an agent."""
 
+KAGENT_SESSION_RESUME_DROP_REASON: Final = "kagent.session.resume.drop_reason"
+"""Why a controller abandoned an interrupted actor resume."""
+
+KAGENT_WORKER_TRIGGER: Final = "kagent.worker.trigger"
+"""What prompted a work claim, either initial discovery or continued backlog processing."""
+
 GEN_AI_CLIENT_INFERENCE_DURATION: Final = "gen_ai.client.inference.duration"
 GEN_AI_CLIENT_INFERENCE_DURATION_UNIT: Final = "s"
 GEN_AI_CLIENT_INFERENCE_DURATION_DESCRIPTION: Final = "The duration of one model call of a harness turn."
@@ -178,6 +184,10 @@ GEN_AI_INVOKE_AGENT_TOOL_CALLS: Final = "gen_ai.invoke_agent.tool_calls"
 GEN_AI_INVOKE_AGENT_TOOL_CALLS_UNIT: Final = "{tool_call}"
 GEN_AI_INVOKE_AGENT_TOOL_CALLS_DESCRIPTION: Final = "The tool calls of one execution segment of a harness agent."
 
+KAGENT_PUSH_DELIVERY_CLAIMED: Final = "kagent.push.delivery.claimed"
+KAGENT_PUSH_DELIVERY_CLAIMED_UNIT: Final = "{attempt}"
+KAGENT_PUSH_DELIVERY_CLAIMED_DESCRIPTION: Final = "Number of push delivery attempts claimed."
+
 KAGENT_RUNTIME_REVISION_GC_DURATION: Final = "kagent.runtime_revision.gc.duration"
 KAGENT_RUNTIME_REVISION_GC_DURATION_UNIT: Final = "s"
 KAGENT_RUNTIME_REVISION_GC_DURATION_DESCRIPTION: Final = "Duration of a runtime revision garbage collection attempt."
@@ -186,6 +196,20 @@ KAGENT_RUNTIME_REVISION_GC_PENDING: Final = "kagent.runtime_revision.gc.pending"
 KAGENT_RUNTIME_REVISION_GC_PENDING_UNIT: Final = "{revision}"
 KAGENT_RUNTIME_REVISION_GC_PENDING_DESCRIPTION: Final = (
     "Number of cleanup-eligible runtime revisions in the last successful discovery."
+)
+
+KAGENT_SESSION_QUIESCENCE_CLAIMED: Final = "kagent.session.quiescence.claimed"
+KAGENT_SESSION_QUIESCENCE_CLAIMED_UNIT: Final = "{session}"
+KAGENT_SESSION_QUIESCENCE_CLAIMED_DESCRIPTION: Final = "Number of session quiescence claims acquired."
+
+KAGENT_SESSION_QUIESCENCE_FAILED: Final = "kagent.session.quiescence.failed"
+KAGENT_SESSION_QUIESCENCE_FAILED_UNIT: Final = "{attempt}"
+KAGENT_SESSION_QUIESCENCE_FAILED_DESCRIPTION: Final = "Number of session suspension attempts that failed."
+
+KAGENT_SESSION_RESUME_ABANDONED: Final = "kagent.session.resume.abandoned"
+KAGENT_SESSION_RESUME_ABANDONED_UNIT: Final = "{resume}"
+KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (
+    "Number of interrupted actor resumes a controller replica abandoned."
 )
 
 
@@ -359,3 +383,27 @@ class KagentRuntimeValues(StrEnum):
     """The OpenAI Agents SDK runtime."""
     BYO = "byo"
     """A bring-your-own image built on kagent-core."""
+
+
+class KagentSessionResumeDropReasonValues(StrEnum):
+    """Values of KAGENT_SESSION_RESUME_DROP_REASON."""
+
+    QUEUE_FULL = "queue_full"
+    """The replica already held its maximum outstanding interrupted resumes."""
+    RETRY_BUDGET_EXHAUSTED = "retry_budget_exhausted"
+    """The retry budget expired before the actor finished resuming."""
+
+
+class KagentWorkerTriggerValues(StrEnum):
+    """Values of KAGENT_WORKER_TRIGGER."""
+
+    SIGNAL = "signal"
+    """A local task settlement signal."""
+    RECOVERY = "recovery"
+    """The idle recovery timer expired."""
+    STARTUP = "startup"
+    """The initial processing pass after worker startup."""
+    RETRY = "retry"
+    """A scheduled recheck for pending work or an earlier error."""
+    BACKLOG = "backlog"
+    """A follow-on claim, including worker handoffs and freed delivery capacity."""

@@ -10,6 +10,7 @@ import (
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
@@ -17,14 +18,17 @@ import (
 
 type invocationGateway struct {
 	fakeGateway
-	contextID string
-	messageID string
-	sends     int
+	contextID  string
+	messageID  string
+	sends      int
+	extensions []string
 }
 
 func (g *invocationGateway) SendStreamingMessage(ctx context.Context, request *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
 	g.mu.Lock()
 	g.contextID, g.messageID = request.Message.ContextID, request.Message.ID
+	call, _ := a2asrv.CallContextFrom(ctx)
+	g.extensions, _ = call.ServiceParams().Get(a2atype.SvcParamExtensions)
 	g.sends++
 	g.mu.Unlock()
 	// Simulate A2A assigning the Session ID; the request must reach this
@@ -65,7 +69,13 @@ func TestInvokeAgentTargets(t *testing.T) {
 			require.NotEqual(t, true, result["isError"], "%v", result)
 			gateway.mu.Lock()
 			contextID, messageID, sends := gateway.contextID, gateway.messageID, gateway.sends
+			extensions := gateway.extensions
 			gateway.mu.Unlock()
+			if test.tasks {
+				require.Contains(t, extensions, apia2a.HITLExtensionURI)
+			} else {
+				require.Empty(t, extensions)
+			}
 			if test.agent {
 				require.Empty(t, contextID, "A2A must own Session creation")
 			} else {
@@ -259,4 +269,25 @@ func TestTaskTextAnswersATaskWithoutReplyAsJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(taskText(task)), &decoded))
 	require.Equal(t, task.ID, decoded.ID)
 	require.Equal(t, a2atype.TaskStateWorking, decoded.Status.State)
+}
+
+func TestSynchronousAuthenticationResult(t *testing.T) {
+	t.Run("Given an agent waiting on sign-in, when a synchronous caller reads its result, assert that the error omits the sign-in link", func(t *testing.T) {
+		const link = "https://login.example/sign-in?key=private"
+		task := &a2atype.Task{ID: testTaskID, ContextID: testSessionID, Status: a2atype.TaskStatus{
+			State: a2atype.TaskStateAuthRequired, Message: a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart(link)),
+		}}
+		message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
+		task.History = []*a2atype.Message{message}
+		server := sessionServer(t, newSessionStore(readySession()), &turnGateway{tasks: []*a2atype.Task{task}})
+		result := callTool(t, server, invokeToolName, map[string]any{"session_id": testSessionID, "message_id": message.ID, "message": "hello"})
+		var output InvokeAgentOutput
+		data, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(data, &output))
+		require.True(t, result.IsError)
+		require.Equal(t, testTaskID, output.TaskID)
+		require.NotContains(t, output.Text, link)
+		require.Equal(t, output.Text, result.Content[0].(*mcp.TextContent).Text)
+	})
 }

@@ -2,11 +2,12 @@ import { Button, Space, Tooltip, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import type { Theme } from "@emotion/react";
 import { Pencil } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
 import {
+  conversationHeading,
   relativeAge,
-  shortInstanceId,
 } from "@/components/agent-instances/instanceLabels";
 import { NotReported } from "@/components/agent-instances/InstanceTags";
 import type { AgentInstance } from "@/api";
@@ -16,9 +17,7 @@ const { Text } = Typography;
 /**
  * One conversation's record, as rows.
  *
- * Extracted so the page and the modal that replaced its entry in the rail render the
- * same thing. Two copies of a record drift, and the one nobody opens is the one that
- * stops showing a field the controller started sending.
+ * Rendered by `ConversationDetailsModal`, which adds what the Agent contributes.
  */
 export function instanceFields(
   data: AgentInstance,
@@ -33,6 +32,10 @@ export function instanceFields(
    * row still shows the name; it is the pencil that is conditional, not the fact.
    */
   onRename?: () => void,
+  /** The title derived from its first message, as the rail shows it. */
+  autoTitle?: string,
+  /** Runs when a link here is followed, so a dialog showing these fields can close. */
+  onNavigate?: () => void,
 ): DescriptionsProps["items"] {
   return [
   {
@@ -44,11 +47,10 @@ export function instanceFields(
         {data.name ? (
           <Text>{data.name}</Text>
         ) : (
-          // Not a gap: an unnamed conversation is the ordinary case, and it is
-          // identified by its id everywhere else in the app. Saying "not reported"
-          // here would read as the controller having failed to send something.
+          // Not a gap: an unnamed conversation is the ordinary case. The full id is
+          // the next row, so the title stands alone.
           <Text css={{ color: theme.color.textMuted }}>
-            Untitled · {shortInstanceId(data.id)}
+            {conversationHeading(data, autoTitle)}
           </Text>
         )}
         {onRename ? (
@@ -91,13 +93,9 @@ export function instanceFields(
     // therefore a test failure rather than a cosmetic one.
     span: 2,
     children: agentHref ? (
-      <Link
-        to={agentHref}
-        data-testid="instance-agent-link"
-        css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
-      >
+      <ResourceLink mono to={agentHref} icon={resourceIcons.agent} onClick={onNavigate} data-testid="instance-agent-link">
         {data.agent}
-      </Link>
+      </ResourceLink>
     ) : (
       // Not a link and not a blank cell: an instance with no prepared revision
       // belongs to no Agent, which is a fact about the record rather than a

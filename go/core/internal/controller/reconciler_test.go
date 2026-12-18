@@ -50,7 +50,7 @@ func TestReconcilerPersistsPairInOrder(t *testing.T) {
 		Agent:  template,
 		Target: &compiledTarget{Revision: *revision, RevisionID: revisionID, ActorTemplate: desiredActor, Bootstrap: bundle},
 	}
-	reconciliations := krt.NewStaticCollection(nil, []AgentReconciliation{state}, opts.WithName("Reconciliations")...)
+	reconciliations := krt.NewMutableCollection(nil, []AgentReconciliation{state}, opts.WithName("Reconciliations")...)
 	status := kagentv1alpha3.AgentStatus{ObservedGeneration: 1, Conditions: []metav1.Condition{{Type: kagentv1alpha3.AgentConditionReady, Status: metav1.ConditionFalse}}}
 	mock := krttest.NewMock(t, []any{
 		template,
@@ -63,8 +63,8 @@ func TestReconcilerPersistsPairInOrder(t *testing.T) {
 	reconciler := &Reconciler{
 		collections: Collections{
 			Agents:                   krttest.GetMockCollection[*kagentv1alpha3.Agent](mock),
-			AgentRuntimeObservations: krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
-			Reconciliations:          reconciliations, AgentStatuses: statuses,
+			AgentRuntimeObservations: krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
+			Reconciliations:          reconciliations.AsCollection(), AgentStatuses: statuses,
 		},
 		templates: templates, store: store, status: statusClient,
 	}
@@ -161,12 +161,12 @@ func TestRuntimeRevisionGCCollectsRetiredRevisions(t *testing.T) {
 			t.Cleanup(pool.Close)
 			store := database.NewClient(pool, "public")
 			opts := krt.NewOptionsBuilder(ctx.Done(), "test", nil)
-			states := krt.NewStaticCollection[AgentReconciliation](nil, nil, opts.WithName("Reconciliations")...)
+			states := krt.NewMutableCollection[AgentReconciliation](nil, nil, opts.WithName("Reconciliations")...)
 			templates := &fakeActorTemplates{}
 			reconciler := &Reconciler{
 				collections: Collections{
-					AgentRuntimeObservations: krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
-					Reconciliations:          states,
+					AgentRuntimeObservations: krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("AgentRuntimeObservations")...),
+					Reconciliations:          states.AsCollection(),
 				},
 				templates: templates, store: store,
 			}
@@ -422,13 +422,13 @@ func TestReconcilerUpdatesModelConfigStatusOnSecretHashChange(t *testing.T) {
 
 	mock := krttest.NewMock(t, []any{modelConfig})
 	modelConfigs := krttest.GetMockCollection[*kagentv1alpha3.ModelConfig](mock)
-	secrets := krt.NewStaticCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
+	secrets := krt.NewMutableCollection(nil, []*corev1.Secret{secret}, opts.WithName("Secrets")...)
 	configMaps := krttest.GetMockCollection[*corev1.ConfigMap](mock)
-	modelConfigStatuses, resolvedModelConfigs := newModelConfigReconciliations(modelConfigs, configMaps, secrets, opts)
+	modelConfigStatuses, resolvedModelConfigs := newModelConfigReconciliations(modelConfigs, configMaps, secrets.AsCollection(), opts)
 
 	collections := Collections{
 		ModelConfigs:         modelConfigs,
-		Secrets:              secrets,
+		Secrets:              secrets.AsCollection(),
 		ConfigMaps:           configMaps,
 		ModelConfigStatuses:  modelConfigStatuses,
 		ResolvedModelConfigs: resolvedModelConfigs,
@@ -539,31 +539,31 @@ func TestReferencePolicyFailurePreservesLastSuccessfulRevision(t *testing.T) {
 				}
 				model := &kagentv1alpha3.ModelConfig{ObjectMeta: metav1.ObjectMeta{Namespace: "shared", Name: "old"}, Spec: kagentv1alpha3.ModelConfigSpec{Provider: kagentv1alpha3.ModelProviderOpenAI, Model: "example", AllowedNamespaces: policy}}
 				server := &kagentv1alpha3.RemoteMCPServer{ObjectMeta: model.ObjectMeta, Spec: kagentv1alpha3.RemoteMCPServerSpec{URL: "https://tools.example.com", AllowedNamespaces: policy}}
-				models := krt.NewStaticCollection(nil, []*kagentv1alpha3.ModelConfig{model}, opts.WithName("Models")...)
-				servers := krt.NewStaticCollection(nil, []*kagentv1alpha3.RemoteMCPServer{server}, opts.WithName("Servers")...)
+				models := krt.NewMutableCollection(nil, []*kagentv1alpha3.ModelConfig{model}, opts.WithName("Models")...)
+				servers := krt.NewMutableCollection(nil, []*kagentv1alpha3.RemoteMCPServer{server}, opts.WithName("Servers")...)
 				runner := harness("team-a", "runner", nil)
 				runner.Spec.Kagent = &kagentv1alpha3.KagentHarness{}
-				runner.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}}
+				runner.Spec.Substrate = kagentv1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: kagentv1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: kagentv1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}}
 				runner.Spec.Workload.Image = new("example.com/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 				agent := &kagentv1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "agent", UID: "agent-uid"}, Spec: kagentv1alpha3.AgentSpec{
 					HarnessRef: corev1.LocalObjectReference{Name: runner.Name},
-					Template:   kagentv1alpha3.AgentTemplateSource{Inline: &kagentv1alpha3.AgentTemplateSpec{ModelConfig: &kagentv1alpha3.ObjectReference{Name: model.Name, Namespace: model.Namespace}}},
+					Template:   kagentv1alpha3.AgentTemplateSource{Inline: &kagentv1alpha3.AgentTemplateSpec{ModelConfig: &kagentv1alpha3.ModelConfigReference{Name: model.Name, Namespace: model.Namespace}}},
 				}}
 				if kind == "RemoteMCPServer" {
-					agent.Spec.Template.Inline.Tools = []kagentv1alpha3.ToolBinding{{MCP: &kagentv1alpha3.MCPToolBinding{Server: corev1.TypedObjectReference{Kind: kind, Name: server.Name, Namespace: new(server.Namespace)}}}}
+					agent.Spec.Template.Inline.Tools = []kagentv1alpha3.ToolBinding{{MCP: &kagentv1alpha3.MCPToolBinding{Server: kagentv1alpha3.MCPServerReference{Kind: new(kind), Name: server.Name, Namespace: server.Namespace}}}}
 					model.Spec.AllowedNamespaces = &kagentv1alpha3.AllowedNamespaces{From: kagentv1alpha3.NamespacesFromAll}
 				}
 				agents := krt.NewStaticCollection(nil, []*kagentv1alpha3.Agent{agent}, opts.WithName("Agents")...)
-				namespaces := krt.NewStaticCollection(nil, []translator.NamespaceObservation{{Name: "team-a", Namespace: &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{"team": "engineering"}}}}}, opts.WithName("Namespaces")...)
+				namespaces := krt.NewMutableCollection(nil, []translator.NamespaceObservation{{Name: "team-a", Namespace: &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{"team": "engineering"}}}}}, opts.WithName("Namespaces")...)
 				mock := krttest.NewMock(t, []any{runner, &atev1.WorkerPool{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "default"}}})
 				inputs := translator.Collections{
-					Namespaces: namespaces, WorkerPools: krttest.GetMockCollection[*atev1.WorkerPool](mock),
+					Namespaces: namespaces.AsCollection(), WorkerPools: krttest.GetMockCollection[*atev1.WorkerPool](mock),
 					Harnesses: krttest.GetMockCollection[*kagentv1alpha3.Harness](mock), AgentTemplates: krttest.GetMockCollection[*kagentv1alpha3.AgentTemplate](mock),
-					RemoteMCPServers: servers, Secrets: krttest.GetMockCollection[*corev1.Secret](mock), ConfigMaps: krttest.GetMockCollection[*corev1.ConfigMap](mock),
+					RemoteMCPServers: servers.AsCollection(), Secrets: krttest.GetMockCollection[*corev1.Secret](mock), ConfigMaps: krttest.GetMockCollection[*corev1.ConfigMap](mock),
 				}
-				_, inputs.ResolvedModelConfigs = newModelConfigReconciliations(models, inputs.ConfigMaps, inputs.Secrets, opts)
-				observations := krt.NewStaticCollection[AgentRuntimeObservation](nil, nil, opts.WithName("Observations")...)
-				states := newAgentReconciliations(agents, inputs, observations, opts, testRuntimeDefaults(), nil)
+				_, inputs.ResolvedModelConfigs = newModelConfigReconciliations(models.AsCollection(), inputs.ConfigMaps, inputs.Secrets, opts)
+				observations := krt.NewMutableCollection[AgentRuntimeObservation](nil, nil, opts.WithName("Observations")...)
+				states := newAgentReconciliations(agents, inputs, observations.AsCollection(), opts, testRuntimeDefaults(), nil)
 				reconciler := &Reconciler{store: store, templates: &fakeActorTemplates{}, collections: Collections{Reconciliations: states, AgentRuntimeObservations: observations}}
 				require.NoError(t, store.UpsertAgentDefinition(ctx, database.AgentDefinition{Namespace: agent.Namespace, AgentName: agent.Name, AgentUID: string(agent.UID), DesiredRevision: "r1"}))
 				_, err = store.RecordRuntimeRevision(ctx, database.RuntimeRevision{Revision: "r1", Namespace: agent.Namespace, AgentName: agent.Name, AgentUID: string(agent.UID), SourceSnapshot: []byte(`{}`), AgentCard: &a2apb.AgentCard{Name: agent.Name}, ActorTemplateAtespace: agent.Namespace, ActorTemplateName: "r1", ActorTemplateUID: "actor-uid"}, database.RecordRevisionOptions{Ready: true})

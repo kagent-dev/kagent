@@ -1,13 +1,10 @@
 import logging
 import os
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
-from fastapi import FastAPI
 from opentelemetry import _logs, metrics, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.propagate import set_global_textmap
 from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.resources import OTELResourceDetector
@@ -15,6 +12,7 @@ from opentelemetry.semconv.attributes.service_attributes import SERVICE_NAME
 from opentelemetry.util._importlib_metadata import entry_points
 from protovalidate import validate
 
+from .._logging import bridge_logs
 from .._runtime_config import RuntimeConfig, TelemetryConfig
 from . import _defaults
 from ._conv import GEN_AI_AGENT_ID, GEN_AI_AGENT_NAME, KAGENT_RUNTIME, KagentRuntimeValues
@@ -199,36 +197,9 @@ def bootstrap(
     _defaults.apply(config.telemetry)
     set_global_textmap(_environment_propagator())
     _install_providers(identity, exporters)
+    if exporters.bridge_logs and signal_enabled("LOGS"):
+        bridge_logs()
     _current = Providers(identity=identity, profile=profile)
     if signal_enabled("TRACES") or signal_enabled("METRICS") or signal_enabled("LOGS"):
         _instrument(COMMON_INSTRUMENTORS + profile.instrumentors, instrument_options or {})
     return _current
-
-
-def instrument_app(app: FastAPI, **providers: Any) -> None:
-    if not (signal_enabled("TRACES") or signal_enabled("METRICS")):
-        return
-    FastAPIInstrumentor.instrument_app(
-        app,
-        exclude_spans=["receive", "send"],
-        excluded_urls=r"/health,/healthz,/readyz,/thread_dump,/\.well-known/agent-card\.json",
-        **providers,
-    )
-
-
-def shutdown_lifespan(inner: Callable[[FastAPI], Any] | None = None):
-    """Wrap a FastAPI lifespan so the providers shut down when the app stops."""
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        try:
-            if inner is None:
-                yield
-            else:
-                async with inner(app):
-                    yield
-        finally:
-            if _current is not None:
-                _current.shutdown()
-
-    return lifespan

@@ -18,7 +18,7 @@ package v1alpha3
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -310,15 +310,6 @@ type AzureOpenAIConfig struct {
 	// Deployment name for the Azure OpenAI API
 	// +optional
 	DeploymentName string `json:"azureDeployment,omitempty"`
-
-	// Azure AD token for authentication
-	// +optional
-	AzureADToken string `json:"azureAdToken,omitempty"`
-
-	// Azure AD token provider
-	// +optional
-	// TODO (peterj): We need to figure out how to implement this
-	// AzureADTokenProvider interface{} `json:"azureAdTokenProvider,omitempty"`
 
 	// Temperature for sampling
 	// +optional

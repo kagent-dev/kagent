@@ -21,6 +21,10 @@ func (m *SAPAICoreModel) Name() string {
 	return m.Config.Model
 }
 
+func (m *SAPAICoreModel) Capabilities() model.Capabilities {
+	return capabilitiesFor(m.Name())
+}
+
 func (m *SAPAICoreModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		resp, err := m.doRequest(ctx, req, stream)

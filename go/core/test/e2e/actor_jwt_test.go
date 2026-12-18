@@ -14,7 +14,6 @@ import (
 	guestpb "github.com/agent-substrate/env/proto/ateenv/v1alpha"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -23,6 +22,7 @@ import (
 )
 
 func TestModelActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		kube := interactionKubeClient(t)
@@ -33,7 +33,7 @@ func TestModelActorJWTInjection(t *testing.T) {
 		model.Spec.ActorJWT = &v1alpha3.ActorJWT{Audiences: []string{"model-e2e"}, ExpirationSeconds: new(int64(600))}
 		require.NoError(t, kube.Patch(t.Context(), model, ctrlclient.MergeFrom(base)))
 		template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-jwt-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{
-			ModelConfig: &v1alpha3.ObjectReference{Name: model.Name}, SystemPrompt: "Reply briefly.",
+			ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Reply briefly.",
 		}}
 		createAndWaitInteractionTemplate(t, harness, kube, template)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
@@ -63,6 +63,7 @@ func TestModelActorJWTInjection(t *testing.T) {
 }
 
 func TestMCPActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		mcpURL, server := startMCPMock(t)
@@ -88,11 +89,12 @@ func TestMCPActorJWTInjection(t *testing.T) {
 }
 
 func TestEgressPolicyActorJWTInjection(t *testing.T) {
+	t.Parallel()
 	f := newSandboxFixture(t)
 	kube := interactionKubeClient(t)
 	recorder := startModelRecorder(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "received") }), nil)
 	origin := reachableServerURL(t, recorder.URL, "")
-	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-jwt-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Authentication: &v1alpha3.EgressAuthentication{
+	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "actor-jwt-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: origin, Authentication: &v1alpha3.EgressRule{
 		Header: "X-Actor", Prefix: new("Bearer "), ActorJWT: &v1alpha3.ActorJWT{Audiences: []string{"egress-e2e"}, ExpirationSeconds: new(int64(600))},
 	}}}}}
 	require.NoError(t, kube.Create(f.ctx, policy))
@@ -100,7 +102,7 @@ func TestEgressPolicyActorJWTInjection(t *testing.T) {
 	template := &v1alpha3.SandboxTemplate{}
 	require.NoError(t, kube.Get(f.ctx, ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}, template))
 	base := template.DeepCopy()
-	template.Spec.EgressPolicyRefs = []corev1.LocalObjectReference{{Name: policy.Name}}
+	template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(base)))
 	instance := f.create(t, 5*time.Minute)
 	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))

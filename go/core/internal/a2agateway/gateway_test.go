@@ -19,14 +19,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
+	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
@@ -55,6 +58,14 @@ type gatewayTestStore struct {
 	initialID        string
 	listedIDs        []string
 	revoked          bool
+	queuedResumes    []string
+	onRevoke         func()
+	reverts          int
+	onRevert         func()
+	revertErr        error
+	crashed          bool
+	crashErr         error
+	crashChecks      int
 	session          *apiv1.Session
 	revision         *database.RuntimeRevision
 	err              error
@@ -83,6 +94,9 @@ func (s *gatewayTestStore) ReserveSessionDispatch(_ context.Context, _ string, _
 }
 
 func (s *gatewayTestStore) RevokeSessionDispatch(ctx context.Context, _ string, _ uuid.UUID, _ string) (bool, error) {
+	if s.onRevoke != nil {
+		s.onRevoke()
+	}
 	s.revokeCalls++
 	s.revokeContextErr = ctx.Err()
 	return s.revoked, nil
@@ -192,6 +206,7 @@ type gatewayTestRuntime struct {
 	getTaskCalls   int
 	subscribeEvent a2atype.Event
 	streamState    a2atype.TaskState
+	streamErr      error
 	subscribeErr   error
 	subscribeCalls int
 	cancelErr      error
@@ -249,6 +264,10 @@ func (r *gatewayTestRuntime) SendStreamingMessage(_ context.Context, _ a2aclient
 		r.onStream(req)
 	}
 	return func(yield func(a2atype.Event, error) bool) {
+		if r.streamErr != nil {
+			yield(nil, r.streamErr)
+			return
+		}
 		if r.task != nil {
 			yield(r.task, nil)
 			return
@@ -808,6 +827,223 @@ func TestGatewayReportsOnlyRevokedAttemptsAsNotAccepted(t *testing.T) {
 		if runtime.sendCalls != 1 {
 			t.Fatalf("retried a transport failure: %d sends", runtime.sendCalls)
 		}
+		if want := map[bool]int{false: 0, true: 1}[revoked]; store.reverts != want {
+			t.Fatalf("reverts = %d, want %d: only a refused send checks for a crashed runtime", store.reverts, want)
+		}
+	}
+}
+
+// A send the runtime may have accepted is not retryable, so a connection lost
+// mid-turn must say whether the runtime crashed. A timeout without a confirmed
+// crash keeps its status, and an error the runtime itself returned is passed on.
+func TestGatewayNamesALostRuntimeForAnAcceptedSend(t *testing.T) {
+	connectionLost := func() error {
+		failure := a2atype.NewError(a2atype.ErrInternalError, "upstream connection failed")
+		failure.TransportCode = "UNAVAILABLE"
+		return failure
+	}
+	routerTimeout := func() error {
+		failure := a2atype.NewError(context.DeadlineExceeded, "upstream connection failed")
+		failure.TransportCode = "DEADLINE_EXCEEDED"
+		return failure
+	}
+	runtimeError := func() error { return a2atype.NewError(a2atype.ErrInternalError, "model call failed") }
+	scenarios := []struct {
+		name     string
+		failure  func() error
+		crashed  bool
+		crashErr error
+		reason   string
+		checks   int
+		// want is the error the caller sees; nil means an A2A internal error.
+		want error
+	}{
+		{name: "Given a crashed runtime, when the connection is lost, assert that the send reports the crash",
+			failure: connectionLost, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
+		{name: "Given a running runtime, when the connection is lost, assert that the send reports an unknown outcome",
+			failure: connectionLost, reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given an unreadable runtime, when the connection is lost, assert that the send reports an unknown outcome",
+			failure: connectionLost, crashErr: status.Error(codes.Unavailable, "control plane unavailable"), reason: sessionsvc.ReasonRuntimeUnavailable, checks: 1},
+		{name: "Given a crashed runtime, when the router times out while the caller still waits, assert that the send reports the crash",
+			failure: routerTimeout, crashed: true, reason: sessionsvc.ReasonRuntimeCrashed, checks: 1},
+		{name: "Given a running runtime, when the router times out while the caller still waits, assert that the timeout is passed on unchanged",
+			failure: routerTimeout, checks: 1, want: context.DeadlineExceeded},
+		{name: "Given a crashed runtime, when the runtime returned its own error, assert that the error is passed on unchanged",
+			failure: runtimeError, crashed: true},
+	}
+	for _, scenario := range scenarios {
+		for _, streaming := range []bool{false, true} {
+			name := scenario.name
+			if streaming {
+				name += " to a streaming caller"
+			}
+			t.Run(name, func(t *testing.T) {
+				store := &gatewayTestStore{session: gatewayTestSession(), taskErr: database.ErrNotFound, crashed: scenario.crashed, crashErr: scenario.crashErr}
+				runtime := &gatewayTestRuntime{onSend: scenario.failure, streamErr: scenario.failure()}
+				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+				var err error
+				if streaming {
+					for _, err = range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					}
+				} else {
+					_, err = gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+				}
+
+				want := scenario.want
+				if want == nil {
+					want = a2atype.ErrInternalError
+				}
+				require.ErrorIs(t, err, want, "a send the runtime may have accepted must not become retryable")
+				require.Equal(t, scenario.reason, errorInfoReason(err))
+				require.Equal(t, scenario.checks, store.crashChecks)
+				require.Zero(t, store.reverts, "naming the failure must not recover the runtime")
+				if scenario.reason == sessionsvc.ReasonRuntimeUnavailable {
+					require.ErrorContains(t, err, "upstream connection failed", "the cause is kept for an unconfirmed crash")
+				}
+			})
+		}
+	}
+}
+
+// A caller that gives up on a healthy turn must not cost a Substrate read, and a
+// transport status that says something else must keep its meaning.
+func TestGatewayDoesNotProbeTheRuntimeForACanceledSend(t *testing.T) {
+	transportError := func(base error, code string) error {
+		failure := a2atype.NewError(base, "transport status")
+		failure.TransportCode = code
+		return failure
+	}
+	for _, scenario := range []struct {
+		name       string
+		failure    error
+		callerGone bool
+		want       error
+	}{
+		{name: "Given a crashed runtime, when the send was canceled, assert that the cancellation is passed on without a runtime read",
+			failure: transportError(context.Canceled, "CANCELLED"), want: context.Canceled},
+		{name: "Given a crashed runtime, when the caller's own deadline ended the send, assert that the deadline is passed on without a runtime read",
+			failure: transportError(context.DeadlineExceeded, "DEADLINE_EXCEEDED"), callerGone: true, want: context.DeadlineExceeded},
+		{name: "Given a crashed runtime, when the transport reports invalid arguments, assert that the error is passed on without a runtime read",
+			failure: transportError(a2atype.ErrInvalidParams, "INVALID_ARGUMENT"), want: a2atype.ErrInvalidParams},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &gatewayTestStore{session: gatewayTestSession(), taskErr: database.ErrNotFound, crashed: true}
+			ctx, cancel := context.WithCancel(gatewayTestContext())
+			defer cancel()
+			runtime := &gatewayTestRuntime{onSend: func() error {
+				if scenario.callerGone {
+					cancel()
+				}
+				return scenario.failure
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+			_, err := gateway.SendMessage(ctx, gatewayTestRequest())
+
+			require.ErrorIs(t, err, scenario.want)
+			require.Empty(t, errorInfoReason(err))
+			require.Zero(t, store.crashChecks)
+		})
+	}
+}
+
+func TestGatewayAnswersADrainingRuntimeAsNotAccepted(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		message string
+		want    error
+		reason  string
+	}{
+		{name: "the runtime refuses it while draining for shutdown", message: apia2a.RuntimeDrainingReason, want: sessionsvc.ErrSendNotAccepted, reason: "KAGENT_SEND_NOT_ACCEPTED"},
+		{name: "the runtime refuses it as busy", message: "session already has active work", want: a2atype.ErrUnsupportedOperation},
+	} {
+		t.Run("Given a send the runtime never persisted, when "+scenario.name+", assert that the refusal is answered without crash recovery", func(t *testing.T) {
+			store := &gatewayTestStore{session: gatewayTestSession(), revoked: true, taskErr: database.ErrNotFound}
+			runtime := &gatewayTestRuntime{onSend: func() error {
+				return a2atype.NewError(a2atype.ErrUnsupportedOperation, scenario.message)
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+
+			_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+
+			require.ErrorIs(t, err, scenario.want)
+			require.Equal(t, scenario.reason, errorInfoReason(err))
+			require.Zero(t, store.reverts, "a healthy runtime must not be reverted")
+			require.Equal(t, 1, runtime.sendCalls)
+		})
+	}
+}
+
+func TestGatewaySendJoinsAnAdmittedCrashRecovery(t *testing.T) {
+	session := gatewayTestSession()
+	session.State, session.Operation = apiv1.RuntimeState_RUNTIME_STATE_FAILED, apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT
+	store := &gatewayTestStore{session: session}
+	runtime := &gatewayTestRuntime{}
+	gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+	_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+	var protocolError *a2atype.Error
+	if !errors.As(err, &protocolError) || protocolError.ErrorInfo().Value["metadata"].(map[string]string)["reason"] != "KAGENT_SEND_NOT_ACCEPTED" {
+		t.Fatalf("error = %v, want a retryable send", err)
+	}
+	if store.reverts != 1 || runtime.sendCalls != 0 {
+		t.Fatalf("reverts = %d, sends = %d: the send must join the recovery, not reach the runtime", store.reverts, runtime.sendCalls)
+	}
+}
+
+// A crash during a turn leaves it open, so a send refused for an open turn probes
+// the runtime once. Other conflicts, and a probe that cannot run, keep the refusal.
+func TestGatewayBusySendRecoversACrashedTurn(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		reserveErr    error
+		crashed       bool
+		revertErr     error
+		reverts, sent int
+		reason        string
+	}{
+		{name: "a busy healthy runtime", reserveErr: database.ErrActiveTurn, reverts: 1, reason: "KAGENT_TURN_ACTIVE"},
+		{name: "a crashed turn", reserveErr: database.ErrActiveTurn, crashed: true, reverts: 1, sent: 1},
+		{name: "a revert that Substrate cannot run", reserveErr: database.ErrActiveTurn,
+			revertErr: status.Error(codes.Unavailable, "control plane unavailable"), reverts: 1, reason: "KAGENT_TURN_ACTIVE"},
+		{name: "a checkpoint in progress", reserveErr: database.ErrConflict},
+	} {
+		t.Run("Given "+test.name+", when a send is refused, assert that recovery runs only for an open turn", func(t *testing.T) {
+			store := &gatewayTestStore{session: gatewayTestSession(), reserveErr: test.reserveErr, taskErr: database.ErrNotFound, revertErr: test.revertErr}
+			if test.crashed {
+				store.onRevert = func() { store.reserveErr = nil }
+			}
+			runtime := &gatewayTestRuntime{}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+			_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+			require.Equal(t, test.reverts, store.reverts)
+			require.Equal(t, test.sent, runtime.sendCalls)
+			if test.sent == 1 {
+				return
+			}
+			require.ErrorIs(t, err, a2atype.ErrUnsupportedOperation)
+			require.Equal(t, test.reason, errorInfoReason(err), "a refusal that is not a crash must not invite a retry loop")
+		})
+	}
+}
+
+func TestGatewaySendToLostRuntimeFailsFromStoredState(t *testing.T) {
+	session := gatewayTestSession()
+	session.State, session.Operation = apiv1.RuntimeState_RUNTIME_STATE_FAILED, apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE
+	session.Failure = &apiv1.Failure{Reason: database.SessionRuntimeLost, Message: "Runtime cannot be recovered"}
+	store := &gatewayTestStore{session: session}
+	runtime := &gatewayTestRuntime{}
+	gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, gatewayTestURL)
+	_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+	var protocolError *a2atype.Error
+	if !errors.As(err, &protocolError) || !errors.Is(err, a2atype.ErrUnsupportedOperation) {
+		t.Fatalf("error = %v, want a non-retryable refusal", err)
+	}
+	if meta, _ := protocolError.ErrorInfo().Value["metadata"].(map[string]string); meta["reason"] == "KAGENT_SEND_NOT_ACCEPTED" {
+		t.Fatalf("a lost runtime must not invite a retry: %v", err)
+	}
+	if store.reverts != 0 || runtime.sendCalls != 0 {
+		t.Fatalf("reverts = %d, sends = %d: a recorded loss is answered from PostgreSQL", store.reverts, runtime.sendCalls)
 	}
 }
 
@@ -868,6 +1104,15 @@ func TestGatewayRecoversLostCancelOnlyAfterTerminalState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (s *gatewayTestStore) GetAcceptedMessage(_ context.Context, _, messageID string) (string, *a2atype.Message, error) {
+	for _, message := range s.replay.History {
+		if message.ID == messageID {
+			return string(s.replay.ID), message, nil
+		}
+	}
+	return "", nil, database.ErrNotFound
 }
 
 func (s *gatewayTestStore) GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error) {
@@ -971,4 +1216,165 @@ func TestGatewayUnusedStreamDoesNotReserveDispatch(t *testing.T) {
 	_ = gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest())
 	require.Zero(t, store.reserveCalls)
 	require.Nil(t, dialer.session)
+}
+
+func TestGatewayClosesRouterBeforeRevokingDispatch(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		name := "Given a failed unary send, when revoking dispatch, assert that the router connection is closed"
+		if streaming {
+			name = "Given a failed streaming send, when revoking dispatch, assert that the router connection is closed"
+		}
+		t.Run(name, func(t *testing.T) {
+			runtime := &gatewayTestRuntime{onSend: func() error { return context.Canceled }, streamErr: context.Canceled}
+			store := &gatewayTestStore{session: gatewayTestSession(), revoked: true, onRevoke: func() {
+				require.True(t, runtime.destroyed, "revocation must not begin before closing the failed request")
+			}}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
+			if streaming {
+				for _, err := range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					require.Error(t, err)
+				}
+			} else {
+				_, err := gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+				require.Error(t, err)
+			}
+			require.Equal(t, 1, store.revokeCalls)
+		})
+	}
+}
+
+func TestGatewaySuccessfulSendDoesNotQueueResumeRecovery(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		for _, state := range []a2atype.TaskState{
+			a2atype.TaskStateInputRequired, a2atype.TaskStateAuthRequired,
+			a2atype.TaskStateCompleted, a2atype.TaskStateFailed,
+		} {
+			mode := "unary"
+			if streaming {
+				mode = "streaming"
+			}
+			t.Run("Given an unused dispatch, when a "+mode+" send returns "+string(state)+", assert that resume recovery is not queued", func(t *testing.T) {
+				task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: state}}
+				runtime := &gatewayTestRuntime{task: task}
+				store := &gatewayTestStore{session: gatewayTestSession(), task: task, revoked: true, onRevoke: func() {
+					require.True(t, runtime.destroyed)
+				}}
+				gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{client: gatewayTestClient(t, runtime)}, "")
+				req := gatewayTestRequest()
+				req.Message.TaskID = task.ID
+				if streaming {
+					count := 0
+					for event, err := range gateway.SendStreamingMessage(gatewayTestContext(), req) {
+						require.NoError(t, err)
+						require.Equal(t, task, event)
+						count++
+						break // A caller can stop as soon as it receives its result.
+					}
+					require.Equal(t, 1, count)
+				} else {
+					result, err := gateway.SendMessage(gatewayTestContext(), req)
+					require.NoError(t, err)
+					require.Equal(t, task, result)
+				}
+				require.Equal(t, 1, store.revokeCalls, "successful sends still revoke unused dispatches")
+				require.Empty(t, store.queuedResumes, "successful waiting or terminal replies use normal post-turn suspension")
+			})
+		}
+	}
+}
+
+func TestGatewayFailedDeliveryQueuesResumeRecoveryOnlyForUnacceptedInput(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		streaming bool
+		dialFails bool
+		sendErr   error
+		stopEarly bool
+		accepted  bool
+	}{
+		{name: "unary cancellation", sendErr: context.Canceled},
+		{name: "unary timeout", sendErr: context.DeadlineExceeded},
+		{name: "unary router failure", sendErr: a2atype.ErrInternalError},
+		{name: "unary dial failure", dialFails: true},
+		{name: "streaming cancellation", streaming: true, sendErr: context.Canceled},
+		{name: "streaming router failure", streaming: true, sendErr: a2atype.ErrInternalError},
+		{name: "streaming dial failure", streaming: true, dialFails: true},
+		{name: "premature stream end", streaming: true},
+		{name: "stopped observation", streaming: true, stopEarly: true},
+		{name: "unary failure after acceptance", sendErr: context.Canceled, accepted: true},
+		{name: "streaming failure after acceptance", streaming: true, sendErr: context.Canceled, accepted: true},
+	} {
+		t.Run("Given a "+scenario.name+", when the send ends, assert that only unaccepted input queues resume recovery", func(t *testing.T) {
+			task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}}
+			runtime := &gatewayTestRuntime{task: task, streamErr: scenario.sendErr, onSend: func() error { return scenario.sendErr }}
+			store := &gatewayTestStore{session: gatewayTestSession(), task: task, revoked: !scenario.accepted, onRevoke: func() {
+				if !scenario.dialFails {
+					require.True(t, runtime.destroyed, "close the router before queueing recovery")
+				}
+			}}
+			dialer := &gatewayTestDialer{client: gatewayTestClient(t, runtime)}
+			if scenario.dialFails {
+				dialer.err = errors.New("dial failed")
+			}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, dialer, "")
+			var sendErr error
+			if scenario.streaming {
+				for event, err := range gateway.SendStreamingMessage(gatewayTestContext(), gatewayTestRequest()) {
+					sendErr = err
+					if scenario.stopEarly {
+						require.NoError(t, err)
+						require.Equal(t, task, event)
+						break
+					}
+				}
+			} else {
+				_, sendErr = gateway.SendMessage(gatewayTestContext(), gatewayTestRequest())
+			}
+			if !scenario.stopEarly {
+				require.Error(t, sendErr)
+			}
+			require.Equal(t, 1, store.revokeCalls)
+			require.NoError(t, store.revokeContextErr)
+			if scenario.accepted || scenario.dialFails {
+				require.Empty(t, store.queuedResumes, "accepted input and local dial failures never queue recovery")
+			} else {
+				require.Equal(t, []string{gatewayTestID}, store.queuedResumes)
+			}
+		})
+	}
+}
+
+func TestGatewayFailedCancelQueuesResumeRecovery(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		dialFails bool
+		terminal  bool
+		cancelErr error
+		want      []string
+	}{
+		{name: "canceled CancelTask", cancelErr: context.Canceled, want: []string{gatewayTestID}},
+		{name: "router failure", cancelErr: a2atype.ErrInternalError, want: []string{gatewayTestID}},
+		{name: "dial failure", dialFails: true},
+		{name: "terminal task", terminal: true},
+		{name: "successful cancel"},
+	} {
+		t.Run("Given a "+scenario.name+", when canceling a task, assert that resume recovery follows only failures after dialing", func(t *testing.T) {
+			state := a2atype.TaskStateInputRequired
+			if scenario.terminal {
+				state = a2atype.TaskStateCompleted
+			}
+			task := &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: state}}
+			runtime := &gatewayTestRuntime{task: task, cancelErr: scenario.cancelErr}
+			store := &gatewayTestStore{session: gatewayTestSession(), task: task}
+			dialer := &gatewayTestDialer{client: gatewayTestClient(t, runtime)}
+			if scenario.dialFails {
+				dialer.err = errors.New("dial failed")
+			}
+			gateway := newTestGateway(store, &gatewayTestAuthorizer{}, dialer, "")
+
+			_, _ = gateway.CancelTask(gatewayTestContext(), &a2atype.CancelTaskRequest{ID: task.ID})
+
+			require.Equal(t, scenario.want, store.queuedResumes)
+		})
+	}
 }

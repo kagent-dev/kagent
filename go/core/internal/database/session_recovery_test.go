@@ -142,6 +142,42 @@ func TestCrashedRecoveryAdmissionRespectsFences(t *testing.T) {
 // A crash during post-turn suspension leaves the worker's claim issued, because
 // the worker cannot tell whether its suspension took effect. The confirmed crash
 // settles that: admission retires the claim instead of waiting for it.
+// A suspension whose worker was lost keeps its claim. Reservation names that
+// cause so a send can recover the Session; a crash recovery retires the claim.
+func TestDispatchReportsUnsettledSuspension(t *testing.T) {
+	client := NewClient(setupTestDB(t), "public")
+	sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
+	session, task := waitingTaskFixture(t, client)
+	_, version, err := client.GetVersionedSessionTask(t.Context(), session.Id, string(task.ID))
+	require.NoError(t, err)
+	dispatch := uuid.New()
+	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, dispatch, ""))
+	busy := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "")
+	require.ErrorIs(t, busy, ErrDispatchBusy)
+	require.NotErrorIs(t, busy, ErrDispatchSuspending, "an ordinary dispatch in flight is not a suspension")
+	revoked, err := client.RevokeSessionDispatch(t.Context(), session.Id, dispatch, "unused")
+	require.NoError(t, err)
+	require.True(t, revoked)
+
+	for _, state := range []a2a.TaskState{a2a.TaskStateWorking, a2a.TaskStateInputRequired} {
+		task.Status.State = state
+		version, err = client.UpdateSessionTask(t.Context(), session.Id, version, taskMutationHash(string(state)), task, task, "")
+		require.NoError(t, err)
+	}
+	require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+	_, err = client.ClaimSessionQuiescence(t.Context())
+	require.NoError(t, err)
+	suspending := client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "")
+	require.ErrorIs(t, suspending, ErrDispatchSuspending)
+	require.ErrorIs(t, suspending, ErrDispatchBusy, "callers that only wait keep treating it as busy")
+
+	uid := "actor-" + session.Id
+	operation, err := client.BeginCrashedSessionRecovery(t.Context(), observedGeneration(t, client, session.Id, uid), SessionTaskSnapshot{})
+	require.NoError(t, err)
+	finishCrashedRecovery(t, client, session.Id, operation, uid)
+	require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""), "recovery retires the claim")
+}
+
 func TestCrashedRecoveryRetiresIssuedIdleSuspension(t *testing.T) {
 	client := NewClient(setupTestDB(t), "public")
 	sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
@@ -326,4 +362,195 @@ func TestRevertCanOnlyJoinAnAdmittedRecovery(t *testing.T) {
 	joined, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_REVERT, false)
 	require.NoError(t, err)
 	require.Equal(t, admitted.ID, joined.ID)
+}
+
+func TestRecordLostSessionRuntime(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		admitted bool
+	}{
+		{name: "observed by an idle revert"},
+		{name: "observed by an admitted recovery's claimed attempt", admitted: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := NewClient(setupTestDB(t), "public")
+			sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
+			session, task := waitingTaskFixture(t, client)
+			uid := "actor-" + session.Id
+			generation := sessionGeneration(t, client, session.Id).OperationID
+			var executor uuid.UUID
+			if test.admitted {
+				operation, err := client.BeginCrashedSessionRecovery(t.Context(), observedGeneration(t, client, session.Id, uid), SessionTaskSnapshot{})
+				require.NoError(t, err)
+				executor = uuid.New()
+				claimed, err := client.ClaimSessionOperation(t.Context(), session.Id, operation.ID, executor)
+				require.NoError(t, err)
+				require.True(t, claimed)
+				_, err = client.RecordLostSessionRuntime(t.Context(), session.Id, generation, "lost")
+				require.ErrorIs(t, err, ErrConflict, "an observation older than the admitted recovery is stale")
+				generation = operation.ID
+			}
+			_, err := client.RecordLostSessionRuntime(t.Context(), session.Id, uuid.New(), "lost")
+			require.ErrorIs(t, err, ErrConflict, "a stale generation records nothing")
+
+			lost, err := client.RecordLostSessionRuntime(t.Context(), session.Id, generation, "Runtime cannot be recovered")
+			require.NoError(t, err)
+			require.True(t, RuntimeLost(lost))
+			require.Equal(t, "Runtime cannot be recovered", lost.Failure.Message)
+			stored, err := client.GetSessionByID(t.Context(), session.Id)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(lost, stored))
+			settled, err := client.GetSettledSessionTask(t.Context(), session.Id, string(task.ID), nil)
+			require.NoError(t, err)
+			require.Equal(t, a2a.TaskStateFailed, settled.Status.State, "no runtime remains to answer the wait")
+
+			replayed, err := client.RecordLostSessionRuntime(t.Context(), session.Id, uuid.New(), "again")
+			require.NoError(t, err)
+			require.True(t, proto.Equal(stored, replayed), "recording a loss twice changes nothing")
+			if test.admitted {
+				_, err = client.FinishSessionOperation(t.Context(), session.Id, generation, executor, "", uid, "")
+				require.ErrorIs(t, err, ErrConflict, "the abandoned revert cannot finish")
+			}
+			require.ErrorIs(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), "next"), ErrConflict)
+			deletion, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
+			require.NoError(t, err, "a lost runtime can still be deleted")
+			require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, deletion.Instance.Operation)
+		})
+	}
+}
+
+func TestResumeRecoveryYields(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		prepare func(t *testing.T, client *Client, session *apiv1.Session)
+		actor   func(session *apiv1.Session) string
+		want    bool
+	}{
+		{name: "an idle session with its recorded actor", want: false},
+		{name: "a live send dispatch", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			require.NoError(t, client.ReserveSessionDispatch(t.Context(), session.Id, uuid.New(), ""))
+		}},
+		{name: "a pending deletion", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			_, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
+			require.NoError(t, err)
+		}},
+		{name: "a deleted session", want: true, prepare: func(t *testing.T, client *Client, session *apiv1.Session) {
+			require.NoError(t, deleteSession(t.Context(), client, session.Id))
+		}},
+		{name: "a replaced actor", want: true, actor: func(*apiv1.Session) string { return "replacement" }},
+	} {
+		t.Run("Given "+scenario.name+", when resume recovery checks the session, assert that it yields only when another owner acts", func(t *testing.T) {
+			client, session := readySessionFixture(t)
+			if scenario.prepare != nil {
+				scenario.prepare(t, client, session)
+			}
+			actor := "actor-" + session.Id
+			if scenario.actor != nil {
+				actor = scenario.actor(session)
+			}
+
+			yields, err := client.ResumeRecoveryYields(t.Context(), session.Id, actor)
+
+			require.NoError(t, err)
+			require.Equal(t, scenario.want, yields)
+		})
+	}
+}
+
+// The crash sweep asks Substrate about every Session it lists, so the list must
+// hold every Session a crashed runtime can leave stuck and no idle one.
+func TestCrashSweepListsSessionsACrashCanLeaveStuck(t *testing.T) {
+	scenarios := []struct {
+		name    string
+		arrange func(t *testing.T, client *Client, session *apiv1.Session)
+		listed  bool
+	}{
+		{name: "Given a session with no turn, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(*testing.T, *Client, *apiv1.Session) {}},
+		{name: "Given a session with a working turn, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+			}},
+		{name: "Given a session waiting for input, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateInputRequired, true)
+			}},
+		{name: "Given a session with a result saved but not published, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateCompleted, false)
+			}},
+		{name: "Given a session with a held suspension claim, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateCompleted, true)
+				_, err := client.ClaimSessionQuiescence(t.Context())
+				require.NoError(t, err)
+			}},
+		{name: "Given a session with an unfinished crash recovery, when the sweep lists candidates, assert that it is listed", listed: true,
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+				_, err := client.BeginCrashedSessionRecovery(t.Context(), observedGeneration(t, client, session.Id, "actor-"+session.Id), SessionTaskSnapshot{})
+				require.NoError(t, err)
+			}},
+		{name: "Given a session being deleted during a turn, when the sweep lists candidates, assert that it is skipped",
+			arrange: func(t *testing.T, client *Client, session *apiv1.Session) {
+				sweepTask(t, client, session, a2a.TaskStateWorking, false)
+				_, err := client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, true)
+				require.NoError(t, err)
+			}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			client := NewClient(setupTestDB(t), "public")
+			session := sweepSession(t, client)
+			scenario.arrange(t, client, session)
+
+			listed, err := client.ListCrashSweepSessions(t.Context(), "", 10)
+
+			require.NoError(t, err)
+			if scenario.listed {
+				require.Equal(t, []string{session.Id}, listed)
+			} else {
+				require.Empty(t, listed)
+			}
+		})
+	}
+
+	t.Run("Given more candidates than one page, when the sweep pages by the last ID, assert that each is listed once", func(t *testing.T) {
+		client := NewClient(setupTestDB(t), "public")
+		var want []string
+		for range 3 {
+			session := sweepSession(t, client)
+			sweepTask(t, client, session, a2a.TaskStateWorking, false)
+			want = append(want, session.Id)
+		}
+
+		first, err := client.ListCrashSweepSessions(t.Context(), "", 2)
+		require.NoError(t, err)
+		require.Len(t, first, 2)
+		rest, err := client.ListCrashSweepSessions(t.Context(), first[1], 2)
+
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, append(first, rest...))
+	})
+}
+
+func sweepSession(t *testing.T, client *Client) *apiv1.Session {
+	t.Helper()
+	sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
+	session, _, err := client.CreateSession(t.Context(), newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
+	require.NoError(t, err)
+	session, err = markSessionReady(t.Context(), client, session.Id, "runtime.example")
+	require.NoError(t, err)
+	return session
+}
+
+func sweepTask(t *testing.T, client *Client, session *apiv1.Session, state a2a.TaskState, published bool) {
+	t.Helper()
+	task := newSessionTask(uuid.NewString(), "original input")
+	task.ContextID, task.Status.State = session.ContextId, state
+	version, err := client.CreateRuntimeTask(t.Context(), session.Id, taskMutationHash("create"), task, "")
+	require.NoError(t, err)
+	if published {
+		require.NoError(t, client.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+	}
 }

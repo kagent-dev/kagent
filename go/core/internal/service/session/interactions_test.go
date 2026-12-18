@@ -2,8 +2,10 @@ package session
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
@@ -59,7 +62,7 @@ func TestPrepareSendStampsInboundTimeline(t *testing.T) {
 			if test.accepted {
 				tasks.dispatchErr = database.ErrMessageAccepted
 			}
-			service := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), false)
+			service := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), nil, false, false)
 			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("Approved"))
 			message.ID, message.ContextID, message.TaskID = original.ID, id, test.taskID
 			apia2a.SetTimelinePosition(message, time.Unix(1, 0))
@@ -83,6 +86,68 @@ func TestPrepareSendStampsInboundTimeline(t *testing.T) {
 	}
 }
 
+func TestPrepareSendRetriesAcceptedOpening(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		withContext bool
+	}{{"with context", true}, {"without context", false}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Run("Given an accepted opening, when the caller repeats it, assert that only the saved task is returned", func(t *testing.T) {
+				prepared, task, err := retryAcceptedOpening(t, scenario.withContext, "hello")
+				require.NoError(t, err)
+				require.Equal(t, task.ContextID, prepared.Session.ContextId)
+				require.Equal(t, task, prepared.AcceptedTask)
+				require.Equal(t, uuid.Nil, prepared.DispatchID)
+			})
+			t.Run("Given an accepted opening, when the caller changes its text under the same ID, assert that the retry is rejected", func(t *testing.T) {
+				prepared, _, err := retryAcceptedOpening(t, scenario.withContext, "different")
+				require.ErrorIs(t, err, a2atype.ErrInvalidRequest)
+				require.Nil(t, prepared)
+			})
+		})
+	}
+}
+
+func retryAcceptedOpening(t *testing.T, withContext bool, retryText string) (*PreparedSend, *a2atype.Task, error) {
+	t.Helper()
+	ctx := serviceTestContext("alice")
+	agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+	store := &retrySessionStore{serviceTestStore: &serviceTestStore{}}
+	tasks := &interactionTestStore{}
+	service := NewInteractionService(tasks, retryAgentService{}, NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}), nil, false, false)
+	original := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
+	first, err := service.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: original})
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, first.DispatchID)
+	require.NotEmpty(t, original.ContextID)
+	tasks.task = a2atype.NewSubmittedTask(original, original)
+	tasks.dispatchErr = database.ErrMessageAccepted
+	retry := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(retryText))
+	retry.ID = original.ID
+	if withContext {
+		retry.ContextID = original.ContextID
+	}
+	prepared, err := service.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: retry})
+	return prepared, tasks.task, err
+}
+
+type retrySessionStore struct{ *serviceTestStore }
+
+func (s *retrySessionStore) CreateSession(ctx context.Context, session *apiv1.Session, requestID string) (*apiv1.Session, bool, error) {
+	if s.getResult != nil && requestID == s.requestID {
+		return s.getResult, false, nil
+	}
+	session.ContextId = session.Id
+	s.getResult = session
+	return s.serviceTestStore.CreateSession(ctx, session, requestID)
+}
+
+type retryAgentService struct{}
+
+func (retryAgentService) Get(context.Context, types.NamespacedName) (*v1alpha3.Agent, error) {
+	return &v1alpha3.Agent{}, nil
+}
+
 func TestPrepareSendReservesTaskOpeningMessages(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -99,7 +164,7 @@ func TestPrepareSendReservesTaskOpeningMessages(t *testing.T) {
 				Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE,
 				Agent:     &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
 			tasks := &interactionTestStore{task: &a2atype.Task{ID: "task", ContextID: id, Status: a2atype.TaskStatus{State: a2atype.TaskStateInputRequired}}}
-			service := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), false)
+			service := NewInteractionService(tasks, nil, NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), nil, false, false)
 			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
 			message.ID, message.ContextID, message.TaskID = "opening", id, test.taskID
 			_, err := service.PrepareSend(serviceTestContext("alice"), agent, &a2atype.SendMessageRequest{Message: message})
@@ -127,6 +192,15 @@ func (s *interactionTestStore) ListAgentTasks(context.Context, []string, string,
 func (s *interactionTestStore) GetSettledSessionTask(context.Context, string, string, *int) (*a2atype.Task, error) {
 	s.taskReads++
 	return s.task, nil
+}
+
+func (s *interactionTestStore) GetAcceptedMessage(_ context.Context, _, messageID string) (string, *a2atype.Message, error) {
+	for _, message := range s.task.History {
+		if message.ID == messageID {
+			return string(s.task.ID), message, nil
+		}
+	}
+	return "", nil, database.ErrNotFound
 }
 
 func (s *interactionTestStore) GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error) {
@@ -176,7 +250,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 			return err
 		}},
 		{name: "revoke send", verb: auth.VerbCreate, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
-			_, err := s.RevokeSend(ctx, agent, &a2atype.Message{ID: "input", ContextID: id}, uuid.New())
+			_, err := s.RevokeSend(ctx, agent, &a2atype.Message{ID: "input", ContextID: id}, uuid.New(), false)
 			return err
 		}},
 		{name: "get", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
@@ -244,7 +318,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 					sessionStore.getResult = nil
 				}
 				tasks := &interactionTestStore{task: &a2atype.Task{ID: "task", ContextID: id, Status: a2atype.TaskStatus{State: a2atype.TaskStateCompleted}}}
-				service := NewInteractionService(tasks, nil, NewService(sessionStore, authorizer, nil), false)
+				service := NewInteractionService(tasks, nil, NewService(sessionStore, authorizer, nil), nil, false, false)
 				want := test.want
 				_, shared := auth.ShareContextFrom(test.ctx)
 				if shared && operation.verb != auth.VerbGet {
@@ -273,7 +347,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 }
 
 func TestInteractionsRequireAgentForUnfilteredTaskList(t *testing.T) {
-	service := NewInteractionService(nil, nil, nil, false)
+	service := NewInteractionService(nil, nil, nil, nil, false, false)
 	for _, agent := range []types.NamespacedName{
 		{},
 		{Namespace: "team-a"},
@@ -298,7 +372,7 @@ func TestExistingConversationDoesNotRequireCurrentAgentGrant(t *testing.T) {
 			ctx := serviceTestContext("alice")
 			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("continue"))
 			message.ContextID = id
-			_, err := NewInteractionService(nil, nil, sessions, false).messageSession(ctx, agent, message)
+			_, err := NewInteractionService(nil, nil, sessions, nil, false, false).messageSession(ctx, agent, message)
 			if denySession {
 				if !errors.Is(err, a2atype.ErrUnauthorized) {
 					t.Fatalf("error = %v, want Session denial", err)
@@ -334,7 +408,7 @@ func TestScheduledMessageIDPrefixIsReserved(t *testing.T) {
 			sessions := NewService(&serviceTestStore{getResult: stored}, &recordingAuthorizer{}, serviceTestWorkflow{})
 			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("continue"))
 			message.ID, message.ContextID = test.id, id
-			_, err := NewInteractionService(nil, nil, sessions, false).messageSession(test.ctx, agent, message)
+			_, err := NewInteractionService(nil, nil, sessions, nil, false, false).messageSession(test.ctx, agent, message)
 			if test.wantOK {
 				require.NoError(t, err)
 			} else {
@@ -350,7 +424,51 @@ func TestScheduledMessageIDPrefixCannotStartAConversation(t *testing.T) {
 	message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hello"))
 	message.ID = scheduling.MessageIDPrefix + uuid.NewString()
 	agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
-	_, err := NewInteractionService(nil, nil, sessions, false).PrepareSend(serviceTestContext("alice"), agent, &a2atype.SendMessageRequest{Message: message})
+	_, err := NewInteractionService(nil, nil, sessions, nil, false, false).PrepareSend(serviceTestContext("alice"), agent, &a2atype.SendMessageRequest{Message: message})
 	require.ErrorIs(t, err, a2atype.ErrInvalidParams)
 	require.Nil(t, store.createInput)
+}
+
+type pagedInteractionStore struct {
+	*interactionTestStore
+	tasks []*a2atype.Task
+}
+
+func (s *pagedInteractionStore) ListAgentTasks(_ context.Context, _ []string, afterID string, _ a2atype.TaskState, _ *time.Time, limit int, _ *int) ([]*a2atype.Task, int, error) {
+	var page []*a2atype.Task
+	for _, task := range s.tasks {
+		if string(task.ID) > afterID && len(page) < limit {
+			page = append(page, task)
+		}
+	}
+	return page, len(s.tasks), nil
+}
+
+func TestListTasksEndsPageBySize(t *testing.T) {
+	id := uuid.NewString()
+	agent := types.NamespacedName{Namespace: "team-a", Name: "assistant"}
+	stored := &apiv1.Session{Id: id, ContextId: id, Creator: "alice", State: apiv1.RuntimeState_RUNTIME_STATE_READY,
+		Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agent.Namespace, Name: agent.Name}}}
+	// Three 5 MiB tasks: two fit under MaxTaskPageBytes, the third does not.
+	big := strings.Repeat("x", 5<<20)
+	var tasks []*a2atype.Task
+	for _, taskID := range []a2atype.TaskID{"task-1", "task-2", "task-3"} {
+		tasks = append(tasks, &a2atype.Task{ID: taskID, ContextID: id, Artifacts: []*a2atype.Artifact{{ID: "a", Parts: a2atype.ContentParts{a2atype.NewTextPart(big)}}}})
+	}
+	service := NewInteractionService(&pagedInteractionStore{interactionTestStore: &interactionTestStore{}, tasks: tasks}, nil,
+		NewService(&serviceTestStore{getResult: stored}, serviceTestAuthorizer{}, nil), nil, false, false)
+	list := func(token string) *a2atype.ListTasksResponse {
+		response, err := service.ListTasks(serviceTestContext("alice"), agent, &a2atype.ListTasksRequest{ContextID: id, IncludeArtifacts: true, PageToken: token})
+		require.NoError(t, err)
+		return response
+	}
+
+	first := list("")
+	require.Len(t, first.Tasks, 2)
+	require.Equal(t, base64.RawURLEncoding.EncodeToString([]byte("task-2")), first.NextPageToken)
+
+	second := list(first.NextPageToken)
+	require.Len(t, second.Tasks, 1)
+	require.Equal(t, a2atype.TaskID("task-3"), second.Tasks[0].ID)
+	require.Empty(t, second.NextPageToken)
 }

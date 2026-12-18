@@ -18,10 +18,16 @@ package v1alpha3
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
+
+// PromptLibraryLabel marks a same-namespace ConfigMap as a prompt library
+// managed through the PromptTemplate API when set to "true". Any other value,
+// or no label, leaves the ConfigMap outside the API. Prompt template data
+// sources may include any same-namespace ConfigMap, labeled or not.
+const PromptLibraryLabel = "kagent.dev/prompt-library"
 
 // AgentTemplatePromptTemplateSpec enables Go template rendering and ConfigMap includes.
 type AgentTemplatePromptTemplateSpec struct {
@@ -46,12 +52,9 @@ type AgentTemplatePromptSource struct {
 
 // MCPToolBinding binds tools from an authorized MCP server.
 type MCPToolBinding struct {
-	// +kubebuilder:validation:XValidation:rule="self.kind == 'RemoteMCPServer'",message="kind must be RemoteMCPServer"
-	// +kubebuilder:validation:XValidation:rule="!has(self.apiGroup)",message="apiGroup must be omitted"
-	// +kubebuilder:validation:XValidation:rule="size(self.name) > 0 && size(self.name) <= 253",message="name must contain between 1 and 253 characters",fieldPath=".name"
-	// +kubebuilder:validation:XValidation:rule="!has(self.namespace) || size(self.namespace) <= 63",message="namespace must contain at most 63 characters",fieldPath=".namespace"
+	// Server is the MCP server that provides the tools.
 	// +required
-	Server corev1.TypedObjectReference `json:"server"`
+	Server MCPServerReference `json:"server"`
 	// Tools optionally limits which server tools are exposed. An omitted or empty
 	// list exposes every tool. Harnesses that cannot enforce a partial selection
 	// may expose the whole server and report a warning.
@@ -67,6 +70,23 @@ type MCPToolBinding struct {
 	RequireApproval bool `json:"requireApproval,omitempty"`
 }
 
+// SubAgentMode selects how the parent invokes the subagent.
+// +kubebuilder:validation:Enum=Handoff;AsTool
+type SubAgentMode string
+
+const (
+	// SubAgentModeHandoff hands the conversation to the subagent in the
+	// parent's Session. The parent transfers control and the subagent answers in
+	// the same history. It is the default.
+	SubAgentModeHandoff SubAgentMode = "Handoff"
+	// SubAgentModeAsTool calls the subagent as a tool in an ADK session of its
+	// own, seeded with a copy of the parent's state. The subagent never sees the
+	// parent's history, parallel calls cannot interfere, its state writes are not
+	// copied back, and it cannot pause for human input, so its MCP tools cannot
+	// require approval. An MCP URL elicitation fails the call.
+	SubAgentModeAsTool SubAgentMode = "AsTool"
+)
+
 // SubAgentToolBinding exposes a same-namespace AgentTemplate as a logical tool.
 type SubAgentToolBinding struct {
 	// +kubebuilder:validation:MinLength=1
@@ -80,6 +100,13 @@ type SubAgentToolBinding struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != ''",message="templateRef.name must not be empty"
 	// +required
 	TemplateRef *corev1.LocalObjectReference `json:"templateRef"`
+	// Mode selects how the parent runs the subagent. Omitting it selects Handoff.
+	// AsTool returns each call's result to the parent from a fresh in-memory ADK
+	// session in the same Actor. An MCP request for URL elicitation fails the
+	// call. The Go ADK implements this mode. BYO images
+	// must implement the binding themselves.
+	// +optional
+	Mode SubAgentMode `json:"mode,omitempty"`
 
 	// Deferred until Dedicated subagents can create and invoke their own Session.
 	// AgentRef *corev1.LocalObjectReference `json:"agentRef,omitempty"`
@@ -176,9 +203,8 @@ type PluginBundle struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.outputSchemaStrict) || !self.outputSchemaStrict || has(self.outputSchema) || has(self.outputSchemaFrom)",message="outputSchemaStrict requires outputSchema or outputSchemaFrom"
 type AgentTemplateSpec struct {
 	// ModelConfig is required by managed harnesses and optional for BYO harnesses.
-	// +kubebuilder:validation:XValidation:rule="has(self.name) && self.name != ''",message="name must not be empty"
 	// +optional
-	ModelConfig *ObjectReference `json:"modelConfig,omitempty"`
+	ModelConfig *ModelConfigReference `json:"modelConfig,omitempty"`
 	// +optional
 	Description string `json:"description,omitempty"`
 	// +optional

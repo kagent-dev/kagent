@@ -13,7 +13,8 @@ import (
 
 type recordingLLM struct{ got *model.LLMRequest }
 
-func (r *recordingLLM) Name() string { return "recording" }
+func (r *recordingLLM) Name() string                     { return "recording" }
+func (r *recordingLLM) Capabilities() model.Capabilities { return model.Capabilities{} }
 
 func (r *recordingLLM) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
 	r.got = req

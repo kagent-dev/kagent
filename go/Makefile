@@ -130,6 +130,8 @@ test: setup-envtest ## Run all unit tests.
 # KIND_CLUSTER_NAME to target a differently-named kind cluster.
 KIND_CLUSTER_NAME ?= kagent
 E2E_PARALLEL ?= 2
+# Extra go test flags, for example E2E_FLAGS='-skip=^TestExclusive'.
+E2E_FLAGS ?=
 
 .PHONY: e2e
 e2e: core/bin/kagent-local ## Run end-to-end tests.
@@ -141,7 +143,7 @@ e2e: core/bin/kagent-local ## Run end-to-end tests.
 	  kubeconfig=$$(mktemp); \
 	  trap 'rm -f "$$kubeconfig"' EXIT; \
 	  kind get kubeconfig --name $(KIND_CLUSTER_NAME) > "$$kubeconfig"; \
-	  KAGENT_E2E_CLI=$(CURDIR)/core/bin/kagent-local KUBECONFIG="$$kubeconfig" go test -v github.com/kagent-dev/kagent/go/core/test/e2e -parallel $(E2E_PARALLEL) -count=1 -timeout=30m
+	  KAGENT_E2E_CLI=$(CURDIR)/core/bin/kagent-local KUBECONFIG="$$kubeconfig" go test -v github.com/kagent-dev/kagent/go/core/test/e2e $(E2E_FLAGS) -parallel $(E2E_PARALLEL) -count=1 -timeout=30m
 
 ##@ Dependencies
 
@@ -157,7 +159,8 @@ ENVTEST ?= go tool setup-envtest
 
 ## Envtest Assets
 # ENVTEST_K8S_VERSION is the Kubernetes version used to set up envtest binaries (for example, 1.31).
-ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
+# Pinned to 1.37: no 1.38 envtest binaries are published yet. Restore the k8s.io/api lookup once they are.
+ENVTEST_K8S_VERSION ?= 1.37
 
 .PHONY: controller-gen
 controller-gen: ## Verify the controller-gen Go tool dependency.

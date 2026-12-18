@@ -1,10 +1,15 @@
-import { Alert, Button, Card, Descriptions, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Descriptions, Space, Typography } from "antd";
+import { DataPill } from "@/components/form/DataPill";
 import { useTheme } from "@emotion/react";
-import { ArrowLeft } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
-import { ToolServerTools } from "@/components/mcp/ToolServerTools";
-import { paths } from "@/router/routes";
+import { resourceIcons } from "@/components/common/resourceIcons";
+import { inlineLink } from "@/components/common/linkStyles";
+import { ToolList } from "@/components/mcp/ToolList";
+import { ReturnBackLink } from "@/components/form/BackLink";
+import { useGoBack } from "@/router/backLink";
+import { mcpServerTo, paths } from "@/router/routes";
+import { ResourceLink } from "@/components/common/ResourceLink";
 import { parseRef, useMcpServers, type DiscoveredTool, type ToolServerResponse } from "@/api";
 
 const { Text } = Typography;
@@ -66,34 +71,29 @@ export function AppDetailPage() {
   const serverName = searchParams.get("server") ?? "";
 
   const servers = useMcpServers();
+  const back = useGoBack({ to: paths.mcpServers, label: "MCP servers" });
   const matches = servers.error
     ? []
     : findApp(servers.data ?? [], appName, namespace, serverName);
   const match = matches.length === 1 ? matches[0] : undefined;
 
   return (
+    <>
+    <ReturnBackLink back={back} testId="app-back" />
     <PageFrame
       title={appName || "App"}
+      kind={appName ? "App" : undefined}
+      icon={resourceIcons.mcpServer}
       description={match ? `Tool on ${match.server.ref}` : "MCP app detail."}
       actions={
-        <Button onClick={() => void servers.refresh()} loading={servers.isValidating}>
-          Refresh
-        </Button>
+        <Space size={8}>
+          <Button onClick={() => void servers.refresh()} loading={servers.isValidating}>
+            Refresh
+          </Button>
+        </Space>
       }
     >
       <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
-        <Link
-          to={paths.mcpServers}
-          css={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: theme.space(2),
-            color: theme.color.textMuted,
-          }}
-        >
-          <ArrowLeft size={16} aria-hidden />
-          Back to MCP servers
-        </Link>
 
         {servers.error ? (
           <Alert
@@ -152,6 +152,7 @@ export function AppDetailPage() {
                     return (
                       <li key={server.ref}>
                         <Link
+                          css={inlineLink(theme)}
                           to={`${paths.appDetail.replace(":appName", encodeURIComponent(appName))}?ns=${encodeURIComponent(ref.namespace)}&server=${encodeURIComponent(ref.name)}`}
                         >
                           {server.ref}
@@ -178,11 +179,24 @@ export function AppDetailPage() {
                     label: "Description",
                     children: match.tool.description || "—",
                   },
-                  { key: "server", label: "Server", children: match.server.ref },
+                  {
+                    key: "server",
+                    label: "Server",
+                    children: (
+                      <ResourceLink
+                        mono
+                        to={mcpServerTo({ ...parseRef(match.server.ref), groupKind: match.server.groupKind })}
+                        icon={resourceIcons.mcpServer}
+                        data-testid="app-server-link"
+                      >
+                        {match.server.ref}
+                      </ResourceLink>
+                    ),
+                  },
                   {
                     key: "kind",
                     label: "Server kind",
-                    children: <Tag>{match.server.groupKind.split(".")[0]}</Tag>,
+                    children: <DataPill>{match.server.groupKind.split(".")[0]}</DataPill>,
                   },
                 ]}
               />
@@ -200,15 +214,17 @@ export function AppDetailPage() {
               title={`Other tools on ${match.server.ref}`}
               data-testid="app-detail-siblings"
             >
-              <ToolServerTools
+              <ToolList
                 tools={match.server.discoveredTools.filter(
                   (tool) => tool.name !== match.tool.name,
                 )}
+                toolTo={(tool) => mcpServerTo({ ...parseRef(match.server.ref), groupKind: match.server.groupKind }, tool.name)}
               />
             </Card>
           </>
         ) : null}
       </Space>
     </PageFrame>
+    </>
   );
 }

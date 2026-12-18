@@ -1,6 +1,6 @@
 import { test, expect } from "../../fixtures/test";
 import { tick } from "../../helpers/controls";
-import { LIFECYCLE_TIMEOUT, optionNamed, pressUntil } from "../../helpers/resource";
+import { LIFECYCLE_TIMEOUT, anyDialog, optionNamed, pressOnce, pressUntil } from "../../helpers/resource";
 
 /**
  * Schedules — the whole life of one, in a single journey.
@@ -106,7 +106,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     const conversation = page.getByTestId("execution-conversation").first();
     await expect(conversation).toHaveAttribute(
       "href",
-      "/agents/6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44/chat",
+      "/agents/6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44/conversation",
     );
     await expect(conversation.locator("svg")).toHaveCount(1);
   });
@@ -141,7 +141,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     // is what this pins: the click would then unfold the row on the way out, and only
     // this assertion would notice.
     await row.getByTestId("execution-conversation").click();
-    await expect(page).toHaveURL("/agents/6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44/chat");
+    await expect(page).toHaveURL("/agents/6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44/conversation");
     await expect(page.getByTestId("execution-detail")).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(`/schedules/${SEEDED}`);
@@ -196,7 +196,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
 
     // The header keeps the four reversible controls and none of the destructive one.
     await expect(
-      page.getByRole("button", { name: /^(Run|Pause|Resume|Edit|Refresh)$/ }),
+      page.getByRole("button", { name: /^(Run|Pause|Resume|Edit|Refresh schedule)$/ }),
     ).toHaveCount(4);
     await expect(page.getByRole("button", { name: /^Delete/ })).toHaveCount(1);
   });
@@ -223,8 +223,9 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await page.getByTestId("schedule-submit").click();
     await expect(page).toHaveURL(`/schedules/${SEEDED}`);
     await expect(page.getByTestId("schedule-meta")).toContainText(
-      "Custom: 0 9-17 * * 1-5",
+      "Weekdays, hourly from 09:00 to 17:00",
     );
+    await expect(page.getByRole("link", { name: "New schedule from this" })).toHaveAttribute("href", `/schedules/new?from=${SEEDED}`);
   });
 
   await test.step("9. pausing suppresses the cron, and Run still invokes it by hand", async () => {
@@ -251,8 +252,23 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     ).toBeVisible();
     await expect(page.getByTestId("schedule-history")).toHaveCount(0);
 
-    await page.getByTestId("schedule-submit").click();
+    // Create is held back beside a note; Enter in a field flags every problem instead.
+    await expect(page.getByTestId("schedule-submit")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("schedule-blocked")).toContainText("Choose an agent.");
+    await page.getByTestId("schedule-name").press("Enter");
     await expect(page.getByText("Choose an agent.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Enter a prompt.", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("schedule-form-error")).toHaveCount(0);
+    await expect(page).toHaveURL("/schedules/new");
+
+    // Leaving a dirty form asks first; Keep editing stays.
+    await page.getByTestId("schedule-prompt").fill("Draft");
+    await page.getByTestId("schedule-cancel").click();
+    await expect(page.getByTestId("schedule-discard-modal")).toBeVisible();
+    await pressOnce(page.getByRole("button", { name: "Keep editing" }));
+    // A closing modal still traps focus, so a fill before it is gone types into the dialog.
+    await expect(anyDialog(page)).toBeHidden();
+    await expect(page).toHaveURL("/schedules/new");
   });
 
   await test.step("11. a filled-in schedule is created and lands on its own page", async () => {
@@ -277,7 +293,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     );
 
     await page.getByTestId("schedule-prompt").fill("Check the probe.");
-    await page.getByTestId("schedule-timeout").fill("120");
+    // The 900-second default reads as 15 minutes, so 2 is two minutes.
+    await page.getByTestId("schedule-timeout").fill("2");
 
     // Enabled by default, and the sentence underneath changes with it — which is the
     // only thing on screen that says whether creating this starts it running.
@@ -292,14 +309,14 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
 
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: CREATED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${CREATED}`, exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("schedule-meta")).toContainText(
       "Weekly on Monday, Wednesday at 08:00",
     );
     // The record below the header, not the pills beside the name: `schedule-meta`
     // carries the cadence and the clock, and the timeout is one of its fields.
-    await expect(page.getByTestId("schedule-detail")).toContainText("120 seconds");
+    await expect(page.getByTestId("schedule-detail")).toContainText("2 minutes");
   });
 
   await test.step("12. the list is the proof, with one more row", async () => {
@@ -312,7 +329,8 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
   await test.step("13. an edit from the list renames it, rather than duplicating it", async () => {
     const before = await rows.count();
 
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await page.getByTestId(`row-actions-${CREATED}`).click();
+    await page.getByTestId(`row-edit-${CREATED}`).click();
     await expect(
       page.getByRole("heading", { name: `Edit ${CREATED}`, exact: true }),
     ).toBeVisible();
@@ -343,34 +361,33 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
     await page.keyboard.press("Escape");
     await page.getByTestId("schedule-submit").click();
     await expect(
-      page.getByRole("heading", { name: RENAMED, exact: true }),
+      page.getByRole("heading", { name: `Schedule: ${RENAMED}`, exact: true }),
     ).toBeVisible();
 
     await page.getByTestId("schedule-back").click();
     await expect(rowNamed(RENAMED)).toHaveCount(1);
-    await expect(rowNamed(RENAMED)).toContainText("Europe/Berlin");
+    // The list abbreviates Europe/Berlin, as CET or CEST by season.
+    await expect(rowNamed(RENAMED).getByTestId("schedule-zone")).toHaveText(/^CES?T$/);
     // Renamed, not duplicated.
     await expect(rowNamed(CREATED)).toHaveCount(0);
     await expect(rows).toHaveCount(before);
   });
 
-  await test.step("14. deleting asks first, navigates nowhere, and Keep leaves it", async () => {
-    await page
-      .getByRole("button", { name: `Delete schedule ${RENAMED}`, exact: true })
-      .click();
-    await expect(page.getByRole("button", { name: "Keep", exact: true })).toBeVisible();
+  await test.step("14. deleting asks first, navigates nowhere, and Cancel leaves it", async () => {
+    await page.getByTestId(`row-actions-${RENAMED}`).click();
+    await page.getByTestId(`row-delete-${RENAMED}`).click();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/schedules(\?.*)?$/);
-    await pressUntil(page.getByRole("button", { name: "Keep", exact: true }), () =>
-      expect(page.getByRole("button", { name: "Keep", exact: true })).toBeHidden(),
+    await pressUntil(page.getByRole("button", { name: "Cancel", exact: true }), () =>
+      expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeHidden(),
     );
     await expect(rowNamed(RENAMED)).toHaveCount(1);
   });
 
-  await test.step("15. and the delete on its own page asks in a modal, which Keep dismisses", async () => {
+  await test.step("15. and the delete on its own page asks in a modal, which Cancel dismisses", async () => {
     /*
-     * The other delete surface, and a different control: the list asks in a popconfirm
-     * beside the row, while the page about one schedule asks in a modal from its danger
-     * zone. Both are reached here rather than only the list one, because the two are
+     * The other delete surface, and a different control: the list asks from the row, while the page about one
+     * schedule asks from its danger zone. Both are reached here rather than only the list one, because the two are
      * separate call sites and it is the page-level one that carries the sentence saying
      * what deleting costs.
      */
@@ -388,7 +405,7 @@ test("schedules: a schedule is created, read, run, changed and deleted", async (
       exact: true,
     });
     await expect(confirmation).toContainText("Stops future executions.");
-    await pressUntil(confirmation.getByRole("button", { name: "Keep", exact: true }), () =>
+    await pressUntil(confirmation.getByRole("button", { name: "Cancel", exact: true }), () =>
       expect(confirmation).toBeHidden(),
     );
     // Still usable afterwards, so a dismissed confirmation leaves no disabled page.

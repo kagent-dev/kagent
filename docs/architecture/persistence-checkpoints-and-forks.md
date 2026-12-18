@@ -14,7 +14,7 @@ The core PostgreSQL records are:
 | --- | --- |
 | `runtime_revision` | Immutable compiled input and ate-api identity |
 | `agent_definition` | Agent status and latest successful revision |
-| `session` | Conversation identity, pinned revision, lifecycle phase, and Actor identity |
+| `session` | Conversation identity, pinned revision, a pending upgrade's target revision, lifecycle phase, and Actor identity |
 | `session_share` | Session authorization grants |
 | `a2a_context` | Durable history scope and its wire A2A context binding |
 | `session_task` | Rebuildable current A2A task state and query indexes |
@@ -150,6 +150,18 @@ message-only replies also record their explicit status transition. Live persiste
 and replay use the same protobuf reducer, preserving opaque fields in unchanged
 subtrees. Event writes and task-view updates commit atomically. Runtime boundaries
 are retained on their final task events so the task's snapshot index is rebuildable.
+
+A streamed artifact update saved without its task (see
+`sessions.incrementalArtifactSaves`) is the exception to rewriting the task view:
+the controller stores only its event, so a chunk costs its own size rather than the
+size of the task so far. `session_task` records the event sequence its stored
+task is current through and the artifact IDs of the task including the updates
+since, which is enough to reject an append to an artifact the task lacks. Every
+read applies the updates saved since to the stored task with the same reducer,
+and the next save of the task — any status change — writes the result and clears
+the marker. A release that predates the marker reads the stored task alone, which
+is why the setting is disabled, and running turns left to finish, before a
+rollback.
 
 Forks rewrite public identities while copying event payloads. Private mutation
 receipts, settlement acknowledgements, and idle lifecycle claims are not inherited.

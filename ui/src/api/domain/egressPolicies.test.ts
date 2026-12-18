@@ -3,15 +3,18 @@ import type { Agent } from "./agents";
 import type { SandboxTemplate } from "./sandboxTemplates";
 import {
   appliedState,
+  credentialSources,
   destinationProblems,
+  destinationRules,
   policyUsers,
   specProblems,
-  type EgressAuthentication,
+  type EgressRule,
   type EgressDestination,
+  type EgressPolicy,
 } from "./egressPolicies";
 
 const secret = { name: "auth", key: "token" };
-const bearer: EgressAuthentication = { header: "Authorization", prefix: "Bearer ", secretKeyRef: secret };
+const bearer: EgressRule = { header: "Authorization", prefix: "Bearer ", secretKeyRef: secret };
 
 // The same cases as `go/api/v1alpha3/egresspolicy_cel_test.go`, so the form and the CRD agree.
 describe("destinationProblems", () => {
@@ -29,6 +32,16 @@ describe("destinationProblems", () => {
     ["empty auth", { origin: "https://api.example.com", authentication: { header: "" } }, true],
     ["missing header", { origin: "https://api.example.com", authentication: { header: "", secretKeyRef: secret } }, true],
     ["both credentials", { origin: "https://api.example.com", authentication: { ...bearer, actorJwt: { audiences: ["api"] } } }, true],
+    ["credential provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, false],
+    ["credential provider and Secret", { origin: "https://api.example.com", authentication: { header: "Authorization", secretKeyRef: secret, credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
+    ["credential provider and actor JWT", { origin: "https://api.example.com", authentication: { header: "Authorization", actorJwt: { audiences: ["api"] }, credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
+    ["Kubernetes Secret provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "k8s.io", path: "default/other/secret/key" } } }, true],
+    ["kagent provider", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "caller-token.kagent.dev", path: "token" } } }, true],
+    ["provider with a port", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com:8443", path: "token" } } }, true],
+    ["provider without a path", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "" } } }, true],
+    ["provider path leaving the namespace", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "../other/token" } } }, true],
+    ["absolute provider path", { origin: "https://api.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "/token" } } }, true],
+    ["wildcard credential provider", { origin: "https://*.example.com", authentication: { header: "Authorization", credentialProvider: { name: "github-app.example.com", path: "my-org/token" } } }, true],
     ["path", { origin: "https://api.example.com/v1" }, true],
     ["userinfo", { origin: "https://user@api.example.com" }, true],
     ["query", { origin: "https://api.example.com?" }, true],
@@ -72,6 +85,59 @@ describe("destinationProblems", () => {
     ["a long lifetime", { audiences: ["api"], expirationSeconds: 3601 }],
   ])("refuses an Actor JWT with %s", (_name, actorJwt) => {
     expect(destinationProblems({ origin: "https://api.example.com", authentication: { header: "Authorization", actorJwt } })).not.toEqual([]);
+  });
+});
+
+// The rules cases from `TestEgressPolicyCEL` in `go/api/v1alpha3/egresspolicy_cel_test.go`.
+describe("destinationProblems with rules", () => {
+  const apiKey: EgressRule = { header: "X-API-Key", secretKeyRef: secret };
+  const origin = "https://api.example.com";
+  const tooMany = Array.from({ length: 17 }, (_, n) => ({ header: `X-Key-${n}`, secretKeyRef: secret }));
+
+  it.each<[string, EgressDestination, boolean]>([
+    ["multiple headers", { origin, rules: [bearer, apiKey] }, false],
+    ["single-entry list", { origin, rules: [apiKey] }, false],
+    ["sixteen rules", { origin, rules: tooMany.slice(0, 16) }, false],
+    ["duplicate header ignoring case", { origin, rules: [bearer, { header: "authorization", secretKeyRef: secret }] }, true],
+    ["wildcard rules", { origin: "https://*.example.com", rules: [apiKey] }, true],
+    ["both auth fields", { origin, authentication: bearer, rules: [apiKey] }, true],
+    ["too many rules", { origin, rules: tooMany }, true],
+    ["protected header in list", { origin, rules: [apiKey, { header: "Host", secretKeyRef: secret }] }, true],
+    ["two credentials in one entry", { origin, rules: [{ ...apiKey, actorJwt: { audiences: ["service"] } }] }, true],
+    ["empty list", { origin, rules: [] }, true],
+  ])("%s", (_name, destination, reject) => {
+    expect(destinationProblems(destination).length > 0).toBe(reject);
+  });
+
+  it("names the repeated header once, on the rule that repeats it", () => {
+    expect(destinationProblems({ origin, rules: [bearer, apiKey, { header: "x-api-key", actorJwt: { audiences: ["api"] } }] })).toEqual([
+      "Another rule already sets the x-api-key header.",
+    ]);
+  });
+});
+
+describe("destinationRules", () => {
+  it("reads rules, then the deprecated authentication, then nothing", () => {
+    expect(destinationRules({ origin: "https://a.example.com", rules: [bearer] })).toEqual([bearer]);
+    expect(destinationRules({ origin: "https://a.example.com", authentication: bearer })).toEqual([bearer]);
+    expect(destinationRules({ origin: "https://a.example.com" })).toEqual([]);
+  });
+});
+
+describe("credentialSources", () => {
+  it("counts every rule of every destination, legacy authentication included", () => {
+    const policy = (destinations: EgressDestination[]): EgressPolicy => ({
+      ref: "kagent/p",
+      namespace: "kagent",
+      name: "p",
+      resource: { metadata: { name: "p", namespace: "kagent" }, spec: { destinations } },
+    });
+    expect(credentialSources(policy([{ origin: "https://a.example.com", rules: [{ header: "A", actorJwt: { audiences: ["a"] } }, bearer] }]))).toEqual([
+      "secret",
+      "actorJwt",
+    ]);
+    expect(credentialSources(policy([{ origin: "https://a.example.com", authentication: bearer }]))).toEqual(["secret"]);
+    expect(credentialSources(policy([{ origin: "https://a.example.com" }]))).toEqual([]);
   });
 });
 
@@ -124,6 +190,12 @@ describe("policyUsers", () => {
       { kind: "Agent", namespace: "kagent", name: "zeta", applied: "applied" },
       { kind: "SandboxTemplate", namespace: "kagent", name: "box", applied: "notReported" },
     ]);
+  });
+
+  it("ignores a reference to another kind with the policy's name", () => {
+    const owner = agent("kagent", "custom", []);
+    owner.resource.spec.egressPolicyRefs = [{ group: "example.com", kind: "Grant", name: "github" }];
+    expect(policyUsers({ namespace: "kagent", name: "github" }, [owner], [])).toEqual([]);
   });
 
   it("reports a missing condition as not reported rather than applied", () => {

@@ -12,8 +12,9 @@ import {
   chooseFilter,
   clickRefresh,
   confirmDelete,
-  confirmation,
+  dialog,
   expectRequired,
+  rowAction,
   selectOption,
 } from "../../helpers/resource";
 import { operationCalls, rpc } from "../../helpers/mockCalls";
@@ -160,16 +161,33 @@ test("models: a configuration is created, read, changed and deleted", async ({
      * would pass on a form that marked every field.
      */
     await expectRequired(page, {
-      marked: ["Provider", "Model", "Name", "Namespace", "API key"],
-      // A radio group that arrives with a choice already made cannot be missing one.
-      unmarked: ["Authentication"],
+      marked: ["Provider", "Provider model", "Namespace", "Authentication", "API key"],
+      unmarked: ["Display name"],
     });
+    await expect(page.getByTestId("model-namespace")).toHaveClass(/ant-select/);
+
+    // Create is held back; an empty required field is flagged once it is left.
+    await expect(page.getByTestId("model-submit")).toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("model-provider").getByRole("combobox").focus();
+    await page.getByTestId("model-provider").getByRole("combobox").blur();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("Choose a provider.")).toBeVisible();
+
+    // Refresh is an icon-only button, named by its label and its tooltip.
+    const refresh = page.getByTestId("model-fetch");
+    await expect(refresh).toHaveAccessibleName("Refresh models");
+    await refresh.hover();
+    await expect(page.getByRole("tooltip", { name: "Refresh models" })).toBeVisible();
+    await refresh.click();
+    await expect(page.getByTestId("model-provider")).toBeEnabled();
   });
 
   await test.step("6. a filled-in configuration is created and appears on the list", async () => {
     // The provider is picked by the name a reader sees, which is not the enum the
     // draft stores: `providerDisplayName` turns `AmazonBedrock` into "AWS Bedrock".
     await selectOption(page, "model-provider", "Anthropic");
+    // The chosen provider keeps its logo beside its name.
+    await expect(page.getByTestId("model-provider").getByTestId("provider-logo")).toBeVisible();
+    await expect(page.getByTestId("model-provider")).toContainText("Anthropic");
 
     // The model is an AutoComplete, not a Select — the test id is on the wrapper and
     // the caret goes in the input inside it. Typed rather than picked, because the
@@ -185,6 +203,17 @@ test("models: a configuration is created, read, changed and deleted", async ({
     await selectOption(page, "model-namespace", "kagent");
     await page.getByTestId("model-api-key").fill("sk-not-a-real-key");
 
+    // Headers are a compact two-column list: column titles once, no per-row title.
+    await page.getByTestId("model-advanced").getByText("Advanced (headers, TLS)").click();
+    await page.getByTestId("model-headers-add").click();
+    const headers = page.getByTestId("model-headers");
+    await expect(headers.getByRole("textbox", { name: "Header name 1" })).toBeFocused();
+    await expect(headers.getByRole("textbox", { name: "Value 1" })).toHaveAttribute("placeholder", "Value");
+    await expect(headers.getByText("Header 1", { exact: true })).toHaveCount(0);
+    await headers.getByRole("textbox", { name: "Header name 1" }).fill("X-Team");
+    await headers.getByRole("button", { name: "Remove header X-Team" }).click();
+    await expect(headers.getByTestId("model-headers-row")).toHaveCount(0);
+
     await page.getByTestId("model-submit").click();
     await page.waitForURL(/\/models(\?|$)/, { timeout: 30_000 });
 
@@ -198,7 +227,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
   });
 
   await test.step("7. the edit form opens on what was saved, not on a blank draft", async () => {
-    await page.getByTestId(`edit-${CREATED}`).click();
+    await rowAction(page, `kagent/${CREATED}`, "edit");
     await page.waitForURL(new RegExp(`/models/kagent/${CREATED}/edit$`));
     await expectSettled(page);
 
@@ -211,6 +240,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
      * it would write a resource nothing else in the cluster is pointing at.
      */
     await expect(page.getByTestId("model-name")).toBeDisabled();
+    await expect(page.getByTestId("model-namespace")).toHaveClass(/ant-select-disabled/);
     await expect(page.getByTestId("model-model").locator("input")).toBeDisabled();
 
     /*
@@ -228,8 +258,8 @@ test("models: a configuration is created, read, changed and deleted", async ({
       .getByText("API key", { exact: true })
       .click();
     await expectRequired(page, {
-      marked: ["Name", "Namespace"],
-      unmarked: ["API key (leave blank to keep existing)"],
+      marked: ["Namespace"],
+      unmarked: ["Display name"],
     });
   });
 
@@ -253,13 +283,48 @@ test("models: a configuration is created, read, changed and deleted", async ({
     await expect(dataRows(page)).toHaveCount(SEEDED.length + 1);
   });
 
-  await test.step("9. deleting asks first, and Keep leaves it alone", async () => {
-    await page.getByTestId(`delete-${CREATED}`).click();
-    const prompt = confirmation(page);
+  await test.step("8a. a row opens a read-only details page, and Edit opens the form", async () => {
+    await page.getByTestId(`model-link-${CREATED}`).click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}$`));
+    await expectSettled(page);
+
+    const details = page.getByTestId("model-details");
+    await expect(details).toContainText("claude-sonnet-4");
+    await expect(page.getByTestId("model-detail-secret")).toHaveText("kagent-anthropic");
+    // Nothing to type into, and no Save waiting.
+    await expect(details.locator("input, textarea")).toHaveCount(0);
+    await expect(page.getByTestId("model-submit")).toHaveCount(0);
+
+    await page.getByTestId("model-edit").click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}/edit$`));
+    await expect(page.getByTestId("model-name")).toHaveValue(CREATED);
+    // Cancel returns to the details page it came from, not the list.
+    await page.getByTestId("model-cancel").click();
+    await page.waitForURL(new RegExp(`/models/kagent/${CREATED}$`));
+    await expect(page.getByTestId("form-back-link")).toHaveText("Models");
+    await page.getByTestId("form-back-link").click();
+    await page.waitForURL(/\/models(\?|$)/);
+    await expect(rowNamed(page, CREATED)).toHaveCount(1);
+  });
+
+  await test.step("8b. create from this opens the form filled from the row, under a new name", async () => {
+    await rowAction(page, `kagent/${CREATED}`, "copy");
+    await page.waitForURL(new RegExp(`/models/new\\?from=kagent%2F${CREATED}$`));
+    await expect(page.getByTestId("model-name")).toHaveValue(`${CREATED}-copy`);
+    await expect(page.getByTestId("model-api-key-secret")).toHaveValue("kagent-anthropic");
+    await page.getByTestId("model-cancel").click();
+    await page.waitForURL(/\/models(\?|$)/);
+    await expect(rowNamed(page, CREATED)).toHaveCount(1);
+  });
+
+  await test.step("9. deleting asks first, and Cancel leaves it alone", async () => {
+    await page.getByTestId(`row-actions-kagent/${CREATED}`).click();
+    await page.getByTestId(`row-delete-kagent/${CREATED}`).click();
+    const prompt = dialog(page);
     // The confirmation names the row. "Delete this model configuration?" is no help
     // in a table of five of them, and *which* is the one question the reader has.
     await expect(prompt).toContainText(CREATED);
-    await prompt.getByRole("button", { name: "Keep" }).click();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
     await expect(rowNamed(page, CREATED)).toHaveCount(1);
     // Waited out rather than assumed gone: the dialog stays visible while it animates
     // away, and the next step's click would land on it.
@@ -267,7 +332,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
   });
 
   await test.step("10. confirming removes that row and leaves the rest", async () => {
-    await confirmDelete(page, CREATED);
+    await confirmDelete(page, `kagent/${CREATED}`, { fromMenu: true });
 
     await expect(rowNamed(page, CREATED)).toHaveCount(0, { timeout: 30_000 });
     // "Gone" has to mean that one rather than the read: a list that failed to reload
@@ -293,7 +358,7 @@ test("models: a configuration is created, read, changed and deleted", async ({
 
     await page.getByTestId("model-submit").click();
     await page.waitForURL(/\/models(\?|$)/, { timeout: 30_000 });
-    await page.getByTestId(`edit-${name}`).click();
+    await rowAction(page, `kagent/${name}`, "edit");
     await page.waitForURL(new RegExp(`/models/kagent/${name}/edit$`));
     await expectSettled(page);
 

@@ -1,20 +1,26 @@
 import {
+  credentialSource,
   destinationProblems,
+  destinationRules,
+  originProblems,
+  ruleListProblems,
+  ruleProblemsAt,
   specProblems,
+  type EgressRule,
   type EgressDestination,
   type EgressPolicy,
   type EgressPolicyResource,
 } from "@/api/domain/egressPolicies";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { DEFAULT_NAMESPACE, isValidResourceName } from "@/components/common/resourceName";
+import type { FieldIssue } from "@/components/form/useSubmitValidation";
 import { egressCopy } from "./egressPolicyCopy";
 
-export type AuthChoice = "none" | "secret" | "actorJwt";
+export type AuthChoice = "none" | "secret" | "actorJwt" | "credentialProvider";
 
-/** One destination as the form edits it: every field a string, auth as a choice. */
-export interface DestinationDraft {
+/** One rule as the form edits it: every field a string, the credential as a choice. */
+export interface RuleDraft {
   id: number;
-  origin: string;
   auth: AuthChoice;
   header: string;
   prefix: string;
@@ -22,6 +28,15 @@ export interface DestinationDraft {
   secretKey: string;
   audiences: string[];
   expirationSeconds: string;
+  providerName: string;
+  providerPath: string;
+}
+
+/** One destination as the form edits it. It always has at least one rule card; a card left on "none" sets nothing. */
+export interface DestinationDraft {
+  id: number;
+  origin: string;
+  rules: RuleDraft[];
 }
 
 export interface EgressPolicyDraft {
@@ -30,12 +45,12 @@ export interface EgressPolicyDraft {
   destinations: DestinationDraft[];
 }
 
+// Rows and rules share one sequence, so an id never names both.
 let nextId = 1;
 
-export function emptyDestination(): DestinationDraft {
+export function emptyRule(): RuleDraft {
   return {
     id: nextId++,
-    origin: "",
     auth: "none",
     header: "",
     prefix: "",
@@ -43,52 +58,74 @@ export function emptyDestination(): DestinationDraft {
     secretKey: "",
     audiences: [],
     expirationSeconds: "",
+    providerName: "",
+    providerPath: "",
   };
+}
+
+export function emptyDestination(): DestinationDraft {
+  return { id: nextId++, origin: "", rules: [emptyRule()] };
 }
 
 export function emptyPolicyDraft(namespace = DEFAULT_NAMESPACE): EgressPolicyDraft {
   return { name: "", namespace, destinations: [emptyDestination()] };
 }
 
+function ruleDraft(rule: EgressRule): RuleDraft {
+  return {
+    ...emptyRule(),
+    auth: credentialSource(rule) ?? "none",
+    header: rule.header,
+    prefix: rule.prefix ?? "",
+    secretName: rule.secretKeyRef?.name ?? "",
+    secretKey: rule.secretKeyRef?.key ?? "",
+    audiences: rule.actorJwt?.audiences ?? [],
+    expirationSeconds: rule.actorJwt?.expirationSeconds?.toString() ?? "",
+    providerName: rule.credentialProvider?.name ?? "",
+    providerPath: rule.credentialProvider?.path ?? "",
+  };
+}
+
+/** A policy as the form edits it. The deprecated `authentication` loads as the first rule. */
 export function draftFromPolicy(policy: EgressPolicy): EgressPolicyDraft {
   return {
     name: policy.name,
     namespace: policy.namespace,
-    destinations: policy.resource.spec.destinations.map(({ origin, authentication: auth }) => ({
-      ...emptyDestination(),
-      origin,
-      auth: auth?.secretKeyRef ? "secret" : auth?.actorJwt ? "actorJwt" : "none",
-      header: auth?.header ?? "",
-      prefix: auth?.prefix ?? "",
-      secretName: auth?.secretKeyRef?.name ?? "",
-      secretKey: auth?.secretKeyRef?.key ?? "",
-      audiences: auth?.actorJwt?.audiences ?? [],
-      expirationSeconds: auth?.actorJwt?.expirationSeconds?.toString() ?? "",
-    })),
+    destinations: policy.resource.spec.destinations.map((destination) => {
+      const rules = destinationRules(destination);
+      return { ...emptyDestination(), origin: destination.origin, rules: rules.length ? rules.map(ruleDraft) : [emptyRule()] };
+    }),
   };
 }
 
-/** The CRD destination a draft row stands for. Origins and headers are trimmed. */
-export function destinationFromDraft(row: DestinationDraft): EgressDestination {
-  const origin = row.origin.trim();
-  if (row.auth === "none") return { origin };
-  const seconds = row.expirationSeconds.trim();
+/** The rule cards that set a credential, in order. */
+export const credentialRules = (row: DestinationDraft) => row.rules.filter((rule) => rule.auth !== "none");
+
+/** The CRD rule a credential card stands for. Headers and names are trimmed. */
+export function ruleFromDraft(rule: RuleDraft): EgressRule {
+  const seconds = rule.expirationSeconds.trim();
   return {
-    origin,
-    authentication: {
-      header: row.header.trim(),
-      // Omitted and empty mean the same thing to the CRD.
-      ...(row.prefix ? { prefix: row.prefix } : {}),
-      ...(row.auth === "secret"
-        ? { secretKeyRef: { name: row.secretName.trim(), key: row.secretKey.trim() } }
+    header: rule.header.trim(),
+    // Omitted and empty mean the same thing to the CRD.
+    ...(rule.prefix ? { prefix: rule.prefix } : {}),
+    ...(rule.auth === "secret"
+      ? { secretKeyRef: { name: rule.secretName.trim(), key: rule.secretKey.trim() } }
+      : rule.auth === "credentialProvider"
+        ? { credentialProvider: { name: rule.providerName.trim(), path: rule.providerPath.trim() } }
         : {
             actorJwt: {
-              audiences: row.audiences.map((entry) => entry.trim()),
+              audiences: rule.audiences.map((entry) => entry.trim()),
               ...(seconds ? { expirationSeconds: Number(seconds) } : {}),
             },
           }),
-    },
   };
+}
+
+/** The CRD destination a draft row stands for. It always writes `rules`, never the deprecated `authentication`. */
+export function destinationFromDraft(row: DestinationDraft): EgressDestination {
+  const origin = row.origin.trim();
+  const rules = credentialRules(row).map(ruleFromDraft);
+  return rules.length ? { origin, rules } : { origin };
 }
 
 /**
@@ -153,4 +190,68 @@ export function draftIssues(draft: EgressPolicyDraft): DraftIssues {
     }
   });
   return { policy, destinations, count };
+}
+
+/** A destination's own fields: its origin, and its rules as a list. */
+export type DestinationField = "origin" | "rules";
+/** The fields of one rule card. */
+export type RuleField = "auth" | "header" | "prefix" | "secretName" | "secretKey" | "audiences" | "lifetime" | "providerName" | "providerPath";
+
+/** The key a destination field's issue is filed under. */
+export const destinationFieldKey = (rowId: number, field: DestinationField) => `destination-${rowId}-${field}`;
+/** The key a rule field's issue is filed under. */
+export const ruleFieldKey = (rowId: number, ruleId: number, field: RuleField) => `destination-${rowId}-rule-${ruleId}-${field}`;
+
+/** Which field of a rule card a problem message belongs to. */
+function fieldOfRuleProblem(problem: string): RuleField {
+  if (/Actor JWT/.test(problem)) return "auth";
+  if (/provider name/.test(problem)) return "providerName";
+  if (/provider path/.test(problem)) return "providerPath";
+  if (/header/i.test(problem)) return "header";
+  if (/prefix/.test(problem)) return "prefix";
+  if (/audience/i.test(problem)) return "audiences";
+  if (/lifetime/.test(problem)) return "lifetime";
+  return "secretName";
+}
+
+function ruleFieldIssues(row: DestinationDraft): FieldIssue[] {
+  const cards = credentialRules(row);
+  const rules = cards.map(ruleFromDraft);
+  return cards.flatMap((card, index) =>
+    ruleProblemsAt(rules, index).flatMap((message): FieldIssue[] => {
+      if (!/Secret name and key/.test(message)) {
+        return [{ field: ruleFieldKey(row.id, card.id, fieldOfRuleProblem(message)), message }];
+      }
+      // One CRD problem, but two fields to fill.
+      return [
+        ...(card.secretName.trim() ? [] : [{ field: ruleFieldKey(row.id, card.id, "secretName"), message: egressCopy.form.secretNameRequired }]),
+        ...(card.secretKey.trim() ? [] : [{ field: ruleFieldKey(row.id, card.id, "secretKey"), message: egressCopy.form.secretKeyRequired }]),
+      ];
+    }),
+  );
+}
+
+/** Every problem with a draft, filed under the field that shows it. */
+export function draftFieldIssues(draft: EgressPolicyDraft): FieldIssue[] {
+  const issues: FieldIssue[] = [];
+  const nameProblem = policyNameProblem(draft.name);
+  if (nameProblem) issues.push({ field: "name", message: nameProblem });
+  const namespace = draft.namespace.trim();
+  if (!namespace) issues.push({ field: "namespace", message: egressCopy.form.namespaceRequired });
+  else if (namespace.length > NAMESPACE_MAX || !isValidResourceName(namespace)) {
+    issues.push({ field: "namespace", message: egressCopy.form.namespaceInvalid });
+  }
+  const spec = { destinations: draft.destinations.map(destinationFromDraft) };
+  for (const message of specProblems(spec)) issues.push({ field: "destinations", message });
+  draft.destinations.forEach((row, index) => {
+    const destination = spec.destinations[index];
+    for (const message of originProblems(destination.origin)) {
+      issues.push({ field: destinationFieldKey(row.id, "origin"), message });
+    }
+    for (const message of ruleListProblems(destination)) {
+      issues.push({ field: destinationFieldKey(row.id, "rules"), message });
+    }
+    issues.push(...ruleFieldIssues(row));
+  });
+  return issues;
 }

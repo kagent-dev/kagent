@@ -45,12 +45,22 @@ def test_runtime_defaults():
         {"log_level": "verbose"},
         {"builtin_tools": {"disable_file_search": "false"}},
         {"builtin_tools": {"disable_bash": "true"}},
-        {"unknown": True},
+        {"unknown": True, "max_content_length": -1},
     ],
 )
 def test_invalid_runtime_settings(value):
     with pytest.raises((ValidationError, ParseError)):
         parse_runtime_config(value)
+
+
+@pytest.mark.parametrize(
+    "value", [{"log_level": "debug", "future_setting": "30s"}, '{"log_level": "debug", "future_setting": "30s"}']
+)
+def test_runtime_settings_ignore_unknown_fields_from_newer_controllers(value, caplog):
+    config = parse_runtime_config(value)
+
+    assert config.log_level == "debug"
+    assert "ignoring unknown ADKRuntimeConfig fields" in caplog.text
 
 
 def test_load_generated_root_settings(tmp_path, monkeypatch):
@@ -65,3 +75,17 @@ def test_load_generated_root_settings(tmp_path, monkeypatch):
     cfg = KAgentConfig.from_file(tmp_path / "config.json")
     assert cfg.api_url == runtime["control_plane_url"]
     assert cfg.app_name == "team__NS__test"
+    assert cfg.session_db_path is None
+
+
+def test_load_durable_session_path(tmp_path, monkeypatch):
+    runtime = {
+        "control_plane_url": "http://c:8083",
+        "gateway_url": "http://g:8083",
+        "name": "test",
+        "namespace": "team",
+    }
+    agent = {"session_db_url": "sqlite+aiosqlite:////data/sessions.db"}
+    monkeypatch.delenv("KAGENT_BOOTSTRAP_JSON", raising=False)
+    (tmp_path / "config.json").write_text(json.dumps({"runtime": runtime, "agent": agent}))
+    assert KAgentConfig.from_file(tmp_path / "config.json").session_db_path == "/data/sessions.db"

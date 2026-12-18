@@ -44,6 +44,7 @@ func (s retrySendStream) Recv() (*a2apb.StreamResponse, error) {
 }
 
 func TestSendMessageRetryContract(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		code   codes.Code
@@ -92,6 +93,7 @@ func TestSendMessageRetryContract(t *testing.T) {
 }
 
 func TestSendMessageRetryStopsAtDeadline(t *testing.T) {
+	t.Parallel()
 	rejected, err := status.New(codes.FailedPrecondition, "not accepted").WithDetails(&errdetails.ErrorInfo{
 		Domain: a2atype.ProtocolDomain, Metadata: map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED"},
 	})
@@ -110,6 +112,7 @@ func TestSendMessageRetryStopsAtDeadline(t *testing.T) {
 }
 
 func TestStreamingSendRetryContract(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		code       codes.Code
@@ -188,6 +191,7 @@ func TestStreamingSendRetryContract(t *testing.T) {
 }
 
 func TestStreamingSendRetryStopsAtDeadline(t *testing.T) {
+	t.Parallel()
 	rejected, err := status.New(codes.FailedPrecondition, "not accepted").WithDetails(&errdetails.ErrorInfo{
 		Domain: a2atype.ProtocolDomain, Metadata: map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED"},
 	})
@@ -209,6 +213,7 @@ func TestStreamingSendRetryStopsAtDeadline(t *testing.T) {
 }
 
 func TestStreamingSendConsumerStops(t *testing.T) {
+	t.Parallel()
 	var streamCtx context.Context
 	calls, receives := 0, 0
 	client := retrySendClient{stream: func(ctx context.Context, _ *a2apb.SendMessageRequest) (grpc.ServerStreamingClient[a2apb.StreamResponse], error) {

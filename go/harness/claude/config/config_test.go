@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ func TestOwnsEnvironment(t *testing.T) {
 	for _, name := range []string{
 		AnthropicAPIKeyEnvName,
 		ClaudeConfigDirEnvName,
+		AdditionalInstructionsEnvName,
 		MaxRetriesEnvName,
 		"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
 		"OTEL_TRACES_EXPORTER",
@@ -118,9 +121,21 @@ func TestParseValidates(t *testing.T) {
 	}
 }
 
-func TestConfigRejectsUnknownFields(t *testing.T) {
+func TestConfigIgnoresUnknownFields(t *testing.T) {
+	raw, err := json.Marshal(Production("claude-sonnet-4-6", "help"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := append(bytes.TrimSuffix(raw, []byte("}")), []byte(`,"future_setting":"30s"}`)...)
+	parsed, err := Parse(newer)
+	if err != nil {
+		t.Fatalf("Parse() rejected a field from a newer controller: %v", err)
+	}
+	if parsed.Model != "claude-sonnet-4-6" {
+		t.Fatalf("parsed model = %q", parsed.Model)
+	}
 	if _, err := Parse([]byte(`{"version":5,"surprise":true}`)); err == nil {
-		t.Fatal("Parse() accepted an unknown field")
+		t.Fatal("Parse() must still validate known fields")
 	}
 }
 

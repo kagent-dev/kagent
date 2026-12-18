@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"sync"
 	"time"
 
 	"buf.build/go/protovalidate"
@@ -51,11 +53,15 @@ const (
 )
 
 type Config struct {
-	BootstrapService       *bootstrap.Service
-	SandboxService         *sandbox.Service
-	BindAddress            string
-	MaxMessageBytes        int
-	Reflection             bool
+	BootstrapService *bootstrap.Service
+	SandboxService   *sandbox.Service
+	BindAddress      string
+	MaxMessageBytes  int
+	Reflection       bool
+	// TLSBindAddress, TLSCertFile, and TLSKeyFile add a second listener that
+	// serves the same API over TLS. The plaintext listener is unaffected, so
+	// runtimes compiled against either URL keep working.
+	TLSBindAddress         string
 	TLSCertFile            string
 	TLSKeyFile             string
 	Authenticator          auth.AuthProvider
@@ -82,7 +88,10 @@ type Config struct {
 	RegisterServices func(grpc.ServiceRegistrar)
 	MethodPolicies   MethodPolicies
 	Listener         net.Listener
-	HTTPHandler      http.Handler
+	// TLSListener replaces listening on TLSBindAddress. TLS is still terminated
+	// by the server with the configured key pair.
+	TLSListener net.Listener
+	HTTPHandler http.Handler
 }
 
 type Server struct {
@@ -135,6 +144,12 @@ func New(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if tlsConfig != nil && config.TLSBindAddress == "" && config.TLSListener == nil {
+		return nil, errors.New("a gRPC TLS bind address is required with a TLS certificate")
+	}
+	if tlsConfig == nil && (config.TLSBindAddress != "" || config.TLSListener != nil) {
+		return nil, errors.New("gRPC TLS certificate and key files are required with a TLS bind address")
+	}
 
 	grpcServer := grpc.NewServer(serverOptions...)
 	healthServer := health.NewServer()
@@ -159,11 +174,7 @@ func New(config Config) (*Server, error) {
 	apiv1.RegisterSessionServiceServer(grpcServer, &sessionServer{service: config.SessionService})
 	apiv1.RegisterScheduledRunServiceServer(grpcServer, &scheduledRunServer{service: config.ScheduledRunService})
 	apiv1.RegisterCheckpointServiceServer(grpcServer, &checkpointServer{service: config.CheckpointService})
-	// The pinned SDK gRPC handler drops the next-page token for push config List.
-	// Override only that method until upstream preserves the service response.
-	a2apb.RegisterA2AServiceServer(grpcServer, &pushListGRPCHandler{
-		A2AServiceServer: a2agrpc.NewHandler(config.A2AHandler), handler: config.A2AHandler,
-	})
+	a2apb.RegisterA2AServiceServer(grpcServer, a2agrpc.NewHandler(config.A2AHandler))
 	// After core's own, so reflection sees them and a consumer registering a
 	// duplicate service name panics here rather than silently taking over.
 	if config.RegisterServices != nil {
@@ -182,59 +193,108 @@ func New(config Config) (*Server, error) {
 }
 
 func (s *Server) Start(ctx context.Context) error {
-	listener := s.config.Listener
-	if listener == nil {
-		var err error
-		listener, err = net.Listen("tcp", s.config.BindAddress)
-		if err != nil {
-			return fmt.Errorf("listen for gRPC on %s: %w", s.config.BindAddress, err)
-		}
-	}
-
 	logger := logging.FromContext(ctx).With("component", "api_server")
-	logger.InfoContext(ctx, "starting API server", "address", listener.Addr().String())
+	servers, err := s.listen()
+	if err != nil {
+		return err
+	}
 	s.healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
-	if s.tlsConfig == nil {
-		protocols.SetUnencryptedHTTP2(true)
-	} else {
-		protocols.SetHTTP2(true)
-	}
-	httpServer := &http.Server{
-		Handler:   s.HandlerOr(s.config.HTTPHandler),
-		TLSConfig: s.tlsConfig,
-		Protocols: protocols,
-	}
-	if s.tlsConfig != nil {
-		listener = tls.NewListener(listener, s.tlsConfig)
+
+	serveErr := make(chan error, len(servers))
+	for _, serving := range servers {
+		logger.InfoContext(ctx, "starting API server", "address", serving.listener.Addr().String(), "tls", serving.server.TLSConfig != nil)
+		go func() { serveErr <- serving.server.Serve(serving.listener) }()
 	}
 
-	serveErr := make(chan error, 1)
-	go func() {
-		serveErr <- httpServer.Serve(listener)
-	}()
-
+	// One listener failing stops the others: a controller serving only part of
+	// its configured endpoints would strand the runtimes compiled against the rest.
+	var failure error
+	running := len(servers)
 	select {
 	case err := <-serveErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+		running--
+		if !errors.Is(err, http.ErrServerClosed) {
+			failure = fmt.Errorf("serve API: %w", err)
 		}
-		return fmt.Errorf("serve API: %w", err)
 	case <-ctx.Done():
-		s.healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 		logger.InfoContext(ctx, "shutting down API server")
-		shutdownContext, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownContext); err != nil {
-			_ = httpServer.Close()
+	}
+
+	s.healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
+	shutdownContext, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+	defer cancel()
+	// Drain the listeners together so each gets the whole shutdown window.
+	var draining sync.WaitGroup
+	for _, serving := range servers {
+		draining.Go(func() {
+			if err := serving.server.Shutdown(shutdownContext); err != nil {
+				_ = serving.server.Close()
+			}
+		})
+	}
+	draining.Wait()
+	s.server.Stop()
+	for ; running > 0; running-- {
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) && failure == nil {
+			failure = fmt.Errorf("serve API during shutdown: %w", err)
 		}
-		s.server.Stop()
-		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serve API during shutdown: %w", err)
+	}
+	return failure
+}
+
+type servingListener struct {
+	listener net.Listener
+	server   *http.Server
+}
+
+// listen opens every configured listener before any of them serves, so a bad
+// address fails startup instead of leaving a partly reachable API.
+func (s *Server) listen() (_ []servingListener, err error) {
+	var servers []servingListener
+	defer func() {
+		if err != nil {
+			for _, serving := range servers {
+				_ = serving.listener.Close()
+			}
 		}
+	}()
+	add := func(listener net.Listener, address string, tlsConfig *tls.Config) error {
+		if listener == nil {
+			var err error
+			if listener, err = net.Listen("tcp", address); err != nil {
+				return fmt.Errorf("listen for gRPC on %s: %w", address, err)
+			}
+		}
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		if tlsConfig == nil {
+			protocols.SetUnencryptedHTTP2(true)
+		} else {
+			protocols.SetHTTP2(true)
+			listener = tls.NewListener(listener, tlsConfig)
+		}
+		server := &http.Server{
+			Handler:   s.HandlerOr(s.config.HTTPHandler),
+			TLSConfig: tlsConfig,
+			Protocols: protocols,
+		}
+		if tlsConfig != nil {
+			// Bounds the TLS handshake, which otherwise holds a connection open
+			// for a peer that never completes it.
+			server.ReadHeaderTimeout = tlsHandshakeTimeout
+		}
+		servers = append(servers, servingListener{listener: listener, server: server})
 		return nil
 	}
+	if err := add(s.config.Listener, s.config.BindAddress, nil); err != nil {
+		return nil, err
+	}
+	if s.tlsConfig != nil {
+		if err := add(s.config.TLSListener, s.config.TLSBindAddress, s.tlsConfig); err != nil {
+			return nil, err
+		}
+	}
+	return servers, nil
 }
 
 func loadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
@@ -244,12 +304,59 @@ func loadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	if certFile == "" || keyFile == "" {
 		return nil, errors.New("both gRPC TLS certificate and key files must be configured")
 	}
-	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
+	certificate := &reloadingCertificate{certFile: certFile, keyFile: keyFile}
+	// Fail startup on an unusable key pair rather than on the first handshake.
+	if _, err := certificate.get(nil); err != nil {
 		return nil, fmt.Errorf("load gRPC TLS key pair: %w", err)
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{certificate},
-		MinVersion:   tls.VersionTLS12,
+		GetCertificate: certificate.get,
+		NextProtos:     []string{"h2", "http/1.1"},
+		MinVersion:     tls.VersionTLS12,
 	}, nil
+}
+
+// reloadingCertificate serves a key pair from disk and re-reads it after the
+// files change. Pod certificates rotate in place, well within the lifetime of a
+// controller process.
+type reloadingCertificate struct {
+	certFile, keyFile string
+
+	mu          sync.Mutex
+	modified    time.Time
+	certificate *tls.Certificate
+	// rejected is the modification time of a key pair that failed to load, so
+	// a bad rotation is neither re-read nor logged on every handshake.
+	rejected time.Time
+}
+
+const tlsHandshakeTimeout = 10 * time.Second
+
+func (r *reloadingCertificate) get(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	info, err := os.Stat(r.certFile)
+	if err == nil && r.certificate != nil && (info.ModTime().Equal(r.modified) || info.ModTime().Equal(r.rejected)) {
+		return r.certificate, nil
+	}
+	if err == nil {
+		var loaded tls.Certificate
+		if loaded, err = tls.LoadX509KeyPair(r.certFile, r.keyFile); err == nil {
+			r.certificate, r.modified = &loaded, info.ModTime()
+			return r.certificate, nil
+		}
+	}
+	// A rotation can be observed half-written. Keep serving the previous key
+	// pair until the new one loads; it stays valid past the rotation.
+	if r.certificate != nil {
+		if hello != nil {
+			ctx := hello.Context()
+			logging.FromContext(ctx).WarnContext(ctx, "keeping the previous gRPC TLS key pair; the one on disk did not load", "cert_file", r.certFile, "error", err)
+		}
+		if info != nil {
+			r.rejected = info.ModTime()
+		}
+		return r.certificate, nil
+	}
+	return nil, err
 }

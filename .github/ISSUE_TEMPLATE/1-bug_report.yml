@@ -1,7 +1,8 @@
 name: 🐞 Bug
 description: Report a bug or unexpected behavior
 title: "[BUG] "
-labels: []
+labels:
+  - needs_design
 type: Bug
 assignees: []
 

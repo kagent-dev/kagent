@@ -23,8 +23,9 @@ global:
   # air-gap mirror knob: one value redirects all images. Repository and tag stay
   # per-image. For per-image control, leave this unset and set the per-image
   # registry keys. Covers this chart's own images: controller, sandbox guest, ui,
-  # substrateWorkerPool.workerImage, and built-in Harness images
-  # (both packaged defaults and config.harnessImages overrides). The vendored subcharts
+  # substrateWorkerPool.workerImage, built-in Harness images
+  # (both packaged defaults and config.harnessImages overrides), and the built-in
+  # skills image. The vendored subcharts
   # kagent-tools adopts it when its pinned version bumps.
   imageRegistry: ""
   # -- Pull secrets for every pod. The chart merges this list (union) into each
@@ -89,16 +90,6 @@ securityContext:
     drop:
       - ALL
 # runAsUser: 1000
-
-# ==============================================================================
-# CORE KAGENT COMPONENTS
-# ==============================================================================
-
-# -- Node taints which will be tolerated for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-tolerations: []
-
-# -- Node labels to match for `Pod` [scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/).
-nodeSelector: {}
 
 # ==============================================================================
 # DATABASE CONFIGURATION
@@ -178,6 +169,10 @@ config:
     # Skip applying migrations at controller startup; verify they are already applied.
     # Apply migrations out-of-band before installing or upgrading when true.
     skipMigrations: false
+    # pool:
+    #   # How long a database call retries a failed login, e.g. while a paused
+    #   # database resumes. 0s turns the retry off. Default 90s.
+    #   connectRetryTimeout: 90s
   push:
     allowHttp: false
     allowPrivateNetworks: false
@@ -187,7 +182,27 @@ config:
     sendTimeout: 5s
     # Recovery scans for missed wake-ups and unbound registration cleanup.
     recoveryInterval: 60s
+    # Publish replacement keys before use (max 24h), plus a fixed 30s buffer.
+    # Must cover receivers' JWKS refresh intervals. Replicas poll the current key every 12–18s.
+    signingKeyActivationDelay: 300s
+    # Custom/CSI-mounted PEM path; controller.push.signing.secretName overrides it.
+    # signingPrivateKeyFile: /mnt/signing/private-key.pem
+    # Optional previous key for restart handoff; read only at startup.
+    # previousSigningPrivateKeyFile: /mnt/signing/previous-private-key.pem
   sessions:
+    # Set automaticRecovery: true to recover crashed runtimes when a client sends
+    # another message, and in the background every automaticRecoveryInterval, which
+    # fails the interrupted turn and sends its push notification without waiting for
+    # a client. Both are off by default and not rendered, so the default config stays
+    # readable by releases that predate the settings.
+    # automaticRecovery: false
+    # automaticRecoveryInterval: 60s
+    # Set incrementalArtifactSaves: true to let runtimes save a streamed artifact
+    # update without resending its task, and to store it without rewriting the
+    # task. Enable it only once every controller replica runs a release with the
+    # setting. Before rolling back to a release without it, disable it and let
+    # running turns finish. It is off by default and not rendered.
+    # incrementalArtifactSaves: false
     idleTtl: 604800s
     shareMaxTtl: 0s
   sandboxes:
@@ -208,9 +223,21 @@ config:
     secure: true
   telemetry: {}
   runtimeDefaults:
-    # Limits for each agent runtime; Substrate requires both.
+    # Default limits for each agent runtime; a Harness overrides them with
+    # spec.resources. Substrate requires both.
     cpu: "1"
     memory: 1Gi
+    # Set idleTimeout to suspend a session runtime that wakes without receiving
+    # work for this long. It defaults to 300s; 0s disables it, and nonzero values
+    # must be at least 1s. It is not rendered by default, so the default config
+    # stays readable by releases that predate the setting.
+    # idleTimeout: 300s
+    # Set drainTimeout to bound how long a session runtime that receives SIGTERM,
+    # for example when its worker scales down, keeps running its in-flight turn
+    # before failing it. It defaults to 1200s (20m) and must be between 1s and
+    # 1500s (25m), below Substrate's 30m worker drain budget. It is not rendered
+    # by default.
+    # drainTimeout: 1200s
     builtinTools:
       disableFileSearch: false
       bashVenvPath: ""
@@ -235,11 +262,33 @@ controller:
   # Mount rotating Substrate PodIdentity/ServiceDNS credentials.
   substrateClientCertificate:
     enabled: false
+  # The controller serves its API over TLS on a second port, beside the
+  # plaintext port. Runtimes keep using the plaintext port until
+  # config.runtimeDefaults.controlPlaneUrl is set to
+  # https://<fullname>-controller.<namespace>.svc:<port>, without the cluster
+  # domain: that is the only name on the serving certificate, a rotating
+  # Substrate ServiceDNS pod certificate. Existing Sessions keep using the URL
+  # they were built with until `kagent session upgrade` moves them. Runtimes
+  # reach the TLS port through the Substrate egress gateway, which verifies the
+  # hosts in the Substrate chart's atenetEgress.serviceDNSHostname (default
+  # *.kagent.svc) against the ServiceDNS CA; set that to *.<namespace>.svc in
+  # another namespace.
+  # The certificate requires the Substrate pod certificate controller and its
+  # ServiceDNS signer, which the Substrate chart installs; without them the
+  # controller pod waits for its certificate volume. With
+  # controller.service.type LoadBalancer the TLS port is exposed alongside the
+  # plaintext one.
+  tls:
+    # Must differ from the plaintext port and from the metrics port.
+    port: 8444
   push:
     signing:
       # Optional operator-managed Secret with an unencrypted PKCS#8 Ed25519 key
       # in private-key.pem. Empty disables push JWT signing.
       secretName: ""
+      # Optional separate Secret with the previous key in private-key.pem.
+      # If set, the file is required at startup until the current key is recorded as active.
+      previousSecretName: ""
   # -- ServiceAccount settings for the controller pod
   serviceAccount:
     # -- Create the controller ServiceAccount. Set to false to use one managed outside the chart.
@@ -314,6 +363,12 @@ controller:
       memory: 512Mi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8083
       targetPort: 8083
@@ -324,6 +379,12 @@ controller:
     enabled: false
     service:
       type: ClusterIP
+      # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+      # Leave empty to use the cluster default.
+      ipFamilyPolicy: ""
+      # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+      # Preserve the current primary family when adding a secondary family on upgrade.
+      ipFamilies: []
       port: 8443
     # -- Prometheus Operator `ServiceMonitor` for the metrics `Service`.
     # Requires `controller.metrics.enabled` and the
@@ -392,9 +453,10 @@ controller:
   #   readOnly: true
 
   # -- Custom startup probe for the controller container.
-  # Setting a value replaces the default probe entirely — include a handler
-  # (httpGet / exec / tcpSocket / grpc) when overriding.
-  # @default -- httpGet /health on port http, periodSeconds=15, initialDelaySeconds=15
+  # The default allows about ten minutes for PostgreSQL connection checks,
+  # migrations, and the rest of startup. Include a handler (httpGet / exec /
+  # tcpSocket / grpc) when replacing the default probe.
+  # @default -- httpGet /health on port http, periodSeconds=5, timeoutSeconds=1, failureThreshold=120
   startupProbe: {}
 
   # -- Custom readiness probe for the controller container.
@@ -464,6 +526,9 @@ harnesses:
 # ==============================================================================
 
 ui:
+  # -- Deploy the UI. When false, no UI resources are rendered, regardless of the other `ui.*` settings.
+  enabled: true
+
   # -- ServiceAccount settings for the UI pod
   serviceAccount:
     # -- Annotations to add to the UI ServiceAccount.
@@ -493,6 +558,12 @@ ui:
       memory: 1Gi
   service:
     type: ClusterIP
+    # -- Service IP-family policy: SingleStack, PreferDualStack or RequireDualStack.
+    # Leave empty to use the cluster default.
+    ipFamilyPolicy: ""
+    # -- Ordered Service IP families (IPv4, IPv6). Leave empty to use the cluster default.
+    # Preserve the current primary family when adding a secondary family on upgrade.
+    ipFamilies: []
     ports:
       port: 8080
       targetPort: 8080
@@ -696,7 +767,7 @@ providers:
   annotations: {}
   openAI:
     provider: OpenAI
-    model: "gpt-5-mini"
+    model: "gpt-6.1-terra"
     apiKeySecretRef: kagent-openai
     apiKeySecretKey: OPENAI_API_KEY
     # Provider options rendered into spec.openAI of the generated ModelConfig.
@@ -746,7 +817,6 @@ providers:
     # apiKey: ""
     config:
       apiVersion: "2024-10-21"
-      azureAdToken: ""
       azureDeployment: ""
       azureEndpoint: ""
   gemini:
@@ -804,6 +874,25 @@ kagent-tools:
     loglevel: "debug"
     metrics:
       port: 8085 # Use a different port than the controller service port to avoid duplicate port definitions
+    prometheus:
+      # -- Prometheus URL for the tool server, with http:// or https://. Setting it
+      # also offers the Prometheus skill in the UI.
+      url: ""
+
+# ==============================================================================
+# EXAMPLES
+# ==============================================================================
+# Ready-made Agents and skills for a new install. Off in the chart; `kagent install`
+# turns them on.
+
+examples:
+  # -- Create the example Agent and offer the kagent-tools skills in the UI. Both need
+  # `kagent-tools.enabled`; the Agent also needs `harnesses.enabled` and `harnesses.kagent.enabled`.
+  enabled: false
+  platformAgent:
+    # -- Create platform-agent, which hands each task to a specialist subagent
+    # (Kubernetes, Helm, Istio, Argo Rollouts, Kubescape, Prometheus).
+    enabled: true
 
 # ==============================================================================
 # PROXY CONFIGURATION

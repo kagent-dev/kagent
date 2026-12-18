@@ -5,20 +5,21 @@ import type { MouseEvent } from "react";
  * What handles its own click, and so must not also trigger the row's.
  *
  * One rule rather than a `stopPropagation` per control, so a control added to a row
- * later cannot silently inherit the row's navigation or expansion. Popover and
- * dropdown are here because their content is portalled outside the row's markup in
- * the tree but still inside it for event bubbling.
+ * later cannot silently inherit the row's navigation or expansion.
+ *
+ * Popover and dropdown are here because their content is portalled outside the row's
+ * markup in the tree but still inside it for event bubbling. Anything else portalled
+ * (a modal's mask) is caught by `rowClickHandler`'s check that the target is in the row.
+ * The selection cell counts as its checkbox, so a near miss ticks nothing and opens nothing.
  */
-const INTERACTIVE = "a, button, input, [role='button'], .ant-popover, .ant-dropdown";
+const INTERACTIVE = "a, button, input, label, [role='button'], .ant-popover, .ant-dropdown, .ant-table-selection-column";
 
 /**
  * Runs `activate` on a click that did not land on something interactive.
  *
  * The primitive the two helpers below share, and the reason a row's own link keeps
  * working: the guard sees the `a` and bails, so the link navigates once rather than
- * the row navigating over it. Exported for a clickable row that is not a table row —
- * the agent page's schedules are a `ul` of `li`, which needs the guard but brings its
- * own hover styling.
+ * the row navigating over it.
  */
 export function rowClickHandler(
   activate: () => void,
@@ -26,7 +27,11 @@ export function rowClickHandler(
 ): ((event: MouseEvent<HTMLElement>) => void) | undefined {
   if (!enabled) return undefined;
   return (event) => {
-    if ((event.target as HTMLElement).closest(INTERACTIVE)) return;
+    const target = event.target as HTMLElement;
+    // A portal's events bubble through React into the row though its markup is elsewhere in the
+    // document, so a click in a modal's mask or a dropdown would otherwise activate the row.
+    if (!event.currentTarget.contains(target)) return;
+    if (target.closest(INTERACTIVE)) return;
     activate();
   };
 }
@@ -51,6 +56,41 @@ export function clickableRow(
   const onClick = rowClickHandler(activate, options);
   // `clickable-table-row` is what `GlobalStyles` hangs hover, pointer and pressed on.
   return onClick ? { className: "clickable-table-row", onClick } : {};
+}
+
+/** Marks the link a whole row stands for; see `RowLink`. */
+export const ROW_LINK_ATTR = "data-row-link";
+
+/**
+ * Makes a whole table row act as its `RowLink`, for `onRow`.
+ *
+ * A plain click clicks the link, so router state and history behave as if it was clicked.
+ * A modified or middle click opens it in a new tab.
+ */
+export function linkRow(): {
+  className: string;
+  onClick: (event: MouseEvent<HTMLElement>) => void;
+  onAuxClick: (event: MouseEvent<HTMLElement>) => void;
+} {
+  const open = (event: MouseEvent<HTMLElement>, newTab: boolean) => {
+    const link = event.currentTarget.querySelector<HTMLAnchorElement>(`a[${ROW_LINK_ATTR}]`);
+    if (!link) return;
+    if (newTab) window.open(link.href, "_blank", "noopener");
+    else link.click();
+  };
+  const guard = (event: MouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    return event.currentTarget.contains(target) && !target.closest(INTERACTIVE);
+  };
+  return {
+    className: "clickable-table-row link-table-row",
+    onClick: (event) => {
+      if (guard(event)) open(event, event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+    },
+    onAuxClick: (event) => {
+      if (event.button === 1 && guard(event)) open(event, true);
+    },
+  };
 }
 
 /**

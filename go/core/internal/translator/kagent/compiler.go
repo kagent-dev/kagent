@@ -40,10 +40,15 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, err
 	}
 	template, harness := input.Root.Template, input.Harness
-	configJSON, err := runtimeconfig.Marshal(&configv1.ADKConfig{
-		Runtime: translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
-		Agent:   compiled.Config,
-	})
+	adkConfig := &configv1.ADKConfig{
+		Runtime:   translator.RuntimeConfig(c.settings, input.AgentName, template.Namespace),
+		Agent:     compiled.Config,
+		Workspace: input.Workspace,
+	}
+	if err := adkconfig.ValidateSubAgentMode(adkConfig); err != nil {
+		return nil, err
+	}
+	configJSON, err := runtimeconfig.Marshal(adkConfig)
 	if err != nil {
 		var invalid *protovalidate.ValidationError
 		if errors.As(err, &invalid) {
@@ -56,8 +61,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, fmt.Errorf("convert agent card: %w", err)
 	}
 
+	if err := translator.ValidateHarnessEnvironment(harness); err != nil {
+		return nil, err
+	}
 	harnessEnvironment := adkconfig.HarnessEnvironment(harness)
 	environment := append(compiled.Environment, harnessEnvironment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	environment = adkconfig.DedupeEnv(environment)
 	provenance, err := c.config.BuildProvenance(ctx, harness, compiled)
 	if err != nil {
@@ -76,8 +85,8 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		Namespace:       template.Namespace,
 		Command:         slices.Clone(harness.Spec.Workload.Command), Args: slices.Clone(harness.Spec.Workload.Args),
 		Environment: environment, ConfigJSON: configJSON, AgentCard: card,
-		SkillImages:    compiled.SkillImages,
-		WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
+		SkillImages:             compiled.SkillImages,
+		SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: compiled.Egress,
 	}}, nil
 }

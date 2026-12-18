@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timezone
 
 from opentelemetry import trace
+from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 
 _logging_configured = False
 
@@ -52,3 +53,20 @@ def configure_logging(level: str = "info") -> None:
         logging.info("Logging level updated to: %s", log_level)
     else:
         logging.root.setLevel(log_level)
+
+
+def _exportable(record: logging.LogRecord) -> bool:
+    return record.name.partition(".")[0] != "opentelemetry" and is_instrumentation_enabled()
+
+
+def bridge_logs() -> None:
+    """Also send root logger records to the global LoggerProvider.
+
+    Records from OpenTelemetry itself, such as an export failure, and records
+    logged during an export only go to stdout, so they are never exported again.
+    """
+    from opentelemetry.instrumentation.logging.handler import LoggingHandler
+
+    handler = LoggingHandler()
+    handler.addFilter(_exportable)
+    logging.root.addHandler(handler)

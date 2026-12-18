@@ -45,6 +45,7 @@ func newHTTPRetryClient(t *testing.T, handler retryHTTPStreamHandler) *a2aclient
 }
 
 func TestHTTPStreamingSendRetryContract(t *testing.T) {
+	t.Parallel()
 	rejected := a2atype.NewError(a2atype.ErrUnsupportedOperation, "not accepted").
 		WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED", "retryAfterMs": "100"})
 	for _, test := range []struct {
@@ -122,6 +123,7 @@ func TestHTTPStreamingSendRetryContract(t *testing.T) {
 }
 
 func TestHTTPStreamingSendRetryStopsAtDeadline(t *testing.T) {
+	t.Parallel()
 	client := newHTTPRetryClient(t, retryHTTPStreamHandler{send: func(context.Context, *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
 		return func(yield func(a2atype.Event, error) bool) {
 			yield(nil, a2atype.NewError(a2atype.ErrUnsupportedOperation, "not accepted").
@@ -140,6 +142,7 @@ func TestHTTPStreamingSendRetryStopsAtDeadline(t *testing.T) {
 }
 
 func TestHTTPUnarySendRetryContract(t *testing.T) {
+	t.Parallel()
 	rejected := a2atype.NewError(a2atype.ErrUnsupportedOperation, "not accepted").
 		WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED"})
 	for _, test := range []struct {
@@ -191,6 +194,7 @@ func TestHTTPUnarySendRetryContract(t *testing.T) {
 }
 
 func TestHTTPUnarySendRetryStopsAtDeadline(t *testing.T) {
+	t.Parallel()
 	client := newHTTPRetryClient(t, retryHTTPStreamHandler{unary: func(context.Context, *a2atype.SendMessageRequest) (a2atype.SendMessageResult, error) {
 		return nil, a2atype.NewError(a2atype.ErrUnsupportedOperation, "not accepted").
 			WithErrorInfoMeta(map[string]string{"reason": "KAGENT_SEND_NOT_ACCEPTED"})
@@ -219,6 +223,7 @@ func (r retryHTTPDeadlineTransport) RoundTrip(request *http.Request) (*http.Resp
 }
 
 func TestHTTPSendRetryPreservesDeadline(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	deadline, _ := ctx.Deadline()

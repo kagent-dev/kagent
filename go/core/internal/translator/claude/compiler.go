@@ -56,7 +56,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	// The runtime reports this identity on every invocation span and on its
 	// resource, so a user-supplied resource marker is never required.
 	runtimeTelemetry := telemetryConfig.RuntimeTelemetry(
-		tracing.RuntimeClaude, input.AgentName, template.Namespace, model.Spec)
+		tracing.RuntimeClaude, input.AgentName, template.Namespace, input.Root.ResolvedModelConfig)
 
 	providerEnvironment, egress, err := c.provider(ctx, input.Root.ResolvedModelConfig)
 	if err != nil {
@@ -70,8 +70,12 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	if err != nil {
 		return nil, err
 	}
+	if err := translator.ValidateHarnessEnvironment(input.Harness); err != nil {
+		return nil, err
+	}
 	environment := append([]corev1.EnvVar(nil), providerEnvironment...)
 	environment = append(environment, mcp.environment...)
+	environment = append(environment, translator.RuntimeEnvironment(c.settings)...)
 	for _, variable := range input.Harness.Spec.Env {
 		if claudeconfig.OwnsEnvironment(variable.Name) {
 			return nil, translator.NewValidationError("Harness env %q conflicts with Claude-owned runtime configuration", variable.Name)
@@ -88,6 +92,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, err
 	}
 	config := claudeconfig.Production(model.Spec.Model, input.Root.Instruction)
+	config.Workspace = input.Workspace
 	config.Agents = localAgents
 	config.RuntimeTelemetry = runtimeTelemetry
 	config.ControlPlaneURL = c.settings.GetControlPlaneUrl()
@@ -130,7 +135,6 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			SkillImages:     skills.Images,
 			Environment:     environment,
 			ConfigJSON:      configJSON, AgentCard: card,
-			WorkerPoolName:          harness.Spec.Substrate.WorkerPoolRef.Name,
 			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},

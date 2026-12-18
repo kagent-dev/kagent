@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/app"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 func main() {
@@ -71,6 +73,11 @@ func run(path string, check bool, level string) error {
 			return err
 		}
 	}
+	if path := cfg.GetPush().GetPreviousSigningPrivateKeyFile(); path != "" {
+		if _, err := config.ReadSecret(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	anthropicSelfHostedSandboxesConfig, err := loadAnthropicSelfHostedSandboxesConfig(os.Getenv) //nolint:forbidigo // Registered integration settings read once at the executable boundary.
 	if err != nil {
 		slog.Default().Error("anthropic self-hosted sandboxes disabled due to invalid configuration", "error", err)
@@ -79,7 +86,7 @@ func run(path string, check bool, level string) error {
 	if check {
 		return nil
 	}
-	if err := app.SetupLogger(cfg.GetLogging().GetLevel()); err != nil {
+	if err := app.SetupLogger(cfg.GetLogging().GetLevel(), logging.WithOTLP(cfg.GetTelemetry().GetBridgeLogs())); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -22,6 +22,8 @@ import (
 // its request telemetry before the gateway closes the observation connection.
 const runtimeDrainTimeout = 2 * time.Second
 
+const blockingReplayWait = 30 * time.Second
+
 func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
 	if req == nil {
 		return nil, a2atype.ErrInvalidParams
@@ -42,6 +44,9 @@ func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, re
 	result, err := client.CancelTask(ctx, req)
 	if err != nil {
 		_ = closeRuntime()
+		// Cancellation can wake an actor that waits for input. Finish an
+		// interrupted resume so the runtime can report its idle wakeup.
+		g.interactions.QueueResumeRecovery(ctx, session)
 		if ctx.Err() == nil {
 			if recovered, recoverErr := recoverBoundary(g.interactions.GetCancelResult(ctx, agent, req.ID)); recoverErr != nil || (recovered != nil && recovered.Status.State.Terminal()) {
 				return recovered, recoverErr
@@ -59,10 +64,12 @@ func (g *Gateway) cancelTask(ctx context.Context, agent types.NamespacedName, re
 	return result, nil
 }
 
-func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, req *a2atype.SendMessageRequest) (a2atype.SendMessageResult, error) {
+func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, req *a2atype.SendMessageRequest) (result a2atype.SendMessageResult, err error) {
+	var immediate bool
 	var historyLength *int
 	if req != nil && req.Config != nil {
 		historyLength = req.Config.HistoryLength
+		immediate = req.Config.ReturnImmediately
 	}
 	prepared, err := g.interactions.PrepareSend(ctx, agent, req)
 	if err != nil {
@@ -70,23 +77,40 @@ func (g *Gateway) sendMessage(ctx context.Context, agent types.NamespacedName, r
 	}
 	session, dispatchID := prepared.Session, prepared.DispatchID
 	if task := prepared.AcceptedTask; task != nil {
-		if req.Config != nil && req.Config.ReturnImmediately {
+		if immediate {
 			return task, nil
 		}
-		return g.awaitTaskCompletion(ctx, agent, req.Message, task.ID, historyLength)
+		waitCtx, cancel := context.WithTimeoutCause(ctx, blockingReplayWait, errReplayWaitExpired)
+		defer cancel()
+		stored, err := g.awaitTaskCompletion(waitCtx, agent, req.Message, task.ID, historyLength)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && context.Cause(waitCtx) == errReplayWaitExpired {
+				return nil, a2atype.NewError(a2atype.ErrInternalError, "message was accepted but the blocking replay wait expired; check the task for its result").
+					WithErrorInfoMeta(map[string]string{
+						"reason": "KAGENT_REPLAY_WAIT_EXPIRED",
+						"taskId": string(task.ID),
+					})
+			}
+			return nil, err
+		}
+		return stored, nil
 	}
 	ctx = a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
-	defer g.finishSend(ctx, agent, req.Message, dispatchID, nil)
+	// A local dial failure starts no RPC, so it cannot interrupt a resume.
+	dialed := false
+	finish := sync.OnceValue(func() error { return g.finishSend(ctx, agent, req.Message, dispatchID, err, dialed && err != nil) })
+	defer finish()
 	client, err := g.dial(ctx, session)
 	if err != nil {
 		return nil, err
 	}
+	dialed = true
 	closeRuntime := sync.OnceValue(client.Destroy)
 	defer closeRuntime()
-	result, err := client.SendMessage(ctx, req)
+	result, err = client.SendMessage(ctx, req)
 	if err != nil {
-		err = g.finishSend(ctx, agent, req.Message, dispatchID, err)
 		_ = closeRuntime()
+		err = finish()
 		// Native settlement can pause the runtime before its unary response is
 		// delivered. Recover only this accepted input's durable boundary.
 		// The gRPC SDK maps proxy connection failures to A2A InternalError.
@@ -130,7 +154,7 @@ func (g *Gateway) subscribeToTask(ctx context.Context, agent types.NamespacedNam
 	}
 	// The SDK subscription supplies its own initial task and later events.
 	// Do not concatenate an unrelated stored snapshot with that live stream.
-	return g.observe(ctx, agent, session, req.ID, nil, nil, client, client.SubscribeToTask(ctx, req))
+	return g.observe(ctx, agent, session, req.ID, nil, nil, sync.OnceValue(client.Destroy), client.SubscribeToTask(ctx, req))
 }
 
 func (g *Gateway) sendStreamingMessage(ctx context.Context, agent types.NamespacedName, req *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
@@ -156,46 +180,113 @@ func (g *Gateway) sendStreamingMessage(ctx context.Context, agent types.Namespac
 			return
 		}
 		ctx := a2aclient.AttachServiceParams(ctx, a2aclient.ServiceParams{apia2a.DispatchHeader: {dispatchID.String()}})
-		defer g.finishSend(ctx, agent, req.Message, dispatchID, nil)
+		// Stopping observation before a boundary is cancellation, even when the
+		// caller stops iterating without canceling its context.
+		sendErr, dialed := error(context.Canceled), false
+		finish := sync.OnceValue(func() error {
+			return g.finishSend(ctx, agent, req.Message, dispatchID, sendErr, dialed && sendErr != nil)
+		})
+		defer finish()
 		client, err := g.dial(ctx, session)
 		if err != nil {
+			sendErr = err
 			yield(nil, err)
 			return
 		}
-		events := func(next func(a2atype.Event, error) bool) {
-			for event, err := range client.SendStreamingMessage(ctx, req) {
-				if err != nil {
-					next(nil, g.finishSend(ctx, agent, req.Message, dispatchID, err))
-					return
-				}
-				if !next(event, nil) {
-					return
-				}
+		dialed = true
+		// observe closes the router connection before finish revokes the dispatch.
+		closeRuntime := sync.OnceValue(client.Destroy)
+		for event, err := range g.observe(ctx, agent, session, req.Message.TaskID, req.Message, historyLength, closeRuntime, client.SendStreamingMessage(ctx, req)) {
+			sendErr = err
+			if err != nil {
+				_ = closeRuntime()
+				err = finish()
 			}
-			next(nil, g.finishSend(ctx, agent, req.Message, dispatchID, a2atype.ErrInternalError))
+			if !yield(event, err) {
+				if err == nil && !isQuiescent(eventTaskState(event)) {
+					sendErr = context.Canceled
+				}
+				return
+			}
 		}
-		g.observe(ctx, agent, session, req.Message.TaskID, req.Message, historyLength, client, events)(yield)
 	}
 }
 
-// finishSend releases the attempt even after the caller disconnects. A failed
-// actor call is retryable only if persistence proves the input was not accepted.
-func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, id uuid.UUID, sendErr error) error {
+// finishSend revokes the attempt even after the caller disconnects. Callers
+// close the router connection first, so the router stops a pending resume
+// before recovery inspects the actor. A failed actor call is retryable only if
+// persistence proves the input was not accepted.
+func (g *Gateway) finishSend(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, id uuid.UUID, sendErr error, deliveryFailed bool) error {
+	callerGone := ctx.Err() != nil
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	revoked, err := g.interactions.RevokeSend(ctx, agent, message, id)
+	revoked, err := g.interactions.RevokeSend(ctx, agent, message, id, deliveryFailed)
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "release runtime dispatch", "session_id", message.ContextID, "error", err)
-	} else if revoked && sendErr != nil && a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError) {
-		return sessionsvc.ErrSendNotAccepted
+	} else if revoked && sendErr != nil {
+		switch {
+		case runtimeDraining(sendErr):
+			// The runtime is healthy and will be suspended, so the retry resumes
+			// it on another worker. Recovery would revert a healthy session.
+			return sessionsvc.ErrSendNotAccepted
+		case a2atype.ErrorReason(sendErr) == a2atype.ErrorReason(a2atype.ErrInternalError):
+			return g.interactions.RecoverRejectedSend(ctx, agent, message)
+		}
+	} else if !callerGone && runtimeConnectionLost(sendErr) {
+		// The runtime may have accepted the input, so the turn is not retryable;
+		// say whether it crashed instead of passing on the router's failure.
+		return g.lostRuntimeError(ctx, agent, message, sendErr)
 	}
 	return sendErr
+}
+
+// lostRuntimeError names the failure of a send that got no result from the
+// runtime: ErrRuntimeCrashed once Substrate confirms the crash, and otherwise
+// sendErr, because the turn may still be running. A timeout already says that and
+// keeps its status; an internal failure gains ReasonRuntimeUnavailable. A crash
+// that cannot be read counts as unconfirmed.
+func (g *Gateway) lostRuntimeError(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, sendErr error) error {
+	crashed, err := g.interactions.RuntimeCrashed(ctx, agent, message)
+	switch {
+	case err != nil:
+		logging.FromContext(ctx).WarnContext(ctx, "observe runtime after a lost send", "session_id", message.ContextID, "error", err)
+	case crashed:
+		return sessionsvc.ErrRuntimeCrashed
+	}
+	if errors.Is(sendErr, context.DeadlineExceeded) {
+		return sendErr
+	}
+	return a2atype.NewError(a2atype.ErrInternalError, sendErr.Error()).
+		WithErrorInfoMeta(map[string]string{"reason": sessionsvc.ReasonRuntimeUnavailable})
+}
+
+// runtimeConnectionLost reports whether err shows that a send the runtime may
+// have accepted got no result: an internal failure or a deadline that carries no
+// A2A reason. That is a broken connection or the router's own timeout, and also a
+// failure the runtime returned as a bare gRPC status, such as an unhandled
+// exception; the gateway cannot tell these apart, and none of them reports the
+// turn's outcome. A failure the runtime's A2A server reported carries a reason and
+// so no transport code. A status with its own meaning, such as invalid arguments,
+// keeps it. The caller checks separately that the deadline was not the caller's own.
+func runtimeConnectionLost(err error) bool {
+	failure, ok := errors.AsType[*a2atype.Error](err)
+	if !ok || failure.TransportCode == "" {
+		return false
+	}
+	return errors.Is(err, a2atype.ErrInternalError) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// runtimeDraining reports whether err is a runtime's refusal of a send that
+// arrived while it drained for shutdown.
+func runtimeDraining(err error) bool {
+	refusal, ok := errors.AsType[*a2atype.Error](err)
+	return ok && errors.Is(err, a2atype.ErrUnsupportedOperation) && refusal.Message == apia2a.RuntimeDrainingReason
 }
 
 // observe owns only this observer's actor connection. Disconnecting cannot
 // cancel execution. Final results come from the service after native cleanup
 // acknowledges their saved version, independently of actor pause or suspend.
-func (g *Gateway) observe(ctx context.Context, agent types.NamespacedName, session *apiv1.Session, taskID a2atype.TaskID, message *a2atype.Message, historyLength *int, client *a2aclient.Client, events iter.Seq2[a2atype.Event, error]) iter.Seq2[a2atype.Event, error] {
+func (g *Gateway) observe(ctx context.Context, agent types.NamespacedName, session *apiv1.Session, taskID a2atype.TaskID, message *a2atype.Message, historyLength *int, closeRuntime func() error, events iter.Seq2[a2atype.Event, error]) iter.Seq2[a2atype.Event, error] {
 	// Keep the original operation's permissions when reading its result. The
 	// actor may assign a task ID, but that does not turn a send into an update.
 	readResult := func() (*a2atype.Task, error) {
@@ -205,7 +296,6 @@ func (g *Gateway) observe(ctx context.Context, agent types.NamespacedName, sessi
 		return g.interactions.GetSettledTask(ctx, agent, session.Id, taskID, historyLength)
 	}
 	return func(yield func(a2atype.Event, error) bool) {
-		closeRuntime := sync.OnceValue(client.Destroy)
 		next, stop := iter.Pull2(events)
 		defer stop()
 		defer closeRuntime()
@@ -224,13 +314,7 @@ func (g *Gateway) observe(ctx context.Context, agent types.NamespacedName, sessi
 				return
 			}
 			taskID = event.TaskInfo().TaskID
-			var state a2atype.TaskState
-			switch value := event.(type) {
-			case *a2atype.Task:
-				state = value.Status.State
-			case *a2atype.TaskStatusUpdateEvent:
-				state = value.Status.State
-			}
+			state := eventTaskState(event)
 			if isQuiescent(state) {
 				if state.Terminal() {
 					// Let the runtime finish its response naturally. A stuck stream
@@ -301,6 +385,8 @@ func (g *Gateway) dial(ctx context.Context, session *apiv1.Session) (*a2aclient.
 	return client, nil
 }
 
+var errReplayWaitExpired = errors.New("blocking replay wait expired")
+
 func (g *Gateway) awaitTaskCompletion(ctx context.Context, agent types.NamespacedName, message *a2atype.Message, taskID a2atype.TaskID, historyLength *int) (*a2atype.Task, error) {
 	timer := time.NewTicker(50 * time.Millisecond)
 	defer timer.Stop()
@@ -326,6 +412,18 @@ func requiresInput(state a2atype.TaskState) bool {
 
 func isQuiescent(state a2atype.TaskState) bool {
 	return state.Terminal() || requiresInput(state)
+}
+
+// eventTaskState returns unspecified for events without task status.
+func eventTaskState(event a2atype.Event) a2atype.TaskState {
+	switch value := event.(type) {
+	case *a2atype.Task:
+		return value.Status.State
+	case *a2atype.TaskStatusUpdateEvent:
+		return value.Status.State
+	default:
+		return a2atype.TaskStateUnspecified
+	}
 }
 
 func errorEvents(err error) iter.Seq2[a2atype.Event, error] {

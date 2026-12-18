@@ -12,3 +12,6 @@ dist/
 # Test artifacts.
 test-results/
 playwright-report/
+# Written by the live UI lane's background install while the image builds.
+.yarn/cache/
+.yarn/install-state.gz

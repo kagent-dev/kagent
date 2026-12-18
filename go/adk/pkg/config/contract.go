@@ -30,10 +30,12 @@ func Marshal(cfg *configv1.ADKConfig) ([]byte, error) {
 	return compact.Bytes(), nil
 }
 
-// Unmarshal accepts only the protobuf contract and leaves cfg intact on failure.
+// Unmarshal accepts the protobuf contract and leaves cfg intact on failure.
+// Unknown fields are ignored so a newer controller can add configuration that
+// this runtime predates; known fields are still validated.
 func Unmarshal(data []byte, cfg *configv1.ADKConfig) error {
 	parsed := new(configv1.ADKConfig)
-	if err := protojson.Unmarshal(data, parsed); err != nil {
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, parsed); err != nil {
 		return fmt.Errorf("failed to parse ADK config: %w", err)
 	}
 	if err := protovalidate.Validate(parsed); err != nil {

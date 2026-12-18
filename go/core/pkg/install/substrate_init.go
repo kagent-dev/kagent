@@ -49,7 +49,7 @@ type caKeyType int
 
 const (
 	caKeyED25519 caKeyType = iota
-	caKeyECDSAP256
+	caKeyECDSAP384
 )
 
 type serializedCAPool struct {
@@ -98,22 +98,22 @@ func ensureSubstratePrerequisites(ctx context.Context, client kubernetes.Interfa
 	if err := ensureJWTPool(ctx, client, substrateNamespace, "actor-id-jwt-pool"); err != nil {
 		return err
 	}
-	if err := ensureCAPool(ctx, client, substrateNamespace, "actor-id-ca-pool", caKeyED25519); err != nil {
+	if err := ensureCAPool(ctx, client, substrateNamespace, "actor-id-ca-pool", caKeyECDSAP384); err != nil {
 		return err
 	}
 	if err := ensureActorIDCACerts(ctx, client); err != nil {
 		return err
 	}
-	if err := ensureCAPool(ctx, client, substrateNamespace, "egress-mitm-ca-pool", caKeyECDSAP256); err != nil {
+	if err := ensureCAPool(ctx, client, substrateNamespace, "egress-mitm-ca-pool", caKeyECDSAP384); err != nil {
 		return err
 	}
-	if err := ensureCAPool(ctx, client, podCertificateNamespace, "service-dns-ca-pool", caKeyED25519); err != nil {
+	if err := ensureCAPool(ctx, client, podCertificateNamespace, "service-dns-ca-pool", caKeyECDSAP384); err != nil {
 		return err
 	}
-	if err := ensureCAPool(ctx, client, podCertificateNamespace, "pod-identity-ca-pool", caKeyED25519); err != nil {
+	if err := ensureCAPool(ctx, client, podCertificateNamespace, "pod-identity-ca-pool", caKeyECDSAP384); err != nil {
 		return err
 	}
-	if err := ensureCAPool(ctx, client, podCertificateNamespace, "postgres-ca-pool", caKeyED25519); err != nil {
+	if err := ensureCAPool(ctx, client, podCertificateNamespace, "postgres-ca-pool", caKeyECDSAP384); err != nil {
 		return err
 	}
 	return ensureAPIAuthentication(ctx, client)
@@ -210,8 +210,8 @@ func newCAPoolSecretData(keyType caKeyType) (map[string][]byte, error) {
 			return nil, err
 		}
 		privateKey, publicKey = private, public
-	case caKeyECDSAP256:
-		private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case caKeyECDSAP384:
+		private, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func ensureJWTPool(ctx context.Context, client kubernetes.Interface, namespace, 
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("get secret %s/%s: %w", namespace, name, err)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return fmt.Errorf("generate JWT authority: %w", err)
 	}
@@ -284,7 +284,7 @@ func ensureJWTPool(ctx context.Context, client kubernetes.Interface, namespace, 
 		return fmt.Errorf("encode JWT authority: %w", err)
 	}
 	pool, err := json.Marshal(&serializedJWTPool{
-		Authorities:      []*serializedJWTAuthority{{ID: poolKeyID, Algorithm: "ES256", SigningKeyPKCS8: keyDER}},
+		Authorities:      []*serializedJWTAuthority{{ID: poolKeyID, Algorithm: "ES384", SigningKeyPKCS8: keyDER}},
 		ActiveForSigning: poolKeyID,
 	})
 	if err != nil {

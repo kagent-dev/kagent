@@ -39,7 +39,7 @@ func TestModelCredentialDelivery(t *testing.T) {
 		require.NoError(t, kube.Patch(t.Context(), model, ctrlclient.MergeFrom(before)))
 		template := &v1alpha3.AgentTemplate{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "gateway-credentials-", Namespace: "kagent", Labels: harness.labels()},
-			Spec:       v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ObjectReference{Name: model.Name}, SystemPrompt: "Reply briefly."},
+			Spec:       v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Reply briefly."},
 		}
 		createAndWaitInteractionTemplate(t, harness, kube, template)
 		fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
@@ -68,6 +68,7 @@ func startCredentialMock(t *testing.T, header, value string) string {
 }
 
 func TestCredentialMockRequiresHeader(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []struct {
 		name, path, header, value, body, terminal string
 		missingStatus                             int

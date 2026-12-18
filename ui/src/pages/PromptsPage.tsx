@@ -1,13 +1,20 @@
+import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
-import { Alert, Button, Space, Table, Tag, Typography } from "antd";
+import { Button, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Pencil, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { Link } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { PromptsOverview } from "@/components/prompts/PromptsOverview";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { apiClient, useNamespaces, usePrompts, type PromptTemplateSummary } from "@/api";
-import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
+import { RowActionsMenu } from "@/components/table/RowActionsMenu";
+import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
+import { copyPath } from "@/components/table/copyFrom";
+import { linkRow } from "@/components/table/rowClick";
+import { RowLink } from "@/components/table/RowLink";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { FilterBar } from "@/components/table/FilterBar";
 import { useListView } from "@/components/table/useListView";
@@ -87,19 +94,15 @@ export function PromptsPage() {
         sorter: byText<PromptTemplateSummary>((row) => row.name),
         sortOrder: sortOrderFor(view, "name"),
         render: (_, row) => (
-          <Link
+          <RowLink
             to={buildPath(paths.promptDetail, {
               namespace: row.namespace,
               name: row.name,
             })}
-            // The table's own text colour would otherwise win here, leaving the
-            // only navigable cell on the row looking like plain text. `primaryText`
-            // rather than `primary`: the latter is a surface colour, and as ink on the
-            // dark theme's page it measured 2.5:1.
-            css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
+            data-testid={`prompt-link-${row.name}`}
           >
             {row.name}
-          </Link>
+          </RowLink>
         ),
       },
       {
@@ -137,32 +140,18 @@ export function PromptsPage() {
         // end of it, past the data they act on. This column sat before the fragment
         // keys, which put two buttons through the middle of the row and left its
         // widest, most ragged column hanging off the end.
-        title: "",
+        title: actionsColumnTitle,
         key: "actions",
-        width: 76,
+        width: 64, align: "center",
         render: (_, row) => (
-          <Space size={0}>
-            <Link
-              to={buildPath(paths.promptEdit, {
-                namespace: row.namespace,
-                name: row.name,
-              })}
-            >
-              <Button
-                type="text"
-                size="small"
-                icon={<Pencil size={14} />}
-                data-testid={`edit-${row.name}`}
-                aria-label={`Edit prompt library ${row.name}`}
-              />
-            </Link>
-            <DeleteResourceButton
-              kind="prompt library"
-              name={row.name}
-              onDelete={() => apiClient.prompts.remove(row.namespace, row.name)}
-              onDeleted={refresh}
-            />
-          </Space>
+          <RowActionsMenu
+            kind="prompt library"
+            namespace={row.namespace}
+            name={row.name}
+            editTo={buildPath(paths.promptEdit, { namespace: row.namespace, name: row.name })}
+            copyTo={copyPath(paths.promptNew, row)}
+            remove={{ onDelete: () => apiClient.prompts.remove(row.namespace, row.name), onDeleted: refresh }}
+          />
         ),
       },
     ],
@@ -172,46 +161,26 @@ export function PromptsPage() {
   return (
     <PageFrame
       title="Prompts"
-      description={
-        /*
-         * What to do, in the order you have to do it.
-         *
-         * The old wording gave the template call and stopped there, which left out the
-         * step that makes it work: a library is only reachable from an agent that lists
-         * it. Anyone following the sentence as written got the controller's own error —
-         * "prompt template not found in promptSources".
-         *
-         * The name in the path is the source's alias, or its resource name when it has no
-         * alias, and the key is an entry inside the library. Both come from the
-         * controller's own resolution — see `resolvePromptSources` — rather than from a
-         * guess about the syntax.
-         */
-        'Reusable prompt fragments. List a library under an agent\'s promptSources, then include one of its fragments in that agent\'s instructions with {{include "library/key"}} — where "library" is the alias you gave the source (or its name) and "key" is the fragment.'
-      }
+      icon={resourceIcons.prompt}
       actions={
         <Space size={8}>
-          <RefreshButton onRefresh={refresh} what="Prompt libraries" loading={isLoading} />
           <Link to={paths.promptNew}>
             <Button type="primary" icon={<Plus size={14} />} data-testid="prompts-new">
-              New Library
+              New prompt library
             </Button>
           </Link>
+          <RefreshButton onRefresh={refresh} what="Prompt libraries" loading={isLoading} iconOnly />
         </Space>
       }
     >
+      <PromptsOverview />
       <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
         {error ? (
-          <Alert
-            type="error"
-            showIcon
-            title="Could not load prompt libraries"
-            description={error.message}
-            data-testid="prompts-error"
-            action={
-              <Button size="small" onClick={() => void refresh()}>
-                Try again
-              </Button>
-            }
+          <ReadError
+            resource="prompt libraries"
+            error={error}
+            testId="prompts-error"
+            onRetry={refresh}
           />
         ) : null}
 
@@ -268,6 +237,7 @@ export function PromptsPage() {
                   ? "No prompt libraries yet."
                   : " ",
           }}
+          onRow={() => linkRow()}
         />
       </Space>
     </PageFrame>
