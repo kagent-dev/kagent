@@ -66,8 +66,10 @@ $(CUSTOM_GOLANGCI_LINT_BIN): go.mod go.sum .custom-gcl.yml
 	$(GOLANGCI_LINT) custom
 
 .PHONY: govulncheck
-govulncheck: ## Run govulncheck.
-	go mod tidy -v && go tool govulncheck ./...
+govulncheck: ## Fail on called vulnerabilities that govulncheck.allow does not exempt.
+	@results="$$(mktemp)"; trap 'rm -f "$$results"' EXIT; \
+	go tool govulncheck -format json ./... > "$$results" && \
+	../scripts/check-govulncheck.sh "$$results" govulncheck.allow
 
 ##@ Build (core module — CLI binaries)
 
