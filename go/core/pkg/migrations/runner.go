@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	advisoryLockIDSalt  uint32 = 1486364155
-	coreTrackingTable          = "schema_migrations"
-	vectorTrackingTable        = "vector_schema_migrations"
+	advisoryLockIDSalt     uint32 = 1486364155
+	coreTrackingTable             = "schema_migrations"
+	vectorTrackingTable           = "vector_schema_migrations"
+	anthropicTrackingTable        = "anthropic_schema_migrations"
 )
 
 var (

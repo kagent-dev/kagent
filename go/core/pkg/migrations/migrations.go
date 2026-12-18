@@ -17,7 +17,7 @@ func AnthropicSource(schema string) Source {
 		schema = consts.DefaultPostgresTableSchema
 	}
 	return Source{
-		Name: "anthropic sandbox adapter", Schema: schema, TrackingTable: "anthropic_schema_migrations",
+		Name: "anthropic", Schema: schema, TrackingTable: anthropicTrackingTable,
 		FS: FS, Dir: "anthropic",
 	}
 }

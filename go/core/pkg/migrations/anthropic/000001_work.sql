@@ -1,5 +1,5 @@
 -- +goose Up
-CREATE TABLE sandbox_work (
+CREATE TABLE anthropic_sandbox_work (
     id text PRIMARY KEY,
     environment text NOT NULL,
     session_id text NOT NULL,
@@ -15,10 +15,10 @@ CREATE TABLE sandbox_work (
     CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
     CHECK ((finished_at IS NULL) = (credential IS NOT NULL))
 );
-CREATE INDEX sandbox_work_ready ON sandbox_work (available_at, id) WHERE finished_at IS NULL;
+CREATE INDEX anthropic_sandbox_work_ready ON anthropic_sandbox_work (available_at, id) WHERE finished_at IS NULL;
 
-CREATE TABLE sandbox_command (
-    work_id text NOT NULL REFERENCES sandbox_work(id) ON DELETE CASCADE,
+CREATE TABLE anthropic_sandbox_command (
+    work_id text NOT NULL REFERENCES anthropic_sandbox_work(id) ON DELETE CASCADE,
     id text NOT NULL,
     sequence bigint GENERATED ALWAYS AS IDENTITY,
     name text NOT NULL,
@@ -35,8 +35,8 @@ CREATE TABLE sandbox_command (
     CHECK ((phase = 'result') = (result IS NOT NULL)),
     CHECK ((phase = 'done') = (input IS NULL))
 );
-CREATE INDEX sandbox_command_ready ON sandbox_command (work_id, sequence) WHERE phase <> 'done';
+CREATE INDEX anthropic_sandbox_command_ready ON anthropic_sandbox_command (work_id, sequence) WHERE phase <> 'done';
 
 -- +goose Down
-DROP TABLE sandbox_command;
-DROP TABLE sandbox_work;
+DROP TABLE anthropic_sandbox_command;
+DROP TABLE anthropic_sandbox_work;

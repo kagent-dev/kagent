@@ -160,7 +160,7 @@ func TestWorkerShutdownHandsOffRunningCommand(t *testing.T) {
 	upstream.events <- `{"type":"session.status_terminated","id":"end"}`
 	require.Eventually(t, func() bool {
 		var done bool
-		err := pool.QueryRow(t.Context(), `SELECT credential IS NULL AND finished_at IS NOT NULL FROM sandbox_work WHERE id = 'work_test'`).Scan(&done)
+		err := pool.QueryRow(t.Context(), `SELECT credential IS NULL AND finished_at IS NOT NULL FROM anthropic_sandbox_work WHERE id = 'work_test'`).Scan(&done)
 		return done && err == nil
 	}, 5*time.Second, 50*time.Millisecond)
 	assert.EqualValues(t, 1, guest.deletes.Load(), "only session termination cleans up the sandbox")

@@ -12,7 +12,6 @@ tests:
   - it: renders the worker configuration when environments are provided
     template: anthropic-sandboxes-configmap.yaml
     set:
-      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
           sandboxTemplateName: bash
@@ -174,7 +173,7 @@ tests:
   - it: mounts the bundled database certificates separately using the registered service account
     template: anthropic-sandboxes-deployment.yaml
     set:
-      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: {name: encryption}
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
       database.postgres.clientCertificate.enabled: true
@@ -203,13 +202,16 @@ tests:
   - it: does not request the owner Secret or certificate when migrations are managed separately
     template: anthropic-sandboxes-deployment.yaml
     set:
-      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: {name: encryption, key: encryption-key}
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
       config.database.skipMigrations: true
       database.postgres.clientCertificate.enabled: true
       database.postgres.ownerConnectionStringSecretRef.name: ""
     asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ANTHROPIC_SANDBOX_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: encryption, key: encryption-key}}}
       - notExists:
           path: spec.template.spec.initContainers
       - notExists:

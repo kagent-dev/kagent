@@ -19,6 +19,7 @@ func NewDBCmd(extra migrate.SourcesFunc) *cobra.Command {
 	cmd := dbcli.NewCommandFromFunc(func(ctx context.Context) ([]migrations.Source, error) {
 		cfg := cliconfig.FromContext(ctx).GetDatabase()
 		sources := migrations.BuiltinSourcesInSchema(cfg.GetVectorEnabled(), cfg.GetSchema(), cfg.GetVectorSchema())
+		sources = append(sources, migrations.AnthropicSource(cfg.GetSchema()))
 		if extra == nil {
 			return sources, nil
 		}

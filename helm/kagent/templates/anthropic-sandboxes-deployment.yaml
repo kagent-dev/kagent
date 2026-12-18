@@ -1,6 +1,7 @@
 {{- $adapter := .Values.experimentalAnthropicSandboxes -}}
 {{- if and (kindIs "slice" $adapter.environments) $adapter.environments -}}
 {{- $name := printf "%s-anthropic-sandboxes" (include "kagent.fullname" .) -}}
+{{- $encryptionSecretRef := $adapter.credentialEncryptionSecretRef | default dict -}}
 {{- $auth := .Values.config.server.auth -}}
 {{- if and (eq $auth.mode "trusted-proxy") (not $auth.serviceAccount) -}}
 {{- fail "the Anthropic sandbox adapter in trusted-proxy mode requires config.server.auth.serviceAccount.authority" -}}
@@ -100,8 +101,8 @@ spec:
             - name: ANTHROPIC_SANDBOX_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ $adapter.credentialEncryptionSecretRef | default (include "kagent.anthropicSandboxManagedEncryptionSecret" .) | quote }}
-                  key: key
+                  name: {{ $encryptionSecretRef.name | default (include "kagent.anthropicSandboxManagedEncryptionSecret" .) | quote }}
+                  key: {{ and $encryptionSecretRef.name $encryptionSecretRef.key | default "key" | quote }}
             {{- with .Values.config.telemetry.metrics }}
             - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
               value: {{ .endpoint | quote }}

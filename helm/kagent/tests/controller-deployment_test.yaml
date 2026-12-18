@@ -33,7 +33,7 @@ tests:
   - it: does not bootstrap an operator-provided Anthropic sandbox key
     template: controller-deployment.yaml
     set:
-      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: encryption
+      experimentalAnthropicSandboxes.credentialEncryptionSecretRef: {name: encryption, key: encryption-key}
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
     asserts:

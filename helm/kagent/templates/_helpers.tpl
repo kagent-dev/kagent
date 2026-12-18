@@ -443,7 +443,8 @@ this helper so the tolerance is uniform across the chart.
 
 {{- define "kagent.anthropicSandboxManagedEncryptionSecret" -}}
 {{- $adapter := .Values.experimentalAnthropicSandboxes -}}
-{{- if and (kindIs "slice" $adapter.environments) $adapter.environments (not $adapter.credentialEncryptionSecretRef) -}}
+{{- $secretRef := $adapter.credentialEncryptionSecretRef | default dict -}}
+{{- if and (kindIs "slice" $adapter.environments) $adapter.environments (not $secretRef.name) -}}
 {{- printf "%s-anthropic-sandbox-encryption" (include "kagent.fullname" .) -}}
 {{- end -}}
 {{- end -}}
