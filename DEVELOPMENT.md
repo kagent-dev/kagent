@@ -64,6 +64,23 @@ helm upgrade --install kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent \
 Each workflow run includes a changelog in its summary and an artifact containing
 CLI binaries, checksums, and commit-specific chart archives.
 
+## Vulnerability checks
+
+Two scheduled workflows report known vulnerabilities:
+
+- `Scan images` runs Trivy on the container images each day. Exceptions live in
+  `.github/image-scan.rego`.
+- `Go vulnerabilities` runs `govulncheck` on the Go module each day, and on pull
+  requests that change `go/go.mod` or `go/go.sum`. It reports only vulnerable
+  functions that the code calls, and it covers the CLI, which is not shipped as
+  an image.
+
+Run the Go check locally with `make -C go govulncheck`. When it reports a
+finding, upgrade the module. If the code is not affected, add a line to
+`go/govulncheck.allow` with the advisory, module, exact version and the reason.
+An entry stops applying when the module version changes, so each upgrade that
+keeps an advisory is reviewed again.
+
 ## Prerequisites
 
 - **Docker** with **Docker Buildx** (v0.23.0+)

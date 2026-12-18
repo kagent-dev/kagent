@@ -1,0 +1,44 @@
+name: Go vulnerabilities
+
+on:
+  # New advisories appear without any code change, so check main daily. Pull requests
+  # are checked only when they change Go dependencies or this check, so an advisory
+  # published overnight does not fail unrelated pull requests.
+  schedule:
+    - cron: '30 6 * * *' # Daily at 06:30 UTC
+  pull_request:
+    branches: [main, "release/**"]
+    paths:
+      - go/go.mod
+      - go/go.sum
+      - go/govulncheck.allow
+      - scripts/check-govulncheck.sh
+      - scripts/check-govulncheck_test.sh
+      - .github/workflows/govulncheck.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: true
+          cache-dependency-path: go/go.sum
+      - name: Test the allowlist check
+        run: bash scripts/check-govulncheck_test.sh
+      - name: Check for called vulnerabilities
+        run: make -C go govulncheck

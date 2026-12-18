@@ -1,0 +1,20 @@
+# Reviewed govulncheck findings that do not affect kagent. Checked by
+# scripts/check-govulncheck.sh through `make -C go govulncheck`.
+#
+# Format: <advisory> <module> <version> <reason>
+#
+# An entry matches only that exact module version. When a dependency bump keeps an
+# advisory, review it again and update the version here.
+
+# kagent uses only the Ollama API client (github.com/ollama/ollama/api) in
+# go/adk/pkg/models. These advisories describe the Ollama server, name server
+# releases from 0.3.x to 0.12.3, and list no affected packages, symbols or fixed
+# version, so govulncheck treats every version and every import as affected.
+GO-2025-3557 github.com/ollama/ollama v0.40.21 Server: unbounded allocation when creating a model from a crafted GGUF file.
+GO-2025-3558 github.com/ollama/ollama v0.40.21 Server: out-of-bounds read when creating a model from a crafted GGUF file.
+GO-2025-3559 github.com/ollama/ollama v0.40.21 Server: divide by zero when creating a model from a crafted GGUF file.
+GO-2025-3582 github.com/ollama/ollama v0.40.21 Server: nil pointer dereference when creating a model from a crafted GGUF file.
+GO-2025-3689 github.com/ollama/ollama v0.40.21 Server: divide by zero when importing a GGUF model with a crafted block_count.
+GO-2025-3695 github.com/ollama/ollama v0.40.21 Server: crash on a crafted manifest while pulling a model through /api/pull.
+GO-2025-3824 github.com/ollama/ollama v0.40.21 Server: leaks auth tokens to a malicious WWW-Authenticate realm during /api/pull.
+GO-2025-4251 github.com/ollama/ollama v0.40.21 Server: model management endpoints lack authentication.
