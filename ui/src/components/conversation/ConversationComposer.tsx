@@ -4,7 +4,7 @@ import type { TextAreaRef } from "antd/es/input/TextArea";
 import { useTheme } from "@emotion/react";
 import { ListPlus, Mic, Paperclip, Save, Send, Square } from "lucide-react";
 import type { ConversationController } from "@/api";
-import { ACCEPTED_FILES, LinkFile, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
+import { ACCEPTED_FILES, LinkFile, attachmentsEnabled, mediaTypeOf, stageFiles, textLinks } from "@/api/conversation/attachments";
 import { randomId } from "@/api/randomId";
 import { visuallyHidden } from "@/theme/visuallyHidden";
 import { AttachmentChip } from "./AttachmentChip";
@@ -157,9 +157,11 @@ export function ConversationComposer({
   const theme = useTheme();
   const [draft, setDraft] = useState("");
   const draftRef = useRef(draft);
+  const attachmentsAllowed = attachmentsEnabled();
+  const allowAttach = attachmentsAllowed ? canAttach : false;
   // One state so a staging pass sets the files and its error together.
   const [staged, setStaged] = useState<{ files: File[]; error?: string }>({ files: [] });
-  const files = canAttach ? staged.files : [];
+  const files = allowAttach ? staged.files : [];
   const fileError = staged.error;
   const inputRef = useRef<TextAreaRef>(null);
   // Buttons drop below the text once it wraps, until the box is emptied.
@@ -206,7 +208,7 @@ export function ConversationComposer({
   }
 
   function addFiles(incoming: readonly File[]) {
-    if (!incoming.length || disabled || !canAttach) return;
+    if (!incoming.length || disabled || !allowAttach) return;
     setStaged((current) => stageFiles(current.files, incoming));
   }
 
@@ -255,8 +257,8 @@ export function ConversationComposer({
     draftRef.current = nextDraft;
     setDraft(nextDraft);
     setStacked(nextDraft.includes("\n"));
-    const attachments = restoredFiles.filter((file) => !(file instanceof LinkFile));
-    if (attachments.length || saved) {
+    const attachments = allowAttach ? restoredFiles.filter((file) => !(file instanceof LinkFile)) : [];
+    if (allowAttach && (attachments.length || saved)) {
       // Checked as incoming, so the restored files are the ones refused over the limit; still shown first.
       setStaged((current) => {
         const kept = saved ? saved.files : current.files;
@@ -279,7 +281,7 @@ export function ConversationComposer({
   async function submit() {
     const text = draft.trim();
     if ((!text && !files.length) || disabled || loading) return;
-    const sendFiles = canAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
+    const sendFiles = allowAttach ? [...files, ...textLinks(text).map((url) => new LinkFile(url))] : files;
     endBrowsing();
     editsRef.current.clear();
     if (isStreaming) {
@@ -304,9 +306,9 @@ export function ConversationComposer({
     await send(text, sendFiles);
   }
 
-  // Always in its place; a harness that takes no files disables it, and the tooltip says why.
-  const noFiles = canAttach === false;
-  const attach = (
+  // Always in its place when attachments are enabled; a harness that takes no files disables it, and the tooltip says why.
+  const noFiles = allowAttach === false;
+  const attach = !attachmentsAllowed ? null : (
     <>
       <input
         ref={pickerRef}
@@ -338,12 +340,12 @@ export function ConversationComposer({
   return (
     <div
       data-testid="conversation-composer"
-      data-can-attach={canAttach}
+      data-can-attach={allowAttach}
       aria-busy={loading || undefined}
       css={{ display: "grid", gap: theme.space(2) }}
     >
       {loading ? <span css={visuallyHidden}>Loading</span> : null}
-      <WindowFileDrop enabled={!!canAttach && !disabled} onFiles={addFiles} />
+      <WindowFileDrop enabled={!!allowAttach && !disabled} onFiles={addFiles} />
       {files.length ? (
         <div
           ref={stagedRef}
@@ -504,7 +506,7 @@ export function ConversationComposer({
             }
             // Office pastes carry text plus an image rendering of it; keep the text.
             const { files: pasted, types } = event.clipboardData;
-            if (!canAttach || !pasted.length || types.includes("text/plain")) return;
+            if (!allowAttach || !pasted.length || types.includes("text/plain")) return;
             event.preventDefault();
             addFiles([...pasted]);
           }}

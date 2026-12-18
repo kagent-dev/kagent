@@ -139,6 +139,7 @@ func TestInstallSettings(t *testing.T) {
 		"KAGENT_UI_ENABLE_TOOLS_HINT=false",
 		"KAGENT_UI_DOCS_URL=https://docs.example.com/kagent",
 		"KAGENT_UI_SHOW_COMMUNITY_LINKS=false",
+		"KAGENT_UI_ENABLE_ATTACHMENTS=false",
 	})
 	body := strings.TrimSuffix(strings.TrimPrefix(config, "window.environmentVariables = "), ";\n")
 	var got map[string]string
@@ -157,6 +158,7 @@ func TestInstallSettings(t *testing.T) {
 		"ENABLE_TOOLS_HINT":         "false",
 		"DOCS_URL":                  "https://docs.example.com/kagent",
 		"SHOW_COMMUNITY_LINKS":      "false",
+		"ENABLE_ATTACHMENTS":        "false",
 	}
 	for key, value := range want {
 		if got[key] != value {
@@ -172,7 +174,8 @@ func TestInstallSettings(t *testing.T) {
 	config, _ = render(nil)
 	if strings.Contains(config, "RELEASE_NAME") || strings.Contains(config, "CHART_VERSION") || strings.Contains(config, "HARNESS_WORKER_POOL") ||
 		strings.Contains(config, "CHART_REF") || strings.Contains(config, "ENABLE_TOOLS_HINT") ||
-		strings.Contains(config, "DOCS_URL") || strings.Contains(config, "SHOW_COMMUNITY_LINKS") {
+		strings.Contains(config, "DOCS_URL") || strings.Contains(config, "SHOW_COMMUNITY_LINKS") ||
+		strings.Contains(config, "ENABLE_ATTACHMENTS") {
 		t.Errorf("env-config.js names install settings that were not set:\n%s", config)
 	}
 }

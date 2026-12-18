@@ -1,6 +1,7 @@
 /** Reusable Harness and AgentTemplate resources used to define Agents. */
 
 import { apiClient } from "../client";
+import { attachmentsEnabled } from "../conversation/attachments";
 import { type AgentTemplate } from "../domain/agentTemplates";
 import type { Harness } from "../domain/harnesses";
 import { type ApiResource, useApiResource } from "./useApiResource";
@@ -36,6 +37,7 @@ export function useAgentRuntime(ref?: string): string | null | undefined {
 /** Whether an Agent (`namespace/name`) takes files; undefined until known. Only the kagent harness does. */
 export function useAgentTakesFiles(ref?: string): boolean | undefined {
   const runtime = useAgentRuntime(ref);
+  if (!attachmentsEnabled()) return false;
   return runtime === undefined ? undefined : runtime === "kagent";
 }
 

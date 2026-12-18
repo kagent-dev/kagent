@@ -151,3 +151,45 @@ test("conversation: a harness that cannot read files keeps attach disabled and s
   await expect(page.getByTestId("conversation-drop-overlay")).toHaveCount(0);
   await expect(page.getByTestId("conversation-staged-files")).toHaveCount(0);
 });
+
+test("conversation: attachments off hides attach and disables paste and drag-and-drop", async ({ page }) => {
+  await page.addInitScript(() => {
+    const flags = { ENABLE_ATTACHMENTS: "false" };
+    let settings: Record<string, string | undefined> = { ...flags };
+    Object.defineProperty(window, "environmentVariables", {
+      configurable: true,
+      get: () => settings,
+      set: (value: Record<string, string | undefined>) => {
+        settings = { ...value, ...flags };
+      },
+    });
+  });
+
+  await loadPage(page, agentConversation(instances.ready));
+  const composer = page.getByTestId("conversation-composer");
+  await expect(composer).toHaveAttribute("data-can-attach", "false");
+  await expect(composer).not.toHaveAttribute("aria-busy", { timeout: 30_000 });
+  await expect(page.getByTestId("conversation-attach")).toHaveCount(0);
+  await expect(page.getByTestId("conversation-file-input")).toHaveCount(0);
+
+  // Dragging and dropping files is claimed without showing the overlay or staging files.
+  await drag(page, "dragenter", ["a.txt"]);
+  await expect(page.getByTestId("conversation-drop-overlay")).toHaveCount(0);
+  expect(await drag(page, "drop", ["a.txt"])).toBe(true);
+  await expect(page.getByTestId("conversation-staged-files")).toHaveCount(0);
+
+  // Pasting a file does not stage anything.
+  await page.getByTestId("conversation-input").evaluate((el) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+  });
+  await expect(page.getByTestId("conversation-staged-files")).toHaveCount(0);
+
+  // Sending plain text still works.
+  const turn = await beginTurn(page);
+  await page.getByTestId("conversation-input").fill("Hello without files");
+  await page.getByTestId("conversation-send").click();
+  await expectTurnFinished(page, turn);
+});
