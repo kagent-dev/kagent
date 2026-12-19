@@ -59,8 +59,8 @@ message ADKModelConfig {
   string model = 1;
   map<string, string> headers = 2;
   optional bool tls_insecure_skip_verify = 3;
-  optional string tls_ca_cert_path = 4;
-  optional bool tls_disable_system_cas = 5;
+  optional string tls_ca_cert_path = 4 [deprecated = true];
+  optional bool tls_disable_system_cas = 5 [deprecated = true];
   bool api_key_passthrough = 6;
   oneof provider {
     option (buf.validate.oneof).required = true;
@@ -115,17 +115,20 @@ message ADKOpenAI {
     (buf.validate.field).string.in = "chatCompletions",
     (buf.validate.field).string.in = "responses"
   ];
-  ADKTokenExchangeConfig token_exchange = 13;
+  // Deprecated: no controller sets this. GDC token exchange runs at the egress gateway.
+  ADKTokenExchangeConfig token_exchange = 13 [deprecated = true];
   // Sends strict with this value on structured output requests.
   bool strict_output_schema = 14;
 }
 message ADKTokenExchangeConfig {
+  option deprecated = true;
   oneof source {
     option (buf.validate.oneof).required = true;
     ADKGDCHTokenExchangeConfig gdch_service_account = 1;
   }
 }
 message ADKGDCHTokenExchangeConfig {
+  option deprecated = true;
   string service_account_path = 1 [(buf.validate.field).string.min_len = 1];
   string audience = 2 [(buf.validate.field).string.min_len = 1];
 }
@@ -273,8 +276,8 @@ message ADKHTTPConnectionParams {
   }];
   optional bool terminate_on_close = 5;
   optional bool tls_insecure_skip_verify = 6;
-  optional string tls_ca_cert_path = 7;
-  optional bool tls_disable_system_cas = 8;
+  optional string tls_ca_cert_path = 7 [deprecated = true];
+  optional bool tls_disable_system_cas = 8 [deprecated = true];
 }
 message ADKSSEConnectionParams {
   string url = 1;
@@ -288,8 +291,8 @@ message ADKSSEConnectionParams {
     lte: {seconds: 9223372036}
   }];
   optional bool tls_insecure_skip_verify = 5;
-  optional string tls_ca_cert_path = 6;
-  optional bool tls_disable_system_cas = 7;
+  optional string tls_ca_cert_path = 6 [deprecated = true];
+  optional bool tls_disable_system_cas = 7 [deprecated = true];
 }
 message ADKHTTPMCPServerConfig {
   ADKHTTPConnectionParams params = 1 [(buf.validate.field).required = true];
@@ -338,8 +341,8 @@ message ADKEmbeddingConfig {
   string base_url = 3;
   bool api_key_passthrough = 4;
   optional bool tls_insecure_skip_verify = 5;
-  optional string tls_ca_cert_path = 6;
-  optional bool tls_disable_system_cas = 7;
+  optional string tls_ca_cert_path = 6 [deprecated = true];
+  optional bool tls_disable_system_cas = 7 [deprecated = true];
   string endpoint = 8;
   string deployment = 9;
   string api_version = 10;

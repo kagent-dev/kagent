@@ -268,7 +268,7 @@ def test_foundry_client_with_tls():
             endpoint="https://test.cognitiveservices.azure.com/",
             deployment="gpt-4o",
             api_key="foundry-key",
-            tls_ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
+            tls_disable_verify=True,
         )
         _ = llm._client
 

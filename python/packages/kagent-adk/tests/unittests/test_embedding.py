@@ -150,7 +150,7 @@ class TestEmbeddingDispatch:
             openai.return_value.close = mock.AsyncMock()
             await client.generate("hello")
 
-        create_ssl.assert_called_once_with(disable_verify=True, ca_cert_path=None, disable_system_cas=False)
+        create_ssl.assert_called_once_with(disable_verify=True)
         httpx_client.assert_called_once_with(verify=False)
         assert openai.call_args.kwargs["http_client"] is http_client
         openai.return_value.close.assert_awaited_once()

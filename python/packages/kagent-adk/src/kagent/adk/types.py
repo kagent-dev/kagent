@@ -42,9 +42,6 @@ from kagent.config.v1.adk_pb2 import (
     ADKFoundry as Foundry,
 )
 from kagent.config.v1.adk_pb2 import (
-    ADKGDCHTokenExchangeConfig as GDCHTokenExchangeConfig,
-)
-from kagent.config.v1.adk_pb2 import (
     ADKGemini as Gemini,
 )
 from kagent.config.v1.adk_pb2 import (
@@ -79,9 +76,6 @@ from kagent.config.v1.adk_pb2 import (
 )
 from kagent.config.v1.adk_pb2 import (
     ADKSSEMCPServerConfig as SseMcpServerConfig,
-)
-from kagent.config.v1.adk_pb2 import (
-    ADKTokenExchangeConfig as TokenExchangeConfig,
 )
 from kagent.core._runtime_config import RuntimeConfig, optional_field, parse_contract
 from protovalidate import validate
@@ -268,17 +262,8 @@ def _convert_ollama_options(options: dict[str, str] | None) -> dict[str, Any]:
     return converted
 
 
-def _build_tls_httpx_client_factory(
-    *,
-    disable_verify: bool,
-    ca_cert_path: str | None,
-    disable_system_cas: bool,
-) -> Callable[..., httpx2.AsyncClient]:
-    ssl_ctx = create_ssl_context(
-        disable_verify=disable_verify,
-        ca_cert_path=ca_cert_path,
-        disable_system_cas=disable_system_cas,
-    )
+def _build_tls_httpx_client_factory(*, disable_verify: bool) -> Callable[..., httpx2.AsyncClient]:
+    ssl_ctx = create_ssl_context(disable_verify=disable_verify)
 
     def _factory(
         headers: dict[str, str] | None = None,
@@ -323,14 +308,8 @@ def _mcp_params(config, params_type):
     if params_type is StreamableHTTPConnectionParams and config.HasField("terminate_on_close"):
         values["terminate_on_close"] = config.terminate_on_close
     params = params_type(**values)
-    if any(
-        config.HasField(field) for field in ("tls_insecure_skip_verify", "tls_ca_cert_path", "tls_disable_system_cas")
-    ):
-        params.httpx_client_factory = _build_tls_httpx_client_factory(
-            disable_verify=config.tls_insecure_skip_verify,
-            ca_cert_path=optional_field(config, "tls_ca_cert_path"),
-            disable_system_cas=config.tls_disable_system_cas,
-        )
+    if config.HasField("tls_insecure_skip_verify"):
+        params.httpx_client_factory = _build_tls_httpx_client_factory(disable_verify=config.tls_insecure_skip_verify)
     return params
 
 
@@ -566,13 +545,8 @@ def _configure_memory(agent: Agent) -> None:
 
 def _transport_kwargs(model_config: ModelConfig) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"api_key_passthrough": model_config.api_key_passthrough}
-    for source, target in (
-        ("tls_insecure_skip_verify", "tls_disable_verify"),
-        ("tls_ca_cert_path", "tls_ca_cert_path"),
-        ("tls_disable_system_cas", "tls_disable_system_cas"),
-    ):
-        if model_config.HasField(source):
-            kwargs[target] = getattr(model_config, source)
+    if model_config.HasField("tls_insecure_skip_verify"):
+        kwargs["tls_disable_verify"] = model_config.tls_insecure_skip_verify
     return kwargs
 
 
@@ -584,21 +558,6 @@ def _create_llm_from_model_config(model_config: ModelConfig):
     base_url = getattr(settings, "base_url", "") or None
 
     if provider == "openai":
-        from .models._token_source import GDCHTokenSource
-
-        token_exchange = None
-        te = optional_field(settings, "token_exchange")
-        if te is not None:
-            if te.WhichOneof("source") == "gdch_service_account":
-                token_exchange = GDCHTokenSource(
-                    service_account_path=te.gdch_service_account.service_account_path,
-                    audience=te.gdch_service_account.audience,
-                    ca_cert_path=optional_field(model_config, "tls_ca_cert_path"),
-                    tls_disable_verify=model_config.tls_insecure_skip_verify or False,
-                )
-            else:
-                raise ValueError(f"Unsupported token_exchange type: {te.WhichOneof('source')}")
-
         return OpenAINative(
             type="openai",
             base_url=base_url,
@@ -615,7 +574,6 @@ def _create_llm_from_model_config(model_config: ModelConfig):
             timeout=_timeout_seconds(settings, "timeout"),
             top_p=optional_field(settings, "top_p"),
             api_format=settings.api_format or None,
-            token_exchange=token_exchange,
             **_transport_kwargs(model_config),
         )
     if provider == "anthropic":
