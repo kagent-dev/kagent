@@ -10,9 +10,10 @@ The extension URI is:
 https://kagent.dev/extensions/usage/v1
 ```
 
-The kagent ADK runtimes (Go and Python) advertise that URI on their Agent Card
-with `required: false`. Other harnesses do not emit usage and do not advertise
-it.
+The kagent ADK runtimes (Go and Python) and the Claude and Codex harnesses
+emit the payload and advertise that URI on their Agent Card with
+`required: false`. Bring-your-own agents emit and advertise whatever their own
+runtime does.
 
 ## Activation
 
@@ -26,7 +27,8 @@ requests it. No kagent client reads the payload yet, so none of them activate
 it.
 
 The Python A2A SDK has no server-side activation API, so the Python runtime
-does not echo the header. Emission is unaffected.
+does not echo the header. The Claude and Codex harnesses do not echo it either.
+Emission is unaffected.
 
 ## Payload
 
@@ -71,11 +73,19 @@ extension URI key:
 | `totalTokens` | The provider-reported total, or `inputTokens + outputTokens + reasoningTokens` for a call that reports none |
 | `models` | The same counts per model, ordered by model name |
 
-Each LLM call is counted once, on its final non-partial response. Because
-`totalTokens` is the provider's own figure when there is one, it can exceed the
-sum of the other counts. A call whose response names no model is counted in the
-top-level totals only, so the per-model entries can add up to less than the
-totals. The key is omitted when no call reported usage.
+In the ADK runtimes each LLM call is counted once, on its final non-partial
+response. Because `totalTokens` is the provider's own figure when there is one,
+it can exceed the sum of the other counts. A call whose response names no model
+is counted in the top-level totals only, so the per-model entries can add up to
+less than the totals.
+
+The Claude and Codex harnesses count every token report their driver makes,
+including partial and usage-only reports, because a driver splits one provider
+total across those reports so that their sum matches it. No report carries a
+provider total, so `totalTokens` is always the sum of the other counts there. A
+report that names no model is counted under the agent's configured model.
+
+The key is omitted when no call reported usage.
 
 ## Semantics
 
@@ -90,12 +100,15 @@ the latest one; they never sum values across status updates.
 - **Failure:** a failed status update carries the usage consumed before the
   failure.
 - **Cancellation:** the `canceled` status update carries the usage counted up
-  to the cancel, including the calls the interrupted execution completed. A2A
-  makes that update the task's final event and discards the interrupted
-  execution's own, so the runtime reads the running execution's usage when it
-  handles the cancel request. A task with no running execution, such as one
-  waiting for input, repeats its persisted total. A call cut off before its
-  final response was never reported by the provider and is not counted.
+  to the cancel, including the calls the interrupted execution completed. In
+  the ADK runtimes A2A makes that update the task's final event and discards
+  the interrupted execution's own, so the runtime reads the running execution's
+  usage when it handles the cancel request. The Claude and Codex harnesses
+  publish the canceled update on the interrupted execution's own stream, after
+  its last call, so it carries that execution's usage directly. A task with no
+  running execution, such as one waiting for input, repeats its persisted total
+  plus any tokens the cancel itself reports. A call cut off before the provider
+  reported its tokens is not counted.
 
 ## Out of scope for v1
 

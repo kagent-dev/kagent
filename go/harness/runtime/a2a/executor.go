@@ -122,6 +122,8 @@ type executionSink struct {
 	compiled tracing.RuntimeTelemetry
 	// inferenceCalls and toolCalls count the agent's own calls in this segment.
 	inferenceCalls, toolCalls int64
+	// usage is the task's token usage: earlier segments plus this one.
+	usage apia2a.Usage
 }
 
 var (
@@ -210,6 +212,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		resuming := reqCtx != nil && reqCtx.StoredTask != nil && requiresInput(reqCtx.StoredTask.Status.State)
 		if reqCtx != nil {
 			invocation.SetAttributes(tracing.RequestIdentity(reqCtx.ContextID, string(reqCtx.TaskID), resuming)...)
+			sink.seedUsage(reqCtx.StoredTask)
 		}
 
 		turn, err := validateRequest(reqCtx)
@@ -310,7 +313,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 			if !release() {
 				return false
 			}
-			yieldCancellation(ctx, reqCtx, active.cancelErr, yield)
+			yieldCancellation(ctx, reqCtx, active.cancelErr, sink, yield)
 			return true
 		}
 
@@ -363,7 +366,7 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 			}
 			message := taskMessage(reqCtx, failureMessage)
 			apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())
-			yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateFailed, message), nil)
+			yield(sink.withUsage(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateFailed, message)), nil)
 			return
 		}
 		if outcome.Failure != nil && outcome.Pending != nil {
@@ -393,13 +396,13 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 				delete(sink.tools, approval.CallID)
 			}
 			if !park(outcome.Pending) {
-				yieldCancellation(ctx, reqCtx, active.cancelErr, yield)
+				yieldCancellation(ctx, reqCtx, active.cancelErr, sink, yield)
 				return
 			}
 			result = tracing.Result{TaskState: string(a2atype.TaskStateInputRequired)}
 			endInvocation()
 			apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())
-			yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateInputRequired, message), nil)
+			yield(sink.withUsage(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateInputRequired, message)), nil)
 			return
 		}
 		if finish() {
@@ -411,14 +414,14 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorContext) 
 		if outcome.Failure == nil {
 			result = tracing.Result{TaskState: string(a2atype.TaskStateCompleted)}
 			endInvocation()
-			yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateCompleted, nil), nil)
+			yield(sink.withUsage(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateCompleted, nil)), nil)
 			return
 		}
 		result = tracing.Result{TaskState: string(a2atype.TaskStateFailed), Error: "runtime_failure"}
 		endInvocation()
 		message := taskMessage(reqCtx, safeFailure(outcome.Failure.Message))
 		apia2a.SetTimelinePosition(message, sink.nextTimelinePosition())
-		yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateFailed, message), nil)
+		yield(sink.withUsage(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateFailed, message)), nil)
 	}
 }
 
@@ -662,6 +665,7 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.ExecutorContext) i
 			e.mu.Unlock()
 
 			sink := &executionSink{owner: newSpanOwner(ctx, reqCtx, e.metrics), ended: newEndedTools(), compiled: e.telemetry}
+			sink.seedUsage(reqCtx.StoredTask)
 			err := state.pending.Cancel(ctx, sink)
 			if flushErr := tracing.InvocationFromContext(ctx).Flush(ctx); flushErr != nil {
 				a2alog.Error(ctx, "failed to flush cancellation traces", flushErr)
@@ -673,7 +677,7 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.ExecutorContext) i
 			}
 			close(canceling.done)
 			e.mu.Unlock()
-			yieldCancellation(ctx, reqCtx, err, yield)
+			yieldCancellation(ctx, reqCtx, err, sink, yield)
 			return
 		case *cancelingTask:
 			if !state.matches(ref) {
@@ -685,7 +689,9 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.ExecutorContext) i
 			e.mu.Unlock()
 			select {
 			case <-done:
-				yieldCancellation(ctx, reqCtx, state.err, yield)
+				sink := &executionSink{}
+				sink.seedUsage(reqCtx.StoredTask)
+				yieldCancellation(ctx, reqCtx, state.err, sink, yield)
 			case <-ctx.Done():
 				yield(nil, ctx.Err())
 			}
@@ -700,7 +706,7 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.ExecutorContext) i
 	}
 }
 
-func yieldCancellation(ctx context.Context, reqCtx *a2asrv.ExecutorContext, knownErr error, yield func(a2atype.Event, error) bool) {
+func yieldCancellation(ctx context.Context, reqCtx *a2asrv.ExecutorContext, knownErr error, sink *executionSink, yield func(a2atype.Event, error) bool) {
 	if err := ctx.Err(); err != nil {
 		yield(nil, err)
 		return
@@ -709,7 +715,7 @@ func yieldCancellation(ctx context.Context, reqCtx *a2asrv.ExecutorContext, know
 		yield(nil, knownErr)
 		return
 	}
-	yield(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateCanceled, nil), nil)
+	yield(sink.withUsage(a2atype.NewStatusUpdateEvent(reqCtx, a2atype.TaskStateCanceled, nil)), nil)
 }
 
 func (r taskRef) matches(other taskRef) bool {
