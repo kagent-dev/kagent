@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -252,7 +253,9 @@ func checkout(ctx context.Context, directory string, config *configv1.GitWorkspa
 	if _, err := git(ctx, directory, "remote", "add", "origin", config.Url); err != nil {
 		return "", fmt.Errorf("configure workspace remote: %w", err)
 	}
-	if _, err := git(ctx, directory, append(transport, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", config.Ref)...); err != nil {
+	// Zero, the unset value, fetches the selected commit alone.
+	depth := max(config.Depth, 1)
+	if _, err := git(ctx, directory, append(transport, "fetch", "--quiet", "--no-tags", "--depth="+strconv.Itoa(int(depth)), "origin", config.Ref)...); err != nil {
 		return "", fmt.Errorf("fetch workspace ref: %w", err)
 	}
 	if _, err := git(ctx, directory, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {

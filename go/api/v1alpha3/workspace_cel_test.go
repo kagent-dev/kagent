@@ -49,6 +49,8 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 			{"empty-secret-name", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "", "key": "authorization"}}), "spec.workspace.repositories[0].credentialRef"},
 			{"empty-secret-key", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": ""}}), "spec.workspace.repositories[0].credentialRef"},
 			{"optional-secret", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "credentialRef": map[string]any{"name": "auth", "key": "authorization", "optional": true}}), "spec.workspace.repositories[0].credentialRef"},
+			{"depth", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "depth": int64(25)}), ""},
+			{"negative-depth", repositories(map[string]any{"url": "https://github.com/org/repo.git", "ref": "main", "depth": int64(-1)}), "spec.workspace.repositories[0].depth"},
 		} {
 			t.Run(resource.kind+"/"+test.name, func(t *testing.T) {
 				data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(resource.object)
