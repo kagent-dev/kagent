@@ -55,7 +55,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
-	go.ate.dev/substrate v1.1.0-rc.1
+	go.ate.dev/substrate v1.1.0
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.1
 	go.opentelemetry.io/contrib/exporters/autoexport v0.72.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0
@@ -500,7 +500,7 @@ tool (
 	sigs.k8s.io/controller-tools/cmd/controller-gen
 )
 
-replace go.ate.dev/substrate => github.com/kagent-dev/substrate v1.1.0-rc.1
+replace go.ate.dev/substrate => github.com/kagent-dev/substrate v1.1.0
 
 // No controller-runtime release supports Kubernetes 1.38 yet. Drop once one does.
 replace sigs.k8s.io/controller-runtime => sigs.k8s.io/controller-runtime v0.25.1-0.20261119155835-be0153ca8953

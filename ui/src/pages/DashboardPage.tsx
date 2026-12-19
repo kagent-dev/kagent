@@ -5,6 +5,7 @@ import { Card, Empty, Space, Tag, Typography } from "antd";
 import { useTheme } from "@emotion/react";
 import { formatDistanceToNow } from "date-fns";
 import { Link } from "react-router-dom";
+import { linkInk } from "@/components/common/linkStyles";
 import { LayoutDashboard } from "lucide-react";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { ReadinessMeter } from "@/components/dashboard/ReadinessMeter";
@@ -120,7 +121,7 @@ export function DashboardPage() {
     ? UNREADABLE
     : readyAgents === undefined || agentList?.length === 0
       ? undefined
-      : `${readyAgents} ready`;
+      : `${readyAgents.toLocaleString()} ready`;
   const toolCount = tools.error ? undefined : tools.data?.length;
   // Counts on the sidebar's own entries, so a page an extension hides has no card here.
   const navItems = applyNavOverrides(coreNavItems, useExtensionNavOverrides());
@@ -142,7 +143,7 @@ export function DashboardPage() {
         value: servers.error ? undefined : servers.data?.length,
         isLoading: servers.isLoading,
         hint: servers.error ? UNREADABLE : toolCount === undefined || servers.data?.length === 0 ? undefined : (
-          <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount} tools`} discovered</span>
+          <span data-testid="stat-tools">{toolCount === 1 ? "1 tool" : `${toolCount.toLocaleString()} tools`} discovered</span>
         ),
       },
     },
@@ -224,12 +225,17 @@ export function DashboardPage() {
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
                 gap: theme.space(4),
-                alignItems: "start",
               }}
             >
               <Card
                 title="Discovered tools per MCP server"
                 data-testid="dashboard-tools-card"
+                css={{
+                  display: "flex",
+                  flexDirection: "column",
+                  // The chart keeps its own height; spare space beside a taller card sits evenly around it.
+                  ".ant-card-body": { flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" },
+                }}
               >
                 <ToolsPerServerChart
                   servers={servers.error ? [] : (servers.data ?? [])}
@@ -257,7 +263,8 @@ export function DashboardPage() {
                     )
                   ) : (
                     <>
-                      <ReadinessMeter ready={readyCount} total={agentRows.length} />
+                      {/* Shown only when something is not ready; a full bar says nothing. */}
+                      {readyCount < agentRows.length ? <ReadinessMeter ready={readyCount} total={agentRows.length} /> : null}
                       <ul
                         data-testid="recent-agents"
                         css={{ listStyle: "none", margin: 0, padding: 0 }}
@@ -300,6 +307,10 @@ function RecentAgent({
   isTitleLoading: boolean;
 }) {
   const theme = useTheme();
+  const title = isTitleLoading ? undefined : conversationTitle(row, autoTitle);
+  const agentName = row.agent ?? "template not reported";
+  // One line each, so every row is the same height; hover shows the full text.
+  const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
   return (
     <li
@@ -314,10 +325,11 @@ function RecentAgent({
         "&:last-of-type": { borderBottom: "none" },
       }}
     >
-      <div css={{ minWidth: 0 }}>
+      <div css={{ flex: 1, minWidth: 0 }}>
         <Link
           to={buildPath(paths.agentConversation, { id: row.id })}
-          css={{ fontWeight: 500 }}
+          title={title}
+          css={{ ...oneLine, ...linkInk(theme), fontWeight: 500 }}
         >
           {/* The name the reader gave it, the title derived from its first message, or
               "Untitled" and the short id — the same three answers in the same order as
@@ -326,21 +338,16 @@ function RecentAgent({
           {isTitleLoading ? (
             <ConversationTitlePlaceholder instanceId={row.id} />
           ) : (
-            conversationTitle(row, autoTitle)
+            title
           )}
         </Link>
-        <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-          {row.agent ?? "template not reported"}
+        <Text title={agentName} css={{ ...oneLine, color: theme.color.textMuted, fontSize: 12 }}>
+          {agentName}
         </Text>
       </div>
       <div css={{ flexShrink: 0, textAlign: "right" }}>
-        {/* The word carries the state and the colour only reinforces it: red and
-            green are hard to tell apart for a good share of readers. */}
-        {row.state === "ready" ? (
-          <Tag color="success">Ready</Tag>
-        ) : (
-          <Tag color="warning">Not ready</Tag>
-        )}
+        {/* Ready is the norm, so only the exception gets a badge. */}
+        {row.state === "ready" ? null : <Tag color="warning">Not ready</Tag>}
         <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
           {relativeAge(row.createdAt)}
         </Text>

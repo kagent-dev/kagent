@@ -23,15 +23,19 @@ type testHarness struct {
 // reason. Never infer exclusions from installed fixtures or readiness failures.
 func forEachHarness(t *testing.T, run func(*testing.T, testHarness)) {
 	t.Helper()
-	for _, harness := range []testHarness{
+	for _, harness := range e2eHarnesses() {
+		t.Run(harness.runtimeLabel, func(t *testing.T) {
+			run(t, harness)
+		})
+	}
+}
+
+func e2eHarnesses() []testHarness {
+	return []testHarness{
 		{name: "kagent", runtimeLabel: "kagent"},
 		{name: codexE2EHarness, runtimeLabel: "codex"},
 		{name: claudeE2EHarness, runtimeLabel: "claude"},
 		{name: "byo-adk-e2e", runtimeLabel: "byo-adk"},
-	} {
-		t.Run(harness.runtimeLabel, func(t *testing.T) {
-			run(t, harness)
-		})
 	}
 }
 

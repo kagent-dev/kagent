@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import { dataRows, expectPageTitle, expectSettled, loadPage, rowNamed, routes } from "../../helpers/app";
 import { LIFECYCLE_TIMEOUT, anyDialog, dialog, expectLoading, optionNamed, pressOnce, rowAction } from "../../helpers/resource";
@@ -22,6 +22,9 @@ test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 async function expectUsersCounted(page: Page) {
   await expect(rowNamed(page, "github-api").locator("td").nth(4)).toHaveText("2");
 }
+
+/** One labelled field of a details Descriptions block. */
+const fieldRow = (block: Locator, label: string) => block.getByRole("row").filter({ hasText: label });
 
 async function backToListSettled(page: Page) {
   await page.getByTestId("egress-policy-back").click();
@@ -76,10 +79,10 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await expectPageTitle(page, "New egress policy");
     // Create is held back beside a note; a field is flagged once it is left.
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("egress-form-blocked")).toContainText("Fill in the required (*) fields.");
+    await expect(page.getByTestId("egress-form-blocked")).toContainText("Enter a name.");
     await page.getByTestId("egress-form-name").focus();
     await page.getByTestId("egress-form-name").blur();
-    await expect(page.getByText("Enter a name.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("Enter a name.")).toBeVisible();
     await expect(page.getByTestId("egress-form-submit-error")).toHaveCount(0);
 
     // Leaving a dirty form asks first; Keep editing stays.
@@ -107,7 +110,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-destination-0-rule-0-header").fill("Cookie");
     await page.getByTestId("egress-destination-0-rule-0-secret-name").fill("example-credentials");
     await page.getByTestId("egress-destination-0-rule-0-secret-key").fill("token");
-    await expect(page.getByText("The Cookie header can't carry a credential.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("The Cookie header can't carry a credential.")).toBeVisible();
     await expect(page.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
     await expect(page).toHaveURL(/\/policies\/egress\/new$/);
 
@@ -118,7 +121,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-destination-0-rule-1-auth").getByText("Actor JWT").click();
     await page.getByTestId("egress-destination-0-rule-1-header").fill("authorization");
     await page.getByTestId("egress-destination-0-rule-1-header").blur();
-    await expect(page.getByText("Another rule already sets the authorization header.")).toBeVisible();
+    await expect(page.locator(".ant-form-item-explain-error").getByText("Another rule already sets the authorization header.")).toBeVisible();
 
     // A wildcard origin offers no credential source.
     await page.getByTestId("egress-destinations-add").click();
@@ -136,12 +139,18 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-form-submit").click();
     await expect(page).toHaveURL(CREATED_URL);
 
-    // One table row per rule; the origin cell spans both.
-    const destinations = page.getByTestId("egress-policy-destinations");
-    await expect(rowNamed(page, "https://api.example.com")).toContainText("example-credentials/token");
-    await expect(rowNamed(page, "https://api.example.com")).toContainText('"Bearer "');
-    await expect(rowNamed(page, "X-Actor-Token")).toContainText("api.example.com");
-    await expect(destinations).toContainText("https://*.example.org");
+    // Each rule lists its fields under the form's labels; the Secret shows by name and key only.
+    await expect(page.getByTestId("egress-policy-destination-0")).toContainText("https://api.example.com");
+    const secretRule = page.getByTestId("egress-policy-destination-0-rule-0");
+    await expect(fieldRow(secretRule, "Secret name")).toContainText("example-credentials");
+    await expect(fieldRow(secretRule, "Key in secret")).toContainText("token");
+    await expect(fieldRow(secretRule, "Prefix")).toContainText('"Bearer "');
+    const jwtRule = page.getByTestId("egress-policy-destination-0-rule-1");
+    await expect(fieldRow(jwtRule, "Header name")).toContainText("X-Actor-Token");
+    await expect(fieldRow(jwtRule, "Audiences")).toContainText("api.example.com");
+    await expect(fieldRow(jwtRule, "Token lifetime")).toContainText("15 minutes (default)");
+    await expect(page.getByTestId("egress-policy-destination-1")).toContainText("https://*.example.org");
+    await expect(page.getByTestId("egress-policy-destination-1")).toContainText("No rules");
     await expect(page.getByTestId("egress-policy-users")).toContainText("No agents or sandbox templates list this policy.");
     await expect(page.getByRole("link", { name: "New egress policy from this" })).toHaveAttribute("href", `/policies/egress/new?from=kagent%2F${CREATED}`);
   });
@@ -195,7 +204,7 @@ test("egress policies: a policy is created, attached, edited and deleted", async
     await page.getByTestId("egress-destination-0-origin").fill("https://api2.example.com");
     await page.getByTestId("egress-form-submit").click();
     await expect(page).toHaveURL(CREATED_URL);
-    await expect(rowNamed(page, "https://api2.example.com")).toHaveCount(1);
+    await expect(page.getByTestId("egress-policy-destination-0")).toContainText("https://api2.example.com");
     await expect(page.getByTestId("egress-policy-destinations")).not.toContainText("example.org");
   });
 

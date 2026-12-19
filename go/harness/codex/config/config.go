@@ -37,6 +37,7 @@ type Config struct {
 	ExpectedCodexVersion string                       `json:"expected_codex_version"`
 	StrictVersion        bool                         `json:"strict_version"`
 	Model                string                       `json:"model"`
+	ReasoningEffort      string                       `json:"reasoning_effort,omitempty"`
 	Provider             Provider                     `json:"provider"`
 	DeveloperInstruction string                       `json:"developer_instruction,omitempty"`
 	Agents               map[string]Agent             `json:"agents,omitempty"`
@@ -146,6 +147,14 @@ func (c Config) Validate() error {
 	}
 	if c.Provider.Name != "openai" && c.Provider.Name != "amazon-bedrock" {
 		return fmt.Errorf("unsupported Codex provider %q", c.Provider.Name)
+	}
+	if c.ReasoningEffort != "" && c.Provider.Name != "openai" {
+		return fmt.Errorf("reasoning effort is supported only for the OpenAI provider")
+	}
+	switch c.ReasoningEffort {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+	default:
+		return fmt.Errorf("unsupported Codex reasoning effort %q", c.ReasoningEffort)
 	}
 	if err := c.RuntimeTelemetry.Validate(); err != nil {
 		return err

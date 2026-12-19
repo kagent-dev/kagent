@@ -117,7 +117,7 @@ test("conversation: the mark names itself, carries its controls, and opens its r
     await line.getByTestId(`conversation-checkpoint-delete-${id}`).click();
     await expect(page.getByText("Delete this snapshot?")).toBeVisible();
     // `pressOnce`, not a raw click: the modal is still animating in here.
-    await pressOnce(deletePrompt(page).getByRole("button", { name: "Keep" }));
+    await pressOnce(deletePrompt(page).getByRole("button", { name: "Cancel" }));
     await expect(dividers(page)).toHaveCount(1);
 
     await line.getByTestId(`conversation-checkpoint-delete-${id}`).click();
@@ -216,7 +216,7 @@ test("conversation: a snapshot is deleted from its record, and stays deleted", a
     // The record zooms in, and a press on a moving button can miss: wait for it to hold still.
     await pressOnce(page.getByTestId("snapshot-details-delete"));
     await expect(page.getByText("Delete this snapshot?")).toBeVisible();
-    await pressOnce(deletePrompt(page).getByRole("button", { name: "Keep" }));
+    await pressOnce(deletePrompt(page).getByRole("button", { name: "Cancel" }));
     await expect(page.getByText("Delete this snapshot?")).toBeHidden();
     await expect(dividers(page)).toHaveCount(2);
   });

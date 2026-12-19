@@ -4,6 +4,14 @@ templates:
 set:
   examples.enabled: true
 tests:
+  - it: passes the chart version without a v prefix
+    chart:
+      version: v1.2.3-rc.1
+    asserts:
+      - equal:
+          path: data.KAGENT_UI_VERSION
+          value: 1.2.3-rc.1
+
   - it: offers no built-in skills with the chart defaults
     set:
       examples.enabled: false

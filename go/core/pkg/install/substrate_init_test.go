@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/json"
 	"strings"
@@ -73,11 +74,14 @@ func TestEnsureSubstratePrerequisites(t *testing.T) {
 		}
 	}
 
-	assertCAKeyType(t, client, substrateNamespace, "actor-id-ca-pool", new(ed25519.PrivateKey))
+	assertCAKeyType(t, client, substrateNamespace, "actor-id-ca-pool", new(*ecdsa.PrivateKey))
 	assertCAKeyType(t, client, substrateNamespace, "egress-mitm-ca-pool", new(*ecdsa.PrivateKey))
 	jwtSecret, err := client.CoreV1().Secrets(substrateNamespace).Get(t.Context(), "actor-id-jwt-pool", metav1.GetOptions{})
 	require.NoError(t, err)
 	assertJWTPoolPublicKeys(t, jwtSecret)
+	var jwtPool serializedJWTPool
+	require.NoError(t, json.Unmarshal(jwtSecret.Data["pool"], &jwtPool))
+	require.Equal(t, "ES384", jwtPool.Authorities[0].Algorithm)
 
 	actorCA, err := client.CoreV1().Secrets(substrateNamespace).Get(t.Context(), "actor-id-ca-pool", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -204,10 +208,10 @@ func assertJWTPoolPublicKeys(t *testing.T, secret *corev1.Secret) {
 		require.NoError(t, publicKey.Raw(&verificationKey))
 		privateKey, err := x509.ParsePKCS8PrivateKey(authority.SigningKeyPKCS8)
 		require.NoError(t, err)
-		token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{"sub": "actor/test"})
+		token := jwt.NewWithClaims(jwt.GetSigningMethod(authority.Algorithm), jwt.MapClaims{"sub": "actor/test"})
 		signed, err := token.SignedString(privateKey)
 		require.NoError(t, err)
-		verified, err := jwt.Parse(signed, func(*jwt.Token) (any, error) { return verificationKey, nil }, jwt.WithValidMethods([]string{"ES256"}))
+		verified, err := jwt.Parse(signed, func(*jwt.Token) (any, error) { return verificationKey, nil }, jwt.WithValidMethods([]string{authority.Algorithm}))
 		require.NoError(t, err)
 		require.True(t, verified.Valid)
 	}
@@ -227,8 +231,9 @@ func assertCAKeyType(t *testing.T, client *fake.Clientset, namespace, name strin
 		_, ok := key.(ed25519.PrivateKey)
 		require.True(t, ok)
 	case **ecdsa.PrivateKey:
-		_, ok := key.(*ecdsa.PrivateKey)
+		ecdsaKey, ok := key.(*ecdsa.PrivateKey)
 		require.True(t, ok)
+		require.Equal(t, elliptic.P384(), ecdsaKey.Curve)
 	default:
 		t.Fatalf("unsupported expected key type %T", expected)
 	}

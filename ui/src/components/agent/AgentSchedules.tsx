@@ -11,6 +11,7 @@ import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyIdPath } from "@/components/table/copyFrom";
 import { localZoneName, scheduleDescription } from "@/components/scheduled-runs/scheduleTiming";
+import { ScheduleZone } from "@/components/scheduled-runs/ScheduleZone";
 import { buildPath, paths } from "@/router/routes";
 import type { ScheduledRun } from "@/generated/kagent/api/v1/scheduled_runs_pb";
 import type { ScheduledAgentRef } from "./scheduleTargets";
@@ -101,9 +102,16 @@ export function AgentSchedules({ agent }: { agent: ScheduledAgentRef }) {
           {
             title: "Schedule",
             key: "schedule",
-            render: (_, row) => (row.config ? scheduleDescription(row.config.schedule) : "—"),
+            render: (_, row) =>
+              row.config ? (
+                <>
+                  {scheduleDescription(row.config.schedule)}
+                  <ScheduleZone timeZone={row.config.timeZone} />
+                </>
+              ) : (
+                "—"
+              ),
           },
-          { title: "Time zone", key: "zone", render: (_, row) => row.config?.timeZone || "UTC" },
           {
             title: "Status",
             key: "status",

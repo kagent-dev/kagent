@@ -23,5 +23,9 @@ spec:
       targetPort: {{ .Values.controller.service.ports.targetPort }}
       protocol: TCP
       name: controller
+    - port: {{ .Values.controller.tls.port }}
+      targetPort: {{ .Values.controller.tls.port }}
+      protocol: TCP
+      name: controller-tls
   selector:
     {{- include "kagent.controller.selectorLabels" . | nindent 4 }}

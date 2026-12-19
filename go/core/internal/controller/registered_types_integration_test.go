@@ -59,7 +59,7 @@ func TestRegisteredTypesFollowAPIServer(t *testing.T) {
 		watchType[*v1alpha3.Harness](client, opts, "Harness", "harnesses", &v1alpha3.Harness{
 			ObjectMeta: metav1.ObjectMeta{Name: "runner"},
 			Spec: v1alpha3.HarnessSpec{Kagent: &v1alpha3.KagentHarness{}, Substrate: v1alpha3.RuntimeSubstratePolicy{
-				WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "s3://snapshots/"},
+				WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "s3://snapshots/"},
 			}},
 		}),
 		watchType[*v1alpha3.ModelConfig](client, opts, "ModelConfig", "modelconfigs", &v1alpha3.ModelConfig{

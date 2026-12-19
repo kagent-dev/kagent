@@ -153,6 +153,17 @@ message ControllerServerConfig {
   optional string bind_address = 1 [(buf.validate.field).string.min_len = 1];
   bool grpc_reflection = 2;
   AuthenticationConfig auth = 3;
+  // Serves the same API over TLS on a second listener. The plaintext listener
+  // on bind_address keeps serving.
+  ControllerServerTLSConfig tls = 4;
+}
+
+message ControllerServerTLSConfig {
+  string bind_address = 1 [(buf.validate.field).string.min_len = 1];
+  // PEM certificate chain and private key. Both may name one bundle file. The
+  // files are re-read when they change.
+  string cert_file = 2 [(buf.validate.field).string.min_len = 1];
+  string key_file = 3 [(buf.validate.field).string.min_len = 1];
 }
 
 message AuthenticationConfig {
@@ -241,8 +252,13 @@ message SubstrateConfig {
 }
 
 message SessionsConfig {
-  // Recover crashed runtimes during sends. Disabled by default; explicit revert remains available.
+  // Recover crashed runtimes during sends and in the background. Disabled by default; explicit revert remains available.
   bool automatic_recovery = 5;
+  // How often background recovery looks for crashed runtimes while automatic_recovery is on.
+  google.protobuf.Duration automatic_recovery_interval = 7 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
   // Zero disables idle expiration.
   google.protobuf.Duration idle_ttl = 1 [(buf.validate.field).duration = {
     gte: {}
@@ -432,6 +448,9 @@ message RuntimeDefaultsConfig {
     gte: {seconds: 1}
     lte: {seconds: 1500}
   }];
+  // Cluster DNS domain. An egress rule for <service>.<namespace>.svc also
+  // allows the name under this domain, so a runtime can resolve the short name.
+  optional string cluster_domain = 12 [(buf.validate.field).string.hostname = true];
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.
