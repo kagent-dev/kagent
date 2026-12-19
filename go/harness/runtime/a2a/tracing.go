@@ -262,6 +262,7 @@ func (s *executionSink) ModelCall(event runtime.ModelCall) {
 	if event.ServerAddress == "" {
 		event.ServerAddress, event.ServerPort = s.compiled.ServerAddress, s.compiled.ServerPort
 	}
+	s.addUsage(event)
 	if event.UsageOnly {
 		s.owner.metrics.addTokens(context.Background(), event, inferenceAttributes(event))
 		return
