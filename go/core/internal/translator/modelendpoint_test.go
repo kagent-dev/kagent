@@ -75,10 +75,16 @@ func TestModelEndpoint(t *testing.T) {
 			wantAddress: "acme.openai.azure.com", wantPort: 443,
 		},
 		{
-			// The Go ADK reads an Ollama host from the runtime environment, which
-			// the compiler fills in later, so the spec alone names no endpoint.
-			name: "ollama host is not known from the spec",
-			spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOllama, Ollama: &v1alpha3.OllamaConfig{Host: "ollama.models.svc:11434"}},
+			// Each compiled Ollama model carries its own host.
+			name:        "ollama host from the spec",
+			spec:        v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOllama, Ollama: &v1alpha3.OllamaConfig{Host: "ollama.models.svc:11434"}},
+			wantAddress: "ollama.models.svc", wantPort: 11434,
+		},
+		{
+			// Without a host the runtime falls back to OLLAMA_API_BASE, which the
+			// spec alone does not name.
+			name: "ollama without a host is not known from the spec",
+			spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOllama, Ollama: &v1alpha3.OllamaConfig{}},
 		},
 		{
 			name:        "sap ai core base url",
