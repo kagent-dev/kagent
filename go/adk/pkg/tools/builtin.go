@@ -143,7 +143,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 
 	readFileTool, err := functiontool.New(functiontool.Config{
 		Name:        "read_file",
-		Description: readFileDescription,
+		Description: strings.ReplaceAll(readFileDescription, "/data/workspace", workspace),
 	}, func(ctx adkagent.Context, in readFileInput) (string, error) {
 		if err := prepareWorkspace(); err != nil {
 			return "Error: " + err.Error(), nil
@@ -165,7 +165,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 
 	writeFileTool, err := functiontool.New(functiontool.Config{
 		Name:        "write_file",
-		Description: writeFileDescription,
+		Description: strings.ReplaceAll(writeFileDescription, "/data/workspace", workspace),
 	}, func(ctx adkagent.Context, in writeFileInput) (string, error) {
 		if err := prepareWorkspace(); err != nil {
 			return "Error: " + err.Error(), nil
@@ -186,7 +186,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 
 	editFileTool, err := functiontool.New(functiontool.Config{
 		Name:        "edit_file",
-		Description: editFileDescription,
+		Description: strings.ReplaceAll(editFileDescription, "/data/workspace", workspace),
 	}, func(ctx adkagent.Context, in editFileInput) (string, error) {
 		if err := prepareWorkspace(); err != nil {
 			return "Error: " + err.Error(), nil
@@ -211,7 +211,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 	if !cfg.DisableFileSearch {
 		listFilesTool, err := functiontool.New(functiontool.Config{
 			Name:        "list_files",
-			Description: listFilesDescription,
+			Description: strings.ReplaceAll(listFilesDescription, "/data/workspace", workspace),
 		}, func(ctx adkagent.Context, in listFilesInput) (string, error) {
 			requestedPath := in.Path
 			if strings.TrimSpace(requestedPath) == "" {
@@ -238,7 +238,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 
 		grepFileTool, err := functiontool.New(functiontool.Config{
 			Name:        "grep_file",
-			Description: grepFileDescription,
+			Description: strings.ReplaceAll(grepFileDescription, "/data/workspace", workspace),
 		}, func(ctx adkagent.Context, in grepFileInput) (string, error) {
 			if strings.TrimSpace(in.Pattern) == "" {
 				return "Error: No pattern provided", nil
@@ -273,7 +273,7 @@ func NewBuiltinTools(cfg BuiltinToolsConfig) ([]tool.Tool, error) {
 		return tools, nil
 	}
 
-	desc := bashDescription
+	desc := strings.ReplaceAll(bashDescription, "/data/workspace", workspace)
 	if cfg.SkillsDirectory != "" {
 		desc += "\nSkills directory: " + cfg.SkillsDirectory
 	}

@@ -53,6 +53,13 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	if err := workspace.Initialize(ctx, input.DurableDir, cfg.Workspace); err != nil {
 		return nil, err
 	}
+	if cfg.Workspace != nil {
+		input.Workspace, err = workspace.ResolveWorkingDirectory(input.DurableDir, cfg.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		cfg.AppendSystemPrompt = workspace.WithLayout(cfg.AppendSystemPrompt, input.DurableDir, cfg.Workspace)
+	}
 	var skillRoot string
 	if cfg.SkillResources != nil {
 		skillRoot = filepath.Join(input.DurableDir, "generated", "claude")

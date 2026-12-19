@@ -417,3 +417,11 @@ separate SandboxTemplate preparation path, runtime Git grant isolation, and
 persistent edits across suspend/resume. Both run in the normal backend matrix.
 Current Substrate workers can consume the four-minute wakeup probe after an
 early Git failure, so compare failure detection separately from retry backoff.
+
+`TestNamedSessionWorkspaceSources` checks the Agent prompt and shared checkout
+layout in the first recorded model request for Go ADK, Codex, and Claude.
+It verifies the starting directory, both pinned commits, and distinct README
+contents through tool output.
+Native Codex startup instruction discovery also has an opt-in local test:
+`KAGENT_TEST_CODEX_EXECUTABLE=/path/to/pinned/codex go test ./harness/codex/internal/adapter -run '^TestNativeWorkspaceInstructions$'`.
+It uses a local mock Responses endpoint and no model credential.

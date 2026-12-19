@@ -75,6 +75,16 @@ func CanonicalGatewayTargets(targets []egresspolicy.GatewayTarget) ([]egresspoli
 	return result, nil
 }
 
+// CredentialConflictError identifies a conflicting binding without exposing its sources.
+type CredentialConflictError struct {
+	Origin string
+	Header string
+}
+
+func (e *CredentialConflictError) Error() string {
+	return fmt.Sprintf("conflicting credentials for %s header %s", e.Origin, e.Header)
+}
+
 // CanonicalCredentials validates and orders bindings by complete origin and header.
 func CanonicalCredentials(bindings []Credential) ([]Credential, error) {
 	result := slices.Clone(bindings)
@@ -108,7 +118,7 @@ func CanonicalCredentials(bindings []Credential) ([]Credential, error) {
 	for i := 1; i < len(result); i++ {
 		a, b := result[i-1], result[i]
 		if a.Origin == b.Origin && a.Header == b.Header && !a.Equal(b) {
-			return nil, fmt.Errorf("conflicting credentials for %s header %s", a.Origin, a.Header)
+			return nil, &CredentialConflictError{Origin: a.Origin, Header: a.Header}
 		}
 	}
 	result = slices.CompactFunc(result, Credential.Equal)

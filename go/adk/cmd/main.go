@@ -72,6 +72,10 @@ func run(logLevel, host, port, configDir string) error {
 	if err := workspace.Initialize(logging.IntoContext(startupCtx, logger), "/data", compiled.Workspace); err != nil {
 		return fmt.Errorf("initialize repository workspace: %w", err)
 	}
+	if _, err := workspace.ResolveWorkingDirectory("/data", compiled.Workspace); err != nil {
+		return err
+	}
+	agentConfig.Instruction = workspace.WithLayout(agentConfig.Instruction, "/data", compiled.Workspace)
 	host = cmp.Or(host, runtime.Host)
 	if port == "" && runtime.Port != nil {
 		port = fmt.Sprint(runtime.GetPort())

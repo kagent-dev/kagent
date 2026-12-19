@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/agent-substrate/env/guest"
+	"github.com/agent-substrate/env/guest/filesystem"
+	ateenvv1alpha "github.com/agent-substrate/env/proto/ateenv/v1alpha"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
@@ -31,6 +33,7 @@ func main() {
 	logLevel := flag.String("log-level", "info", "logging level (debug, info, warn, error)")
 	source := flag.String("workspace-source", "", "compiled Git workspace source (JSON)")
 	flag.Parse()
+	workingDirectory := cfg.Workspace
 
 	logger, err := logging.New(os.Stderr, *logLevel)
 	if err != nil {
@@ -53,24 +56,29 @@ func main() {
 			logger.ErrorContext(ctx, "failed to initialize workspace", "error", err)
 			os.Exit(1)
 		}
+		workingDirectory, err = workspace.ResolveWorkingDirectory("/data", &compiled)
+		if err != nil {
+			logger.ErrorContext(ctx, "invalid workspace working directory", "error", err)
+			os.Exit(1)
+		}
 	}
-	if err := run(ctx, cfg); err != nil {
+	if err := run(ctx, cfg, workingDirectory); err != nil {
 		logger.ErrorContext(ctx, "sandbox guest stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, cfg guest.Config) error {
+func run(ctx context.Context, cfg guest.Config, workingDirectory string) error {
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("failed to listen for guest API: %w", err)
 	}
-	return serve(ctx, cfg, listener)
+	return serve(ctx, cfg, listener, workingDirectory)
 }
 
 // serve owns the listener, including cleanup when service initialization fails.
-func serve(ctx context.Context, cfg guest.Config, listener net.Listener) error {
+func serve(ctx context.Context, cfg guest.Config, listener net.Listener, workingDirectory string) error {
 	defer func() {
 		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			logging.FromContext(ctx).ErrorContext(ctx, "failed to close guest listener", "error", err)
@@ -84,11 +92,20 @@ func serve(ctx context.Context, cfg guest.Config, listener net.Listener) error {
 			return fmt.Errorf("failed to create guest workspace: %w", err)
 		}
 	}
-	grpcServer, cleanup, err := guest.NewServer(cfg)
+	// Keep file access rooted at the complete workspace when commands start below it.
+	processConfig := cfg
+	if workingDirectory != "" {
+		processConfig.Workspace = workingDirectory
+	}
+	processConfig.EnableFileSystem = false
+	grpcServer, cleanup, err := guest.NewServer(processConfig)
 	if err != nil {
 		return fmt.Errorf("failed to initialize guest services: %w", err)
 	}
 	defer cleanup()
+	if cfg.EnableFileSystem {
+		ateenvv1alpha.RegisterFileSystemServiceServer(grpcServer, filesystem.NewService(filesystem.Config{RootDirectory: cfg.Workspace}))
+	}
 	// End output observers before upstream cleanup waits for RPCs to finish.
 	defer grpcServer.Stop()
 
