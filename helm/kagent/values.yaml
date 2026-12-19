@@ -552,10 +552,10 @@ ui:
   streamTimeoutSeconds: 1800
   # -- Optional UI feature toggles.
   features:
-    # -- Enable file and image attachments in the chat composer (attach button,
+    # -- Enable file and image attachments in the conversation composer (attach button,
     # file paste, and drag-and-drop uploads). Set to false to hide the attach
-    # button and turn off file uploads across the UI.
-    attachments: true
+    # button and turn off file uploads in chat.
+    conversation_attachments: true
   # -- Nginx configuration for the UI sidecar (timeout values are passed directly
   # to the corresponding nginx directives, e.g. "1800s").
   nginx:

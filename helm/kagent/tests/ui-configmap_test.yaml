@@ -133,15 +133,15 @@ tests:
           path: data.KAGENT_UI_BUILTIN_SKILLS
           pattern: prometheus-observability
 
-  - it: enables UI attachments by default and allows turning them off
+  - it: enables conversation attachments by default and allows turning them off
     asserts:
       - equal:
           path: data.KAGENT_UI_ENABLE_ATTACHMENTS
           value: "true"
 
-  - it: sets KAGENT_UI_ENABLE_ATTACHMENTS to false when ui.features.attachments is false
+  - it: sets KAGENT_UI_ENABLE_ATTACHMENTS to false when ui.features.conversation_attachments is false
     set:
-      ui.features.attachments: false
+      ui.features.conversation_attachments: false
     asserts:
       - equal:
           path: data.KAGENT_UI_ENABLE_ATTACHMENTS

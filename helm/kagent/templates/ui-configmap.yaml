@@ -20,8 +20,8 @@ data:
   {{- if .Values.ui.streamTimeoutSeconds }}
   KAGENT_UI_STREAM_TIMEOUT_MS: {{ mul (int .Values.ui.streamTimeoutSeconds) 1000 | quote }}
   {{- end }}
-  {{- if and .Values.ui.features (hasKey .Values.ui.features "attachments") (not (kindIs "invalid" .Values.ui.features.attachments)) }}
-  KAGENT_UI_ENABLE_ATTACHMENTS: {{ .Values.ui.features.attachments | quote }}
+  {{- if and .Values.ui.features (hasKey .Values.ui.features "conversation_attachments") (not (kindIs "invalid" .Values.ui.features.conversation_attachments)) }}
+  KAGENT_UI_ENABLE_ATTACHMENTS: {{ .Values.ui.features.conversation_attachments | quote }}
   {{- end }}
   {{- with include "kagent.builtinSkillsCatalog" . }}
   KAGENT_UI_BUILTIN_SKILLS: {{ . | quote }}
