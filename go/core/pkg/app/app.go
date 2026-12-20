@@ -51,12 +51,14 @@ import (
 	remotemcpcontroller "github.com/kagent-dev/kagent/go/core/internal/controller/remotemcpserver"
 	scheduledruncontroller "github.com/kagent-dev/kagent/go/core/internal/controller/scheduledrun"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
+	"github.com/kagent-dev/kagent/go/core/internal/gatewaycatalog"
 	"github.com/kagent-dev/kagent/go/core/internal/grpcserver"
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/internal/mcp"
 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
 	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
+	catalogservice "github.com/kagent-dev/kagent/go/core/internal/service/catalog"
 	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
 	"github.com/kagent-dev/kagent/go/core/internal/service/kubecrud"
 	memoryservice "github.com/kagent-dev/kagent/go/core/internal/service/memory"
@@ -343,6 +345,19 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	if err := manager.Add(runtimeGC); err != nil {
 		return fmt.Errorf("add runtime revision GC to controller manager: %w", err)
 	}
+	// Without a URL the catalog API reports that it is not configured, and Agent
+	// status carries no catalog warnings.
+	var catalogGateway catalogservice.Gateway
+	if catalogURL := cfg.GetGatewayCatalog().GetUrl(); catalogURL != "" {
+		catalogClient, err := gatewaycatalog.NewClient(catalogURL, 10*time.Second)
+		if err != nil {
+			return err
+		}
+		catalogGateway = catalogClient
+		if err := manager.Add(controller.NewCatalogPoller(catalogClient, runtime.Collections.CatalogSnapshots, cfg.GetGatewayCatalog().GetPollInterval().AsDuration())); err != nil {
+			return fmt.Errorf("add gateway catalog poller to controller manager: %w", err)
+		}
+	}
 	if opts.SetupWithManager != nil {
 		if err := opts.SetupWithManager(manager); err != nil {
 			return fmt.Errorf("set up library consumer controllers: %w", err)
@@ -515,6 +530,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		EgressPolicyService:    kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.EgressPolicy{}, &kagentv1alpha3.EgressPolicyList{}, kagentv1alpha3.EgressPolicyKind),
 		SandboxService:         sandboxes,
 		CheckpointService:      checkpoints,
+		CatalogService:         catalogservice.NewService(catalogGateway, authorizer),
 		A2AHandler:             gateway,
 		HTTPHandler:            mux,
 	})

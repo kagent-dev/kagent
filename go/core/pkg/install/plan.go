@@ -125,7 +125,10 @@ examples:
   enabled: true
 ` + fmt.Sprintf("\nsubstrateWorkerPool:\n  create: true\n  workerImage: %s\n", strconv.Quote(cfg.WorkerImage))
 	if !cfg.SkipDatabaseSetup {
-		kagent.Values = append(kagent.Values, "database.postgres.clientCertificate.enabled=true")
+		// The gateway's catalog lives in the bundled database, so the controller
+		// is pointed at it only when the installer prepares that database.
+		kagent.Values = append(kagent.Values, "database.postgres.clientCertificate.enabled=true",
+			"config.gatewayCatalog.url="+gatewayCatalogURL)
 	}
 	database := clonePostgres(cfg.Database)
 	database.Namespace = cfg.Namespace
@@ -149,7 +152,10 @@ examples:
 	podcert := cloneChart(cfg.PodCertificate)
 	podcert.Values = append(postgresClientValues(cfg.Namespace, serviceAccount, !cfg.SkipDatabaseSetup), podcert.Values...)
 	if !cfg.SkipDatabaseSetup {
-		substrate.Values = append(substrate.Values, "postgres.clientCertificates.enabled=true")
+		substrate.Values = append(substrate.Values, "postgres.clientCertificates.enabled=true",
+			"atenetEgress.catalog.enabled=true", "atenetEgress.catalog.clientCertificate.enabled=true",
+			// The catalog API has no sign-in; the chart admits one namespace's controller pods.
+			"atenetEgress.catalog.apiClients.namespace="+cfg.Namespace)
 	}
 	steps := []Step{
 		ChartInstall{Release: kagentCRDsRelease, Namespace: cfg.Namespace, Chart: cloneChart(cfg.KagentCRDs)},
@@ -222,7 +228,8 @@ func postgresClientValues(namespace, serviceAccount string, includeBundledPostgr
 	if includeBundledPostgresClient {
 		result = append(result,
 			fmt.Sprintf("postgresClients[0]=%s/%s=%s", namespace, serviceAccount, kagentsetup.OwnerUser),
-			fmt.Sprintf("postgresClients[1]=%s/%s=%s", namespace, serviceAccount, kagentsetup.ReadWriteUser))
+			fmt.Sprintf("postgresClients[1]=%s/%s=%s", namespace, serviceAccount, kagentsetup.ReadWriteUser),
+			fmt.Sprintf("postgresClients[2]=%s/%s=%s", substrateNamespace, gatewayCatalogServiceAccount, gatewayCatalogUser))
 	}
 	return result
 }

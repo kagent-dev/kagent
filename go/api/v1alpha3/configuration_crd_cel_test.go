@@ -119,6 +119,19 @@ func TestConfigurationCRDValidation(t *testing.T) {
 			require.ErrorContains(t, err, "a group other than api.kagent.dev requires its own kind")
 		}
 	})
+	t.Run("Given the kinds that name catalog entries, when an AgentTemplate that references a catalog model and a catalog MCP server is created, assert that admission stores both references unchanged", func(t *testing.T) {
+		// Neither kind is a Kubernetes object, so admission is the only schema check they get.
+		model := ModelConfigReference{Kind: new(ModelGroupKind.Kind), Name: "gpt-5"}
+		server := MCPServerReference{Kind: new(MCPServerGroupKind.Kind), Name: "github"}
+		template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "gateway-refs-", Namespace: namespace}, Spec: AgentTemplateSpec{
+			ModelConfig: &model, Tools: []ToolBinding{{MCP: &MCPToolBinding{Server: server}}},
+		}}
+		require.NoError(t, cl.Create(ctx, template))
+		stored := &AgentTemplate{}
+		require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(template), stored))
+		require.Equal(t, model, *stored.Spec.ModelConfig)
+		require.Equal(t, server, stored.Spec.Tools[0].MCP.Server)
+	})
 	t.Run("Given a model reference to another group, when it omits kind or names ModelConfig, assert that admission rejects it", func(t *testing.T) {
 		for _, ref := range []ModelConfigReference{{Group: new("example.com"), Name: "model"}, {Group: new("example.com"), Kind: new("ModelConfig"), Name: "model"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "foreign-group-model-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}

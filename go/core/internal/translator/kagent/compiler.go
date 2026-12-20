@@ -88,7 +88,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		SkillImages:             compiled.SkillImages,
 		SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: compiled.Egress,
-	}}, nil
+	}, CatalogReferences: translator.CatalogReferencesOf(input.Root, compiled.Models...)}, nil
 }
 
 // agentCard is the managed card plus the capabilities only the kagent ADK

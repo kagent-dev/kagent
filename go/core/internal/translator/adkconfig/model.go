@@ -96,6 +96,9 @@ func translateModel(resolved *translator.ResolvedModelConfig) (*configv1.ADKMode
 				},
 			})
 		}
+		if resolved.CatalogModel != "" {
+			modelDeploymentData.EnvVars = append(modelDeploymentData.EnvVars, corev1.EnvVar{Name: env.OpenAIAPIKey.Name(), Value: translator.CredentialPlaceholder})
+		}
 		openai := &configv1.ADKModelConfig{
 			Model:    model.Spec.Model,
 			Headers:  model.Spec.DefaultHeaders,

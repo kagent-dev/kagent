@@ -101,9 +101,14 @@ func TestInstallDryRunWithoutClusterOrAPIKey(t *testing.T) {
 			if tc.skipDatabase {
 				require.NotContains(t, string(podcert), "postgresClients")
 				require.Contains(t, string(readme), "This export was generated with `--skip-database-setup`")
+				require.NotContains(t, string(values), "gatewayCatalog", "without the bundled database there is no catalog to point the controller at")
+				require.NotContains(t, string(substrate), "catalog:")
 			} else {
 				require.Contains(t, string(podcert), "postgresClients")
+				require.Contains(t, string(podcert), "ate-system/atenet-egress=agentgateway_user")
 				require.Contains(t, string(readme), "The values configure certificate authentication for the bundled database.")
+				require.Contains(t, string(values), "gatewayCatalog:\n    url: http://atenet-egress.ate-system.svc:15000")
+				require.Contains(t, string(substrate), "catalog:\n    apiClients:\n      namespace: kagent\n    clientCertificate:\n      enabled: true\n    enabled: true")
 			}
 		})
 	}

@@ -144,6 +144,41 @@ func TestDatabaseConnectRetryTimeout(t *testing.T) {
 	}
 }
 
+func TestGatewayCatalogConfig(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input  string
+		wantURL      string
+		wantInterval time.Duration
+		invalid      bool
+	}{
+		{name: "Given no gateway catalog settings, when the controller config is defaulted, assert that the catalog is off and would be polled every 15s", input: "{}", wantInterval: 15 * time.Second},
+		{name: "Given a gateway catalog URL, when the controller config is defaulted, assert that the URL is kept and polled every 15s", input: "gatewayCatalog: {url: 'http://atenet-egress.ate-system.svc:15000'}", wantURL: "http://atenet-egress.ate-system.svc:15000", wantInterval: 15 * time.Second},
+		{name: "Given a gateway catalog poll interval, when the controller config is defaulted, assert that the interval is kept", input: "gatewayCatalog: {url: 'https://gateway.example', pollInterval: 60s}", wantURL: "https://gateway.example", wantInterval: time.Minute},
+		{name: "Given an empty gateway catalog URL, when the controller config is validated, assert that the catalog is off", input: "gatewayCatalog: {url: ''}", wantInterval: 15 * time.Second},
+		{name: "Given a gateway catalog URL without a scheme, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {url: 'atenet-egress.ate-system.svc:15000'}", invalid: true},
+		{name: "Given a gateway catalog URL of another scheme, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {url: 'dns:///atenet-egress.ate-system.svc:15000'}", invalid: true},
+		{name: "Given a zero gateway catalog poll interval, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {pollInterval: 0s}", invalid: true},
+		{name: "Given a negative gateway catalog poll interval, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {pollInterval: -15s}", invalid: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			cfg := &configv1.ControllerConfig{}
+			require.NoError(t, config.Decode([]byte(scenario.input), cfg))
+
+			config.DefaultController(cfg)
+
+			setLogins(cfg)
+			err := config.Validate(cfg)
+			if scenario.invalid {
+				require.ErrorContains(t, err, "gateway_catalog")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, scenario.wantURL, cfg.GetGatewayCatalog().GetUrl())
+			require.Equal(t, scenario.wantInterval, cfg.GetGatewayCatalog().GetPollInterval().AsDuration())
+		})
+	}
+}
+
 func TestDefaultingPreservesPresence(t *testing.T) {
 	cfg := &configv1.ControllerConfig{}
 	require.NoError(t, config.Decode([]byte("kubernetes: {leaderElection: false}\nsessions: {idleTtl: 0s}\ndatabase: {pool: {minConns: 0}}"), cfg))

@@ -66,7 +66,7 @@ func TestReconciliationCollectionsCompileAndObserveRevision(t *testing.T) {
 			Secrets: collections.Secrets, WorkerPools: collections.WorkerPools,
 		}, collections.AgentRuntimeObservations.AsCollection(), opts, testRuntimeDefaults(), nil,
 	)
-	collections.AgentStatuses = newAgentStatuses(collections.Agents, collections.Reconciliations, opts)
+	collections.AgentStatuses = newAgentStatuses(collections.Agents, collections.Reconciliations, krt.NewStaticCollection[CatalogSnapshot](nil, nil, opts.WithName("CatalogSnapshots")...), opts)
 
 	// The Agent informer can observe a new Agent before the template informer
 	// observes its reference. Adding the template must clear the failure without

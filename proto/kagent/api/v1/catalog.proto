@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+package kagent.api.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
+
+// CatalogService manages the egress gateway's catalog of models and MCP
+// servers. The gateway owns the catalog: each call passes through to the
+// gateway's configuration API, and kagent keeps no copy. Entries carry the
+// gateway's own configuration; kagent validates only what it addresses them by.
+// Every call fails with FAILED_PRECONDITION when the controller has no gateway
+// catalog URL.
+service CatalogService {
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+  // ApplyModel creates the model or replaces the one with the same name.
+  rpc ApplyModel(ApplyModelRequest) returns (ApplyModelResponse);
+  rpc DeleteModel(DeleteModelRequest) returns (DeleteModelResponse);
+  rpc ListMCPServers(ListMCPServersRequest) returns (ListMCPServersResponse);
+  // ApplyMCPServer creates the entry or replaces it: servers of the entry
+  // that the request does not list are deleted.
+  rpc ApplyMCPServer(ApplyMCPServerRequest) returns (ApplyMCPServerResponse);
+  rpc DeleteMCPServer(DeleteMCPServerRequest) returns (DeleteMCPServerResponse);
+}
+
+// Model is one model that sandboxes reach at http://llm.internal.
+message Model {
+  option (buf.validate.message).cel = {
+    id: "model.spec_without_name"
+    message: "spec must not set name; the model takes its name from the entry"
+    expression: "!has(this.spec.name)"
+  };
+  // The name an Agent asks for. A "*" at one end makes it a pattern, such as "gpt-*".
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 253
+    pattern: "^\\S+$"
+  }];
+  // The gateway's llm.model configuration, without the name.
+  google.protobuf.Struct spec = 2 [(buf.validate.field).required = true];
+  // Output only. Where the gateway keeps the model: "file" or "database".
+  string source = 3;
+  // Output only. The gateway's revision of the model, when it reports one.
+  string revision = 4;
+}
+
+// MCPServerTarget is one upstream MCP server behind a catalog entry.
+message MCPServerTarget {
+  option (buf.validate.message).cel = {
+    id: "mcp_server_target.spec_without_identity"
+    message: "spec must not set name or endpoint; the entry supplies both"
+    expression: "!has(this.spec.name) && !has(this.spec.endpoint)"
+  };
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+  }];
+  // The gateway's mcp.target configuration, without the name and endpoint.
+  google.protobuf.Struct spec = 2 [(buf.validate.field).required = true];
+  // Output only. Where the gateway keeps the target: "file" or "database".
+  string source = 3;
+  // Output only. The gateway's revision of the target, when it reports one.
+  string revision = 4;
+}
+
+// MCPServer is one catalog entry that sandboxes reach at
+// http://mcp.internal/<name>/mcp. The gateway serves the tools of all its
+// servers there.
+message MCPServer {
+  option (buf.validate.message).cel = {
+    id: "mcp_server.unique_server_names"
+    message: "servers must have different names"
+    expression: "this.servers.map(server, server.name).unique()"
+  };
+  // The name an Agent asks for, and the entry's path on the gateway.
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+  }];
+  repeated MCPServerTarget servers = 2 [(buf.validate.field).repeated.min_items = 1];
+  // The gateway's mcp.settings for the entry, such as prefixMode and failureMode.
+  google.protobuf.Struct settings = 3;
+}
+
+message ListModelsRequest {}
+
+message ListModelsResponse {
+  repeated Model models = 1;
+}
+
+message ApplyModelRequest {
+  Model model = 1 [(buf.validate.field).required = true];
+}
+
+message ApplyModelResponse {
+  // The model as applied. Source and revision are not set.
+  Model model = 1;
+}
+
+message DeleteModelRequest {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 253
+    pattern: "^\\S+$"
+  }];
+}
+
+message DeleteModelResponse {}
+
+message ListMCPServersRequest {}
+
+message ListMCPServersResponse {
+  repeated MCPServer mcp_servers = 1;
+}
+
+message ApplyMCPServerRequest {
+  MCPServer mcp_server = 1 [(buf.validate.field).required = true];
+}
+
+message ApplyMCPServerResponse {
+  // The entry as applied. Source and revision are not set.
+  MCPServer mcp_server = 1;
+}
+
+message DeleteMCPServerRequest {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+    pattern: "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+  }];
+}
+
+message DeleteMCPServerResponse {}

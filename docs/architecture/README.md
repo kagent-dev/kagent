@@ -15,6 +15,7 @@ the agent processes.
 | `AgentTemplate`               | Kubernetes (`api.kagent.dev/v1alpha3`)       | Portable agent behavior: model, prompt, tools, skills, and plugins            |
 | `SandboxTemplate` | Kubernetes (`api.kagent.dev/v1alpha3`) | Tools image, environment, and preparation policy for standalone sandboxes |
 | `EgressPolicy` | Kubernetes (`api.kagent.dev/v1alpha3`) | Additional HTTP(S) origins and gateway credentials selected by Agents and SandboxTemplates |
+| catalog model and MCP server | Substrate's egress gateway, managed through kagent's gRPC API | Models and MCP servers the gateway serves to sandboxes with its own credentials |
 | prepared revision             | PostgreSQL and ate-api                   | Immutable compiled runtime input and its Substrate ActorTemplate              |
 | `Session`               | PostgreSQL, exposed by gRPC              | Stable conversation identity and runtime lifecycle                                      |
 | `Sandbox` | PostgreSQL, exposed by gRPC and MCP | Owner-scoped scratch environment with process/file access and expiration |
@@ -99,6 +100,7 @@ cleanup. Session lifecycle workers independently suspend idle Actors.
 
 - [Installation library](installation.md)
 - [Egress policies](egress-policies.md)
+- [Gateway catalog](catalog.md)
 - [Runtime credential injection](credential-injection.md)
 - [Configuration and compilation](configuration-and-compilation.md)
 - [Creating an Agent](agent-creation.md)

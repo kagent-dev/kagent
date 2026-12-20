@@ -31,7 +31,7 @@ data:
   pg_hba.conf: |
     local all all trust
     hostssl all postgres all reject
-    hostssl kagent kagent_owner_user,kagent_readwrite_user,substrate_owner_user,substrate_readwrite_user all cert
+    hostssl kagent kagent_owner_user,kagent_readwrite_user,substrate_owner_user,substrate_readwrite_user,agentgateway_user all cert
   reload-tls.sh: |
     set -eu
     trap 'exit 0' TERM INT
@@ -235,3 +235,13 @@ metadata:
 type: Opaque
 stringData:
   ownerConnectionString: postgresql://substrate_owner_user@kagent-postgresql.${NAMESPACE}.svc:5432/kagent?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/substrate_owner_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_owner_user.pem
+---
+# The egress gateway's login for its catalog of models and MCP servers.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agentgateway-postgres
+  namespace: ${SUBSTRATE_NAMESPACE}
+type: Opaque
+stringData:
+  connectionString: postgresql://agentgateway_user@kagent-postgresql.${NAMESPACE}.svc:5432/kagent?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/agentgateway_user.pem&sslkey=/run/postgres.podcert.ate.dev/agentgateway_user.pem

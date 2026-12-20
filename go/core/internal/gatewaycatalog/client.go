@@ -1,0 +1,240 @@
+// Package gatewaycatalog reads and changes the egress gateway's catalog of models
+// and MCP servers through the gateway's configuration API. The gateway owns the
+// catalog; nothing here keeps a copy. The gateway's request and response shapes
+// are confined to this package.
+package gatewaycatalog
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Resource kinds of the gateway's configuration API.
+const (
+	KindModel       = "llm.model"
+	KindMCPTarget   = "mcp.target"
+	KindMCPSettings = "mcp.settings"
+)
+
+const (
+	resourcesPath = "/api/config/resources"
+	// maxResponseBytes bounds a catalog listing; maxErrorBytes bounds the gateway's
+	// error text that is returned to a caller.
+	maxResponseBytes = 16 << 20
+	maxErrorBytes    = 4 << 10
+)
+
+// Resource is one stored entry of the gateway's configuration.
+type Resource struct {
+	Kind string
+	// ID addresses the resource in a delete. The gateway derives it from the value.
+	ID string
+	// Value is the gateway's own configuration for the resource.
+	Value map[string]any
+	// Source is "file" or "database". Only database resources can be changed.
+	Source string
+	// Revision is the gateway's revision of the resource, or empty.
+	Revision string
+}
+
+// Error is a response of the gateway that refuses a request.
+type Error struct {
+	StatusCode int
+	// Message is the gateway's own error text.
+	Message string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("gateway responded %d: %s", e.StatusCode, e.Message)
+}
+
+// StatusCode returns the HTTP status of a gateway refusal, or 0 when err is not one,
+// such as when the gateway could not be reached.
+func StatusCode(err error) int {
+	var refusal *Error
+	if errors.As(err, &refusal) {
+		return refusal.StatusCode
+	}
+	return 0
+}
+
+// Client calls the gateway's configuration API. It does not retry.
+type Client struct {
+	base *url.URL
+	http *http.Client
+}
+
+// NewClient creates a client for the configuration API at baseURL. The timeout
+// bounds each call.
+func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse gateway catalog URL %q: %w", baseURL, err)
+	}
+	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+		return nil, fmt.Errorf("gateway catalog URL %q must be an http or https URL with a host", baseURL)
+	}
+	return &Client{base: base, http: &http.Client{Timeout: timeout}}, nil
+}
+
+// List returns every resource of a kind, from the gateway's file and its database.
+func (c *Client) List(ctx context.Context, kind string) ([]Resource, error) {
+	body, err := c.do(ctx, http.MethodGet, c.resourceURL(kind, ""), nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list gateway %s resources: %w", kind, err)
+	}
+	resources, err := decodeResources(body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode gateway %s resources: %w", kind, err)
+	}
+	return resources, nil
+}
+
+// Put creates each value as a resource of the kind, or replaces the resource with
+// the same id. The gateway takes the id from the value, and leaves the kind's
+// other resources as they are.
+func (c *Client) Put(ctx context.Context, kind string, values []map[string]any) error {
+	body, err := encodeValues(values)
+	if err != nil {
+		return fmt.Errorf("failed to encode gateway %s resources: %w", kind, err)
+	}
+	if _, err := c.do(ctx, http.MethodPut, c.resourceURL(kind, ""), body); err != nil {
+		return fmt.Errorf("failed to apply gateway %s resources: %w", kind, err)
+	}
+	return nil
+}
+
+// Delete removes one resource by the id the gateway listed it with.
+func (c *Client) Delete(ctx context.Context, kind, id string) error {
+	if id == "" {
+		// Without an id the request would address the kind's whole collection.
+		return fmt.Errorf("failed to delete gateway %s resource: the resource has no id", kind)
+	}
+	if _, err := c.do(ctx, http.MethodDelete, c.resourceURL(kind, id), nil); err != nil {
+		return fmt.Errorf("failed to delete gateway %s resource %s: %w", kind, id, err)
+	}
+	return nil
+}
+
+// resourceURL addresses a kind's collection, or one resource when id is set. An id
+// is one path segment: each "/" in it is sent as "%2F" and a ":" as it is, so the
+// mcp.target id "/tools/mcp:weather" is sent as "%2Ftools%2Fmcp:weather".
+func (c *Client) resourceURL(kind, id string) string {
+	address := *c.base
+	prefix := strings.TrimSuffix(address.Path, "/")
+	escapedPrefix := strings.TrimSuffix(address.EscapedPath(), "/")
+	address.Path = prefix + resourcesPath + "/" + kind
+	address.RawPath = escapedPrefix + resourcesPath + "/" + url.PathEscape(kind)
+	if id != "" {
+		address.Path += "/" + id
+		address.RawPath += "/" + url.PathEscape(id)
+	}
+	address.RawQuery, address.Fragment = "", ""
+	return address.String()
+}
+
+func (c *Client) do(ctx context.Context, method, address string, body []byte) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return nil, errorFromResponse(response)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read gateway response: %w", err)
+	}
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf("gateway response exceeds %d bytes", maxResponseBytes)
+	}
+	return data, nil
+}
+
+// errorFromResponse keeps the gateway's error text, which names what it refused.
+// The gateway's own errors are a JSON string; a request it cannot decode is
+// refused with plain text.
+func errorFromResponse(response *http.Response) *Error {
+	text, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBytes))
+	message := strings.TrimSpace(string(text))
+	var quoted string
+	if json.Unmarshal(text, &quoted) == nil {
+		message = strings.TrimSpace(quoted)
+	}
+	if message == "" {
+		message = http.StatusText(response.StatusCode)
+	}
+	return &Error{StatusCode: response.StatusCode, Message: message}
+}
+
+// wireResource is a resource as the gateway lists it. Fields that kagent does not
+// use, such as uid and the timestamps, are not decoded.
+type wireResource struct {
+	Kind     string         `json:"kind"`
+	ID       string         `json:"id"`
+	Value    map[string]any `json:"value"`
+	Source   string         `json:"source"`
+	Revision *int64         `json:"revision"`
+}
+
+type wireResourceList struct {
+	Resources []wireResource `json:"resources"`
+}
+
+func decodeResources(data []byte) ([]Resource, error) {
+	var list wireResourceList
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	resources := make([]Resource, 0, len(list.Resources))
+	for _, resource := range list.Resources {
+		resources = append(resources, Resource{
+			Kind: resource.Kind, ID: resource.ID, Value: resource.Value,
+			Source: resource.Source, Revision: revisionText(resource.Revision),
+		})
+	}
+	return resources, nil
+}
+
+// revisionText renders a revision for display. The gateway counts revisions of
+// stored resources only, so a resource from its file has none.
+func revisionText(revision *int64) string {
+	if revision == nil {
+		return ""
+	}
+	return strconv.FormatInt(*revision, 10)
+}
+
+type wireValue struct {
+	Value map[string]any `json:"value"`
+}
+
+type wireValueList struct {
+	Resources []wireValue `json:"resources"`
+}
+
+func encodeValues(values []map[string]any) ([]byte, error) {
+	list := wireValueList{Resources: make([]wireValue, 0, len(values))}
+	for _, value := range values {
+		list.Resources = append(list.Resources, wireValue{Value: value})
+	}
+	return json.Marshal(list)
+}

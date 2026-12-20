@@ -135,7 +135,7 @@ func (c *Builder) compileAgent(ctx context.Context, input *translator.AgentInput
 	result := &Result{
 		MCPTools: slices.Clone(input.MCPTools), Config: cfg, Templates: []*translator.TemplateConfiguration{input.Template},
 		Environment: modelRuntime.Environment,
-		Egress:      append(agentConfigDestinations(cfg, modelConfig, modelRuntime.Model), plugins.Egress...),
+		Egress:      append(agentConfigDestinations(cfg, input.ResolvedModelConfig, modelRuntime.Model), plugins.Egress...),
 		SkillImages: plugins.Images,
 	}
 	if modelConfig != nil {
@@ -296,7 +296,7 @@ func DedupeEnv(values []corev1.EnvVar) []corev1.EnvVar {
 // agentConfigDestinations extracts the network allowlist required by the
 // resolved model and MCP configuration. Provider defaults are included when
 // no explicit endpoint appears in the serialized model.
-func agentConfigDestinations(cfg *configv1.ADKAgentConfig, modelConfig *v1alpha3.ModelConfig, model *configv1.ADKModelConfig) []string {
+func agentConfigDestinations(cfg *configv1.ADKAgentConfig, resolved *translator.ResolvedModelConfig, model *configv1.ADKModelConfig) []string {
 	destinations := make([]string, 0, len(cfg.HttpTools)+len(cfg.SseTools)+1)
 	for _, tool := range cfg.HttpTools {
 		destinations = appendURLOrigin(destinations, tool.Params.Url)
@@ -309,10 +309,13 @@ func agentConfigDestinations(cfg *configv1.ADKAgentConfig, modelConfig *v1alpha3
 	if json.Unmarshal(modelJSON, &values) == nil {
 		destinations = appendURLValues(destinations, values)
 	}
-	if modelConfig == nil {
+	// A catalog model is called only at the gateway's address, which the walk above
+	// found. It borrows a provider's wire format, not the provider's own host.
+	if resolved == nil || resolved.Config == nil || resolved.CatalogModel != "" {
 		slices.Sort(destinations)
 		return slices.Compact(destinations)
 	}
+	modelConfig := resolved.Config
 	switch modelConfig.Spec.Provider {
 	case v1alpha3.ModelProviderOpenAI:
 		// The custom baseUrl (if configured) is already extracted from the

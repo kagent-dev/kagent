@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import os
 from typing import Any, Callable, Optional, Union
 
 import httpx
@@ -83,6 +84,7 @@ from kagent.config.v1.adk_pb2 import (
 from kagent.config.v1.adk_pb2 import (
     ADKTokenExchangeConfig as TokenExchangeConfig,
 )
+from kagent.core._gateway import GATEWAY_MODEL_BASE_URL, GATEWAY_MODEL_ORIGIN
 from kagent.core._runtime_config import RuntimeConfig, optional_field, parse_contract
 from protovalidate import validate
 
@@ -93,6 +95,7 @@ from kagent.adk._remote_a2a_tool import KAgentRemoteA2AToolset
 from kagent.adk._request_headers import HEADERS_STATE_KEY
 from kagent.adk.models._anthropic import FoundryAnthropic, KAgentAnthropicLlm
 from kagent.adk.models._bedrock import KAgentBedrockLlm
+from kagent.adk.models._gateway import MESSAGES, gateway_request_format
 from kagent.adk.models._gemini import KAgentGeminiLlm, KAgentGeminiVertexAILlm
 from kagent.adk.models._mistral import KAgentMistralLlm
 from kagent.adk.models._ollama import create_ollama_llm
@@ -576,13 +579,40 @@ def _transport_kwargs(model_config: ModelConfig) -> dict[str, Any]:
     return kwargs
 
 
-def _create_llm_from_model_config(model_config: ModelConfig):
+def _create_llm_from_model_config(
+    model_config: ModelConfig, *, gateway_transport: Optional[httpx.BaseTransport] = None
+):
+    """Create the model client for a model configuration.
+
+    gateway_transport carries the runtime's question to the egress gateway about
+    a catalog model; the default reaches the gateway as the model clients do.
+    """
     validate(model_config)
     provider = model_config.WhichOneof("provider")
     settings = getattr(model_config, provider)
     extra_headers = dict(model_config.headers)
     base_url = getattr(settings, "base_url", "") or None
 
+    if provider == "openai" and base_url == GATEWAY_MODEL_BASE_URL:
+        # The controller gives a sandbox one credential for a catalog model, the
+        # placeholder in OPENAI_API_KEY, so the Anthropic client sends that one too.
+        api_key = os.environ.get("OPENAI_API_KEY")
+        request_format = gateway_request_format(
+            model_config.model,
+            api_key,
+            api_key_passthrough=model_config.api_key_passthrough,
+            transport=gateway_transport,
+        )
+        if request_format == MESSAGES:
+            return KAgentAnthropicLlm(
+                model=model_config.model,
+                # The Anthropic client appends /v1/messages to its base URL.
+                base_url=GATEWAY_MODEL_ORIGIN,
+                api_key=api_key,
+                extra_headers=extra_headers,
+                timeout=_timeout_seconds(settings, "timeout"),
+                **_transport_kwargs(model_config),
+            )
     if provider == "openai":
         from .models._token_source import GDCHTokenSource
 

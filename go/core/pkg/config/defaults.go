@@ -49,6 +49,7 @@ func DefaultController(cfg *configv1.ControllerConfig) {
 		Sandboxes:        &configv1.SandboxConfig{Cpu: new("1"), Memory: new("1Gi"), DefaultTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(24 * time.Hour), ExpirationInterval: durationpb.New(time.Second)},
 		ScheduledRuns:    &configv1.ScheduledRunsConfig{PollInterval: durationpb.New(time.Second), ExecutionInterval: durationpb.New(time.Second)},
 		RuntimeRevisions: &configv1.RuntimeRevisionsConfig{GcInterval: durationpb.New(time.Minute)},
+		GatewayCatalog:   &configv1.GatewayCatalogConfig{PollInterval: durationpb.New(15 * time.Second)},
 		Metrics:          &configv1.MetricsConfig{BindAddress: new("0")},
 		Logging:          &configv1.LoggingConfig{Level: new("info")},
 		Telemetry:        &configv1.TelemetryConfig{},

@@ -569,7 +569,7 @@ func newPreparationTestCollectionsFor(t *testing.T, workerPool string, template 
 		RemoteMCPServers: collections.RemoteMCPServers, ConfigMaps: collections.ConfigMaps,
 		Secrets: collections.Secrets, WorkerPools: collections.WorkerPools, EgressPolicies: collections.EgressPolicies,
 	}, collections.AgentRuntimeObservations.AsCollection(), opts, testRuntimeDefaults(), nil)
-	collections.AgentStatuses = newAgentStatuses(collections.Agents, collections.Reconciliations, opts)
+	collections.AgentStatuses = newAgentStatuses(collections.Agents, collections.Reconciliations, krt.NewStaticCollection[CatalogSnapshot](nil, nil, opts.WithName("CatalogSnapshots")...), opts)
 	waitFor(t, func() bool {
 		states := collections.Reconciliations.List()
 		return len(states) == 1 && states[0].CompilationFailure == nil && states[0].Target != nil

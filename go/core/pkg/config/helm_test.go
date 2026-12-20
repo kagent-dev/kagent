@@ -162,6 +162,17 @@ func TestHelmControllerConfig(t *testing.T) {
 	require.True(t, bridged.GetRuntimeDefaults().GetTelemetry().GetBridgeLogs())
 	require.False(t, base.GetTelemetry().GetBridgeLogs())
 	require.False(t, base.GetRuntimeDefaults().GetTelemetry().GetBridgeLogs())
+	t.Run("Given no gateway catalog value, when rendering, assert that the catalog is off", func(t *testing.T) {
+		require.Empty(t, base.GetGatewayCatalog().GetUrl())
+		require.Equal(t, 15*time.Second, base.GetGatewayCatalog().GetPollInterval().AsDuration())
+	})
+	t.Run("Given a gateway catalog URL and poll interval, when rendering, assert that the controller reads both", func(t *testing.T) {
+		catalog, catalogChecksum, err := render("config:\n  gatewayCatalog: {url: 'http://atenet-egress.ate-system.svc:15000', pollInterval: 30s}\n")
+		require.NoError(t, err)
+		require.Equal(t, "http://atenet-egress.ate-system.svc:15000", catalog.GetGatewayCatalog().GetUrl())
+		require.Equal(t, 30*time.Second, catalog.GetGatewayCatalog().GetPollInterval().AsDuration())
+		require.NotEqual(t, checksum, catalogChecksum)
+	})
 	_, _, err = render("config:\n  loging: {level: debug}\n")
 	require.ErrorContains(t, err, "unknown field")
 }
