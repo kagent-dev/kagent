@@ -119,7 +119,7 @@ requires-dist = [
     { name = "agentsts-core", editable = "packages/agentsts-core" },
     { name = "aiofiles", specifier = ">=24.1.0" },
     { name = "anyio", specifier = ">=4.14.2" },
-    { name = "google-adk", extras = ["a2a"], specifier = ">=2.16.1,<3" },
+    { name = "google-adk", extras = ["a2a"], specifier = ">=2.17.1,<3" },
     { name = "google-auth", specifier = ">=2.63.3" },
     { name = "google-genai", specifier = ">=3.9.0,<4" },
     { name = "httpx", specifier = ">=0.29.0" },
@@ -1137,7 +1137,7 @@ wheels = [
 
 [[package]]
 name = "google-adk"
-version = "2.16.1"
+version = "2.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosqlite" },
@@ -1165,9 +1165,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ac/3f/18d029f1328abacc37d84dc54dd18044b50e3b3c706b58b82a8e08423882/google_adk-2.16.1.tar.gz", hash = "sha256:747f999d3be9bdf25d1b4d744597426caf3a7defc29e4fe7e1a3f690f3a07c7f", size = 4610766, upload-time = "2026-12-10T20:49:01.385Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/ff/43e4ab0b740f507d76b48b87959cd7c12d9648b11229323d10ee1339a594/google_adk-2.17.1.tar.gz", hash = "sha256:1876df5b9d355cf6368dddd11ae2f1e39876e256cf276483b5aa10a6d1cae8b1", size = 4691690, upload-time = "2026-12-17T23:28:19.015Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/9c/161d9324ee8837276620360ec6e28585ff77227c0ca502f684f39e208da4/google_adk-2.16.1-py3-none-any.whl", hash = "sha256:29ec07245c3a77be6babfb95508a231e68be541b01959749342ee740a460fed9", size = 5350424, upload-time = "2026-12-10T20:48:58.344Z" },
+    { url = "https://files.pythonhosted.org/packages/20/a2/968b797fb82321c098bac5d86ff6eff419dbef9f046530bf126ace0b95c1/google_adk-2.17.1-py3-none-any.whl", hash = "sha256:5c020ff3af8ae0a387794014e6e4683b022c0bfbfd813081dd09ef8c0a802f9f", size = 5435615, upload-time = "2026-12-17T23:28:16.387Z" },
 ]
 
 [package.optional-dependencies]
@@ -3625,7 +3625,7 @@ name = "protobuf-py"
 version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "protobuf-py-ext", marker = "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin' or (platform_machine == 'aarch64' or platform_machine == 'x86_64') and platform_python_implementation == 'CPython' and sys_platform == 'linux' or (platform_machine == 'AMD64' or platform_machine == 'ARM64') and platform_python_implementation == 'CPython' and sys_platform == 'win32'" },
+    { name = "protobuf-py-ext", marker = "(platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'ARM64' and platform_python_implementation == 'CPython' and sys_platform == 'win32')" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/71/2a/6a08d3a3ddbfd745f987c5ff22129a979ea74319fbfe5b9d59c7a6730d25/protobuf_py-0.6.0.tar.gz", hash = "sha256:be6b8d84ba54380ca5e5e50f20e4dd42df81c845cf9dc8c021f147d8c516b341", size = 161533, upload-time = "2026-09-30T06:45:41.388Z" }
