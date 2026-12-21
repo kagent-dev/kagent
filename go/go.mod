@@ -34,7 +34,7 @@ require (
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/improbable-eng/grpc-web v0.15.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.12.0
 	github.com/jedib0t/go-pretty/v6 v6.9.6
 	github.com/kagent-dev/mockllm v0.1.0
 	github.com/kagent-dev/mockmcp v0.0.0-20260520211643-dcd475b74085
@@ -57,12 +57,12 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	go.ate.dev/substrate v1.1.0
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.1
-	go.opentelemetry.io/contrib/exporters/autoexport v0.73.0
+	go.opentelemetry.io/contrib/exporters/autoexport v0.72.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.opentelemetry.io/contrib/propagators/autoprop v0.73.0
 	go.opentelemetry.io/otel v1.48.0
-	go.opentelemetry.io/otel/exporters/prometheus v0.70.0
+	go.opentelemetry.io/otel/exporters/prometheus v0.69.0
 	go.opentelemetry.io/otel/log v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -74,8 +74,8 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
-	google.golang.org/adk/v2 v2.10.0
-	google.golang.org/genai v1.84.0
+	google.golang.org/adk/v2 v2.9.2
+	google.golang.org/genai v1.82.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
@@ -439,6 +439,7 @@ require (
 	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0 // indirect
+	go.opentelemetry.io/otel/log/global v1.48.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
