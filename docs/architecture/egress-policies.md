@@ -267,6 +267,8 @@ what interception provides:
   client needs must already be in the runtime.
 - A connection that sends no server name, or that starts in cleartext and
   upgrades to TLS, does not match.
+- Removing a grant stops new connections only. A connection that is already
+  open continues until either side closes it or the actor is suspended.
 - The server name is the only name the gateway sees. Where several sites
   share an address, as behind a content delivery network, a client can name a
   granted host in the handshake and another site in the request inside it.
