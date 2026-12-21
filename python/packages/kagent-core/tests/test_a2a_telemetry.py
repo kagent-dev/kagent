@@ -209,7 +209,7 @@ async def test_runtime_without_its_own_invoke_agent_gets_kagents(monkeypatch, sp
     assert span.attributes["gen_ai.operation.name"] == "invoke_agent"
     assert not LEGACY_KEYS & set(span.attributes)
     (point,) = durations()
-    assert dict(point.attributes) == {"gen_ai.agent.name": "researcher"}
+    assert dict(point.attributes) == {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "researcher"}
     assert point.sum == (span.end_time - span.start_time) / 1e9
 
 
@@ -271,7 +271,11 @@ async def test_runtime_failure_sets_error_type_and_message(monkeypatch, spans, l
     assert span.status.status_code is StatusCode.ERROR
     assert span.status.description == "runtime_error: ValueError"
     (point,) = durations()
-    assert dict(point.attributes) == {"gen_ai.agent.name": "researcher", "error.type": "runtime_error"}
+    assert dict(point.attributes) == {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": "researcher",
+        "error.type": "runtime_error",
+    }
     assert "provider said no" not in span.status.description
     assert_trace_shape(spans)
 

@@ -229,6 +229,7 @@ func TestInvocationDurationOnlyForNativeHarnesses(t *testing.T) {
 				Provider: "openai", Model: "gpt-5.2-codex",
 			},
 			want: []attribute.KeyValue{
+				attribute.String("gen_ai.operation.name", "invoke_agent"),
 				attribute.String(tracing.AttributeAgentName, "reporter-codex"),
 				attribute.String(tracing.AttributeRequestModel, "gpt-5.2-codex"),
 			},

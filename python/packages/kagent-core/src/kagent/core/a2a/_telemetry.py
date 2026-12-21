@@ -158,7 +158,9 @@ def _start(method: str, call_context: ServerCallContext) -> Invocation:
             name = f"{operation} {providers.identity.agent_name}".strip()
             attributes[GEN_AI_OPERATION_NAME] = operation
             agent_name = providers.identity.agent_name
-            duration_attributes = {GEN_AI_AGENT_NAME: agent_name} if agent_name else {}
+            duration_attributes = {GEN_AI_OPERATION_NAME: operation}
+            if agent_name:
+                duration_attributes[GEN_AI_AGENT_NAME] = agent_name
     if user := _user_id(call_context):
         attributes[USER_ID] = user
     start_ns = time.time_ns()

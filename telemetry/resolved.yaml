@@ -2813,8 +2813,7 @@ refinements:
       type: string
     - brief: The name of the operation being performed.
       key: gen_ai.operation.name
-      note: |
-        If one of the predefined values applies, but specific system uses a different name it\u0027s RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value.
+      note: Always `invoke_agent`.
       provenance:
         source: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
       requirement_level: required
@@ -2965,8 +2964,7 @@ refinements:
       type: string
     - brief: The name of the operation being performed.
       key: gen_ai.operation.name
-      note: |
-        If one of the predefined values applies, but specific system uses a different name it\u0027s RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value.
+      note: Always `invoke_agent`.
       provenance:
         source: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
       requirement_level: required
@@ -3105,8 +3103,7 @@ refinements:
       type: string
     - brief: The name of the operation being performed.
       key: gen_ai.operation.name
-      note: |
-        If one of the predefined values applies, but specific system uses a different name it\u0027s RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value.
+      note: Always `invoke_agent`.
       provenance:
         source: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
       requirement_level: required
@@ -3977,8 +3974,7 @@ refinements:
       - call_mszuSIzqtI65i1wAUOE8w5H4
       key: gen_ai.tool.call.id
       note: |
-        This attribute SHOULD be set to the identifier received from the model or provider
-        if and only if one was supplied.
+        The ID that Claude Code or Codex reports for the call. The harness runtime rejects a call without one, so it is always present.
       provenance:
         source: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
       requirement_level: required
@@ -6953,8 +6949,7 @@ registry:
       - call_mszuSIzqtI65i1wAUOE8w5H4
       key: gen_ai.tool.call.id
       note: |
-        This attribute SHOULD be set to the identifier received from the model or provider
-        if and only if one was supplied.
+        The ID that Claude Code or Codex reports for the call. The harness runtime rejects a call without one, so it is always present.
       provenance:
         source: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
       requirement_level: required

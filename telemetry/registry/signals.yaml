@@ -264,6 +264,9 @@ attribute_groups:
         note: For an MCP tool, the MCP tool name without the server.
       - ref: gen_ai.tool.call.id
         requirement_level: required
+        note: >
+          The ID that Claude Code or Codex reports for the call. The harness
+          runtime rejects a call without one, so it is always present.
       - ref: kagent.mcp.server.name
         requirement_level:
           conditionally_required: The tool is an MCP tool.
@@ -482,6 +485,10 @@ metric_refinements:
       metric, if any.
     stability: development
     attributes:
+      - &invocation_operation
+        ref: gen_ai.operation.name
+        requirement_level: required
+        note: Always `invoke_agent`.
       - ref: gen_ai.agent.name
         requirement_level: required
         note: The compiled agent identity, `<agent>`.
@@ -505,6 +512,7 @@ metric_refinements:
       reported when a paused turn is canceled is not counted.
     stability: development
     attributes:
+      - *invocation_operation
       - &invocation_agent
         ref: gen_ai.agent.name
         requirement_level: required
@@ -519,6 +527,7 @@ metric_refinements:
       either.
     stability: development
     attributes:
+      - *invocation_operation
       - *invocation_agent
   - id: kagent.execute_tool.duration
     ref: gen_ai.execute_tool.duration

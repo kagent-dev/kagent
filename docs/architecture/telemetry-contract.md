@@ -156,7 +156,7 @@ Refines `gen_ai.invoke_agent.duration` as `kagent.invoke_agent.duration`. Instru
 | --- | --- | --- |
 | `error.type` | conditionally required: The invocation failed. | The same bounded kagent vocabulary as on the span. |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
-| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
+| `gen_ai.operation.name` | required | Always `invoke_agent`. |
 | `gen_ai.request.model` | conditionally required: The runtime is a harness compiled against one model. | This attribute SHOULD be populated if and only if the instrumented library allows to set only a single model per agent. It SHOULD NOT be populated for agents that support multiple models or dynamic selection. |
 
 ### `gen_ai.invoke_agent.inference_calls`
@@ -166,7 +166,7 @@ Refines `gen_ai.invoke_agent.inference_calls` as `kagent.invoke_agent.inference_
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
-| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
+| `gen_ai.operation.name` | required | Always `invoke_agent`. |
 
 ### `gen_ai.invoke_agent.tool_calls`
 
@@ -175,7 +175,7 @@ Refines `gen_ai.invoke_agent.tool_calls` as `kagent.invoke_agent.tool_calls`. In
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `gen_ai.agent.name` | required | The compiled agent identity, `<agent>`. |
-| `gen_ai.operation.name` | required | If one of the predefined values applies, but specific system uses a different name it's RECOMMENDED to document it in the semantic conventions for specific GenAI system and use system-specific name in the instrumentation. If a different name is not documented, instrumentation libraries SHOULD use applicable predefined value. |
+| `gen_ai.operation.name` | required | Always `invoke_agent`. |
 
 ### `kagent.push.delivery.claimed`
 
@@ -317,7 +317,7 @@ One tool call of an invocation.
 | Attribute | Requirement | Note |
 | --- | --- | --- |
 | `error.type` | conditionally required: The tool reported a failure or never finished. | `tool_error` when the tool reported a failure, `unfinished` when its result never arrived. Never the tool output. |
-| `gen_ai.tool.call.id` | required | This attribute SHOULD be set to the identifier received from the model or provider if and only if one was supplied. |
+| `gen_ai.tool.call.id` | required | The ID that Claude Code or Codex reports for the call. The harness runtime rejects a call without one, so it is always present. |
 | `gen_ai.tool.name` | required | For an MCP tool, the MCP tool name without the server. |
 | `kagent.mcp.server.name` | conditionally required: The tool is an MCP tool. | The value is the server name in the runtime's MCP configuration. A `.` in a RemoteMCPServer name shows as `_`. The `gen_ai.tool.name` attribute holds the tool name without the server, so the same tool groups together in all runtimes. |
 
@@ -353,7 +353,7 @@ Refines `gen_ai.execute_tool`, kind `internal`. One tool call of a harness turn.
 | `gen_ai.conversation.id` | conditionally required: The gateway assigned an A2A context. | The A2A context ID. |
 | `gen_ai.operation.name` | required | Always `execute_tool`. |
 | `gen_ai.tool.call.arguments` | opt in | The tool input as JSON. It can hold sensitive data, so it is recorded only under `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY`. It is cut to the same byte budget as `gen_ai.input.messages`, so a cut value is not valid JSON. |
-| `gen_ai.tool.call.id` | required | This attribute SHOULD be set to the identifier received from the model or provider if and only if one was supplied. |
+| `gen_ai.tool.call.id` | required | The ID that Claude Code or Codex reports for the call. The harness runtime rejects a call without one, so it is always present. |
 | `gen_ai.tool.call.result` | opt in | The tool result as JSON, which can hold sensitive data, under the same rule and budget. Absent when the call failed or never finished. |
 | `gen_ai.tool.name` | required | For an MCP tool, the MCP tool name without the server. |
 | `kagent.capture.input_truncated` | conditionally required: gen_ai.tool.call.arguments is present. |  |

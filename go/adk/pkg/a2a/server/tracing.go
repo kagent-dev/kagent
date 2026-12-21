@@ -62,7 +62,10 @@ func newInvocationInterceptor(logger *slog.Logger, telemetry tracing.RuntimeTele
 			logger.Error("failed to create the invoke_agent duration histogram", "error", err)
 		}
 		interceptor.duration = duration
-		interceptor.durationAttributes = []attribute.KeyValue{attribute.String(tracing.AttributeAgentName, telemetry.AgentName)}
+		interceptor.durationAttributes = []attribute.KeyValue{
+			attribute.String(tracing.AttributeOperationName, tracing.OperationInvokeAgent),
+			attribute.String(tracing.AttributeAgentName, telemetry.AgentName),
+		}
 		if telemetry.Model != "" {
 			interceptor.durationAttributes = append(interceptor.durationAttributes, attribute.String(tracing.AttributeRequestModel, telemetry.Model))
 		}
