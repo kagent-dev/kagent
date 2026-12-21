@@ -125,8 +125,7 @@ attribute_groups:
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
         note: >
-          kagent also writes `ollama` and `sap.ai_core`, which the conventions do
-          not list.
+          kagent also writes `sap.ai_core`, which the conventions do not list.
       - ref: gen_ai.request.model
         requirement_level:
           conditionally_required: The runtime is a harness compiled against one model.
@@ -145,14 +144,18 @@ attribute_groups:
       - ref: a2a.task.id
         requirement_level:
           conditionally_required: The gateway assigned an A2A task.
+        note: The task the invocation executes. Never on a resource or a metric.
       - ref: user.id
         requirement_level:
           conditionally_required: A trusted identity reached the runtime.
         note: >
           Absent when the gateway forwarded no trusted identity. Never on a
           resource or a metric. Hashing the value is an operator decision.
-      - ref: a2a.method
+      - ref: a2a.method.name
         requirement_level: required
+        note: >
+          `SendMessage` or `SendStreamingMessage`, the two methods that start an
+          invocation.
       - ref: kagent.invocation.segment
         requirement_level: required
 
@@ -174,6 +177,8 @@ attribute_groups:
       - ref: a2a.task.state
         requirement_level:
           conditionally_required: Execution reported a task state.
+        note: >
+          The state that execution reported. An absent state does not mean success.
       - ref: kagent.invocation.disposition
         requirement_level:
           conditionally_required: The task state does not say how the segment stopped.
@@ -259,6 +264,9 @@ attribute_groups:
         note: For an MCP tool, the MCP tool name without the server.
       - ref: gen_ai.tool.call.id
         requirement_level: required
+        note: >
+          The ID that Claude Code or Codex reports for the call. The harness
+          runtime rejects a call without one, so it is always present.
       - ref: kagent.mcp.server.name
         requirement_level:
           conditionally_required: The tool is an MCP tool.
@@ -427,7 +435,7 @@ span_refinements:
       - ref_group: kagent.inference
 
   - id: kagent.execute_tool.internal
-    ref: gen_ai.execute_tool.internal
+    ref: gen_ai.execute_tool
     brief: One tool call of a harness turn.
     note: >
       Named `execute_tool {gen_ai.tool.name}`. The span runs from the tool call to
@@ -477,6 +485,10 @@ metric_refinements:
       metric, if any.
     stability: development
     attributes:
+      - &invocation_operation
+        ref: gen_ai.operation.name
+        requirement_level: required
+        note: Always `invoke_agent`.
       - ref: gen_ai.agent.name
         requirement_level: required
         note: The compiled agent identity, `<agent>`.
@@ -500,6 +512,7 @@ metric_refinements:
       reported when a paused turn is canceled is not counted.
     stability: development
     attributes:
+      - *invocation_operation
       - &invocation_agent
         ref: gen_ai.agent.name
         requirement_level: required
@@ -514,6 +527,7 @@ metric_refinements:
       either.
     stability: development
     attributes:
+      - *invocation_operation
       - *invocation_agent
   - id: kagent.execute_tool.duration
     ref: gen_ai.execute_tool.duration
@@ -622,7 +636,10 @@ metric_refinements:
     brief: The reasoning output tokens of the model calls of harness turns.
     note: *inference_usage_note
     stability: development
-    attributes: *inference_usage_attributes
+    attributes:
+      - *inference_operation
+      - *inference_provider
+      - *inference_model
 
 entity_refinements:
   - id: kagent.main_agent

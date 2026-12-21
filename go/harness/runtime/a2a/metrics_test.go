@@ -146,6 +146,14 @@ func TestModelCallRecordsInferenceMetrics(t *testing.T) {
 					case metricdata.Sum[int64]:
 						for _, point := range data.DataPoints {
 							usage[m.Name] += point.Value
+							// The conventions give the reasoning counter no modality.
+							if m.Name == "gen_ai.client.inference.usage.reasoning.output_tokens" {
+								wantMetricAttributes(t, point.Attributes)
+								if point.Attributes.HasValue("gen_ai.token.modality") {
+									t.Errorf("%s carries gen_ai.token.modality", m.Name)
+								}
+								continue
+							}
 							wantMetricAttributes(t, point.Attributes, "gen_ai.token.modality", "unknown")
 						}
 					}
@@ -306,6 +314,9 @@ func TestToolAndInvocationMetrics(t *testing.T) {
 				}
 				calls[m.Name] = points[0].Sum
 				wantAgent(t, points[0].Attributes)
+				if got, _ := points[0].Attributes.Value("gen_ai.operation.name"); got.AsString() != "invoke_agent" {
+					t.Errorf("%s gen_ai.operation.name = %q, want invoke_agent", m.Name, got.AsString())
+				}
 			}
 		}
 	}
