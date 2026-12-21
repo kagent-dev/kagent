@@ -110,7 +110,7 @@ func controllerAuthenticator(mode, userIDClaim string) (auth.AuthProvider, error
 	case "insecure":
 		return &authimpl.InsecureAuthenticator{}, nil
 	case "trusted-proxy":
-		return authimpl.NewProxyAuthenticator(userIDClaim), nil
+		return app.NewTrustedProxyAuthenticator(userIDClaim), nil
 	default:
 		return nil, fmt.Errorf("unsupported server.auth.mode %q", mode)
 	}

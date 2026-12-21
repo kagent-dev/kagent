@@ -136,6 +136,14 @@ type Options struct {
 	EgressPolicyCompilers []egresspolicy.Compiler
 }
 
+// NewTrustedProxyAuthenticator returns the controller's trusted-proxy authenticator
+// for use with Options.Authenticator. The user ID claim defaults to "sub".
+// The proxy must verify bearer tokens and prevent direct access to the controller
+// because the authenticator reads claims without verifying signatures.
+func NewTrustedProxyAuthenticator(userIDClaim string) auth.AuthProvider {
+	return authimpl.NewProxyAuthenticator(userIDClaim)
+}
+
 // resolve substitutes core's defaults for whichever components the caller left
 // nil. It never returns a nil component, so callers do not have to check.
 func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
