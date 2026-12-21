@@ -14,7 +14,7 @@ type CatalogReferences struct {
 	MCPServers []string
 }
 
-// CatalogReferencesOf collects the gateway entries named by an agent and its Shared
+// CatalogReferencesOf collects the catalog entries named by an agent and its Shared
 // agents, and by models resolved outside that tree, such as a summarizer or memory model.
 func CatalogReferencesOf(root *AgentInput, outside ...*ResolvedModelConfig) CatalogReferences {
 	var references CatalogReferences

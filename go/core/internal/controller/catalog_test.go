@@ -49,7 +49,7 @@ func TestAgentStatusWarnsAboutMissingGatewayEntries(t *testing.T) {
 		})
 	}
 
-	t.Run("Given a ready Agent that names no gateway entry and an empty catalog, when its status is computed, assert that it has no catalog warning", func(t *testing.T) {
+	t.Run("Given a ready Agent that names no catalog entry and an empty catalog, when its status is computed, assert that it has no catalog warning", func(t *testing.T) {
 		newCatalogStatusFixture(t, translator.CatalogReferences{}, &CatalogSnapshot{}).
 			AssertThatStatusHasWarnings([]string{"compiled"})
 	})
@@ -70,7 +70,7 @@ func TestCatalogChangeRewritesAgentStatusWithoutASpecChange(t *testing.T) {
 }
 
 func TestCatalogWarningsFitTheStatusLimit(t *testing.T) {
-	t.Run("Given an Agent with ninety-nine compilation warnings and two missing gateway entries, when its status is computed, assert that the warnings stop at the API limit", func(t *testing.T) {
+	t.Run("Given an Agent with ninety-nine compilation warnings and two missing catalog entries, when its status is computed, assert that the warnings stop at the API limit", func(t *testing.T) {
 		references := translator.CatalogReferences{Models: []string{"gpt-5"}, MCPServers: []string{"github"}}
 		fixture := newCatalogStatusFixture(t, references, nil)
 		var compiled []string

@@ -96,7 +96,7 @@ func TestCompileAgentWithCatalogMCPServer(t *testing.T) {
 }
 
 func TestCatalogReferencesNeedNoNamespaceLabels(t *testing.T) {
-	t.Run("Given an Agent that names only gateway entries, when its reference policies are checked, assert that it needs no source namespace labels", func(t *testing.T) {
+	t.Run("Given an Agent that names only catalog entries, when its reference policies are checked, assert that it needs no source namespace labels", func(t *testing.T) {
 		harness := modeHarness("kagent")
 		agent := inlineAgent(harness, catalogMCPTemplate(v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("MCPServer"), Name: "github"}}))
 

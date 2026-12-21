@@ -46,7 +46,7 @@ type AgentReconciliation struct {
 	EgressConflict     string
 	Target             *compiledTarget
 	Warnings           []string
-	CatalogReferences  translator.CatalogReferences // Gateway catalog entries the compiled Agent calls.
+	CatalogReferences  translator.CatalogReferences // Catalog entries the compiled Agent calls.
 	CompilationFailure *ReconciliationFailure
 	Golden             goldenProgress
 	PreparationFailure *ReconciliationFailure

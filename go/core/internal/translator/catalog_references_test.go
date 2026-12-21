@@ -54,7 +54,7 @@ func TestCatalogReferencesOf(t *testing.T) {
 
 func TestCompileAgentReportsCatalogReferences(t *testing.T) {
 	for _, kind := range []string{"kagent", "claude", "codex"} {
-		t.Run("Given a "+kind+" Harness, when an Agent whose root and subagent name catalog models and a catalog MCP server is compiled, assert that the result names each gateway entry once", func(t *testing.T) {
+		t.Run("Given a "+kind+" Harness, when an Agent whose root and subagent name catalog models and a catalog MCP server is compiled, assert that the result names each catalog entry once", func(t *testing.T) {
 			harness := modeHarness(kind)
 			root, reviewer := catalogSubAgentTemplates("gpt-5", "gpt-5-mini")
 			root.Spec.Tools = append(root.Spec.Tools, v1alpha3.ToolBinding{MCP: &v1alpha3.MCPToolBinding{
@@ -82,7 +82,7 @@ func TestCompileAgentReportsCatalogReferences(t *testing.T) {
 		require.Equal(t, []string{"http://kagent-controller.kagent:8083", "http://llm.internal:80"}, result.EgressDestinations)
 	})
 
-	t.Run("Given an Agent that uses a ModelConfig and a RemoteMCPServer, when it is compiled, assert that the result names no gateway entry", func(t *testing.T) {
+	t.Run("Given an Agent that uses a ModelConfig and a RemoteMCPServer, when it is compiled, assert that the result names no catalog entry", func(t *testing.T) {
 		harness := modeHarness("kagent")
 		template := catalogModelTemplate(v1alpha3.ModelConfigReference{Name: "default-model"})
 		template.Spec.Tools = []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Name: "github"}}}}

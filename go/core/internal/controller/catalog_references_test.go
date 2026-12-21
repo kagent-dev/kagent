@@ -15,7 +15,7 @@ import (
 )
 
 func TestReconciliationCarriesCatalogReferences(t *testing.T) {
-	t.Run("Given an AgentTemplate that names a catalog model and a catalog MCP server, when its Agent is compiled, assert that the reconciliation names both gateway entries", func(t *testing.T) {
+	t.Run("Given an AgentTemplate that names a catalog model and a catalog MCP server, when its Agent is compiled, assert that the reconciliation names both catalog entries", func(t *testing.T) {
 		state := catalogReferenceReconciliation(t, kagentv1alpha3.AgentTemplateSpec{
 			SystemPrompt: "help", ModelConfig: &kagentv1alpha3.ModelConfigReference{Kind: new("Model"), Name: "gpt-5"},
 			Tools: []kagentv1alpha3.ToolBinding{{MCP: &kagentv1alpha3.MCPToolBinding{Server: kagentv1alpha3.MCPServerReference{Kind: new("MCPServer"), Name: "github"}}}},
@@ -26,7 +26,7 @@ func TestReconciliationCarriesCatalogReferences(t *testing.T) {
 		require.Equal(t, translator.CatalogReferences{Models: []string{"gpt-5"}, MCPServers: []string{"github"}}, state.CatalogReferences)
 	})
 
-	t.Run("Given an AgentTemplate that uses a ModelConfig, when its Agent is compiled, assert that the reconciliation names no gateway entry", func(t *testing.T) {
+	t.Run("Given an AgentTemplate that uses a ModelConfig, when its Agent is compiled, assert that the reconciliation names no catalog entry", func(t *testing.T) {
 		state := catalogReferenceReconciliation(t, kagentv1alpha3.AgentTemplateSpec{
 			SystemPrompt: "help", ModelConfig: &kagentv1alpha3.ModelConfigReference{Name: "model"},
 		})

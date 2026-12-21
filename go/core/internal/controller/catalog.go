@@ -49,7 +49,7 @@ func (s CatalogSnapshot) hasModel(name string) bool {
 	return slices.ContainsFunc(s.Models, func(model string) bool { return gatewaycatalog.ModelNameMatches(model, name) })
 }
 
-// catalogWarnings names each gateway entry an Agent calls that the catalog
+// catalogWarnings names each catalog entry an Agent calls that the catalog
 // does not have. The Agent is not blocked: the entry may be added later, and the
 // gateway, not kagent, decides what a sandbox reaches.
 func catalogWarnings(references translator.CatalogReferences, snapshot *CatalogSnapshot) []string {

@@ -1,4 +1,4 @@
-# Gateway catalog
+# Catalog
 
 An Agent can call a model or an MCP server that Substrate's egress gateway
 serves, instead of a provider or server it reaches itself. The gateway keeps the
@@ -7,7 +7,7 @@ entry and holds no key. Use it to decide where a change belongs.
 
 ## How an Agent names an entry
 
-A gateway entry is not a Kubernetes object. An Agent names one with a kind on the
+A catalog entry is not a Kubernetes object. An Agent names one with a kind on the
 existing references:
 
 ```yaml
@@ -83,7 +83,7 @@ gateway, and a catalog change rewrites the warnings without a new revision.
 | How a reference to an entry resolves | `go/core/internal/translator` |
 | How a harness reaches catalog models | That harness's compiler, or the runtime's model client |
 | Catalog commands and their mapping to gateway resources | `go/core/internal/service/catalog` and `go/core/internal/gatewaycatalog` |
-| Missing-entry warnings | `go/core/internal/controller/gateway_catalog.go` |
+| Missing-entry warnings | `go/core/internal/controller/catalog.go` |
 | What the gateway serves, and to whom | Substrate's egress gateway configuration |
 
 ## Configuration and installation
@@ -107,7 +107,7 @@ catalog holds.
 
 - References: [translator/references.go](../../go/core/internal/translator/references.go), [translator/modelconfig.go](../../go/core/internal/translator/modelconfig.go)
 - Catalog client: [gatewaycatalog](../../go/core/internal/gatewaycatalog)
-- Catalog service: [service/gatewaycatalog](../../go/core/internal/service/catalog)
-- Poller and warnings: [controller/gateway_catalog.go](../../go/core/internal/controller/gateway_catalog.go)
+- Catalog service: [service/catalog](../../go/core/internal/service/catalog)
+- Poller and warnings: [controller/catalog.go](../../go/core/internal/controller/catalog.go)
 - Runtime format choice: [go/adk/pkg/agent/gateway_model.go](../../go/adk/pkg/agent/gateway_model.go), [kagent/adk/models/_gateway.py](../../python/packages/kagent-adk/src/kagent/adk/models/_gateway.py)
 - API: [catalog.proto](../../proto/kagent/api/v1/catalog.proto)
