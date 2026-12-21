@@ -23,6 +23,7 @@ dependencies = [
   "opentelemetry-instrumentation-logging>=0.66b3,<1",
   "typing-extensions>=4.16.0",
   "protovalidate>=2.2.0,<3",
+  "pyasn1>=0.6.5",  # CVE-2026-119194 through CVE-2026-119197
 ]
 
 [project.optional-dependencies]
