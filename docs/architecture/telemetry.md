@@ -4,7 +4,7 @@ Kagent exports OpenTelemetry traces from agent runtimes when a user enables them
 
 ## Contract
 
-The contract is a Weaver registry in [`telemetry/registry`](../../telemetry/registry). It defines every `kagent.*` and `a2a.*` attribute, and it references each upstream attribute kagent writes, with kagent's requirement level and notes. Everything else is generated from it:
+The contract is a Weaver registry in [`telemetry/registry`](../../telemetry/registry). It defines every `kagent.*` attribute, and it references each upstream attribute kagent writes, with kagent's requirement level and notes. Everything else is generated from it:
 
 - [Telemetry contract reference](telemetry-contract.md), the attribute, span and resource tables
 - `go/pkg/telemetry/conv`, the Go constants
@@ -61,7 +61,7 @@ Each recovery discovery logs `recovery scan found work` at info level with
 
 | Runtime | `kagent.runtime` | Request span | `invoke_agent` | Inference spans | Keys outside the contract |
 | --- | --- | --- | --- | --- | --- |
-| Go ADK | `adk-go` | `otelgrpc` or `otelhttp` SERVER span and kagent's `a2a.request` | The ADK's own | The ADK's own | `gcp.vertex.agent.*`, written by the ADK itself |
+| Go ADK | `adk-go` | `otelgrpc` or `otelhttp` SERVER span and kagent's `a2a.request` | The ADK's own | The ADK's own | `gcp.vertex.agent.*` and `gen_ai.workflow.name`, written by the ADK itself |
 | Claude Code, Codex | `claude`, `codex` | `otelgrpc` or `otelhttp` SERVER span | kagent's wrapper, `invoke_agent <agent>` | kagent's harness runtime, `chat <model>` and `execute_tool <tool>` | None |
 | Python ADK | `adk-python` | gRPC SERVER span and kagent's `a2a.request` | The ADK's own | The ADK's `generate_content` | `gcp.vertex.agent.*`, and usage repeated on `call_llm`, both written by the ADK itself |
 | LangGraph | `langgraph` | gRPC SERVER span | kagent's wrapper, `invoke_agent <agent>` | `opentelemetry-instrumentation-genai-langchain` | None |
@@ -240,7 +240,7 @@ When the bridge is on, stop collecting the same processes' stdout, for example w
 
 ## Conventions and versioning
 
-The registry depends on the core semantic conventions at v1.44.0 and on the GenAI conventions, which live in their own repository and have no release yet, pinned by commit in `telemetry/registry/manifest.yaml`. `telemetry/registry/imports.yaml` imports the upstream spans and metrics the runtimes emit through their instrumentation, so live-check can compare them. The `gen_ai.*` names in the generated constants come from that pin. Core names such as `service.*`, `user.id` and `error.type` come from the newest core Go package, `semconv/v1.43.0`, which is also the version the OpenTelemetry SDK uses, and every tracer kagent creates declares its schema URL. Only the `kagent.*` and `a2a.*` names are kagent's own. All of them are `development` until the v1.x contract is declared stable.
+The registry depends on the GenAI conventions at v0.1.0, their first release, and on the core semantic conventions at v1.45.0, which that release depends on. Both are pinned in `telemetry/registry/manifest.yaml`. `telemetry/registry/imports.yaml` imports the upstream spans and metrics the runtimes emit through their instrumentation, so live-check can compare them. The `gen_ai.*` and `a2a.*` names in the generated constants come from the GenAI pin. Core names such as `service.*`, `user.id` and `error.type` come from the core Go package `semconv/v1.43.0`, which the pinned `otelgrpc` and `otelhttp` also use, and every tracer kagent creates declares its schema URL. Core v1.45.0 renamed `rpc.response.status_code` to `rpc.status_code`, so live-check reports the attribute `otelgrpc` writes as deprecated until kagent moves to a release that writes the new name. Only the `kagent.*` names are kagent's own. All of them are `development` until the v1.x contract is declared stable.
 
 ## The invocation span
 
@@ -248,7 +248,7 @@ Each A2A `SendMessage` or `SendStreamingMessage` request opens one span in the i
 
 For a native harness, Claude Code or Codex, nothing does: the native runtime emits no agent invocation, and kagent's harness runtime writes the model and tool spans. The request span is therefore the GenAI conventions' `invoke_agent` operation, named `invoke_agent <gen_ai.agent.name>`, and it is the anchor consumers should read.
 
-For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The Go ADK also opens an `invoke_workflow <root agent>` span around every run, which parents the root `invoke_agent` span and carries the same `gen_ai.conversation.id`. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
+For the ADK runtime the ADK emits `invoke_agent` spans of its own, carrying `gen_ai.agent.name` and `gen_ai.conversation.id`: one for the root agent and one for each sub-agent it transfers to within the turn. The root one is the invocation. The Go ADK also opens an `invoke_workflow <root agent>` span around every run, which parents the root `invoke_agent` span and carries the same `gen_ai.conversation.id`. The conventions define a workflow or a framework runner as an agent invocation span, and give a runner such as this one the operation name `invoke_runner`. The request span stays a transport span named `a2a.request` with the same identity attributes and no `gen_ai.operation.name`, so the wrapper never adds an invocation of its own to what the ADK reports. A consumer that counts turns rather than agent invocations counts `kagent.invocation.segment`, which only the request span carries, whichever runtime produced the trace.
 
 `a2a.request` stays separate from the SERVER span because it can end and export before a quiescent event leaves the process. The gateway may suspend the Actor on that event while the SERVER span is still open.
 
@@ -309,7 +309,7 @@ make semconv-generate   # constants, reference, resolved snapshot
 make semconv-verify     # both, plus the policy tests and a drift check (CI)
 ```
 
-The kagent policies in `telemetry/policies` enforce that kagent defines attributes only in the `kagent.` and `a2a.` namespaces, that request identity never reaches a resource or a metric, that every kagent span references `error.type`, and that no metric name carries a unit or `_total` suffix. Each policy has a fixture under `telemetry/policies/testdata` that it must reject. Weaver runs from the version pinned in `telemetry/versions.env`, through a local binary of exactly that version or the pinned image.
+The kagent policies in `telemetry/policies` enforce that kagent defines attributes only in the `kagent.` namespace, that request identity never reaches a resource or a metric, that every kagent span references `error.type`, and that no metric name carries a unit or `_total` suffix. Each policy has a fixture under `telemetry/policies/testdata` that it must reject. Weaver runs from the version pinned in `telemetry/versions.env`, through a local binary of exactly that version or the pinned image.
 
 A rename or removal shows up as a diff in `telemetry/resolved.yaml` and the generated files. Once an attribute is declared stable, the check also runs the upstream backwards-compatibility policy against the last release.
 
@@ -317,7 +317,7 @@ A rename or removal shows up as a diff in `telemetry/resolved.yaml` and the gene
 
 The e2e suite checks what the controller and the Go runtimes emit against the registry with `weaver registry live-check`. Its OTLP receiver keeps every trace and metric export and, with `KAGENT_E2E_LIVE_CHECK_ENDPOINT` set, replays them to live-check after the tests. The replay leaves out native child processes, recognized by a `service.name` that differs from `gen_ai.main_agent.name`, since kagent does not own the shape of Claude Code and Codex telemetry. Replaying also strips gzip, which the live-check listener does not accept, so a runtime cannot export to it directly.
 
-[`telemetry/conformance/live-check.toml`](../../telemetry/conformance/live-check.toml) holds the matchers that bind each sample to a signal: kagent's `a2a.request` and `invoke_agent` spans by scope, other GenAI spans by `gen_ai.operation.name`, HTTP and RPC spans by kind, and runtime resources to the `kagent.resource` group, whose requirement levels are enforced. Metrics match by name. Expected findings are lowered to information there, each with the upstream issue that removes it.
+[`telemetry/conformance/live-check.toml`](../../telemetry/conformance/live-check.toml) holds the matchers that bind each sample to a signal: kagent's `a2a.request` and `invoke_agent` spans by scope, other GenAI spans by `gen_ai.operation.name`, HTTP and RPC spans by kind, and runtime resources to the `kagent.resource` group, whose requirement levels are enforced. Metrics match by name. Expected findings are lowered to information there, each with the upstream issue or change behind it.
 
 ```bash
 telemetry/live-check.sh start
@@ -340,8 +340,7 @@ CI runs it in the e2e job and uploads the report with the e2e logs. It reports o
 
 ## Lint exceptions
 
-- `a2a.*` is not a registered OpenTelemetry namespace. kagent owns it until the conventions define A2A attributes.
-- `gen_ai.provider.name` takes `ollama` and `sap.ai_core`, which the conventions do not list. The attribute is an open enum.
+- `gen_ai.provider.name` takes `sap.ai_core`, which the conventions do not list. The attribute is an open enum.
 - `error.type` uses a bounded kagent vocabulary, listed in the reference.
 
 ## Blind spots
@@ -349,7 +348,7 @@ CI runs it in the e2e job and uploads the report with the e2e logs. It reports o
 - The runtimes still emit the keys listed under [Who emits what](#who-emits-what) that are outside the contract. All of them are written by upstream libraries.
 - The Go ADK records a streamed model reply as one `gen_ai.output.messages` entry per chunk, followed by the full reply, which alone carries the finish reason and any tool calls ([google/adk-go#2785](https://github.com/google/adk-go/issues/2785)). Keep only the message with a finish reason, in a consumer or a Collector.
 - The Go ADK ends the `execute_tool` span of a call that pauses for approval as an error, with the Go type name as `error.type` ([google/adk-go#2786](https://github.com/google/adk-go/issues/2786)). Do not alert on the status of Go ADK `execute_tool` spans alone.
-- The Go ADK records `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` as structured values, while the other runtimes write JSON strings. Both forms follow the conventions. A Collector can convert the strings with `ParseJSON`. The Go ADK also drops a value over its size limit instead of cutting it, and sets no `kagent.capture.*_truncated`.
+- The Go ADK records `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` as structured values, while the other runtimes write JSON strings. The conventions require structured values since v0.1.0, so the strings no longer follow them. A Collector can convert the strings with `ParseJSON`. The Go ADK also drops a value over its size limit instead of cutting it, and sets no `kagent.capture.*_truncated`.
 - A turn that pauses for input still ends its gateway CLIENT span as canceled.
 - The Python ADK writes `gen_ai.usage.*` on `call_llm` as well as on its `generate_content` child, so a consumer that sums usage over every span counts each model call twice. Count usage on spans with `gen_ai.operation.name`, or delete usage from `call_llm` spans of the `gcp.vertex.agent` scope in a Collector.
 - `google-adk` caps `opentelemetry-api` and `-sdk` at 1.42.1 ([google/adk-python#7433](https://github.com/google/adk-python/issues/7433)). The upstream GenAI instrumentations need 1.43, so the workspace lock overrides the cap and the shipped image runs the newer SDK. A plain `pip install kagent-adk` still resolves within the cap, since the ADK runtime needs no GenAI instrumentation.
@@ -360,6 +359,10 @@ CI runs it in the e2e job and uploads the report with the e2e logs. It reports o
 - CrewAI reports no crew, agent or task spans until `opentelemetry-instrumentation-genai-crewai` is published. Its model calls are traced through the OpenAI and Anthropic SDKs.
 - Live-check covers the controller and the Go runtimes only, since no Python runtime runs in the e2e suite. The Python GenAI instrumentations still record `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` for inference, which the pinned GenAI conventions replaced with `gen_ai.client.inference.*`.
 - The Go ADK records no `gen_ai.invoke_agent.duration` for its own invoke_agent spans. The reference collector derives it.
+- The Go ADK reports its runner span as `invoke_workflow` and names it with `gen_ai.workflow.name`. Since v0.1.0 the conventions call a runner `invoke_runner` and replace `gen_ai.workflow.name` with `gen_ai.agent.name`. The span carries no `gen_ai.agent.name`, so read the name from `gen_ai.workflow.name` or from the span name.
+- kagent's `gen_ai.invoke_agent.duration`, `gen_ai.invoke_agent.inference_calls` and `gen_ai.invoke_agent.tool_calls` carry no `gen_ai.operation.name`, which the conventions require since v0.1.0 ([kagent-dev/kagent#3490](https://github.com/kagent-dev/kagent/issues/3490)). The per-call token histograms of a failed call carry no `error.type` either. Live-check reports neither, since it does not check exponential histogram points for missing attributes. `gen_ai.client.inference.usage.reasoning.output_tokens` still carries `gen_ai.token.modality`, which v0.1.0 removed from that counter.
+- kagent writes `a2a.method.name`, `a2a.task.id` and `a2a.task.state` on its request span. The A2A conventions put them on the HTTP or gRPC SERVER span when there is one, which here can still be open when the Actor is suspended. kagent also records the final `a2a.task.state` of a streamed response, which the conventions leave out when a stream reports several states. It writes none of the other A2A attributes, such as `a2a.message.id` and `a2a.protocol.version`.
+- The conventions name the content capture variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` since v0.1.0. kagent, the Go ADK and the Python GenAI instrumentations still read `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`.
 - Runtimes on Substrate set no `service.session.id`. An Actor can be restored from a snapshot, so an identity generated in the process would be wrong or shared.
 - Native span export completeness at process shutdown is a separate concern from the Go wrapper's export, and is tracked against the native runtimes.
 - Ownership of native work started after an approval is ambiguous by construction and is expressed as a link rather than asserted as a parent.

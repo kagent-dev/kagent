@@ -178,7 +178,7 @@ async def test_adk_turn_gets_a_transport_span_with_identity(monkeypatch, spans, 
     attributes = dict(span.attributes)
     task_id = attributes["a2a.task.id"]
     assert attributes == {
-        "a2a.method": "SendStreamingMessage",
+        "a2a.method.name": "SendStreamingMessage",
         "gen_ai.agent.name": "researcher",
         "gen_ai.agent.id": "team-a/researcher",
         "user.id": "alice",
@@ -233,7 +233,7 @@ async def test_unary_send_ends_the_span_on_the_final_task(monkeypatch, spans, lo
 
     assert result.status.state == a2a.TASK_STATE_INPUT_REQUIRED
     span = kagent_span(spans)
-    assert span.attributes["a2a.method"] == "SendMessage"
+    assert span.attributes["a2a.method.name"] == "SendMessage"
     assert span.attributes["a2a.task.state"] == "TASK_STATE_INPUT_REQUIRED"
     assert log == ["flush"]
 

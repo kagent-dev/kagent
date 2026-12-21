@@ -102,7 +102,7 @@ func ProviderName(provider v1alpha3.ModelProvider) string {
 	case v1alpha3.ModelProviderFoundry:
 		return conv.GenAIProviderNameAzureAIInference
 	case v1alpha3.ModelProviderOllama:
-		return "ollama"
+		return conv.GenAIProviderNameOllama
 	case v1alpha3.ModelProviderSAPAICore:
 		return "sap.ai_core"
 	default:
