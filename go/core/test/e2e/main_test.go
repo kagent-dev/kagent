@@ -18,6 +18,11 @@ var suiteTraceReceiver *otlpTraceReceiver
 
 func TestMain(m *testing.M) {
 	ctrl.SetLogger(logging.AsLogr(slog.Default()))
+	// The suite runs against a cluster only when the controller URL is set;
+	// TestSuitePartition, for one, runs without it.
+	if kagentenv.E2EAPIURL.Get() != "" {
+		suiteTokenExchangeCA, errSuiteTokenExchangeCA = prepareTokenExchangeCA(context.Background())
+	}
 	address := kagentenv.E2EOTLPListenAddress.Get()
 	if address == "" {
 		os.Exit(m.Run())

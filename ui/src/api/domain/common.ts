@@ -93,3 +93,21 @@ export interface ActorJWT {
   audiences: string[];
   expirationSeconds?: number;
 }
+
+/** One extra form parameter of a token exchange request. */
+export interface TokenExchangeParameter {
+  name: string;
+  value: string;
+}
+
+/** A credential the gateway gets by exchanging the Actor's JWT at an OAuth 2.0 token endpoint (RFC 8693). */
+export interface TokenExchange {
+  tokenUrl: string;
+  /** The Actor JWT sent as the subject token; its audiences name the token endpoint. */
+  subjectActorJwt: ActorJWT;
+  audiences?: string[];
+  resources?: string[];
+  scopes?: string[];
+  requestedTokenType?: string;
+  additionalParameters?: TokenExchangeParameter[];
+}

@@ -286,6 +286,8 @@ export function ModelForm({
       ];
 
   if (supportsActorJWT(draft.provider)) authOptions.push({ label: "Actor JWT", value: "actorJwt" });
+  // Offered only to keep an exchange the model already has; the form does not build one.
+  if (draft.tokenExchange && supportsActorJWT(draft.provider)) authOptions.push({ label: "Token exchange", value: "tokenExchange" });
 
   // An empty name falls back to the model's own, which is almost always what a new configuration is called.
   const modelName = slugifyResourceName(draft.model ?? "");
@@ -679,6 +681,16 @@ export function ModelForm({
             ) : null}
           </>
         )}
+
+        {draft.authType === "tokenExchange" && draft.tokenExchange ? (
+          <Alert
+            type="info"
+            showIcon
+            data-testid="model-token-exchange-note"
+            css={{ marginBottom: theme.space(5) }}
+            title={`The gateway exchanges the Actor's JWT at ${draft.tokenExchange.tokenUrl}. Saving keeps this exchange; edit it in the resource YAML.`}
+          />
+        ) : null}
 
         {draft.authType === "actorJwt" ? (
           <OptionPanel label={settingsLabel} data-testid="model-auth-panel">

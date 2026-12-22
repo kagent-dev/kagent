@@ -91,7 +91,8 @@ access. A standalone sandbox with no references has no allowed egress.
 
 Each destination can list `rules`. A rule names a header, an optional prefix,
 and a credential source: a Secret in the same namespace, an
-[Actor JWT](credential-injection.md#actor-jwt-authentication), or an
+[Actor JWT](credential-injection.md#actor-jwt-authentication), a
+[token exchange](credential-injection.md#token-exchange), or an
 [external credential provider](#use-an-external-credential-provider). A rule
 applies to every request to the destination's origin. Rules require an exact
 HTTP(S) origin. HTTP supports in-cluster services whose transport is secured by
@@ -186,7 +187,8 @@ Kagent compiles this to `ate-secret://<name>/<policy namespace>/<path>`; the
 policy above in `team-a` yields
 `ate-secret://github-app.example.com/team-a/my-org/token`. The gateway sets the
 header to `prefix + value`, where the value is what the provider returns.
-`secretKeyRef`, `actorJwt`, and `credentialProvider` are mutually exclusive.
+`secretKeyRef`, `actorJwt`, `credentialProvider`, and `tokenExchange` are
+mutually exclusive.
 
 The administrator registers providers with the Substrate egress gateway. Kagent
 keeps no list of its own: any namespace can name a registered provider, and

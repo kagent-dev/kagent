@@ -104,6 +104,10 @@ describe("destinationProblems with rules", () => {
     ["too many rules", { origin, rules: tooMany }, true],
     ["protected header in list", { origin, rules: [apiKey, { header: "Host", secretKeyRef: secret }] }, true],
     ["two credentials in one entry", { origin, rules: [{ ...apiKey, actorJwt: { audiences: ["service"] } }] }, true],
+    ["a token exchange", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, false],
+    ["a token exchange beside an Actor JWT", { origin, rules: [{ header: "Authorization", actorJwt: { audiences: ["api"] }, tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, true],
+    ["a token exchange over plain HTTP", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "http://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, true],
+    ["a token exchange whose subject uses the reserved audience", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["kagent-runtime"] } } }] }, true],
     ["empty list", { origin, rules: [] }, true],
   ])("%s", (_name, destination, reject) => {
     expect(destinationProblems(destination).length > 0).toBe(reject);

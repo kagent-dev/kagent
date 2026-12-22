@@ -1,5 +1,5 @@
 /** `EgressPolicy`, field for field with `go/api/v1alpha3/egresspolicy_types.go`. */
-import type { ActorJWT, ResourceMetadata, SecretKeySelector } from "./common";
+import type { ActorJWT, ResourceMetadata, SecretKeySelector, TokenExchange } from "./common";
 import type { Agent, AgentCondition, EgressPolicyRef } from "./agents";
 import type { SandboxTemplate } from "./sandboxTemplates";
 
@@ -9,13 +9,14 @@ export interface EgressCredentialProvider {
   path: string;
 }
 
-/** Exactly one of `secretKeyRef`, `actorJwt` or `credentialProvider`. */
+/** Exactly one of `secretKeyRef`, `actorJwt`, `credentialProvider` or `tokenExchange`. */
 export interface EgressRule {
   header: string;
   prefix?: string;
   secretKeyRef?: SecretKeySelector;
   actorJwt?: ActorJWT;
   credentialProvider?: EgressCredentialProvider;
+  tokenExchange?: TokenExchange;
 }
 
 export interface EgressDestination {
@@ -68,6 +69,14 @@ export const EGRESS_LIMITS = {
   maxExpirationSeconds: 3600,
   providerNameLength: 253,
   providerPathLength: 512,
+  tokenUrlLength: 2048,
+  exchangeTargets: 16,
+  resourceLength: 2048,
+  scopeLength: 256,
+  tokenTypeLength: 512,
+  exchangeParameters: 16,
+  parameterNameLength: 128,
+  parameterValueLength: 2048,
 } as const;
 
 const LABEL = "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?";
@@ -79,6 +88,23 @@ export const EGRESS_ORIGIN = new RegExp(
 /** The `credentialProvider.name` and `credentialProvider.path` patterns from the CRD, verbatim. */
 const PROVIDER_NAME = new RegExp(`^${LABEL}(\\.${LABEL})*$`);
 const PROVIDER_PATH = /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+/** The `tokenExchange.tokenUrl`, resource and scope patterns from the CRD, verbatim. */
+const TOKEN_URL = new RegExp(`^https://(${LABEL}\\.)*[a-z]([-a-z0-9]{0,61}[a-z0-9])?${PORT}(/[^?#\\x00-\\x20\\x7f]*)?$`);
+// eslint-disable-next-line no-control-regex
+const EXCHANGE_RESOURCE = /^[A-Za-z][A-Za-z0-9+.-]*:[^#\x00-\x20\x7f]+$/;
+const EXCHANGE_SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+/** Form parameters a token exchange sets through its own fields. */
+const RESERVED_EXCHANGE_PARAMETERS = [
+  "grant_type",
+  "subject_token",
+  "subject_token_type",
+  "actor_token",
+  "actor_token_type",
+  "resource",
+  "audience",
+  "scope",
+  "requested_token_type",
+];
 /** Provider names the CRD keeps for Kubernetes Secrets and for kagent. */
 export const isReservedCredentialProvider = (name: string) =>
   name === "k8s.io" || name === "kagent.dev" || name.endsWith(".kagent.dev");
@@ -156,7 +182,7 @@ export function ruleProblemsAt(rules: readonly EgressRule[], index: number): str
 /** Why one rule would be rejected on its own. */
 export function ruleProblems(rule: EgressRule): string[] {
   const problems: string[] = [];
-  const { header, prefix, secretKeyRef, actorJwt, credentialProvider } = rule;
+  const { header, prefix, secretKeyRef, actorJwt, credentialProvider, tokenExchange } = rule;
   if (!header) problems.push("Enter a header name.");
   else if (header.length > EGRESS_LIMITS.headerLength || !HEADER_TOKEN.test(header)) {
     problems.push("The header name has characters that aren't allowed.");
@@ -166,8 +192,8 @@ export function ruleProblems(rule: EgressRule): string[] {
   if (prefix !== undefined && (prefix.length > EGRESS_LIMITS.prefixLength || !PREFIX_TEXT.test(prefix))) {
     problems.push("The prefix is too long or has control characters.");
   }
-  if (Number(Boolean(secretKeyRef)) + Number(Boolean(actorJwt)) + Number(Boolean(credentialProvider)) !== 1) {
-    problems.push("Choose a Secret key, an Actor JWT or a credential provider.");
+  if ([secretKeyRef, actorJwt, credentialProvider, tokenExchange].filter(Boolean).length !== 1) {
+    problems.push("Choose a Secret key, an Actor JWT, a credential provider or a token exchange.");
   }
   if (secretKeyRef && (!secretKeyRef.name || !secretKeyRef.key)) {
     problems.push("Enter the Secret name and key.");
@@ -175,6 +201,55 @@ export function ruleProblems(rule: EgressRule): string[] {
   if (secretKeyRef?.optional) problems.push("The Secret key can't be optional.");
   if (actorJwt) problems.push(...actorJwtProblems(actorJwt));
   if (credentialProvider) problems.push(...credentialProviderProblems(credentialProvider));
+  if (tokenExchange) problems.push(...tokenExchangeProblems(tokenExchange));
+  return problems;
+}
+
+/** Why a token exchange would be rejected. Subject problems read as Actor JWT ones, since that is the field to fix. */
+export function tokenExchangeProblems(exchange: TokenExchange): string[] {
+  const problems: string[] = [];
+  const { tokenUrl, subjectActorJwt, audiences = [], resources = [], scopes = [], requestedTokenType, additionalParameters = [] } = exchange;
+  const repeats = (entries: string[]) => new Set(entries).size !== entries.length;
+  if (!tokenUrl) problems.push("Enter the token URL.");
+  else if (tokenUrl.length > EGRESS_LIMITS.tokenUrlLength || !TOKEN_URL.test(tokenUrl)) {
+    problems.push("The token URL must start with https:// and have no query or fragment.");
+  }
+  problems.push(...actorJwtProblems(subjectActorJwt));
+  if (
+    audiences.length > EGRESS_LIMITS.exchangeTargets ||
+    repeats(audiences) ||
+    audiences.some((entry) => !entry || entry.length > EGRESS_LIMITS.audienceLength)
+  ) {
+    problems.push(`Use at most ${EGRESS_LIMITS.exchangeTargets} different target audiences, each up to ${EGRESS_LIMITS.audienceLength} characters.`);
+  }
+  if (resources.length > EGRESS_LIMITS.exchangeTargets || repeats(resources)) {
+    problems.push(`Use at most ${EGRESS_LIMITS.exchangeTargets} different resources.`);
+  }
+  if (resources.some((entry) => entry.length > EGRESS_LIMITS.resourceLength || !EXCHANGE_RESOURCE.test(entry))) {
+    problems.push("Each resource must be an absolute URI without a fragment.");
+  }
+  if (scopes.length > EGRESS_LIMITS.exchangeTargets || repeats(scopes)) {
+    problems.push(`Use at most ${EGRESS_LIMITS.exchangeTargets} different scopes.`);
+  }
+  if (scopes.some((entry) => entry.length > EGRESS_LIMITS.scopeLength || !EXCHANGE_SCOPE.test(entry))) {
+    problems.push("A scope can't have spaces, quotes or backslashes.");
+  }
+  if (requestedTokenType !== undefined && (!requestedTokenType || requestedTokenType.length > EGRESS_LIMITS.tokenTypeLength)) {
+    problems.push(`The requested token type needs 1 to ${EGRESS_LIMITS.tokenTypeLength} characters.`);
+  }
+  if (additionalParameters.length > EGRESS_LIMITS.exchangeParameters) {
+    problems.push(`Use at most ${EGRESS_LIMITS.exchangeParameters} additional parameters.`);
+  }
+  if (
+    additionalParameters.some(
+      ({ name, value }) =>
+        !name || name.length > EGRESS_LIMITS.parameterNameLength || !value || value.length > EGRESS_LIMITS.parameterValueLength,
+    )
+  ) {
+    problems.push("Each additional parameter needs a name and a value.");
+  }
+  const reserved = additionalParameters.find(({ name }) => RESERVED_EXCHANGE_PARAMETERS.includes(name));
+  if (reserved) problems.push(`The ${reserved.name} parameter is set by its own field.`);
   return problems;
 }
 
@@ -234,19 +309,20 @@ export function specProblems(spec: EgressPolicySpec): string[] {
 
 // region Reading a policy
 
-export type CredentialSource = "secret" | "actorJwt" | "credentialProvider";
+export type CredentialSource = "secret" | "actorJwt" | "credentialProvider" | "tokenExchange";
 
 export function credentialSource(rule: EgressRule): CredentialSource | undefined {
   if (rule.secretKeyRef) return "secret";
   if (rule.actorJwt) return "actorJwt";
   if (rule.credentialProvider) return "credentialProvider";
+  if (rule.tokenExchange) return "tokenExchange";
   return undefined;
 }
 
 /** The credential sources a policy uses, in a fixed order. */
 export function credentialSources(policy: EgressPolicy): CredentialSource[] {
   const used = new Set(policy.resource.spec.destinations.flatMap(destinationRules).map(credentialSource));
-  return (["secret", "actorJwt", "credentialProvider"] as const).filter((source) => used.has(source));
+  return (["secret", "actorJwt", "credentialProvider", "tokenExchange"] as const).filter((source) => used.has(source));
 }
 
 // region Used by
