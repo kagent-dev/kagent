@@ -163,9 +163,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.ResolvedModelConfig) (codexconfig.Provider, []corev1.EnvVar, []string, error) {
 	model := resolved.Config
 	var credential corev1.EnvVar
-	if model.Spec.ActorJWT != nil {
+	if translator.ModelGatewayCredential(model.Spec) != "" {
 		var err error
-		credential, err = translator.ActorJWTEnvironment(resolved)
+		credential, err = translator.GatewayCredentialEnvironment(resolved)
 		if err != nil {
 			return codexconfig.Provider{}, nil, nil, err
 		}
@@ -181,7 +181,7 @@ func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.Res
 		if !reflect.DeepEqual(options, v1alpha3.OpenAIConfig{}) {
 			return codexconfig.Provider{}, nil, nil, translator.NewValidationError("Codex does not support OpenAI provider options beyond baseUrl and apiFormat responses")
 		}
-		if model.Spec.ActorJWT == nil {
+		if translator.ModelGatewayCredential(model.Spec) == "" {
 			if err := c.requireSecretKey(ctx, model.Namespace, model.Spec.APIKeySecret, model.Spec.APIKeySecretKey); err != nil {
 				return codexconfig.Provider{}, nil, nil, err
 			}

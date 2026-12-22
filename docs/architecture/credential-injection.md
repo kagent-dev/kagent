@@ -237,6 +237,74 @@ range from 300 to 3600 seconds and default to 900 seconds. Actor JWT settings
 follow the same grant lifetimes as Secret credentials: model and MCP bindings
 are pinned in revisions, while EgressPolicy bindings update existing Actors.
 
+## Token exchange
+
+`tokenExchange` is for a destination that does not accept the Actor JWT itself
+but trusts a token endpoint that does. The gateway mints an Actor JWT, sends it
+to the endpoint as the subject token of an
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693) exchange, and injects the
+access token it gets back. `ModelConfig.spec.tokenExchange`,
+`RemoteMCPServer.spec.tokenExchange`, and an EgressPolicy rule's
+`tokenExchange` take the same settings:
+
+```yaml
+tokenExchange:
+  tokenUrl: https://sts.example.com/v1/token
+  subjectActorJwt:
+    audiences: [my-identity-pool]
+    expirationSeconds: 900
+  audiences: [my-service]
+  resources: [https://my-service.example.com]
+  scopes: [read]
+  requestedTokenType: urn:ietf:params:oauth:token-type:access_token
+  additionalParameters:
+    - name: options
+      value: '{"userProject":"my-project"}'
+```
+
+Only `tokenUrl` and `subjectActorJwt` are required. `subjectActorJwt` follows
+the [Actor JWT](#actor-jwt-authentication) rules; its audience is what the
+token endpoint validates, not the final destination. `audiences`, `resources`,
+`scopes`, and `requestedTokenType` become the RFC 8693 request parameters of
+the same names. `additionalParameters` adds other form fields in order and
+cannot repeat a parameter that has its own field.
+
+Admission applies the same rules as Substrate to `tokenUrl` and `resources`, so
+a value Substrate cannot use is rejected when the resource is applied. If
+Substrate still rejects a compiled policy as invalid, kagent denies the Actor
+all egress and reports the error, instead of leaving the Actor on its previous
+policy.
+
+The exchanged token replaces the header exactly as an Actor JWT would: models
+use their provider's credential header, MCP uses `Authorization: Bearer`, and
+an EgressPolicy rule names its header and prefix. Gemini sends the exchanged
+token as `Authorization: Bearer` instead of an API key. The same exclusions
+apply: `tokenExchange` cannot be combined with `actorJwt`, `tokenPassthrough`,
+or an API-key Secret; Bedrock, Ollama, Vertex, and SAP AI Core reject it; and
+an MCP server that uses it has no global tool discovery and cannot be called
+from the control plane.
+
+Limits of the exchange:
+
+- The identity is the Actor's. The invoking user's token is not part of the
+  request, so this is not on-behalf-of delegation.
+- The gateway sends no client credentials and no `actor_token`. The endpoint
+  must accept the Actor JWT alone, as workload identity federation endpoints
+  do. Endpoints that require a client secret or a signed request cannot be
+  used.
+- The endpoint must trust Substrate's issuer and support its signing
+  algorithm. New installations sign Actor JWTs with ES384; an endpoint that
+  accepts only RS256 or ES256 rejects them.
+- `tokenUrl` must be HTTPS. The gateway calls it directly, so it does not need
+  to be an allowed destination, and a workload cannot reach it by this route.
+  Trust for a private token endpoint's certificate is configured on the
+  Substrate egress gateway, not on these resources: the Substrate chart's
+  `atenetEgress.tokenExchangeCABundle` adds a `ClusterTrustBundle` or ConfigMap
+  to the gateway's roots, read at startup.
+- The gateway caches the exchanged token per Actor and configuration until it
+  nears expiry. A token revoked at the endpoint can stay in use until then.
+- A failed or slow exchange fails the outbound request; no header is injected.
+
 ## Deferred API fields
 
 The source retains commented declarations for Harness and SandboxTemplate
