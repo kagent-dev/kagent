@@ -138,6 +138,9 @@ func discoveryDisabledMessage(server *v1alpha3.RemoteMCPServer) string {
 	if server.Spec.ActorJWT != nil {
 		return "Global tool discovery requires an executing Actor because actorJwt is enabled; agents resolve the tool list at run time"
 	}
+	if server.Spec.TokenExchange != nil {
+		return "Global tool discovery requires an executing Actor because tokenExchange is enabled; agents resolve the tool list at run time"
+	}
 	if server.Labels[consts.DiscoveryLabel] == consts.DiscoveryDisabled {
 		return "Global tool discovery is disabled by the " + consts.DiscoveryLabel + " label; agents resolve the tool list at run time"
 	}

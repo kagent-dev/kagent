@@ -142,6 +142,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	})
 	t.Run("model discovery configuration", func(t *testing.T) { testModelDiscoveryValidation(t, cl, namespace) })
 	t.Run("Actor JWT credentials", func(t *testing.T) { testActorJWTValidation(t, cl, namespace) })
+	t.Run("token exchange credentials", func(t *testing.T) { testTokenExchangeValidation(t, cl, namespace) })
 	t.Run("cross namespace references survive admission", func(t *testing.T) {
 		for _, ref := range []ModelConfigReference{{Name: "model"}, {Name: "model", Namespace: namespace}, {Name: "model", Namespace: "shared"}, {Group: new("api.kagent.dev"), Name: "model"}, {Group: new("example.com"), Kind: new("Model"), Name: "model"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-", Namespace: namespace}, Spec: AgentTemplateSpec{

@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // TestGatewayCatalogInteraction covers the whole path of a catalog entry: the
@@ -27,8 +28,8 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 			target := interactionTarget(t)
 			// Entries have no namespace, so concurrent runs need their own names.
 			name := "e2e-" + uuid.NewString()[:8]
-			mcpURL, mcpServer := startMCPMock(t)
-			modelURL, _ := startMCPToolModel(t, harness, name)
+			mcpURL, mcpServer := e2efixture.StartMCPMock(t)
+			modelURL, _, _ := e2efixture.StartMCPModelMock(t, harness.runtime(), name, false)
 			applyCatalogEntry(t, target, "mcpserver", name, map[string]any{
 				"servers": []any{map[string]any{"name": "calculator", "spec": map[string]any{"mcp": map[string]any{"host": mcpURL}}}},
 			})
@@ -54,12 +55,12 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 					}}},
 				},
 			}
-			createAndWaitInteractionTemplate(t, harness, interactionKubeClient(t), template)
+			createAndWaitInteractionTemplate(t, harness, e2efixture.KubeClient(t), template)
 
-			_, _, task := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, "Add 3 and 5 using the configured MCP server.")
+			_, _, task := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, e2efixture.MCPPrompt)
 
-			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-			require.Contains(t, taskText(task), "result is 8")
+			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+			require.Contains(t, e2efixture.TaskText(task), e2efixture.MCPResult)
 			called := false
 			for _, request := range mcpServer.Requests() {
 				called = called || bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) && bytes.Contains(request.Body, []byte(`"name":"add_numbers"`))

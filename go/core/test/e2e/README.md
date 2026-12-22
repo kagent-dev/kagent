@@ -344,6 +344,8 @@ port 8083, including MCP Tasks polling, synchronous fallback, A2A task identity,
 input continuation, and cancellation.
 
 `mocks/` contains the deterministic LLM responses used by interaction tests.
+The MCP tool-call responses, which the upgrade scenario also uses, are in
+[`../e2efixture/mocks`](../e2efixture/mocks) with the shared fixtures.
 
 `TestOCISkillsSurviveSuspension` publishes a tiny skill image to the local
 registry named by `KAGENT_E2E_RUNTIME_IMAGE`. It exercises golden preparation,
@@ -366,6 +368,30 @@ after resume and in a checkpoint fork. Runtime configuration stays on the same
 prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
+`TestSandboxEgressPolicyPassesTLSThrough` grants a `tlsPassthrough` entry to a
+destination whose certificate only the probe trusts, so a request that arrives
+was not decrypted by the gateway. From a sandbox it checks that the request is
+denied, then served, that a policy intercepting the same host and port reports
+`EgressGrantConflict` without breaking the passthrough, and that revocation
+denies again.
+
+`TestEgressPolicyTokenExchangeFailsClosed` checks that a token exchange rule
+reaches the egress gateway and that a request is not forwarded when the
+exchange fails. `TestEgressPolicyTokenExchange` covers a successful exchange:
+it serves a token endpoint and checks the exchange request the endpoint receives
+and that the destination gets the exchanged token. `TestModelTokenExchange` and
+`TestMCPTokenExchange` check the same for `ModelConfig.spec.tokenExchange` and
+`RemoteMCPServer.spec.tokenExchange` on every harness: the model or MCP server
+receives the exchanged token, and the exchange presents the Actor's own JWT.
+
+The egress gateway reads its token endpoint roots only at startup, so the suite
+prepares one CA before any test runs. `TestMain` keeps the CA in the
+`e2e-token-exchange-ca` Secret, publishes its certificate in the
+`atenet-token-exchange-ca` ClusterTrustBundle that the Substrate chart mounts
+into the gateway, and restarts the gateway once. Later runs against the same
+cluster reuse the stored CA and do not restart it. Tests sign a certificate for
+their own endpoint with `suiteTokenExchangeCA`. The setup runs only when
+`KAGENT_E2E_API_URL` is set.
 
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and
@@ -395,7 +421,7 @@ For local interaction debugging, start any retained response fixture from the
 `go` directory:
 
 ```bash
-go run ./core/hack/mockllm invoke_mcp_agent.json
+go run ./core/hack/mockllm invoke_agent.json
 ```
 
 Pending-input coverage waits for a suspended Actor and a verified durable VOLUMES

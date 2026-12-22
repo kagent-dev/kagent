@@ -21,6 +21,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // One harness is enough: the central compiler and the Substrate adapter apply
@@ -28,7 +29,7 @@ import (
 func TestHarnessCapabilities(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	base := &v1alpha3.Harness{}
 	require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: "kagent"}, base))
 	harnessWith := func(capabilities v1alpha3.HarnessCapabilities) *v1alpha3.Harness {
@@ -55,7 +56,7 @@ func TestHarnessCapabilities(t *testing.T) {
 		t.Parallel()
 		harness := createHarness(t, v1alpha3.HarnessCapabilities{Add: []corev1.Capability{"SETUID", "SETGID"}})
 		recorder := startCapabilitiesMock(t)
-		model := createInteractionModel(t, kube, reachableModelURL(t, recorder.URL), nil)
+		model := e2efixture.CreateOpenAIModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), nil)
 		template := &v1alpha3.AgentTemplate{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "capabilities-", Namespace: "kagent"},
 			Spec: v1alpha3.AgentTemplateSpec{
@@ -64,12 +65,12 @@ func TestHarnessCapabilities(t *testing.T) {
 				SystemPrompt: "Report your capabilities when asked.",
 			},
 		}
-		createAndWaitInteractionTemplateForHarness(t, kube, template, harness.Name)
+		e2efixture.CreateAgent(t, kube, template, harness.Name)
 		fixture := newInteractionFixtureForHarnessTemplate(t, target, harness.Name, template.Name)
 
 		_, _, task := fixture.send(t, "Report your capabilities.")
 
-		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
+		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
 		bounding := boundingSetReportedToModel(t, recorder)
 		// Linux numbers SETGID 6 and SETUID 7.
 		require.NotZero(t, bounding&(1<<6), "bounding set %#x lacks SETGID", bounding)
@@ -93,7 +94,7 @@ func TestHarnessCapabilities(t *testing.T) {
 	t.Run("Given a Harness that drops a capability spelled with the CAP_ prefix, when an Agent selects it, assert that the Agent is not Compatible and its status names the capability", func(t *testing.T) {
 		t.Parallel()
 		harness := createHarness(t, v1alpha3.HarnessCapabilities{Drop: []corev1.Capability{"CAP_KILL"}})
-		model := createInteractionModel(t, kube, startInteractionMock(t), nil)
+		model := e2efixture.CreateOpenAIModel(t, kube, startInteractionMock(t), nil)
 		agent := &v1alpha3.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "capabilities-", Namespace: "kagent"},
 			Spec: v1alpha3.AgentSpec{
@@ -152,7 +153,7 @@ func startCapabilitiesMock(t *testing.T) *modelRecorder {
 	require.NoError(t, err)
 	var config mockllm.Config
 	require.NoError(t, json.Unmarshal(raw, &config))
-	upstream, err := url.Parse(startMockLLMConfig(t, config))
+	upstream, err := url.Parse(e2efixture.StartMockLLM(t, config))
 	require.NoError(t, err)
 	return startModelRecorder(t, httputil.NewSingleHostReverseProxy(upstream), nil)
 }

@@ -190,9 +190,9 @@ func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedMo
 	}
 	model := resolved.Config
 	var credential corev1.EnvVar
-	if model.Spec.ActorJWT != nil {
+	if translator.ModelGatewayCredential(model.Spec) != "" {
 		var err error
-		credential, err = translator.ActorJWTEnvironment(resolved)
+		credential, err = translator.GatewayCredentialEnvironment(resolved)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -212,7 +212,7 @@ func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedMo
 				return nil, nil, translator.NewValidationError("Claude does not support Anthropic provider options beyond baseUrl yet")
 			}
 		}
-		if model.Spec.ActorJWT == nil {
+		if translator.ModelGatewayCredential(model.Spec) == "" {
 			if err := c.requireSecretKey(ctx, model, model.Spec.APIKeySecret, model.Spec.APIKeySecretKey, false); err != nil {
 				return nil, nil, err
 			}
