@@ -674,12 +674,13 @@ func (x *ControllerConfig) GetGatewayCatalog() *GatewayCatalogConfig {
 }
 
 // GatewayCatalogConfig locates the egress gateway's configuration API, which
-// holds the catalog of models and MCP servers that Agents name. The API has no
-// sign-in; a NetworkPolicy admits the controller.
+// holds the catalog of models and MCP servers that Agents name. The
+// controller calls it with substrate.ca_file and substrate.client_cert_file, and
+// the gateway admits that identity.
 type GatewayCatalogConfig struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Base URL of the configuration API, such as
-	// http://atenet-egress.ate-system.svc:15000. Empty turns the catalog API and
+	// https://atenet-egress.ate-system.svc:15000. Empty turns the catalog API and
 	// the Agent catalog warnings off.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// How often the controller reads the catalog to warn about Agents that name

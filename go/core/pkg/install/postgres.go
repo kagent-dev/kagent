@@ -22,7 +22,7 @@ const (
 	gatewayCatalogServiceAccount = "atenet-egress"
 	// gatewayCatalogURL is the gateway's configuration API, as the Substrate
 	// chart serves it when atenetEgress.catalog.enabled is set.
-	gatewayCatalogURL = "http://atenet-egress." + substrateNamespace + ".svc:15000"
+	gatewayCatalogURL = "https://atenet-egress." + substrateNamespace + ".svc:15000"
 )
 
 //go:embed bundled_postgres.yaml

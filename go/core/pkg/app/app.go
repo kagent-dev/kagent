@@ -349,7 +349,12 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	// status carries no catalog warnings.
 	var catalogGateway catalogservice.Gateway
 	if catalogURL := cfg.GetGatewayCatalog().GetUrl(); catalogURL != "" {
-		catalogClient, err := gatewaycatalog.NewClient(catalogURL, 10*time.Second)
+		// The gateway is Substrate's, so it takes the same CA and pod identity as ate-api.
+		catalogTLS, err := substrate.ClientTLSConfig(cfg.GetSubstrate().GetCaFile(), cfg.GetSubstrate().GetClientCertFile())
+		if err != nil {
+			return err
+		}
+		catalogClient, err := gatewaycatalog.NewClient(catalogURL, catalogTLS, 10*time.Second)
 		if err != nil {
 			return err
 		}

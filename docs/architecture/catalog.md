@@ -63,9 +63,12 @@ at the entry's endpoint, each prefixed with its server's name.
 Entries the gateway reads from its own config file are listed with source
 `file` and cannot be changed through the API.
 
-The gateway's configuration API has no sign-in. kagent authorizes each call
-with its own authorizer, and a NetworkPolicy in the Substrate chart admits only
-the controller to the API port.
+The gateway's configuration API requires mTLS and serves one client: the
+controller, known by its pod identity certificate. The controller uses the same
+certificate and CA for it as for Substrate's API. A NetworkPolicy in the
+Substrate chart also admits only the controller to the API port. The gateway
+cannot tell kagent's users apart, so kagent authorizes each call with its own
+authorizer.
 
 ## Agent status
 

@@ -7,6 +7,7 @@ package gatewaycatalog
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,9 +74,10 @@ type Client struct {
 	http *http.Client
 }
 
-// NewClient creates a client for the configuration API at baseURL. The timeout
-// bounds each call.
-func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
+// NewClient creates a client for the configuration API at baseURL. An https URL
+// uses tlsConfig, whose client certificate is how the gateway knows the caller.
+// The timeout bounds each call.
+func NewClient(baseURL string, tlsConfig *tls.Config, timeout time.Duration) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse gateway catalog URL %q: %w", baseURL, err)
@@ -83,7 +85,9 @@ func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
 		return nil, fmt.Errorf("gateway catalog URL %q must be an http or https URL with a host", baseURL)
 	}
-	return &Client{base: base, http: &http.Client{Timeout: timeout}}, nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+	return &Client{base: base, http: &http.Client{Transport: transport, Timeout: timeout}}, nil
 }
 
 // List returns every resource of a kind, from the gateway's file and its database.

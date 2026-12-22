@@ -21,12 +21,13 @@ import (
 func TestPlanPreparesTheGatewayCatalog(t *testing.T) {
 	const (
 		certificate = "postgresClients[2]=ate-system/atenet-egress=agentgateway_user"
-		controller  = "config.gatewayCatalog.url=http://atenet-egress.ate-system.svc:15000"
+		controller  = "config.gatewayCatalog.url=https://atenet-egress.ate-system.svc:15000"
 	)
 	gateway := []string{
 		"atenetEgress.catalog.enabled=true",
-		"atenetEgress.catalog.clientCertificate.enabled=true",
+		"postgres.clientCertificates.enabled=true",
 		"atenetEgress.catalog.apiClients.namespace=team",
+		"atenetEgress.catalog.apiClients.serviceAccount=existing-controller",
 	}
 	plan := func(t *testing.T, skipDatabase bool) (podcert, substrate, kagent ChartInstall) {
 		t.Helper()

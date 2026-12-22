@@ -153,9 +153,10 @@ examples:
 	podcert.Values = append(postgresClientValues(cfg.Namespace, serviceAccount, !cfg.SkipDatabaseSetup), podcert.Values...)
 	if !cfg.SkipDatabaseSetup {
 		substrate.Values = append(substrate.Values, "postgres.clientCertificates.enabled=true",
-			"atenetEgress.catalog.enabled=true", "atenetEgress.catalog.clientCertificate.enabled=true",
-			// The catalog API has no sign-in; the chart admits one namespace's controller pods.
-			"atenetEgress.catalog.apiClients.namespace="+cfg.Namespace)
+			"atenetEgress.catalog.enabled=true",
+			// The catalog API serves only this service account's pod certificate.
+			"atenetEgress.catalog.apiClients.namespace="+cfg.Namespace,
+			"atenetEgress.catalog.apiClients.serviceAccount="+serviceAccount)
 	}
 	steps := []Step{
 		ChartInstall{Release: kagentCRDsRelease, Namespace: cfg.Namespace, Chart: cloneChart(cfg.KagentCRDs)},

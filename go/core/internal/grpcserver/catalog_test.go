@@ -274,7 +274,7 @@ func newRESTGateway(t *testing.T) *restGateway {
 
 func (g *restGateway) service(t *testing.T) *catalogservice.Service {
 	t.Helper()
-	client, err := gatewaycatalog.NewClient(g.server.URL, 5*time.Second)
+	client, err := gatewaycatalog.NewClient(g.server.URL, nil, 5*time.Second)
 	require.NoError(t, err)
 	return catalogservice.NewService(client, &pkgauth.NoopAuthorizer{})
 }

@@ -40,7 +40,7 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
-	tlsConfig, err := clientTLSConfig(cfg.CAFile, cfg.ClientCertFile)
+	tlsConfig, err := ClientTLSConfig(cfg.CAFile, cfg.ClientCertFile)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,11 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	}, nil
 }
 
-func clientTLSConfig(caFile, clientCertFile string) (*tls.Config, error) {
+// ClientTLSConfig verifies a Substrate service against caFile and presents
+// clientCertFile, one PEM file with a certificate and key that is read again for
+// each handshake. Without caFile the system roots apply; without clientCertFile
+// no certificate is presented.
+func ClientTLSConfig(caFile, clientCertFile string) (*tls.Config, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)

@@ -1,6 +1,7 @@
 package gatewaycatalog
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -138,7 +139,7 @@ func TestClientBoundsEachCall(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 		t.Cleanup(server.Close)
 		t.Cleanup(func() { close(release) })
-		client, err := NewClient(server.URL, 50*time.Millisecond)
+		client, err := NewClient(server.URL, nil, 50*time.Millisecond)
 		require.NoError(t, err)
 
 		started := time.Now()
@@ -146,6 +147,42 @@ func TestClientBoundsEachCall(t *testing.T) {
 
 		require.Error(t, err)
 		require.Less(t, time.Since(started), 5*time.Second)
+	})
+}
+
+func TestClientPresentsItsCertificate(t *testing.T) {
+	newGateway := func(t *testing.T) *httptest.Server {
+		t.Helper()
+		gateway := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"resources":[]}`)
+		}))
+		gateway.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+		gateway.StartTLS()
+		t.Cleanup(gateway.Close)
+		return gateway
+	}
+
+	t.Run("Given a gateway that requires a client certificate, when a client that has one lists the models, assert that the gateway answers", func(t *testing.T) {
+		gateway := newGateway(t)
+		tlsConfig := gateway.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		tlsConfig.Certificates = gateway.TLS.Certificates
+		client, err := NewClient(gateway.URL, tlsConfig, 5*time.Second)
+		require.NoError(t, err)
+
+		_, err = client.List(t.Context(), KindModel)
+
+		require.NoError(t, err)
+	})
+
+	t.Run("Given a gateway that requires a client certificate, when a client without one lists the models, assert that the call fails and is not a refusal", func(t *testing.T) {
+		gateway := newGateway(t)
+		client, err := NewClient(gateway.URL, gateway.Client().Transport.(*http.Transport).TLSClientConfig, 5*time.Second)
+		require.NoError(t, err)
+
+		_, err = client.List(t.Context(), KindModel)
+
+		require.Error(t, err)
+		require.Zero(t, StatusCode(err))
 	})
 }
 
@@ -161,7 +198,7 @@ func TestNewClientRequiresAnHTTPBaseURL(t *testing.T) {
 		{name: "a URL of another scheme", url: "dns:///atenet-egress.ate-system.svc:15000"},
 	} {
 		t.Run("Given "+scenario.name+", when a client is created, assert that only an http or https URL with a host is accepted", func(t *testing.T) {
-			_, err := NewClient(scenario.url, time.Second)
+			_, err := NewClient(scenario.url, nil, time.Second)
 
 			require.Equal(t, scenario.valid, err == nil, "error: %v", err)
 		})
@@ -170,7 +207,7 @@ func TestNewClientRequiresAnHTTPBaseURL(t *testing.T) {
 	t.Run("Given a base URL under a path, when a target is deleted, assert that the request keeps the path prefix", func(t *testing.T) {
 		gateway := newFakeGateway(t)
 		gateway.respond(http.StatusNoContent, "")
-		client, err := NewClient(gateway.server.URL+"/admin/", time.Second)
+		client, err := NewClient(gateway.server.URL+"/admin/", nil, time.Second)
 		require.NoError(t, err)
 
 		require.NoError(t, client.Delete(t.Context(), KindMCPTarget, "/tools/mcp:weather"))
@@ -223,7 +260,7 @@ func (g *fakeGateway) respond(status int, body string) {
 
 func (g *fakeGateway) client() *Client {
 	g.t.Helper()
-	client, err := NewClient(g.server.URL, 5*time.Second)
+	client, err := NewClient(g.server.URL, nil, 5*time.Second)
 	require.NoError(g.t, err)
 	return client
 }

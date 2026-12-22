@@ -26,12 +26,12 @@ tests:
   - it: configures the gateway catalog URL and poll interval
     template: controller-configmap.yaml
     set:
-      config.gatewayCatalog.url: http://atenet-egress.ate-system.svc:15000
+      config.gatewayCatalog.url: https://atenet-egress.ate-system.svc:15000
       config.gatewayCatalog.pollInterval: 30s
     asserts:
       - matchRegex:
           path: data["controller.yaml"]
-          pattern: 'url: http://atenet-egress.ate-system.svc:15000'
+          pattern: 'url: https://atenet-egress.ate-system.svc:15000'
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'pollInterval: 30s'

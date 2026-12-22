@@ -220,12 +220,15 @@ config:
   # to the gateway's configuration API to turn on `kagent model` and
   # `kagent mcpserver`, and to warn in an Agent's status when it names an entry
   # the catalog does not have. pollInterval is how often the controller reads the
-  # catalog; it defaults to 15s. The API has no sign-in, so a NetworkPolicy must
-  # admit the controller. It is off by default and not rendered, so the default
-  # config stays readable by releases that predate the setting. `kagent install`
-  # sets the URL when it sets up the bundled database.
+  # catalog; it defaults to 15s. The gateway serves one client over mTLS, so set
+  # controller.substrateClientCertificate.enabled, and name this release's
+  # namespace and controller service account in the Substrate chart's
+  # atenetEgress.catalog.apiClients. The catalog is off by default and not
+  # rendered, so the default config stays readable by releases that predate the
+  # setting. `kagent install` sets all of this when it sets up the bundled
+  # database.
   # gatewayCatalog:
-  #   url: http://atenet-egress.ate-system.svc:15000
+  #   url: https://atenet-egress.ate-system.svc:15000
   #   pollInterval: 15s
   logging:
     level: info

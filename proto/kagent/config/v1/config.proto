@@ -135,11 +135,12 @@ message ControllerConfig {
 }
 
 // GatewayCatalogConfig locates the egress gateway's configuration API, which
-// holds the catalog of models and MCP servers that Agents name. The API has no
-// sign-in; a NetworkPolicy admits the controller.
+// holds the catalog of models and MCP servers that Agents name. The
+// controller calls it with substrate.ca_file and substrate.client_cert_file, and
+// the gateway admits that identity.
 message GatewayCatalogConfig {
   // Base URL of the configuration API, such as
-  // http://atenet-egress.ate-system.svc:15000. Empty turns the catalog API and
+  // https://atenet-egress.ate-system.svc:15000. Empty turns the catalog API and
   // the Agent catalog warnings off.
   string url = 1 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE

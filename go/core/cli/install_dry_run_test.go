@@ -107,8 +107,8 @@ func TestInstallDryRunWithoutClusterOrAPIKey(t *testing.T) {
 				require.Contains(t, string(podcert), "postgresClients")
 				require.Contains(t, string(podcert), "ate-system/atenet-egress=agentgateway_user")
 				require.Contains(t, string(readme), "The values configure certificate authentication for the bundled database.")
-				require.Contains(t, string(values), "gatewayCatalog:\n    url: http://atenet-egress.ate-system.svc:15000")
-				require.Contains(t, string(substrate), "catalog:\n    apiClients:\n      namespace: kagent\n    clientCertificate:\n      enabled: true\n    enabled: true")
+				require.Contains(t, string(values), "gatewayCatalog:\n    url: https://atenet-egress.ate-system.svc:15000")
+				require.Contains(t, string(substrate), "catalog:\n    apiClients:\n      namespace: kagent\n      serviceAccount: configured-controller\n    enabled: true")
 			}
 		})
 	}

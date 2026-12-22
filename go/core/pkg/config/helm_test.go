@@ -167,9 +167,9 @@ func TestHelmControllerConfig(t *testing.T) {
 		require.Equal(t, 15*time.Second, base.GetGatewayCatalog().GetPollInterval().AsDuration())
 	})
 	t.Run("Given a gateway catalog URL and poll interval, when rendering, assert that the controller reads both", func(t *testing.T) {
-		catalog, catalogChecksum, err := render("config:\n  gatewayCatalog: {url: 'http://atenet-egress.ate-system.svc:15000', pollInterval: 30s}\n")
+		catalog, catalogChecksum, err := render("config:\n  gatewayCatalog: {url: 'https://atenet-egress.ate-system.svc:15000', pollInterval: 30s}\n")
 		require.NoError(t, err)
-		require.Equal(t, "http://atenet-egress.ate-system.svc:15000", catalog.GetGatewayCatalog().GetUrl())
+		require.Equal(t, "https://atenet-egress.ate-system.svc:15000", catalog.GetGatewayCatalog().GetUrl())
 		require.Equal(t, 30*time.Second, catalog.GetGatewayCatalog().GetPollInterval().AsDuration())
 		require.NotEqual(t, checksum, catalogChecksum)
 	})
