@@ -18,7 +18,7 @@ from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from ..telemetry import _boot
 from ..telemetry._conv import (
-    A2A_METHOD,
+    A2A_METHOD_NAME,
     A2A_TASK_ID,
     A2A_TASK_STATE,
     GEN_AI_AGENT_NAME,
@@ -29,7 +29,7 @@ from ..telemetry._conv import (
     GEN_AI_OPERATION_NAME,
     KAGENT_INVOCATION_DISPOSITION,
     KAGENT_INVOCATION_SEGMENT,
-    A2aMethodValues,
+    A2aMethodNameValues,
     GenAiOperationNameValues,
     KagentInvocationDispositionValues,
     KagentInvocationSegmentValues,
@@ -147,7 +147,7 @@ def _state_name(event: Any) -> str:
 
 
 def _start(method: str, call_context: ServerCallContext) -> Invocation:
-    attributes: dict[str, str] = {A2A_METHOD: method}
+    attributes: dict[str, str] = {A2A_METHOD_NAME: method}
     name = TRANSPORT_SPAN_NAME
     duration_attributes = None
     providers = _boot.current()
@@ -158,7 +158,9 @@ def _start(method: str, call_context: ServerCallContext) -> Invocation:
             name = f"{operation} {providers.identity.agent_name}".strip()
             attributes[GEN_AI_OPERATION_NAME] = operation
             agent_name = providers.identity.agent_name
-            duration_attributes = {GEN_AI_AGENT_NAME: agent_name} if agent_name else {}
+            duration_attributes = {GEN_AI_OPERATION_NAME: operation}
+            if agent_name:
+                duration_attributes[GEN_AI_AGENT_NAME] = agent_name
     if user := _user_id(call_context):
         attributes[USER_ID] = user
     start_ns = time.time_ns()
@@ -245,7 +247,7 @@ class TelemetryRequestHandlerMixin:
     """Open the invocation span around message sends and close it when execution never adopts it."""
 
     async def on_message_send(self, params, context: ServerCallContext):
-        invocation = _start(A2aMethodValues.SEND_MESSAGE.value, context)
+        invocation = _start(A2aMethodNameValues.SEND_MESSAGE.value, context)
         token = otel_context.attach(invocation.context)
         try:
             result = await super().on_message_send(params, context)
@@ -261,7 +263,7 @@ class TelemetryRequestHandlerMixin:
         return result
 
     async def on_message_send_stream(self, params, context: ServerCallContext):
-        invocation = _start(A2aMethodValues.SEND_STREAMING_MESSAGE.value, context)
+        invocation = _start(A2aMethodNameValues.SEND_STREAMING_MESSAGE.value, context)
         events = super().on_message_send_stream(params, context)
         try:
             token = otel_context.attach(invocation.context)
