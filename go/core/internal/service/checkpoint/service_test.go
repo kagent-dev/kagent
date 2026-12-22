@@ -106,7 +106,10 @@ func (s *testStore) ReserveSessionCheckpoint(_ context.Context, checkpoint *apiv
 	return checkpoint, s.snapshot, nil
 }
 
-func (s *testStore) FinalizeSessionCheckpoint(_ context.Context, _ string, tagUID, snapshotURI, failure string) (*apiv1.Checkpoint, error) {
+func (s *testStore) FinalizeSessionCheckpoint(ctx context.Context, _ string, tagUID, snapshotURI, failure string) (*apiv1.Checkpoint, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if s.finalizeErr != nil {
 		return nil, s.finalizeErr
 	}
@@ -317,6 +320,34 @@ func TestCreateForShareReservesAHiddenCheckpoint(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, f.store.reservations)
 			require.Equal(t, scenario.shared, f.store.shareReservations)
+		})
+	}
+}
+
+func TestCreateRecordsAnInterruptedSave(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		create func(*Service, context.Context) (*apiv1.Checkpoint, error)
+		state  apiv1.CheckpointState
+	}{
+		{"Given a save for a share, when its request is cancelled before the snapshot is retained, assert that the checkpoint is recorded as failed", func(s *Service, ctx context.Context) (*apiv1.Checkpoint, error) {
+			return s.CreateForShare(ctx, forkTestSessionID, "request", "task-1")
+		}, apiv1.CheckpointState_CHECKPOINT_STATE_FAILED},
+		{"Given an owner's save, when its request is cancelled before the snapshot is retained, assert that the checkpoint is left for the owner to retry", func(s *Service, ctx context.Context) (*apiv1.Checkpoint, error) {
+			return s.Create(ctx, forkTestSessionID, "request", "task-1")
+		}, apiv1.CheckpointState_CHECKPOINT_STATE_CREATING},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &testStore{}
+			ctx, cancel := context.WithCancel(callerContext(t, "alice"))
+			tags := &testTags{actorErr: context.Canceled}
+			service := NewService(store, testAuthorizer{}, tags, nil)
+			cancel()
+
+			_, err := scenario.create(service, ctx)
+
+			require.Error(t, err)
+			require.Equal(t, scenario.state, store.prepared.GetState())
 		})
 	}
 }
@@ -1025,6 +1056,22 @@ type cleanupTestStore struct {
 	deletedTags []string
 	// discards counts passes that looked for checkpoints no share names.
 	discards int
+	// abandoned are share checkpoints whose save never ended, and failed the
+	// ones recorded as failed.
+	abandoned []database.AbandonedShareCheckpoint
+	failed    []string
+}
+
+func (s *cleanupTestStore) ListAbandonedShareCheckpoints(context.Context, time.Duration, int) ([]database.AbandonedShareCheckpoint, error) {
+	return s.abandoned, nil
+}
+
+func (s *cleanupTestStore) FinalizeSessionCheckpoint(_ context.Context, id, _, _, failure string) (*apiv1.Checkpoint, error) {
+	if failure == "" {
+		return nil, errors.New("cleanup must not publish a checkpoint")
+	}
+	s.failed = append(s.failed, id)
+	return &apiv1.Checkpoint{Id: id, State: apiv1.CheckpointState_CHECKPOINT_STATE_FAILED}, nil
 }
 
 func (s *cleanupTestStore) DiscardUnsharedCheckpoints(context.Context, time.Duration, int) (int, error) {
@@ -1087,6 +1134,37 @@ func givenDeletedCheckpoints(t *testing.T, ids ...string) (*cleanupTestStore, *C
 	worker, err := NewCleanupWorker(store, store, noop.NewMeterProvider())
 	require.NoError(t, err)
 	return store, worker
+}
+
+func TestCleanupWorkerFailsAbandonedShareCheckpoints(t *testing.T) {
+	const first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	given := func(t *testing.T) (*cleanupTestStore, *CleanupWorker) {
+		store, worker := givenDeletedCheckpoints(t)
+		for _, id := range []string{first, second} {
+			store.abandoned = append(store.abandoned, database.AbandonedShareCheckpoint{ID: id, Atespace: "team-a"})
+		}
+		// The first save stopped after its tag was created, the second before.
+		store.tags[tagName(first)] = &ateapipb.Tag{}
+		return store, worker
+	}
+
+	t.Run("Given share checkpoints whose save was interrupted, when the worker sweeps, assert that the tag a save left is deleted and each is recorded as failed", func(t *testing.T) {
+		store, worker := given(t)
+
+		worker.sweep(t.Context())
+
+		require.Equal(t, []string{tagName(first), tagName(second)}, store.deletedTags)
+		require.Equal(t, []string{first, second}, store.failed)
+	})
+
+	t.Run("Given an interrupted save whose tag cannot be deleted, when the worker sweeps, assert that it is left for the next sweep and the others are recorded as failed", func(t *testing.T) {
+		store, worker := given(t)
+		store.deleteErr[tagName(first)] = status.Error(codes.Unavailable, "substrate unavailable")
+
+		worker.sweep(t.Context())
+
+		require.Equal(t, []string{second}, store.failed, "a failed record must not outlive a tag nothing would remove")
+	})
 }
 
 func TestCleanupWorkerRemovesDeletedCheckpoints(t *testing.T) {

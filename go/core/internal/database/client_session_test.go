@@ -1086,6 +1086,18 @@ func checkpointFixture(t *testing.T, client *Client, owner, fidelity string,
 	reserve func(context.Context, *apiv1.Checkpoint, string, string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error),
 ) (*apiv1.Session, *apiv1.Checkpoint) {
 	t.Helper()
+	session, checkpoint := reservedCheckpointFixture(t, client, owner, fidelity, reserve)
+	checkpoint, err := client.FinalizeSessionCheckpoint(t.Context(), checkpoint.Id, "tag-uid", "s3://tags/checkpoint", "")
+	require.NoError(t, err)
+	return session, checkpoint
+}
+
+// reservedCheckpointFixture leaves a checkpoint CREATING, as a save that has
+// not ended does.
+func reservedCheckpointFixture(t *testing.T, client *Client, owner, fidelity string,
+	reserve func(context.Context, *apiv1.Checkpoint, string, string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error),
+) (*apiv1.Session, *apiv1.Checkpoint) {
+	t.Helper()
 	ctx := t.Context()
 	request := newSessionRequest(uuid.NewString(), "assistant", "kagent", "")
 	request.Creator = owner
@@ -1100,8 +1112,6 @@ func checkpointFixture(t *testing.T, client *Client, owner, fidelity string,
 		&SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/turn", Fidelity: fidelity}))
 	checkpoint, _, err := reserve(ctx,
 		&apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID)}, owner, uuid.NewString())
-	require.NoError(t, err)
-	checkpoint, err = client.FinalizeSessionCheckpoint(ctx, checkpoint.Id, "tag-uid", "s3://tags/checkpoint", "")
 	require.NoError(t, err)
 	return session, checkpoint
 }
@@ -1568,6 +1578,39 @@ func TestForkSessionFromShare(t *testing.T) {
 		_, _, err = f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, readOnly.Id, "bob", "bob-request", uuid.NewString())
 
 		require.ErrorIs(t, err, ErrNotFound, "forbidding forks discards the state they started from")
+	})
+}
+
+func TestListAbandonedShareCheckpoints(t *testing.T) {
+	client, ctx := checkpointShareClient(t), t.Context()
+	// One whose save for a share never ended, one saved for a share, and one
+	// the owner is still saving and can retry.
+	_, interrupted := reservedCheckpointFixture(t, client, "alice", testVolumesFidelity, client.ReserveShareCheckpoint)
+	shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	reservedCheckpointFixture(t, client, "alice", testVolumesFidelity, client.ReserveSessionCheckpoint)
+
+	t.Run("Given a checkpoint being saved for a share, when abandoned ones are listed within the grace period, assert that it is left to finish", func(t *testing.T) {
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, time.Hour, 10)
+		require.NoError(t, err)
+		require.Empty(t, abandoned)
+	})
+
+	t.Run("Given a share's checkpoint still being saved after the grace period, when abandoned ones are listed, assert that only it is returned", func(t *testing.T) {
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, []AbandonedShareCheckpoint{{ID: interrupted.Id, Atespace: "team-a"}}, abandoned)
+	})
+
+	t.Run("Given an abandoned checkpoint, when it is recorded as failed, assert that it is no longer listed and is discarded with the unshared", func(t *testing.T) {
+		_, err := client.FinalizeSessionCheckpoint(ctx, interrupted.Id, "", "", "interrupted")
+		require.NoError(t, err)
+
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Empty(t, abandoned)
+		discarded, err := client.DiscardUnsharedCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, 2, discarded, "the failed one and the one no share names")
 	})
 }
 

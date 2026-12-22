@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -669,6 +668,5 @@ func generateShareToken() (string, []byte, error) {
 		return "", nil, err
 	}
 	token := id.String()
-	digest := sha256.Sum256([]byte(token))
-	return token, digest[:], nil
+	return token, ShareTokenDigest(token), nil
 }

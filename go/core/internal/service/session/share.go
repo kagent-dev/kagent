@@ -10,6 +10,17 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
+// shareTokenDigestDomain is hashed with a share token. A release that served a
+// share as the live conversation hashed the token alone; with the domain its
+// lookup finds none of the shares made since, during an upgrade or a rollback.
+const shareTokenDigestDomain = "kagent-share-v2:"
+
+// ShareTokenDigest is what a share stores to recognize its token.
+func ShareTokenDigest(token string) []byte {
+	digest := sha256.Sum256([]byte(shareTokenDigestDomain + token))
+	return digest[:]
+}
+
 // ShareStore resolves the digest of a Session share token.
 type ShareStore interface {
 	GetSessionShareByTokenHash(context.Context, []byte) (*database.ResolvedSessionShare, error)
@@ -27,8 +38,7 @@ func ResolveShare(ctx context.Context, store ShareStore, token string) (*auth.Sh
 	if store == nil {
 		return nil, serviceerrors.NewInternal("share-token validation is unavailable", nil)
 	}
-	digest := sha256.Sum256([]byte(token))
-	resolved, err := store.GetSessionShareByTokenHash(ctx, digest[:])
+	resolved, err := store.GetSessionShareByTokenHash(ctx, ShareTokenDigest(token))
 	if errors.Is(err, database.ErrNotFound) {
 		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, nil)
 	}

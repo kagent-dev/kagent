@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
@@ -30,6 +32,12 @@ const (
 	// share naming it before it is removed. Making a share takes well under a
 	// minute; the margin covers a slow snapshot.
 	unsharedGrace = 10 * time.Minute
+	// abandonedGrace is how long a checkpoint saved for a share may stay
+	// CREATING before its save is taken to have been interrupted. A save takes
+	// seconds, and the Session accepts no turn until it ends.
+	abandonedGrace = time.Minute
+	// messageShareSaveInterrupted is the failure recorded on such a checkpoint.
+	messageShareSaveInterrupted = "Saving the conversation state for sharing was interrupted"
 	// cleanupTimeout bounds one checkpoint's Substrate and database calls so a
 	// stuck one cannot hold up the rest of the pass.
 	cleanupTimeout = 30 * time.Second
@@ -39,12 +47,15 @@ type cleanupStore interface {
 	removalStore
 	ListDeletingSessionCheckpoints(context.Context, string, int) ([]database.DeletingSessionCheckpoint, error)
 	DiscardUnsharedCheckpoints(context.Context, time.Duration, int) (int, error)
+	ListAbandonedShareCheckpoints(context.Context, time.Duration, int) ([]database.AbandonedShareCheckpoint, error)
+	FinalizeSessionCheckpoint(ctx context.Context, id, tagUID, snapshotURI, failure string) (*apiv1.Checkpoint, error)
 }
 
 // CleanupWorker removes the tag and row of checkpoints whose owner deleted them
 // while a fork still started from them, once no fork does. It also finishes a
-// deletion whose tag removal failed and was never retried, and removes
-// checkpoints saved for a share that was never stored.
+// deletion whose tag removal failed and was never retried, removes checkpoints
+// saved for a share that was never stored, and fails those whose save was
+// interrupted, which would otherwise block their Session for good.
 type CleanupWorker struct {
 	store    cleanupStore
 	tags     removalTags
@@ -85,6 +96,7 @@ func (w *CleanupWorker) Start(ctx context.Context) error {
 // sweep visits every removable checkpoint once. A checkpoint that fails is left
 // for the next pass and does not stop the ones after it.
 func (w *CleanupWorker) sweep(ctx context.Context) {
+	w.failAbandoned(ctx)
 	// Before listing, so what it discards is removed in this same pass.
 	if _, err := w.store.DiscardUnsharedCheckpoints(ctx, unsharedGrace, cleanupPageSize); err != nil && ctx.Err() == nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "discard unshared checkpoints", "error", err)
@@ -114,6 +126,37 @@ func (w *CleanupWorker) sweep(ctx context.Context) {
 	if ctx.Err() == nil {
 		w.metrics.recordPending(pending)
 	}
+}
+
+// failAbandoned records as failed the checkpoints saved for a share whose save
+// was interrupted, removing any tag the save left first, as a save that fails
+// does. They are then discarded like any other checkpoint no share names.
+func (w *CleanupWorker) failAbandoned(ctx context.Context) {
+	abandoned, err := w.store.ListAbandonedShareCheckpoints(ctx, abandonedGrace, cleanupPageSize)
+	if err != nil {
+		if ctx.Err() == nil {
+			logging.FromContext(ctx).ErrorContext(ctx, "list abandoned share checkpoints", "error", err)
+		}
+		return
+	}
+	for _, checkpoint := range abandoned {
+		if err := w.failOne(ctx, checkpoint); err != nil && ctx.Err() == nil {
+			logging.FromContext(ctx).ErrorContext(ctx, "fail abandoned share checkpoint", "checkpoint_id", checkpoint.ID, "error", err)
+		}
+	}
+}
+
+func (w *CleanupWorker) failOne(ctx context.Context, checkpoint database.AbandonedShareCheckpoint) error {
+	attempt, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	defer cancel()
+	if err := w.tags.DeleteTag(attempt, checkpoint.Atespace, tagName(checkpoint.ID), ""); err != nil && status.Code(err) != codes.NotFound {
+		return fmt.Errorf("delete snapshot tag: %w", err)
+	}
+	// A save that ended meanwhile has recorded its own result.
+	if _, err := w.store.FinalizeSessionCheckpoint(attempt, checkpoint.ID, "", "", messageShareSaveInterrupted); err != nil && !errors.Is(err, database.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 func (w *CleanupWorker) remove(ctx context.Context, checkpoint database.DeletingSessionCheckpoint) error {

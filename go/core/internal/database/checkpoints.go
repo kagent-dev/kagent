@@ -668,6 +668,31 @@ func (c *Client) ListDeletingSessionCheckpoints(ctx context.Context, afterID str
 	return result, nil
 }
 
+// AbandonedShareCheckpoint is a checkpoint saved for a share whose saving was
+// never finished.
+type AbandonedShareCheckpoint struct {
+	ID       string
+	Atespace string
+}
+
+// ListAbandonedShareCheckpoints returns the checkpoints saved for a share that
+// are still CREATING after grace, oldest first, up to limit: the controller that
+// reserved them stopped before recording how the save ended. Each blocks its
+// Session until it is finalized, and no caller holds its request to retry it.
+// grace must outlast a save.
+func (c *Client) ListAbandonedShareCheckpoints(ctx context.Context, grace time.Duration, limit int) ([]AbandonedShareCheckpoint, error) {
+	rows, err := queryMany(ctx, c.db, `
+		SELECT c.id::text AS id, c.snapshot_atespace AS atespace FROM session_checkpoint c
+		WHERE c.hidden_at < now() - make_interval(secs => $1) AND c.state = 'CREATING'
+		ORDER BY c.hidden_at
+		LIMIT $2
+	`, pgx.RowToStructByName[AbandonedShareCheckpoint], grace.Seconds(), int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list abandoned share checkpoints: %w", err)
+	}
+	return rows, nil
+}
+
 // DiscardUnsharedCheckpoints leaves for cleanup the checkpoints saved for a
 // share that no share names, once they are older than grace: a share that
 // failed, or a controller that stopped, between saving one and storing the

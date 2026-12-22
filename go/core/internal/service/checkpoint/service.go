@@ -160,17 +160,25 @@ func (s *Service) create(ctx context.Context, userID, sessionID, requestID, expe
 	}
 
 	tag, err := s.ensureTag(ctx, checkpoint, snapshot)
+	// A share's checkpoint has no caller to retry it, so how its save ended is
+	// recorded even when the request that started it is cancelled.
+	finish := ctx
+	if forShare {
+		var cancel context.CancelFunc
+		finish, cancel = context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+	}
 	if err != nil {
-		cleanupErr := s.tags.DeleteTag(ctx, snapshot.Atespace, tagName(checkpoint.GetId()), "")
+		cleanupErr := s.tags.DeleteTag(finish, snapshot.Atespace, tagName(checkpoint.GetId()), "")
 		if cleanupErr == nil || status.Code(cleanupErr) == codes.NotFound {
-			_, finalizeErr := s.store.FinalizeSessionCheckpoint(ctx, checkpoint.GetId(), "", "", err.Error())
+			_, finalizeErr := s.store.FinalizeSessionCheckpoint(finish, checkpoint.GetId(), "", "", err.Error())
 			err = errors.Join(err, finalizeErr)
 		} else {
 			err = errors.Join(err, fmt.Errorf("cleanup checkpoint tag: %w", cleanupErr))
 		}
 		return nil, serviceerrors.NewUnavailable("Failed to retain checkpoint snapshot", err)
 	}
-	checkpoint, err = s.store.FinalizeSessionCheckpoint(ctx, checkpoint.GetId(), tag.GetMetadata().GetUid(), substrate.SnapshotURI(tag.GetStatus().GetSnapshot()), "")
+	checkpoint, err = s.store.FinalizeSessionCheckpoint(finish, checkpoint.GetId(), tag.GetMetadata().GetUid(), substrate.SnapshotURI(tag.GetStatus().GetSnapshot()), "")
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to publish checkpoint", err)
 	}

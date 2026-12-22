@@ -2,7 +2,6 @@ package a2agateway
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,8 +429,7 @@ func TestGatewayReadOnlySharesAcrossTransports(t *testing.T) {
 					if test.canRead {
 						require.Equal(t, gatewayTestShareHistoryID, store.shareHistoryID)
 					}
-					digest := sha256.Sum256([]byte("share"))
-					require.Equal(t, digest[:], shares.digest)
+					require.Equal(t, sessionsvc.ShareTokenDigest("share"), shares.digest)
 					_, err = transport.CancelTask(t.Context(), params, &a2atype.CancelTaskRequest{Tenant: gatewayTestAgent, ID: "task"})
 					require.Error(t, err)
 					_, err = transport.SendMessage(t.Context(), params, gatewayTestRequest())

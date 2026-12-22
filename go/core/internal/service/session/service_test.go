@@ -370,9 +370,13 @@ func TestServiceCreateShareGeneratesTokenAndUUID(t *testing.T) {
 	if token, err := uuid.Parse(share.GetToken()); err != nil || token.Version() != 4 {
 		t.Fatalf("share token %q is not a random UUID: %v", share.GetToken(), err)
 	}
-	digest := sha256.Sum256([]byte(share.GetToken()))
-	if !bytes.Equal(store.tokenHash, digest[:]) || store.token != share.GetToken() {
+	if !bytes.Equal(store.tokenHash, ShareTokenDigest(share.GetToken())) || store.token != share.GetToken() {
 		t.Fatal("stored token does not match returned token")
+	}
+	// An earlier release looks a share up by the digest of its token alone and
+	// would serve the live conversation for one it found.
+	if plain := sha256.Sum256([]byte(share.GetToken())); bytes.Equal(store.tokenHash, plain[:]) {
+		t.Fatal("an earlier release's lookup matches the stored digest")
 	}
 	if store.shareUserID != "alice" || store.getCreator != "" {
 		t.Fatalf("share owner = %q, preparatory lookup owner = %q", store.shareUserID, store.getCreator)

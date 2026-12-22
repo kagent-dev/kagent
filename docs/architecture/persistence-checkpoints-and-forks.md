@@ -180,7 +180,9 @@ not returned.
 Shares made by releases before the copy existed showed the live conversation.
 The upgrade removes them, so their links open nothing and their owners share
 again for a new link. A controller of such a release cannot create a share once
-the database is upgraded.
+the database is upgraded, and does not recognize the links made since: a share
+stores a digest of its link that such a release does not compute, so it cannot
+serve a new share as the live conversation during an upgrade or a rollback.
 
 ### Forking through a share
 
@@ -192,6 +194,12 @@ reserved, replaced when the share is refreshed, and left for the cleanup worker
 when the share is removed or stops allowing forks. The cleanup worker also
 removes one that no share came to name, which is what a controller stopping
 between saving the checkpoint and storing the share leaves behind.
+
+A Session accepts no turn while a checkpoint of it is being saved. The owner
+retries their own checkpoint, but nothing retries one saved for a share, so the
+controller records how its save ended even when the request is cancelled, and
+the cleanup worker records as failed one still being saved after a minute, which
+is what a controller stopping mid-save leaves behind.
 
 Saving the checkpoint waits for the Agent's snapshot of its last turn, so a
 share that allows forking can take up to 30 seconds to create or refresh.
