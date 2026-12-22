@@ -588,6 +588,10 @@ ui:
     # -- client_max_body_size: max request body size (0 disables it). Just above the
     # gateway's 16 MiB gRPC cap, which chat attachments hit first.
     clientMaxBodySize: 20m
+    # -- Optional large_client_header_buffers count and size (e.g. "4 16k").
+    # A single Cookie header must fit in one buffer, even when an OIDC session
+    # spans multiple cookies. Leave empty to use the nginx default.
+    largeClientHeaderBuffers: ""
   # -- Extra environment variables for the UI container, applied after ConfigMap
   # defaults. Entries stay in the Deployment to support valueFrom and $(VAR_NAME)
   # expansion. An installed app extension's settings go here, named
