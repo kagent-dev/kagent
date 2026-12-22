@@ -21,6 +21,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 	"github.com/kagent-dev/kagent/go/pkg/telemetry/conv"
 )
 
@@ -41,15 +42,15 @@ func TestRuntimeGenAIBaggage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			target := interactionTarget(t)
-			kube := interactionKubeClient(t)
+			kube := e2efixture.KubeClient(t)
 
-			mcpURL, mcpServer := startMCPMock(t)
-			cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_mcp_agent.json", interactionMocks)
+			mcpURL, mcpServer := e2efixture.StartMCPMock(t)
+			cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_mcp_agent.json", e2efixture.Mocks)
 			require.NoError(t, err)
 			prompt := "Add 3 and 5 using the configured MCP server."
 			require.NoError(t, json.Unmarshal([]byte(`{"role":"user","content":"`+prompt+`"}`), &cfg.OpenAI[0].Match.Message))
-			recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMConfig(t, cfg)), nil)
-			model := createInteractionModel(t, kube, reachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "agent"})
+			recorder := startModelRecorder(t, mockLLMProxy(t, e2efixture.StartMockLLM(t, cfg)), nil)
+			model := e2efixture.CreateOpenAIModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "agent"})
 
 			harness := createPropagatorsHarness(t, kube, tc.propagators)
 			template := createGenAIBaggageTemplate(t, kube, harness.Name, model.Name, mcpURL)
@@ -63,8 +64,8 @@ func TestRuntimeGenAIBaggage(t *testing.T) {
 			)
 
 			_, _, task := fixture.send(t, prompt)
-			require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "task ended in %s: %s", task.Status.State, taskText(task))
-			require.Contains(t, taskText(task), "result is 8")
+			require.Equalf(t, a2atype.TaskStateCompleted, task.Status.State, "task ended in %s: %s", task.Status.State, e2efixture.TaskText(task))
+			require.Contains(t, e2efixture.TaskText(task), "result is 8")
 
 			identity := map[string]string{
 				"gen_ai.agent.name":      template,
@@ -178,6 +179,6 @@ func createGenAIBaggageTemplate(t *testing.T, kube ctrlclient.Client, harnessNam
 			}}},
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harnessName)
+	e2efixture.CreateAgent(t, kube, template, harnessName)
 	return template.Name
 }

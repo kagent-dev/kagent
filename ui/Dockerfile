@@ -1,6 +1,6 @@
 ### STAGE 1: Dependencies
 ARG BASE_IMAGE_REGISTRY=cgr.dev
-ARG NGINX_DIGEST=sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
+ARG NGINX_DIGEST=sha256:d3a7b97eb956c84b4818456e886afa019629f66b0dee9265ce5fd78c8fbec714
 ARG GO_IMAGE=golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
 ARG NODE_IMAGE=node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
 ARG BUILDPLATFORM
@@ -57,6 +57,11 @@ COPY --from=builder /app/ui/dist /usr/share/nginx/html
 
 EXPOSE 8080
 ARG VERSION
+# The commit and build date belong to the image, so they are baked in here; the chart supplies the version.
+ARG GIT_COMMIT
+ARG BUILD_DATE
+ENV KAGENT_UI_COMMIT=$GIT_COMMIT
+ENV KAGENT_UI_BUILD_DATE=$BUILD_DATE
 
 LABEL org.opencontainers.image.source=https://github.com/kagent-dev/kagent
 LABEL org.opencontainers.image.description="Kagent app is the UI and apiserver for running agents."

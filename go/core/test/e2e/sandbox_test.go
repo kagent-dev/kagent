@@ -26,6 +26,7 @@ import (
 	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 type sandboxFixture struct {
@@ -50,7 +51,7 @@ func newSandboxFixture(t *testing.T) *sandboxFixture {
 	if pool == "" {
 		pool = kagentenv.E2ESandboxWorkerPool.DefaultValue()
 	}
-	conn := newControllerConn(t, target)
+	conn := e2efixture.Conn(t, target)
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e"), 6*time.Minute)
 	t.Cleanup(cancel)
 	ref := &apiv1.ResourceReference{Namespace: namespace, Name: "scratch-" + uuid.NewString()[:8]}
@@ -316,7 +317,7 @@ func TestSandboxTemplateRevisionRetention(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
 	first := f.create(t, 5*time.Minute)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	template := &v1alpha3.SandboxTemplate{}
 	key := types.NamespacedName{Namespace: f.template.Namespace, Name: f.template.Name}
 	require.NoError(t, kube.Get(f.ctx, key, template))

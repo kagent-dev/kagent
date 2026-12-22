@@ -56,8 +56,9 @@ This page lists what the [registry](../../telemetry/registry) defines.
 
 | Attribute | Role | Requirement | Note |
 | --- | --- | --- | --- |
+{#- Weaver keeps no requirement level on identity attributes, since they are always required. #}
 {% for a in e.identity -%}
-| `{{ a.key }}` | identity | {{ a.req }} | {{ a.note }} |
+| `{{ a.key }}` | identity | required | {{ a.note }} |
 {% endfor -%}
 {% for a in e.description -%}
 | `{{ a.key }}` | description | {{ a.req }} | {{ a.note }} |

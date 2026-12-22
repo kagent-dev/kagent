@@ -186,6 +186,36 @@ func TestRequestSpanCarriesStaticIdentityAndTrustedUser(t *testing.T) {
 	}
 }
 
+// Consumers read the A2A attributes by the names the conventions give them, so
+// this checks the exported names without the generated constants.
+func TestRequestSpanUsesTheA2AConventionNames(t *testing.T) {
+	exporter := syncExporter(t)
+	server, err := NewA2AServer(a2atype.AgentCard{}, substrateExecutor{}, slog.New(slog.DiscardHandler),
+		ServerConfig{Port: "0", Telemetry: tracing.RuntimeTelemetry{
+			Runtime: tracing.RuntimeCodex, AgentName: "reporter-codex", AgentNamespace: "team",
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sendMessage(t, server, &a2atype.SendMessageRequest{
+		Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("hi")),
+	})
+
+	span := requestSpan(t, exporter)
+	for key, want := range map[string]string{
+		"a2a.method.name": "SendMessage",
+		"a2a.task.state":  "TASK_STATE_COMPLETED",
+	} {
+		if got := spanAttribute(span, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if got := spanAttribute(span, "a2a.method"); got != "" {
+		t.Errorf("a2a.method = %q, want only a2a.method.name", got)
+	}
+}
+
 func TestInvocationDurationOnlyForNativeHarnesses(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -199,6 +229,7 @@ func TestInvocationDurationOnlyForNativeHarnesses(t *testing.T) {
 				Provider: "openai", Model: "gpt-5.2-codex",
 			},
 			want: []attribute.KeyValue{
+				attribute.String("gen_ai.operation.name", "invoke_agent"),
 				attribute.String(tracing.AttributeAgentName, "reporter-codex"),
 				attribute.String(tracing.AttributeRequestModel, "gpt-5.2-codex"),
 			},

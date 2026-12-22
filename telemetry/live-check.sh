@@ -18,10 +18,11 @@ REPORT_DIR=telemetry/conformance/report
 start() {
   rm -rf "${REPORT_DIR}"
   mkdir -p "${REPORT_DIR}"
+  # Nothing uses the OTLP HTTP listener, so it takes a free port, not 4318.
   WEAVER_CONTAINER_ARGS="${WEAVER_CONTAINER_ARGS:-} -p 127.0.0.1:${GRPC_PORT}:${GRPC_PORT} -p 127.0.0.1:${ADMIN_PORT}:${ADMIN_PORT}" \
     nohup telemetry/weaver.sh registry live-check -r telemetry/registry --v2 \
     --config telemetry/conformance/live-check.toml \
-    --otlp-grpc-address 0.0.0.0 --otlp-grpc-port "${GRPC_PORT}" --admin-port "${ADMIN_PORT}" \
+    --otlp-grpc-address 0.0.0.0 --otlp-grpc-port "${GRPC_PORT}" --otlp-http-port 0 --admin-port "${ADMIN_PORT}" \
     --inactivity-timeout 7200 --format json --output "${REPORT_DIR}" \
     >"${REPORT_DIR}/live-check.log" 2>&1 &
   for _ in $(seq 1 300); do
