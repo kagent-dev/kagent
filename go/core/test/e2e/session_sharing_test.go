@@ -143,7 +143,7 @@ func TestSessionShareFork(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", reader), time.Minute)
 			defer cancel()
-			if err := deleteIdleSession(ctx, fixture.sessions, forked.GetId()); err != nil {
+			if err := e2efixture.DeleteIdleSession(ctx, fixture.sessions, forked.GetId()); err != nil {
 				t.Errorf("delete fork Session: %v", err)
 			}
 		})
@@ -181,6 +181,6 @@ func TestSessionShareFork(t *testing.T) {
 		continued := &interactionFixture{ctx: readerContext(""), client: fixture.client, tenant: fixture.tenant, sessionID: forked.GetId(), contextID: forked.GetId()}
 		_, _, answer := continued.send(t, "What was the answer before the checkpoint?")
 		require.Equal(t, a2atype.TaskStateCompleted, answer.Status.State)
-		require.True(t, strings.Contains(taskText(answer), "The answer is 4."), "fork answer = %q", taskText(answer))
+		require.True(t, strings.Contains(e2efixture.TaskText(answer), "The answer is 4."), "fork answer = %q", e2efixture.TaskText(answer))
 	})
 }
