@@ -36,19 +36,12 @@ func toSession(row sessionRow) (*apiv1.Session, error) {
 	session.PreparedRevision = derefStr(row.PreparedRevision)
 	// Derived on user-facing reads only; a stored copy would go stale.
 	session.AvailableRevision = ""
-	// Describes the caller's share token, never the stored session.
-	session.Share = nil
 	return session, nil
 }
 
 // marshalSession encodes a session for durable storage, preserving protobuf fields
-// unknown to this binary. The share grant describes one caller's token, so it is
-// never stored.
+// unknown to this binary.
 func marshalSession(session *apiv1.Session) ([]byte, error) {
-	if session.GetShare() != nil {
-		session = proto.Clone(session).(*apiv1.Session)
-		session.Share = nil
-	}
 	data, err := proto.Marshal(session)
 	if err != nil {
 		return nil, fmt.Errorf("encode Session %s: %w", session.GetId(), err)
@@ -387,5 +380,5 @@ func releaseAgentRuntimeReferences(ctx context.Context, tx pgx.Tx, id uuid.UUID)
 	if err := execSQL(ctx, tx, `UPDATE session SET pinned_checkpoint_id = NULL WHERE id = $1`, id); err != nil {
 		return err
 	}
-	return execSQL(ctx, tx, `DELETE FROM session_share WHERE session_id = $1`, id)
+	return deleteSessionShares(ctx, tx, id)
 }

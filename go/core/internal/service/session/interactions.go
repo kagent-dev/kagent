@@ -39,6 +39,8 @@ type interactionStore interface {
 	GetSessionTaskByMessage(context.Context, string, string, string) (*a2atype.Task, error)
 	GetAcceptedMessage(context.Context, string, string) (string, *a2atype.Message, error)
 	GetSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
+	GetSessionShareTask(context.Context, string, string, *int) (*a2atype.Task, error)
+	ListSessionShareTasks(context.Context, string, string, a2atype.TaskState, *time.Time, int, *int) ([]*a2atype.Task, int, error)
 	GetSettledSessionTask(context.Context, string, string, *int) (*a2atype.Task, error)
 	ListAgentTasks(context.Context, []string, string, a2atype.TaskState, *time.Time, int, *int) ([]*a2atype.Task, int, error)
 	SessionForTask(context.Context, string) (string, error)
@@ -108,11 +110,11 @@ func (s *InteractionService) GetTask(ctx context.Context, agent types.Namespaced
 	if req == nil {
 		return nil, a2atype.ErrInvalidParams
 	}
-	session, err := s.taskSession(ctx, agent, auth.VerbGet, req.ID)
+	read, err := s.taskReader(ctx, agent, req.ID)
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.store.GetSessionTask(ctx, session.GetId(), string(req.ID), req.HistoryLength)
+	task, err := read(req.HistoryLength)
 	if errors.Is(err, database.ErrNotFound) {
 		return nil, a2atype.ErrTaskNotFound
 	}
@@ -121,6 +123,31 @@ func (s *InteractionService) GetTask(ctx context.Context, agent types.Namespaced
 		return nil, a2atype.NewError(a2atype.ErrInternalError, "failed to load task")
 	}
 	return shapeTask(task, req.HistoryLength, true), nil
+}
+
+// messageShareIsSnapshot refuses a share's holder anything but reading the
+// conversation as it was shared.
+const messageShareIsSnapshot = "this share link shows the conversation as it was shared"
+
+// taskReader authorizes the caller for a task and returns how to load it: the
+// live task, or for a share's holder the one in the share's copy of the
+// conversation.
+func (s *InteractionService) taskReader(ctx context.Context, agent types.NamespacedName, id a2atype.TaskID) (func(historyLength *int) (*a2atype.Task, error), error) {
+	if share, shared := auth.ShareContextFrom(ctx); shared {
+		if _, err := s.storedSession(ctx, auth.VerbGet, agent, share.SessionID); err != nil {
+			return nil, err
+		}
+		return func(historyLength *int) (*a2atype.Task, error) {
+			return s.store.GetSessionShareTask(ctx, share.HistoryID, string(id), historyLength)
+		}, nil
+	}
+	session, err := s.taskSession(ctx, agent, auth.VerbGet, id)
+	if err != nil {
+		return nil, err
+	}
+	return func(historyLength *int) (*a2atype.Task, error) {
+		return s.store.GetSessionTask(ctx, session.GetId(), string(id), historyLength)
+	}, nil
 }
 
 func (s *InteractionService) ListTasks(ctx context.Context, agent types.NamespacedName, req *a2atype.ListTasksRequest) (*a2atype.ListTasksResponse, error) {
@@ -143,7 +170,15 @@ func (s *InteractionService) ListTasks(ctx context.Context, agent types.Namespac
 	if err != nil {
 		return nil, a2atype.NewError(a2atype.ErrInvalidRequest, "invalid page token")
 	}
-	tasks, total, err := s.store.ListAgentTasks(ctx, sessionIDs, afterID, req.Status, req.StatusTimestampAfter, pageSize+1, req.HistoryLength)
+	var tasks []*a2atype.Task
+	var total int
+	if share, shared := auth.ShareContextFrom(ctx); shared {
+		// listSessions authorized the share for its Session; its holder reads the
+		// share's copy of the conversation, never the live one.
+		tasks, total, err = s.store.ListSessionShareTasks(ctx, share.HistoryID, afterID, req.Status, req.StatusTimestampAfter, pageSize+1, req.HistoryLength)
+	} else {
+		tasks, total, err = s.store.ListAgentTasks(ctx, sessionIDs, afterID, req.Status, req.StatusTimestampAfter, pageSize+1, req.HistoryLength)
+	}
 	if err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "failed to list session tasks", "error", err)
 		return nil, a2atype.NewError(a2atype.ErrInternalError, "failed to list tasks")
@@ -715,6 +750,11 @@ func (s *InteractionService) taskSession(ctx context.Context, agent types.Namesp
 	}
 	if taskID == "" {
 		return nil, a2atype.ErrInvalidParams
+	}
+	if _, shared := auth.ShareContextFrom(ctx); shared {
+		// A share shows the conversation as it was shared. Its holder reaches no
+		// live task, whether to follow, cancel, or read how it notifies.
+		return nil, a2atype.NewError(a2atype.ErrUnauthorized, messageShareIsSnapshot)
 	}
 	id, err := s.store.SessionForTask(ctx, string(taskID))
 	if err != nil {

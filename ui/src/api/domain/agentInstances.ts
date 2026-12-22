@@ -120,20 +120,6 @@ export interface AgentInstance {
 }
 
 /**
- * What a share link lets its reader do beyond reading.
- *
- * The controller reports it on the conversation because a reader cannot list
- * the owner's snapshots: this is the only way to learn where a fork may start.
- */
-export interface AgentInstanceShareGrant {
-  /** The snapshot the reader may fork from. Absent on a read-only link. */
-  forkCheckpointId?: string;
-  /** The turn that snapshot was taken at, which places it in the transcript. */
-  forkHeadTaskId?: string;
-  forkCheckpointName?: string;
-}
-
-/**
  * The longest name the controller will store, counted the way it counts.
  *
  * Runes, not bytes — `utf8.RuneCountInString` in `validateName` — so a title in a
@@ -180,27 +166,29 @@ export function conversationNameProblem(name: string): string | undefined {
   return undefined;
 }
 
-/** One share link over one instance. The token is returned only on create. */
+/**
+ * The share of one instance: a link to the conversation as it was when shared.
+ *
+ * An instance has at most one. Whoever holds the link reads the conversation up
+ * to `sharedAt` and nothing added since, until the owner updates the share.
+ */
 export interface AgentInstanceShare {
   id: string;
   agentInstanceId: string;
-  /**
-   * The snapshot a reader may fork from. Absent on a read-only link, and on one
-   * whose snapshot has since been deleted, which the controller reports the same way.
-   */
-  forkCheckpointId?: string;
+  /** The link's secret. The controller keeps it, so the link can be copied again. */
+  token: string;
+  /** Whether the link's holder may continue the conversation in a fork of their own. */
+  allowFork: boolean;
+  /** The conversation has turns the link does not show. */
+  outOfDate: boolean;
+  /** RFC3339, or empty when the record carried no timestamp. */
+  sharedAt: string;
   /** RFC3339, or empty when the record carried no timestamp. */
   createdAt: string;
 }
 
-/**
- * A newly created share, with the one thing that is never shown again.
- *
- * The controller returns the token only from the create call — only its digest is
- * stored — so a caller that does not keep it here cannot offer it later. That is
- * why this is a separate shape rather than a field on `AgentInstanceShare`.
- */
-export interface CreatedAgentInstanceShare {
-  share: AgentInstanceShare;
-  token: string;
+/** What a share link lets its reader do beyond reading. */
+interface AgentInstanceShareGrant {
+  /** The reader may continue the conversation in a fork of their own. */
+  allowFork: boolean;
 }

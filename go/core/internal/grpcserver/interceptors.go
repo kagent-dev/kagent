@@ -96,16 +96,10 @@ func authenticate(ctx context.Context, fullMethod string, authenticator auth.Aut
 		return ctx, status.Error(codes.PermissionDenied, "runtime actor identity is required")
 	}
 	authenticatedContext := auth.AuthSessionTo(ctx, session)
-	// A share may let its holder fork from one checkpoint; the checkpoint
-	// service decides whether this share does. Nothing else it reaches writes.
+	// A share may let its holder fork the conversation; the checkpoint service
+	// decides whether this share does. Nothing else it reaches writes.
 	shareFork := fullMethod == apiv1.CheckpointService_ForkSession_FullMethodName
 	share, err := sessionsvc.ResolveShare(authenticatedContext, shareStore, headers.Get("X-Share-Token"))
-	if shareFork && errors.Is(err, sessionsvc.ErrInvalidShareToken) {
-		// A fork begun while the share was valid is the caller's own and may be
-		// finished after the share is revoked or expires. The call proceeds with
-		// no share access; the service refuses anything but that retry.
-		return auth.RejectedShareTokenTo(authenticatedContext), nil
-	}
 	if err != nil {
 		return ctx, mapAndLogError(ctx, err)
 	}

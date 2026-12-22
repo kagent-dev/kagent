@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
@@ -45,15 +46,21 @@ type testStore struct {
 	checkpointOwner string
 	forkSourceReads int
 	reservations    int
-	prepared        *apiv1.Checkpoint
-	snapshot        *database.SessionTaskSnapshot
-	tagUID          string
-	forkSourceErr   error
-	forked          *apiv1.Session
+	// shareReservations counts reservations made for a share.
+	shareReservations int
+	prepared          *apiv1.Checkpoint
+	snapshot          *database.SessionTaskSnapshot
+	tagUID            string
+	forkSourceErr     error
+	forked            *apiv1.Session
 	// forkedCheckpointID and forkShareID record the last reserved fork.
 	forkedCheckpointID string
 	forkShareID        string
 	forkErr            error
+	// shareCheckpointID is what the share's holders fork from now, and
+	// shareGone a share that was removed or has expired.
+	shareCheckpointID string
+	shareGone         bool
 	// pinned reports a fork that still starts from the checkpoint.
 	pinned      bool
 	failed      string
@@ -68,6 +75,11 @@ func (s *testStore) GetSession(_ context.Context, id, owner string) (*apiv1.Sess
 		return nil, s.sourceErr
 	}
 	return &apiv1.Session{Id: id, Creator: owner, Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}}}, nil
+}
+
+func (s *testStore) ReserveShareCheckpoint(ctx context.Context, checkpoint *apiv1.Checkpoint, owner, requestID string) (*apiv1.Checkpoint, *database.SessionTaskSnapshot, error) {
+	s.shareReservations++
+	return s.ReserveSessionCheckpoint(ctx, checkpoint, owner, requestID)
 }
 
 func (s *testStore) ReserveSessionCheckpoint(_ context.Context, checkpoint *apiv1.Checkpoint, owner, _ string) (*apiv1.Checkpoint, *database.SessionTaskSnapshot, error) {
@@ -175,6 +187,13 @@ func (s *testStore) ForkSession(_ context.Context, checkpointID, userID, _ strin
 	return s.forked, false, nil
 }
 
+func (s *testStore) SessionShareForkCheckpoint(context.Context, string) (string, error) {
+	if s.shareGone {
+		return "", database.ErrNotFound
+	}
+	return s.shareCheckpointID, nil
+}
+
 func (s *testStore) ForkSessionFromShare(ctx context.Context, checkpointID, shareID, forkOwner, requestID, sessionID string) (*apiv1.Session, bool, error) {
 	s.forkShareID = shareID
 	return s.ForkSession(ctx, checkpointID, forkOwner, requestID, sessionID)
@@ -275,6 +294,31 @@ func (t *testTags) DeleteTag(_ context.Context, _, _, uid string) error {
 	}
 	t.created = nil
 	return nil
+}
+
+func TestCreateForShareReservesAHiddenCheckpoint(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		create func(*Service, context.Context) (*apiv1.Checkpoint, error)
+		shared int
+	}{
+		{"Given a Session at rest, when state is saved for a share, assert that the reservation is the share's", func(s *Service, ctx context.Context) (*apiv1.Checkpoint, error) {
+			return s.CreateForShare(ctx, forkTestSessionID, "request", "task-1")
+		}, 1},
+		{"Given a Session at rest, when its owner saves a checkpoint, assert that the reservation is the owner's", func(s *Service, ctx context.Context) (*apiv1.Checkpoint, error) {
+			return s.Create(ctx, forkTestSessionID, "request", "task-1")
+		}, 0},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newForkFixture()
+
+			_, err := scenario.create(f.service(testAuthorizer{}), callerContext(t, "alice"))
+
+			require.NoError(t, err)
+			require.Equal(t, 1, f.store.reservations)
+			require.Equal(t, scenario.shared, f.store.shareReservations)
+		})
+	}
 }
 
 func TestCreatePreservesStoreConflictReason(t *testing.T) {
@@ -979,6 +1023,13 @@ type cleanupTestStore struct {
 	tags        map[string]*ateapipb.Tag
 	deleteErr   map[string]error
 	deletedTags []string
+	// discards counts passes that looked for checkpoints no share names.
+	discards int
+}
+
+func (s *cleanupTestStore) DiscardUnsharedCheckpoints(context.Context, time.Duration, int) (int, error) {
+	s.discards++
+	return 0, nil
 }
 
 func (s *cleanupTestStore) ListDeletingSessionCheckpoints(_ context.Context, afterID string, limit int) ([]database.DeletingSessionCheckpoint, error) {
@@ -1141,37 +1192,41 @@ func TestCleanupWorkerRemovesDeletedCheckpoints(t *testing.T) {
 }
 
 func TestForkThroughShare(t *testing.T) {
-	t.Run("Given a share that lets its reader fork a checkpoint, when a reader forks it, assert that the reader owns a fork made through that share", func(t *testing.T) {
+	t.Run("Given a share that allows forking, when a reader forks naming no checkpoint, assert that the reader owns a fork of the share's saved state", func(t *testing.T) {
 		f := newForkFixture()
 		// The reader may not read checkpoints: the share stands in for that.
 		policy := &restrictiveAuthorizer{resource: "Checkpoint", verb: auth.VerbGet}
 
-		session, err := f.service(policy).Fork(shareContext(t, "bob", forkTestCheckpointID), forkTestCheckpointID, "bob-request")
+		session, err := f.service(policy).Fork(shareContext(t, "bob", forkTestCheckpointID), "", "bob-request")
 
 		require.NoError(t, err)
 		require.Equal(t, "bob", session.GetCreator())
 		require.Equal(t, forkTestShareID, f.store.forkShareID)
+		require.Equal(t, forkTestCheckpointID, f.store.forkedCheckpointID)
 		require.Same(t, f.store.forked, f.workflow.session)
 		require.Contains(t, policy.calls, checkpointAuthorization{verb: auth.VerbGet, resource: auth.Resource{Type: "Session", Name: forkTestSessionID}},
 			"the reader, not the owner, is asked whether they may read the shared session")
 	})
 
 	for _, scenario := range []struct {
-		name string
-		ctx  func(*testing.T) context.Context
+		name         string
+		ctx          func(*testing.T) context.Context
+		checkpointID string
+		code         serviceerrors.Code
 	}{
-		{"a share that names another checkpoint", func(t *testing.T) context.Context {
+		{"a share whose saved state is another checkpoint", func(t *testing.T) context.Context {
 			return shareContext(t, "bob", "33333333-3333-4333-8333-333333333333")
-		}},
-		{"a read-only share", func(t *testing.T) context.Context { return shareContext(t, "bob", "") }},
-		{"no share", func(t *testing.T) context.Context { return callerContext(t, "bob") }},
+		}, forkTestCheckpointID, serviceerrors.CodePermissionDenied},
+		{"a read-only share", func(t *testing.T) context.Context { return shareContext(t, "bob", "") }, forkTestCheckpointID, serviceerrors.CodePermissionDenied},
+		{"a read-only share and no checkpoint", func(t *testing.T) context.Context { return shareContext(t, "bob", "") }, "", serviceerrors.CodePermissionDenied},
+		{"no share", func(t *testing.T) context.Context { return callerContext(t, "bob") }, forkTestCheckpointID, serviceerrors.CodeNotFound},
 	} {
 		t.Run("Given another user's checkpoint, when a caller forks it with "+scenario.name+", assert that nothing is forked", func(t *testing.T) {
 			f := newForkFixture()
 
-			_, err := f.service(testAuthorizer{}).Fork(scenario.ctx(t), forkTestCheckpointID, "bob-request")
+			_, err := f.service(testAuthorizer{}).Fork(scenario.ctx(t), scenario.checkpointID, "bob-request")
 
-			require.Error(t, err)
+			require.True(t, serviceerrors.IsCode(err, scenario.code), "%v", err)
 			require.Nil(t, f.store.forked)
 			require.Nil(t, f.workflow.session)
 			require.Zero(t, f.tags.getCalls)
@@ -1195,15 +1250,34 @@ func TestForkThroughShare(t *testing.T) {
 		})
 	}
 
-	t.Run("Given a share revoked while a reader forks, when the store refuses the fork, assert that the reader is denied", func(t *testing.T) {
-		f := newForkFixture()
-		f.store.forkErr = database.ErrShareRevoked
+	// The owner changes the share while a reader's fork is under way, so the
+	// store finds the reader's checkpoint gone or no longer the share's.
+	const refreshedCheckpointID = "00000000-0000-4000-8000-0000000000aa"
+	for _, scenario := range []struct {
+		name    string
+		now     func(*testStore)
+		code    serviceerrors.Code
+		message string
+	}{
+		{"stops sharing", func(s *testStore) { s.shareGone = true }, serviceerrors.CodePermissionDenied, auth.InvalidShareTokenMessage},
+		{"forbids continuing", func(s *testStore) { s.shareCheckpointID = "" }, serviceerrors.CodePermissionDenied, messageShareForbidsFork},
+		{"updates the share", func(s *testStore) { s.shareCheckpointID = refreshedCheckpointID }, serviceerrors.CodeFailedPrecondition, messageShareUpdated},
+	} {
+		for _, lost := range []error{database.ErrShareRevoked, database.ErrNotFound} {
+			t.Run(fmt.Sprintf("Given a reader forking through a share, when its owner %s and the store answers %q, assert that the reader is told what happened to the share", scenario.name, lost), func(t *testing.T) {
+				f := newForkFixture()
+				f.store.forkErr = lost
+				f.store.shareCheckpointID = forkTestCheckpointID
+				scenario.now(f.store)
 
-		_, err := f.service(testAuthorizer{}).Fork(shareContext(t, "bob", forkTestCheckpointID), forkTestCheckpointID, "bob-request")
+				_, err := f.service(testAuthorizer{}).Fork(shareContext(t, "bob", forkTestCheckpointID), "", "bob-request")
 
-		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
-		require.Nil(t, f.workflow.session)
-	})
+				require.True(t, serviceerrors.IsCode(err, scenario.code), "%v", err)
+				require.ErrorContains(t, err, scenario.message)
+				require.Nil(t, f.workflow.session)
+			})
+		}
+	}
 }
 
 func TestForkRetryContinuesReservedFork(t *testing.T) {
@@ -1217,44 +1291,18 @@ func TestForkRetryContinuesReservedFork(t *testing.T) {
 		return session
 	}
 
-	t.Run("Given a reader's reserved fork and no access of their own to the checkpoint, when they retry with the share's dead token, assert that the same fork is created", func(t *testing.T) {
+	t.Run("Given a reader's reserved fork, when they retry through the share, assert that the same fork is created without reading the checkpoint again", func(t *testing.T) {
 		f := newForkFixture()
 		reserved := reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
 		reads, tagReads := f.store.forkSourceReads, f.tags.getCalls
-		// Without the share the reader has no access to the checkpoint at all.
-		policy := &restrictiveAuthorizer{resource: "Checkpoint", verb: auth.VerbGet}
 
-		session, err := f.service(policy).Fork(auth.RejectedShareTokenTo(callerContext(t, "bob")), forkTestCheckpointID, "request")
+		session, err := f.service(testAuthorizer{}).Fork(shareContext(t, "bob", forkTestCheckpointID), "", "request")
 
 		require.NoError(t, err)
 		require.Equal(t, reserved.GetId(), session.GetId())
 		require.Same(t, f.store.forked, f.workflow.session)
 		require.Equal(t, reads, f.store.forkSourceReads, "the checkpoint was checked when the fork was reserved")
 		require.Equal(t, tagReads, f.tags.getCalls)
-	})
-
-	t.Run("Given a reader's reserved fork and a share since revoked, when they retry with the dead token, assert that the same fork is created", func(t *testing.T) {
-		f := newForkFixture()
-		reserved := reservedBy(t, f, shareContext(t, "bob", forkTestCheckpointID))
-
-		session, err := f.service(testAuthorizer{}).Fork(auth.RejectedShareTokenTo(callerContext(t, "bob")), forkTestCheckpointID, "request")
-
-		require.NoError(t, err)
-		require.Equal(t, reserved.GetId(), session.GetId())
-		require.Same(t, f.store.forked, f.workflow.session)
-	})
-
-	t.Run("Given no reserved fork, when a caller forks with a dead share token, assert that the token is refused and nothing is forked", func(t *testing.T) {
-		f := newForkFixture()
-
-		// Alice owns the checkpoint: without the dead token her fork would succeed,
-		// so the refusal is the token's.
-		_, err := f.service(testAuthorizer{}).Fork(auth.RejectedShareTokenTo(callerContext(t, "alice")), forkTestCheckpointID, "request")
-
-		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
-		require.ErrorContains(t, err, auth.InvalidShareTokenMessage)
-		require.Nil(t, f.store.forked)
-		require.Zero(t, f.tags.getCalls)
 	})
 
 	t.Run("Given a reader's reserved fork and no access of their own to the checkpoint, when they retry with no share token, assert that policy refuses before the fork is looked up", func(t *testing.T) {

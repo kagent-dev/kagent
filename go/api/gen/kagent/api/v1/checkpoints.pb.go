@@ -560,11 +560,13 @@ func (*DeleteCheckpointResponse) Descriptor() ([]byte, []int) {
 }
 
 type ForkSessionRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	CheckpointId string                 `protobuf:"bytes,1,opt,name=checkpoint_id,json=checkpointId,proto3" json:"checkpoint_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The checkpoint to fork from. Left empty by a caller forking through a
+	// Session share link, which names the point to fork from itself.
+	CheckpointId string `protobuf:"bytes,1,opt,name=checkpoint_id,json=checkpointId,proto3" json:"checkpoint_id,omitempty"`
 	// Identifies the fork to its caller. Repeating a request returns the same
 	// Session and finishes creating it if an earlier attempt failed, even when the
-	// checkpoint was deleted or the share token revoked or expired since.
+	// checkpoint was deleted since.
 	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -800,9 +802,9 @@ const file_kagent_api_v1_checkpoints_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x1b.kagent.api.v1.PageResponseR\x04page\"H\n" +
 	"\x17DeleteCheckpointRequest\x12-\n" +
 	"\rcheckpoint_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\fcheckpointId\"\x1a\n" +
-	"\x18DeleteCheckpointResponse\"n\n" +
-	"\x12ForkSessionRequest\x12-\n" +
-	"\rcheckpoint_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\fcheckpointId\x12)\n" +
+	"\x18DeleteCheckpointResponse\"q\n" +
+	"\x12ForkSessionRequest\x120\n" +
+	"\rcheckpoint_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\fcheckpointId\x12)\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\trequestId\"G\n" +

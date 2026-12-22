@@ -62,7 +62,6 @@ import type {
 import type {
   AgentInstance,
   AgentInstanceShare,
-  CreatedAgentInstanceShare,
 } from "./domain/agentInstances";
 import type { Checkpoint } from "./domain/checkpoints";
 import type { Harness, HarnessResource } from "./domain/harnesses";
@@ -253,14 +252,7 @@ export interface OperationMap {
    * comes back unnamed; pass `name` to title it in the same operation.
    */
   "agentInstances.checkpoints.fork": {
-    input: {
-      checkpointId: string;
-      /** The same id on a retry continues the fork already begun instead of making another. */
-      requestId: string;
-      name?: string;
-      /** Forks somebody else's snapshot through the share link that names it. */
-      shareToken?: string;
-    };
+    input: { checkpointId: string; requestId: string; name?: string };
     output: AgentInstance;
   };
 
@@ -287,16 +279,41 @@ export interface OperationMap {
     input: AgentInstanceRef;
     output: AgentInstanceShare[];
   };
-  /** With `forkCheckpointId`, whoever holds the link may also fork from that snapshot. */
+  /** Shares the conversation as it stands. An instance has at most one share. */
   "agentInstances.shares.create": {
-    input: AgentInstanceRef & { forkCheckpointId?: string };
-    output: CreatedAgentInstanceShare;
+    input: AgentInstanceRef & { allowFork?: boolean };
+    output: AgentInstanceShare;
   };
 
-  /** Revoked by share id, not by token: the token is not stored to match on. */
+  /**
+   * Changes a share and keeps its link. `refresh` shows the conversation's
+   * latest finished turn; `allowFork` sets whether the reader may continue it.
+   */
+  "agentInstances.shares.update": {
+    input: { shareId: string; refresh?: boolean; allowFork?: boolean };
+    output: AgentInstanceShare;
+  };
+
+  /** Stops sharing: the link stops opening the conversation. */
   "agentInstances.shares.revoke": {
     input: { shareId: string };
     output: void;
+  };
+
+  /** The conversation a share link opens, read as the link's holder. */
+  "agentInstances.shares.resolve": {
+    input: { token: string };
+    output: AgentInstance;
+  };
+
+  /**
+   * Continues a shared conversation in a fork the caller owns, from the point it
+   * was shared at. The same `requestId` on a retry continues the fork already
+   * begun instead of making another.
+   */
+  "agentInstances.shares.fork": {
+    input: { token: string; requestId: string };
+    output: AgentInstance;
   };
 
   "agentInstances.revert": { input: AgentInstanceRef; output: AgentInstance };

@@ -15,10 +15,6 @@ type ShareStore interface {
 	GetSessionShareByTokenHash(context.Context, []byte) (*database.ResolvedSessionShare, error)
 }
 
-// ErrInvalidShareToken marks a token that names no usable share, as distinct
-// from a caller who may not use shares at all.
-var ErrInvalidShareToken = errors.New("share token names no share")
-
 // ResolveShare validates an optional share token after the caller authenticates.
 // The returned authority supplements the caller's identity; it never replaces it.
 func ResolveShare(ctx context.Context, store ShareStore, token string) (*auth.ShareContext, error) {
@@ -34,19 +30,14 @@ func ResolveShare(ctx context.Context, store ShareStore, token string) (*auth.Sh
 	digest := sha256.Sum256([]byte(token))
 	resolved, err := store.GetSessionShareByTokenHash(ctx, digest[:])
 	if errors.Is(err, database.ErrNotFound) {
-		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, ErrInvalidShareToken)
+		return nil, serviceerrors.NewPermissionDenied(auth.InvalidShareTokenMessage, nil)
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("failed to validate share token", err)
 	}
-	share := &auth.ShareContext{
+	return &auth.ShareContext{
 		Token: token, UserID: resolved.OwnerUserID, SessionID: resolved.Share.GetSessionId(),
-		ShareID: resolved.Share.GetId(),
-	}
-	if checkpoint := resolved.ForkCheckpoint; checkpoint != nil {
-		share.ForkCheckpointID = checkpoint.GetId()
-		share.ForkHeadTaskID = checkpoint.GetHeadTaskId()
-		share.ForkCheckpointName = checkpoint.GetName()
-	}
-	return share, nil
+		ShareID: resolved.Share.GetId(), HistoryID: resolved.HistoryID,
+		ForkCheckpointID: resolved.ForkCheckpointID,
+	}, nil
 }

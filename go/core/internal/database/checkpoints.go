@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
@@ -189,42 +190,8 @@ func (c *Client) forkSession(ctx context.Context, fork sessionFork) (*apiv1.Sess
 		if !slices.ContainsFunc(tasks, func(task sessionTaskRow) bool { return task.ID == checkpoint.HeadTaskID }) {
 			return fmt.Errorf("checkpoint has no head task in its events")
 		}
-		events, err = forkTaskEvents(events, sessionID)
-		if err != nil {
-			return fmt.Errorf("assign fork identities: %w", err)
-		}
-		tasks, err = replayTaskEvents(events, sessionID)
-		if err != nil {
-			return fmt.Errorf("replay fork events: %w", err)
-		}
-		var copiedHistorySequence int64
-		sequences := make(map[int64]int64, len(events))
-		for _, source := range events {
-			copiedHistorySequence, err = insertTaskEvent(ctx, tx, taskEventWrite{
-				HistoryID:        historyID,
-				TaskID:           source.TaskID,
-				MessageID:        source.MessageID,
-				Data:             source.Data,
-				SnapshotAtespace: source.SnapshotAtespace,
-				SnapshotURI:      source.SnapshotURI,
-				SnapshotFidelity: source.SnapshotFidelity,
-				TaskPosition:     source.TaskPosition,
-				CreatedAt:        &source.CreatedAt,
-			})
-			if err != nil {
-				return fmt.Errorf("copy checkpoint event %d: %w", source.Sequence, err)
-			}
-			sequences[source.Sequence] = copiedHistorySequence
-		}
-		for _, task := range tasks {
-			task.HistoryID = historyID
-			if task.HistorySequence != nil {
-				sequence := sequences[*task.HistorySequence]
-				task.HistorySequence = &sequence
-			}
-			if err := insertReplayedTask(ctx, tx, task); err != nil {
-				return fmt.Errorf("rebuild fork task %s: %w", task.ID, err)
-			}
+		if err := copyTaskHistory(ctx, tx, events, historyID, sessionID); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -258,6 +225,18 @@ func (c *Client) forkSession(ctx context.Context, fork sessionFork) (*apiv1.Sess
 // CREATING reservation blocks new task writes and lifecycle operations while the caller
 // retains the external snapshot.
 func (c *Client) ReserveSessionCheckpoint(ctx context.Context, checkpoint *apiv1.Checkpoint, userID, requestID string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error) {
+	return c.reserveCheckpoint(ctx, checkpoint, userID, requestID, false)
+}
+
+// ReserveShareCheckpoint is ReserveSessionCheckpoint for the state a share's
+// readers fork from. The checkpoint is hidden from its owner's checkpoints from
+// the start, and is removed by DiscardUnsharedCheckpoints unless a share comes
+// to name it.
+func (c *Client) ReserveShareCheckpoint(ctx context.Context, checkpoint *apiv1.Checkpoint, userID, requestID string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error) {
+	return c.reserveCheckpoint(ctx, checkpoint, userID, requestID, true)
+}
+
+func (c *Client) reserveCheckpoint(ctx context.Context, checkpoint *apiv1.Checkpoint, userID, requestID string, hidden bool) (*apiv1.Checkpoint, *SessionTaskSnapshot, error) {
 	if checkpoint == nil {
 		return nil, nil, fmt.Errorf("missing checkpoint")
 	}
@@ -364,8 +343,8 @@ func (c *Client) ReserveSessionCheckpoint(ctx context.Context, checkpoint *apiv1
 		row, err := queryOne(ctx, tx, `
 			INSERT INTO session_checkpoint (id, source_session_id, user_id, request_id, head_task_id,
 			    history_sequence, snapshot_atespace, snapshot_uri, snapshot_fidelity, source_history_id,
-			    prepared_revision, data, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			    $10, $11, $12, 'CREATING')
+			    prepared_revision, data, state, hidden_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+			    $10, $11, $12, 'CREATING', CASE WHEN $13::boolean THEN now() END)
 			ON CONFLICT DO NOTHING
 			RETURNING id, source_session_id, user_id, request_id, head_task_id, history_sequence, snapshot_atespace,
 			    snapshot_uri, snapshot_fidelity, tag_uid, state, data, source_history_id, prepared_revision
@@ -373,7 +352,7 @@ func (c *Client) ReserveSessionCheckpoint(ctx context.Context, checkpoint *apiv1
 			pgx.RowToStructByName[sessionCheckpointRow], checkpoint.GetId(),
 			checkpoint.GetSessionId(), userID, requestID, boundary.ID, *boundary.HistorySequence,
 			*boundary.SnapshotAtespace, *boundary.SnapshotURI, *boundary.SnapshotFidelity, session.HistoryID,
-			session.PreparedRevision, data,
+			session.PreparedRevision, data, hidden,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			existing, existingErr := readCheckpointRequest(ctx, tx, userID, requestID)
@@ -546,6 +525,8 @@ func (c *Client) ListSessionCheckpoints(ctx context.Context, sessionID, userID, 
 		WHERE source_session_id = $1
 		  AND user_id = $2
 		  AND state = 'READY'
+		  -- One taken for a share is managed with the share.
+		  AND hidden_at IS NULL
 		  AND (NULLIF($3::text, '') IS NULL OR id > NULLIF($3::text, '')::uuid)
 		ORDER BY id
 		LIMIT $4
@@ -576,30 +557,9 @@ func (c *Client) BeginDeleteSessionCheckpoint(ctx context.Context, id, userID st
 	var snapshot *SessionTaskSnapshot
 	var tagUID string
 	err := c.withTx(ctx, func(tx pgx.Tx) error {
-		row, err := lockCheckpoint(ctx, tx, id, false, userID, nil)
-		if err != nil {
-			return notFoundOr(err)
-		}
-		checkpoint, err := toSessionCheckpoint(row)
+		row, err := markCheckpointDeleting(ctx, tx, id, userID)
 		if err != nil {
 			return err
-		}
-		checkpoint.State = apiv1.CheckpointState_CHECKPOINT_STATE_DELETING
-		data, err := proto.Marshal(checkpoint)
-		if err != nil {
-			return fmt.Errorf("encode checkpoint: %w", err)
-		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE session_checkpoint
-			SET state = 'DELETING', data = $3
-			WHERE session_checkpoint.id = $1 AND session_checkpoint.user_id = $2
-			  AND session_checkpoint.state IN ('READY', 'FAILED', 'DELETING')
-		`, row.ID, userID, data)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrNotFound
 		}
 		snapshot, tagUID = checkpointSnapshot(row), row.TagUID
 		return nil
@@ -608,6 +568,37 @@ func (c *Client) BeginDeleteSessionCheckpoint(ctx context.Context, id, userID st
 		return nil, "", fmt.Errorf("begin delete Session checkpoint: %w", err)
 	}
 	return snapshot, tagUID, nil
+}
+
+// markCheckpointDeleting hides an owned checkpoint and leaves its tag and row
+// to the caller or to cleanup. A missing checkpoint returns ErrNotFound.
+func markCheckpointDeleting(ctx context.Context, tx pgx.Tx, id, userID string) (sessionCheckpointRow, error) {
+	row, err := lockCheckpoint(ctx, tx, id, false, userID, nil)
+	if err != nil {
+		return row, notFoundOr(err)
+	}
+	checkpoint, err := toSessionCheckpoint(row)
+	if err != nil {
+		return row, err
+	}
+	checkpoint.State = apiv1.CheckpointState_CHECKPOINT_STATE_DELETING
+	data, err := proto.Marshal(checkpoint)
+	if err != nil {
+		return row, fmt.Errorf("encode checkpoint: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE session_checkpoint
+		SET state = 'DELETING', data = $3
+		WHERE session_checkpoint.id = $1 AND session_checkpoint.user_id = $2
+		  AND session_checkpoint.state IN ('READY', 'FAILED', 'DELETING')
+	`, row.ID, userID, data)
+	if err != nil {
+		return row, err
+	}
+	if tag.RowsAffected() != 1 {
+		return row, ErrNotFound
+	}
+	return row, nil
 }
 
 // DeleteSessionCheckpoint removes an owned DELETING checkpoint after the caller
@@ -675,6 +666,42 @@ func (c *Client) ListDeletingSessionCheckpoints(ctx context.Context, afterID str
 		}
 	}
 	return result, nil
+}
+
+// DiscardUnsharedCheckpoints leaves for cleanup the checkpoints saved for a
+// share that no share names, once they are older than grace: a share that
+// failed, or a controller that stopped, between saving one and storing the
+// share. grace must outlast the making of a share. It returns how many it found.
+func (c *Client) DiscardUnsharedCheckpoints(ctx context.Context, grace time.Duration, limit int) (int, error) {
+	discarded := 0
+	err := c.withTx(ctx, func(tx pgx.Tx) error {
+		type unshared struct {
+			ID     uuid.UUID
+			UserID string
+		}
+		rows, err := queryMany(ctx, tx, `
+			SELECT c.id, c.user_id FROM session_checkpoint c
+			WHERE c.hidden_at < now() - make_interval(secs => $1) AND c.state IN ('READY', 'FAILED')
+			  AND NOT EXISTS (SELECT 1 FROM session_share s WHERE s.fork_checkpoint_id = c.id)
+			ORDER BY c.hidden_at
+			LIMIT $2
+			FOR UPDATE OF c SKIP LOCKED
+		`, pgx.RowToStructByName[unshared], grace.Seconds(), int32(limit))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, err := markCheckpointDeleting(ctx, tx, row.ID.String(), row.UserID); err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
+		discarded = len(rows)
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("discard unshared checkpoints: %w", err)
+	}
+	return discarded, nil
 }
 
 // defaultCheckpointName names a boundary by the conversation it was taken from and the
@@ -774,6 +801,49 @@ func lockCheckpoint(ctx context.Context, db pgx.Tx, id string, allUsers bool, us
 		  AND ($4::text IS NULL OR state = $4)
 		FOR UPDATE
 	`, pgx.RowToStructByName[sessionCheckpointRow], id, allUsers, userID, state)
+}
+
+// copyTaskHistory writes events, and the tasks they replay to, into the history
+// historyID under fresh identities derived from contextID. Callers validate the
+// source events, create the destination history, and hold the transaction.
+func copyTaskHistory(ctx context.Context, tx pgx.Tx, events []sessionTaskEventRow, historyID uuid.UUID, contextID string) error {
+	events, err := forkTaskEvents(events, contextID)
+	if err != nil {
+		return fmt.Errorf("assign copied identities: %w", err)
+	}
+	tasks, err := replayTaskEvents(events, contextID)
+	if err != nil {
+		return fmt.Errorf("replay copied events: %w", err)
+	}
+	sequences := make(map[int64]int64, len(events))
+	for _, source := range events {
+		copied, err := insertTaskEvent(ctx, tx, taskEventWrite{
+			HistoryID:        historyID,
+			TaskID:           source.TaskID,
+			MessageID:        source.MessageID,
+			Data:             source.Data,
+			SnapshotAtespace: source.SnapshotAtespace,
+			SnapshotURI:      source.SnapshotURI,
+			SnapshotFidelity: source.SnapshotFidelity,
+			TaskPosition:     source.TaskPosition,
+			CreatedAt:        &source.CreatedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("copy event %d: %w", source.Sequence, err)
+		}
+		sequences[source.Sequence] = copied
+	}
+	for _, task := range tasks {
+		task.HistoryID = historyID
+		if task.HistorySequence != nil {
+			sequence := sequences[*task.HistorySequence]
+			task.HistorySequence = &sequence
+		}
+		if err := insertReplayedTask(ctx, tx, task); err != nil {
+			return fmt.Errorf("rebuild copied task %s: %w", task.ID, err)
+		}
+	}
+	return nil
 }
 
 // readCheckpointEvents returns the immutable events through a checkpoint's saved history

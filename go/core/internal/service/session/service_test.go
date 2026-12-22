@@ -13,7 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
@@ -44,10 +48,13 @@ type serviceTestStore struct {
 	share          *apiv1.SessionShare
 	tokenHash      []byte
 	shares         []*apiv1.SessionShare
-	shareAfterID   string
+	token          string
+	forkCheckpoint string
+	shareChange    *database.SessionShareChange
+	updatedShareID string
+	shareHead      string
 	shareSessionID string
 	deletedShareID string
-	shareLimit     int
 	renamed        *apiv1.Session
 	renameName     string
 	renameUserID   string
@@ -109,18 +116,82 @@ func (s *serviceTestStore) UpdateSessionName(_ context.Context, id, userID, name
 	return s.renamed, nil
 }
 
-func (s *serviceTestStore) CreateSessionShare(_ context.Context, share *apiv1.SessionShare, tokenHash []byte, userID string) (*apiv1.SessionShare, error) {
-	s.share, s.tokenHash, s.shareUserID = share, tokenHash, userID
-	return s.share, s.shareErr
+func (s *serviceTestStore) CreateSessionShare(_ context.Context, share *apiv1.SessionShare, token string, tokenHash []byte, userID, forkCheckpointID string) (*apiv1.SessionShare, error) {
+	if s.shareErr != nil {
+		return nil, s.shareErr
+	}
+	s.share, s.token, s.tokenHash, s.shareUserID, s.forkCheckpoint = share, token, tokenHash, userID, forkCheckpointID
+	share.Token, share.AllowFork = token, forkCheckpointID != ""
+	return share, nil
 }
 
-func (s *serviceTestStore) ListSessionShares(_ context.Context, sessionID, _, afterID string, limit int) ([]*apiv1.SessionShare, error) {
-	s.shareSessionID, s.shareAfterID, s.shareLimit = sessionID, afterID, limit
+func (s *serviceTestStore) GetSessionShare(_ context.Context, id, _ string) (*apiv1.SessionShare, error) {
+	if s.share == nil {
+		return nil, database.ErrNotFound
+	}
+	return s.share, nil
+}
+
+func (s *serviceTestStore) UpdateSessionShare(_ context.Context, id, _ string, change database.SessionShareChange) (*apiv1.SessionShare, error) {
+	if s.shareErr != nil {
+		return nil, s.shareErr
+	}
+	s.updatedShareID, s.shareChange = id, &change
+	return s.share, nil
+}
+
+func (s *serviceTestStore) ListSessionShares(_ context.Context, sessionID, _ string) ([]*apiv1.SessionShare, error) {
+	s.shareSessionID = sessionID
 	return s.shares, nil
 }
 
 func (s *serviceTestStore) DeleteSessionShare(_ context.Context, id, _ string) error {
 	s.deletedShareID = id
+	return nil
+}
+
+func (s *serviceTestStore) SessionShareHead(context.Context, string, string) (string, error) {
+	return s.shareHead, nil
+}
+
+// serviceTestSnapshots stands in for the checkpoint service a share saves the
+// Session's state through.
+type serviceTestSnapshots struct {
+	pending  int
+	err      error
+	state    apiv1.CheckpointState
+	created  []string
+	heads    []string
+	requests []string
+	deleted  []string
+}
+
+func (s *serviceTestSnapshots) CreateForShare(_ context.Context, sessionID, requestID, expectedHeadTaskID string) (*apiv1.Checkpoint, error) {
+	s.requests = append(s.requests, requestID)
+	if s.pending > 0 {
+		s.pending--
+		// The checkpoint service's own answer while the runtime is suspending.
+		pending, err := status.New(codes.FailedPrecondition, "snapshot pending").
+			WithDetails(&errdetails.ErrorInfo{Domain: "kagent.dev", Reason: serviceerrors.ReasonCheckpointSnapshotPending})
+		if err != nil {
+			return nil, err
+		}
+		return nil, pending.Err()
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	id := uuid.NewString()
+	s.created, s.heads = append(s.created, id), append(s.heads, expectedHeadTaskID)
+	state := s.state
+	if state == apiv1.CheckpointState_CHECKPOINT_STATE_UNSPECIFIED {
+		state = apiv1.CheckpointState_CHECKPOINT_STATE_READY
+	}
+	return &apiv1.Checkpoint{Id: id, SessionId: sessionID, State: state}, nil
+}
+
+func (s *serviceTestSnapshots) Delete(_ context.Context, checkpointID string) error {
+	s.deleted = append(s.deleted, checkpointID)
 	return nil
 }
 
@@ -288,25 +359,29 @@ func TestServiceCreateShareGeneratesTokenAndUUID(t *testing.T) {
 	service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{})
 	sessionID := "11111111-1111-4111-8111-111111111111"
 
-	share, token, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, "")
+	share, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uuid.MustParse(share.GetId()) == uuid.Nil {
-		t.Fatalf("generated share id %q is not a UUID: %v", uuid.MustParse(share.GetId()), err)
-	}
 	if uuid.MustParse(share.GetId()).Version() != 7 {
-		t.Fatalf("generated share id %q is UUIDv%d, want UUIDv7", uuid.MustParse(share.GetId()), uuid.MustParse(share.GetId()).Version())
+		t.Fatalf("generated share id %q is UUIDv%d, want UUIDv7", share.GetId(), uuid.MustParse(share.GetId()).Version())
 	}
-	digest := sha256.Sum256([]byte(token))
-	if !bytes.Equal(store.tokenHash, digest[:]) {
-		t.Fatal("stored token hash does not match returned token")
+	// The link's path is the token, so it is an identifier and not a secret format.
+	if token, err := uuid.Parse(share.GetToken()); err != nil || token.Version() != 4 {
+		t.Fatalf("share token %q is not a random UUID: %v", share.GetToken(), err)
+	}
+	digest := sha256.Sum256([]byte(share.GetToken()))
+	if !bytes.Equal(store.tokenHash, digest[:]) || store.token != share.GetToken() {
+		t.Fatal("stored token does not match returned token")
 	}
 	if store.shareUserID != "alice" || store.getCreator != "" {
 		t.Fatalf("share owner = %q, preparatory lookup owner = %q", store.shareUserID, store.getCreator)
 	}
 	if share.GetExpiresAt() != nil {
 		t.Fatalf("a share without a ttl expires at %v, want never", share.GetExpiresAt().AsTime())
+	}
+	if share.GetAllowFork() || store.forkCheckpoint != "" {
+		t.Fatal("a share made without allowing a fork saved state for one")
 	}
 }
 
@@ -330,8 +405,8 @@ func TestServiceCreateShareTTL(t *testing.T) {
 			service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareMaxTTL(test.maxTTL))
 			before := time.Now()
 
-			share, _, err := service.CreateShare(serviceTestContext("alice"), "11111111-1111-4111-8111-111111111111",
-				test.ttl, "")
+			share, err := service.CreateShare(serviceTestContext("alice"), "11111111-1111-4111-8111-111111111111",
+				test.ttl, false)
 			if test.wantErr {
 				if !serviceerrors.IsCode(err, serviceerrors.CodeInvalidArgument) {
 					t.Fatalf("CreateShare error = %v, want InvalidArgument", err)
@@ -349,30 +424,6 @@ func TestServiceCreateShareTTL(t *testing.T) {
 				t.Fatalf("share expires at %v, want %v after its creation", expires, test.want)
 			}
 		})
-	}
-}
-
-func TestServiceListSharesPaginatesInStore(t *testing.T) {
-	ids := []string{
-		"11111111-1111-4111-8111-111111111111",
-		"22222222-2222-4222-8222-222222222222",
-		"33333333-3333-4333-8333-333333333333",
-		"44444444-4444-4444-8444-444444444444",
-	}
-	store := &serviceTestStore{shares: []*apiv1.SessionShare{
-		{Id: ids[1]}, {Id: ids[2]}, {Id: ids[3]},
-	}}
-	service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{})
-	result, err := service.ListShares(serviceTestContext("alice"), ids[0], 2, encodePageToken(ids[0]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Shares) != 2 || store.shareAfterID != ids[0] || store.shareLimit != 3 {
-		t.Fatalf("ListShares() = %+v, after ID = %q, limit = %d", result, store.shareAfterID, store.shareLimit)
-	}
-	afterID, err := decodePageToken(result.NextPageToken)
-	if err != nil || afterID != ids[2] {
-		t.Fatalf("next page token = %q (%v), want %q", afterID, err, ids[2])
 	}
 }
 
@@ -491,11 +542,11 @@ func TestServiceListPassesAgentToStore(t *testing.T) {
 func TestServiceCreateShareMapsMissingOwnerToNotFound(t *testing.T) {
 	store := &serviceTestStore{shareErr: database.ErrNotFound}
 	service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{})
-	share, token, err := service.CreateShare(serviceTestContext("alice"), uuid.NewString(), 0, "")
+	share, err := service.CreateShare(serviceTestContext("alice"), uuid.NewString(), 0, false)
 	if !serviceerrors.IsCode(err, serviceerrors.CodeNotFound) {
 		t.Fatalf("CreateShare error = %v, want NotFound", err)
 	}
-	if share != nil || token != "" {
+	if share != nil {
 		t.Fatal("failed share creation returned credentials")
 	}
 }
@@ -529,7 +580,12 @@ func TestServiceGetScopesReadsToAuthorizedIdentity(t *testing.T) {
 			if test.share != nil {
 				ctx = auth.ShareContextTo(ctx, test.share)
 			}
-			stored := &apiv1.Session{Id: id, State: apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED}
+			stored := &apiv1.Session{
+				Id: id, Name: "Plans", State: apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED,
+				Agent:     &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: "team-a", Name: "assistant"}},
+				CreatedAt: timestamppb.Now(), UpdatedAt: timestamppb.Now(),
+				Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_SUSPEND, A2AAuthority: "agent.example",
+			}
 			store := &serviceTestStore{getResult: stored}
 			authorizer := &recordingAuthorizer{denied: map[string]bool{id: test.denied}}
 			// A suspended read must never touch a workflow.
@@ -541,8 +597,17 @@ func TestServiceGetScopesReadsToAuthorizedIdentity(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || result != stored || store.getCreator != test.owner || store.unscoped != test.unscoped {
+			if err != nil || store.getCreator != test.owner || store.unscoped != test.unscoped {
 				t.Fatalf("Get() = %v, owner = %q, unscoped = %v", err, store.getCreator, store.unscoped)
+			}
+			// A share's holder learns which conversation and Agent it is, not the
+			// owner's runtime state or activity; everyone else reads the Session.
+			want := stored
+			if test.share != nil {
+				want = &apiv1.Session{Id: id, Name: stored.Name, Agent: stored.Agent, CreatedAt: stored.CreatedAt}
+			}
+			if !proto.Equal(want, result) {
+				t.Fatalf("Get() = %v, want %v", result, want)
 			}
 			caller, _ := auth.AuthSessionFrom(ctx)
 			if authorizer.verb != auth.VerbGet || authorizer.resource.Type != "Session" || authorizer.resource.Name != id || authorizer.principal.ID != caller.Principal().ID {
@@ -591,10 +656,11 @@ func TestServiceRejectsReadOnlyShareMutationsWithoutTransport(t *testing.T) {
 		{name: "upgrade", call: func() error { _, err := service.Upgrade(ctx, id); return err }},
 		{name: "delete", call: func() error { _, err := service.Delete(ctx, id, false); return err }},
 		{name: "rename", call: func() error { _, err := service.Rename(ctx, id, "title"); return err }},
-		{name: "share listing", call: func() error { _, err := service.ListShares(ctx, id, 0, ""); return err }},
+		{name: "share listing", call: func() error { _, err := service.ListShares(ctx, id); return err }},
 		{name: "share revocation", call: func() error { return service.RevokeShare(ctx, id) }},
+		{name: "share update", call: func() error { _, err := service.UpdateShare(ctx, id, true, new(true)); return err }},
 		{name: "share creation", call: func() error {
-			_, _, err := service.CreateShare(ctx, id, 0, "")
+			_, err := service.CreateShare(ctx, id, 0, true)
 			return err
 		}},
 	} {
@@ -649,7 +715,10 @@ func TestServiceSharedListCannotBroadenAccess(t *testing.T) {
 		{name: "past shared conversation", request: ListRequest{PageToken: encodePageToken(id)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			stored := &apiv1.Session{Id: id, Agent: &apiv1.AgentProvenance{Ref: agent}}
+			stored := &apiv1.Session{
+				Id: id, Name: "Plans", Agent: &apiv1.AgentProvenance{Ref: agent}, CreatedAt: timestamppb.Now(),
+				State: apiv1.RuntimeState_RUNTIME_STATE_READY, UpdatedAt: timestamppb.Now(),
+			}
 			store := &serviceTestStore{getResult: stored}
 			service := NewService(store, serviceTestAuthorizer{}, nil)
 			result, err := service.List(ctx, test.request)
@@ -659,8 +728,9 @@ func TestServiceSharedListCannotBroadenAccess(t *testing.T) {
 			if store.listCalls != 0 || store.getCreator != "owner" || store.unscoped {
 				t.Fatal("shared listing escaped owner-scoped single-session lookup")
 			}
-			if test.count == 1 && result.Sessions[0] != stored {
-				t.Fatal("List() returned a different conversation")
+			want := &apiv1.Session{Id: id, Name: stored.Name, Agent: stored.Agent, CreatedAt: stored.CreatedAt}
+			if test.count == 1 && !proto.Equal(want, result.Sessions[0]) {
+				t.Fatalf("List() = %v, want only what a share shows of the conversation: %v", result.Sessions[0], want)
 			}
 		})
 	}
@@ -812,11 +882,11 @@ func TestServiceCanonicalizesSessionAndShareIdentities(t *testing.T) {
 			return err
 		}, func(s *serviceTestStore) string { return s.renamed.GetId() }},
 		{"create share", auth.VerbCreate, id + "/shares", func(s *Service, input string) error {
-			_, _, err := s.CreateShare(serviceTestContext("alice"), input, 0, "")
+			_, err := s.CreateShare(serviceTestContext("alice"), input, 0, false)
 			return err
 		}, func(s *serviceTestStore) string { return s.share.GetSessionId() }},
 		{"list shares", auth.VerbList, id + "/shares", func(s *Service, input string) error {
-			_, err := s.ListShares(serviceTestContext("alice"), input, 0, "")
+			_, err := s.ListShares(serviceTestContext("alice"), input)
 			return err
 		}, func(s *serviceTestStore) string { return s.shareSessionID }},
 		{"revoke share", auth.VerbDelete, "shares/" + id, func(s *Service, input string) error { return s.RevokeShare(serviceTestContext("alice"), input) }, func(s *serviceTestStore) string { return s.deletedShareID }},
@@ -856,92 +926,192 @@ func TestServiceCanonicalizesSessionAndShareIdentities(t *testing.T) {
 	}
 }
 
-func TestServiceGetReportsWhatAShareGrants(t *testing.T) {
-	const id, checkpointID = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
-	service := NewService(&serviceTestStore{}, serviceTestAuthorizer{}, serviceTestWorkflow{})
+func TestShareGrantReportsWhatALinkAllows(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
 
-	t.Run("Given a share that lets its reader fork a checkpoint, when the reader gets the session, assert that it names the fork point", func(t *testing.T) {
-		ctx := auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{
-			SessionID: id, UserID: "owner", ShareID: uuid.NewString(),
-			ForkCheckpointID: checkpointID, ForkHeadTaskID: "task-1", ForkCheckpointName: "Before deploy",
+	for _, scenario := range []struct {
+		name       string
+		checkpoint string
+		allowFork  bool
+	}{
+		{"Given a link that allows forking, when its reader's grant is read, assert that it allows forking", "22222222-2222-4222-8222-222222222222", true},
+		{"Given a read-only link, when its reader's grant is read, assert that it is present and forbids forking", "", false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{
+				SessionID: id, UserID: "owner", ForkCheckpointID: scenario.checkpoint,
+			})
+
+			grant := ShareGrant(ctx)
+
+			require.NotNil(t, grant)
+			require.Equal(t, scenario.allowFork, grant.GetAllowFork())
 		})
+	}
 
-		session, err := service.Get(ctx, id)
-
-		require.NoError(t, err)
-		require.True(t, proto.Equal(&apiv1.SessionShareGrant{
-			ForkCheckpointId: checkpointID, ForkHeadTaskId: "task-1", ForkCheckpointName: "Before deploy",
-		}, session.GetShare()), "share = %v", session.GetShare())
-	})
-
-	t.Run("Given a read-only share, when the reader gets the session, assert that it reports a grant with no fork point", func(t *testing.T) {
-		ctx := auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"})
-
-		session, err := service.Get(ctx, id)
-
-		require.NoError(t, err)
-		require.NotNil(t, session.GetShare())
-		require.Empty(t, session.GetShare().GetForkCheckpointId())
-	})
-
-	t.Run("Given no share, when the owner gets the session, assert that it reports no grant", func(t *testing.T) {
-		session, err := service.Get(serviceTestContext("owner"), id)
-
-		require.NoError(t, err)
-		require.Nil(t, session.GetShare())
+	t.Run("Given no link, when the owner's grant is read, assert that there is none", func(t *testing.T) {
+		require.Nil(t, ShareGrant(serviceTestContext("owner")))
 	})
 }
 
 func TestServiceCreateShareThatAllowsForking(t *testing.T) {
-	const sessionID, checkpointID = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const sessionID = "11111111-1111-4111-8111-111111111111"
 
-	t.Run("Given a checkpoint the owner may read, when they share the session with it, assert that the stored share names it in canonical form", func(t *testing.T) {
-		store := &serviceTestStore{}
-		policy := &recordingAuthorizer{}
+	t.Run("Given a Session at rest, when its owner shares it allowing a fork, assert that its state is saved at the latest turn and the share forks from it", func(t *testing.T) {
+		store := &serviceTestStore{shareHead: "task-9"}
+		snapshots := &serviceTestSnapshots{}
 
-		share, token, err := NewService(store, policy, serviceTestWorkflow{}).
-			CreateShare(serviceTestContext("alice"), sessionID, 0, strings.ToUpper(checkpointID))
+		share, err := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots)).
+			CreateShare(serviceTestContext("alice"), sessionID, 0, true)
 
 		require.NoError(t, err)
-		require.NotEmpty(t, token)
-		require.Equal(t, checkpointID, share.GetForkCheckpointId())
-		require.Equal(t, checkpointID, store.share.GetForkCheckpointId())
-		require.Equal(t, "alice", store.shareUserID)
-		require.Contains(t, policy.resources, auth.Resource{Type: "Checkpoint", Name: checkpointID})
+		require.True(t, share.GetAllowFork())
+		require.Equal(t, []string{"task-9"}, snapshots.heads)
+		require.Equal(t, snapshots.created, []string{store.forkCheckpoint})
+		require.Empty(t, snapshots.deleted)
 	})
 
-	t.Run("Given an owner denied checkpoints, when they share the session with one, assert that no share is stored", func(t *testing.T) {
+	t.Run("Given a runtime still suspending, when its owner shares it allowing a fork, assert that the same snapshot request is retried until it is saved", func(t *testing.T) {
+		store := &serviceTestStore{shareHead: "task-9"}
+		snapshots := &serviceTestSnapshots{pending: 2}
+		service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots))
+
+		_, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, true)
+
+		require.NoError(t, err)
+		require.Len(t, snapshots.requests, 3)
+		require.Equal(t, snapshots.requests[0], snapshots.requests[2], "a retry must not begin a second snapshot")
+		require.NotEmpty(t, store.forkCheckpoint)
+	})
+
+	t.Run("Given a runtime that never suspends, when its owner shares it allowing a fork, assert that the wait ends and no share is stored", func(t *testing.T) {
 		store := &serviceTestStore{}
-		policy := &recordingAuthorizer{deniedTypes: map[string]bool{"Checkpoint": true}}
-		service := NewService(store, policy, serviceTestWorkflow{})
+		snapshots := &serviceTestSnapshots{pending: 1 << 20}
+		service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots))
+		service.shareSnapshotWait = 0
 
-		_, token, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, checkpointID)
+		_, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, true)
 
-		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied), "%v", err)
-		require.Empty(t, token)
+		require.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+		require.Nil(t, store.share)
+	})
+
+	t.Run("Given a store that refuses the share, when its owner shares allowing a fork, assert that the saved state is removed", func(t *testing.T) {
+		store := &serviceTestStore{shareErr: database.ErrShareExists}
+		snapshots := &serviceTestSnapshots{}
+
+		_, err := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots)).
+			CreateShare(serviceTestContext("alice"), sessionID, 0, true)
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeAlreadyExists), "%v", err)
+		require.Len(t, snapshots.created, 1)
+		require.Equal(t, snapshots.created, snapshots.deleted)
+	})
+
+	t.Run("Given state that was saved in a failed state, when its owner shares allowing a fork, assert that it is removed and no share is stored", func(t *testing.T) {
+		store := &serviceTestStore{}
+		snapshots := &serviceTestSnapshots{state: apiv1.CheckpointState_CHECKPOINT_STATE_FAILED}
+
+		_, err := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots)).
+			CreateShare(serviceTestContext("alice"), sessionID, 0, true)
+
+		require.Error(t, err)
+		require.Nil(t, store.share)
+		require.Equal(t, snapshots.created, snapshots.deleted)
+	})
+
+	t.Run("Given a service without snapshots, when an owner shares allowing a fork, assert that the request fails and a read-only share still works", func(t *testing.T) {
+		store := &serviceTestStore{}
+		service := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{})
+
+		_, err := service.CreateShare(serviceTestContext("alice"), sessionID, 0, true)
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeFailedPrecondition), "%v", err)
 		require.Nil(t, store.share)
 
-		_, _, err = service.CreateShare(serviceTestContext("alice"), sessionID, 0, "")
-		require.NoError(t, err, "a read-only share needs no checkpoint access")
+		_, err = service.CreateShare(serviceTestContext("alice"), sessionID, 0, false)
+		require.NoError(t, err)
+	})
+}
+
+func TestServiceUpdateShare(t *testing.T) {
+	const sessionID, shareID = "11111111-1111-4111-8111-111111111111", "33333333-3333-4333-8333-333333333333"
+	// given returns a service over a stored share in the given state.
+	given := func(allowFork, outOfDate bool) (*Service, *serviceTestStore, *serviceTestSnapshots) {
+		store := &serviceTestStore{
+			share:     &apiv1.SessionShare{Id: shareID, SessionId: sessionID, AllowFork: allowFork, OutOfDate: outOfDate},
+			shareHead: "task-9",
+		}
+		snapshots := &serviceTestSnapshots{}
+		return NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithShareSnapshots(snapshots)), store, snapshots
+	}
+
+	t.Run("Given a read-only share, when its owner refreshes it, assert that the store recaptures it without saving state", func(t *testing.T) {
+		service, store, snapshots := given(false, true)
+
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, true, nil)
+
+		require.NoError(t, err)
+		require.Equal(t, &database.SessionShareChange{Refresh: true}, store.shareChange)
+		require.Empty(t, snapshots.created)
 	})
 
-	t.Run("Given a checkpoint the store refuses, when its owner shares the session with it, assert that the precondition failure is reported", func(t *testing.T) {
-		store := &serviceTestStore{shareErr: database.ErrFailedPrecondition}
+	t.Run("Given a share that allows forking, when its owner refreshes it, assert that state is saved again for the new point", func(t *testing.T) {
+		service, store, snapshots := given(true, true)
 
-		_, token, err := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}).
-			CreateShare(serviceTestContext("alice"), sessionID, 0, checkpointID)
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, true, nil)
+
+		require.NoError(t, err)
+		require.Len(t, snapshots.created, 1)
+		require.True(t, store.shareChange.Refresh)
+		require.Equal(t, snapshots.created[0], *store.shareChange.ForkCheckpointID)
+	})
+
+	t.Run("Given an up-to-date read-only share, when its owner allows forking, assert that state is saved without recapturing", func(t *testing.T) {
+		service, store, snapshots := given(false, false)
+
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, false, new(true))
+
+		require.NoError(t, err)
+		require.False(t, store.shareChange.Refresh)
+		require.Equal(t, snapshots.created[0], *store.shareChange.ForkCheckpointID)
+	})
+
+	t.Run("Given an out-of-date read-only share, when its owner allows forking without refreshing, assert that nothing is saved or changed", func(t *testing.T) {
+		service, store, snapshots := given(false, true)
+
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, false, new(true))
 
 		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeFailedPrecondition), "%v", err)
-		require.Empty(t, token)
+		require.Nil(t, store.shareChange)
+		require.Empty(t, snapshots.requests)
 	})
 
-	t.Run("Given a malformed checkpoint ID, when an owner shares the session with it, assert that the request is rejected before storage", func(t *testing.T) {
-		store := &serviceTestStore{}
+	t.Run("Given an out-of-date share that allows forking, when its owner forbids it, assert that the fork point is cleared without refreshing", func(t *testing.T) {
+		service, store, snapshots := given(true, true)
 
-		_, _, err := NewService(store, serviceTestAuthorizer{}, serviceTestWorkflow{}).
-			CreateShare(serviceTestContext("alice"), sessionID, 0, "not-a-uuid")
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, false, new(false))
 
-		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeInvalidArgument), "%v", err)
-		require.Nil(t, store.share)
+		require.NoError(t, err)
+		require.False(t, store.shareChange.Refresh)
+		require.Empty(t, *store.shareChange.ForkCheckpointID)
+		require.Empty(t, snapshots.requests)
+	})
+
+	t.Run("Given a store that refuses the change, when its owner allows forking, assert that the saved state is removed", func(t *testing.T) {
+		service, store, snapshots := given(false, false)
+		store.shareErr = database.ErrShareOutOfDate
+
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, false, new(true))
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeFailedPrecondition), "%v", err)
+		require.Equal(t, snapshots.created, snapshots.deleted)
+	})
+
+	t.Run("Given no such share, when a caller updates it, assert that it is not found", func(t *testing.T) {
+		service := NewService(&serviceTestStore{}, serviceTestAuthorizer{}, serviceTestWorkflow{})
+
+		_, err := service.UpdateShare(serviceTestContext("alice"), shareID, true, nil)
+
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeNotFound), "%v", err)
 	})
 }

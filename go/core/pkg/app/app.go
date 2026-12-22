@@ -394,8 +394,9 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		}
 	}
 	shareMaxTTL := cfg.GetSessions().GetShareMaxTtl().AsDuration()
-	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionsvc.WithShareMaxTTL(shareMaxTTL))
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
+	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow,
+		sessionsvc.WithShareMaxTTL(shareMaxTTL), sessionsvc.WithShareSnapshots(checkpoints))
 	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, otel.GetMeterProvider())
 	if err != nil {
 		return err

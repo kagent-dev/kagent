@@ -609,15 +609,6 @@ function toAgentInstance(instance: PbSession): AgentInstance {
       : undefined,
     createdAt: isoFrom(instance.createdAt),
     updatedAt: isoFrom(instance.updatedAt),
-    // Present even when it grants nothing more than reading, which is how a page
-    // tells a record read through a link from one of the reader's own.
-    share: instance.share
-      ? {
-          forkCheckpointId: orUndefined(instance.share.forkCheckpointId),
-          forkHeadTaskId: orUndefined(instance.share.forkHeadTaskId),
-          forkCheckpointName: orUndefined(instance.share.forkCheckpointName),
-        }
-      : undefined,
   };
 }
 
@@ -641,7 +632,10 @@ function toAgentInstanceShare(share: PbSessionShare): AgentInstanceShare {
   return {
     id: share.id,
     agentInstanceId: share.sessionId,
-    forkCheckpointId: orUndefined(share.forkCheckpointId),
+    token: share.token,
+    allowFork: share.allowFork,
+    outOfDate: share.outOfDate,
+    sharedAt: isoFrom(share.sharedAt),
     createdAt: isoFrom(share.createdAt),
   };
 }
@@ -682,7 +676,10 @@ const agentInstances: Pick<
   | "agentInstances.checkpoints.rename"
   | "agentInstances.shares.list"
   | "agentInstances.shares.create"
+  | "agentInstances.shares.update"
   | "agentInstances.shares.revoke"
+  | "agentInstances.shares.resolve"
+  | "agentInstances.shares.fork"
   | "agentInstances.list"
   | "agentInstances.get"
   | "agentInstances.create"
@@ -847,12 +844,7 @@ const agentInstances: Pick<
     const forked = await rpc(name, options.signal, () =>
       serviceClient(CheckpointService).forkSession(
         { checkpointId: input.checkpointId, requestId: input.requestId },
-        {
-          ...call("agentInstances.checkpoints.fork", options),
-          // Set here rather than by the share transform: the caller decides per
-          // call, because a retry of a fork already begun is sent without it.
-          headers: input.shareToken ? { [SHARE_HEADER]: input.shareToken } : undefined,
-        },
+        call("agentInstances.checkpoints.fork", options),
       ),
     );
     const instance = toAgentInstance(required(forked.session, name, "forked agent instance"));
@@ -923,54 +915,75 @@ const agentInstances: Pick<
 
   "agentInstances.shares.list": async (input, options) => {
     const name = "SessionService/ListSessionShares";
-    const rows: AgentInstanceShare[] = [];
-    let pageToken = "";
-
-    // Every page, for the reason `agentInstances.list` follows them: a caller
-    // asking which links a snapshot's deletion affects must not be answered from
-    // the first fifty.
-    for (let page = 0; page < INSTANCE_PAGE_LIMIT; page += 1) {
-      const response = await rpc(name, options.signal, () =>
-        serviceClient(SessionService).listSessionShares(
-          { sessionId: input.id, page: { pageToken } },
-          call("agentInstances.shares.list", options),
-        ),
-      );
-      rows.push(...list(response.shares).map(toAgentInstanceShare));
-
-      const next = response.page?.nextPageToken ?? "";
-      if (!next) return rows;
-      if (next === pageToken) {
-        throw new ApiError(
-          "The API repeated the same page of share links instead of advancing.",
-          { kind: "parse", url: name },
-        );
-      }
-      pageToken = next;
-    }
-    throw new ApiError(
-      `The API kept returning more share links after ${INSTANCE_PAGE_LIMIT} pages.`,
-      { kind: "parse", url: name },
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).listSessionShares(
+        { sessionId: input.id },
+        call("agentInstances.shares.list", options),
+      ),
     );
+    return list(response.shares).map(toAgentInstanceShare);
   },
 
   "agentInstances.shares.create": async (input, options) => {
     const name = "SessionService/CreateSessionShare";
     const response = await rpc(name, options.signal, () =>
       serviceClient(SessionService).createSessionShare(
-        {
-          sessionId: input.id,
-          forkCheckpointId: input.forkCheckpointId ?? "",
-        },
+        { sessionId: input.id, allowFork: input.allowFork ?? false },
         call("agentInstances.shares.create", options),
       ),
     );
-    return {
-      share: toAgentInstanceShare(required(response.share, name, "created share")),
-      // Returned only here: the controller stores the digest, so this is the one
-      // moment the token exists to be shown.
-      token: response.token,
-    };
+    return toAgentInstanceShare(required(response.share, name, "created share"));
+  },
+
+  "agentInstances.shares.update": async (input, options) => {
+    const name = "SessionService/UpdateSessionShare";
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).updateSessionShare(
+        { shareId: input.shareId, refresh: input.refresh ?? false, allowFork: input.allowFork },
+        call("agentInstances.shares.update", options),
+      ),
+    );
+    return toAgentInstanceShare(required(response.share, name, "updated share"));
+  },
+
+  /*
+   * The conversation a link opens. A link carries no conversation id, and with
+   * its token the controller answers a list with that one conversation.
+   *
+   * The header is set here rather than by the share transform, which sends a
+   * token only for the conversation it is registered for: this is the call that
+   * finds out which one that is.
+   */
+  "agentInstances.shares.resolve": async (input, options) => {
+    const name = "SessionService/ListSessions";
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).listSessions(
+        {},
+        {
+          ...call("agentInstances.shares.resolve", options),
+          headers: { [SHARE_HEADER]: input.token },
+        },
+      ),
+    );
+    return toAgentInstance(required(list(response.sessions)[0], name, "shared agent instance"));
+  },
+
+  /*
+   * A fork of somebody else's conversation, through their link. The link names
+   * the point to fork from, so no snapshot is sent.
+   */
+  "agentInstances.shares.fork": async (input, options) => {
+    const name = "CheckpointService/ForkSession";
+    const forked = await rpc(name, options.signal, () =>
+      serviceClient(CheckpointService).forkSession(
+        { checkpointId: "", requestId: input.requestId },
+        {
+          ...call("agentInstances.shares.fork", options),
+          headers: { [SHARE_HEADER]: input.token },
+        },
+      ),
+    );
+    return toAgentInstance(required(forked.session, name, "forked agent instance"));
   },
 
   "agentInstances.shares.revoke": async (input, options) => {
@@ -990,7 +1003,8 @@ const agentInstances: Pick<
         call("agentInstances.get", options),
       ),
     );
-    return toAgentInstance(required(response.session, name, "agent instance"));
+    const instance = toAgentInstance(required(response.session, name, "agent instance"));
+    return response.share ? { ...instance, share: { allowFork: response.share.allowFork } } : instance;
   },
 
   "agentInstances.revert": async (input, options) => {

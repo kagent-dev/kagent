@@ -116,11 +116,11 @@ export const paths = {
   /*
    * A conversation opened through a share link.
    *
-   * Addressed by the instance, because the instance *is* the conversation. The
-   * token is in the path because it is the whole credential, and one a reader
-   * forwards by copying the address bar.
+   * Addressed by the share's token alone: it is the whole credential, one a
+   * reader forwards by copying the address bar, and the controller says which
+   * conversation it opens.
    */
-  sharedAgent: "/shared/agent/:id/:token",
+  sharedAgent: "/shared/:token",
 } as const;
 
 /**

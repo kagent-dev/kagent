@@ -34,11 +34,13 @@ type CheckpointServiceClient interface {
 	CreateCheckpoint(ctx context.Context, in *CreateCheckpointRequest, opts ...grpc.CallOption) (*CreateCheckpointResponse, error)
 	GetCheckpoint(ctx context.Context, in *GetCheckpointRequest, opts ...grpc.CallOption) (*GetCheckpointResponse, error)
 	ListCheckpoints(ctx context.Context, in *ListCheckpointsRequest, opts ...grpc.CallOption) (*ListCheckpointsResponse, error)
+	// Deletes a checkpoint. One that a fork still starts from is hidden at once
+	// and its storage removed once no fork depends on it.
 	DeleteCheckpoint(ctx context.Context, in *DeleteCheckpointRequest, opts ...grpc.CallOption) (*DeleteCheckpointResponse, error)
-	// Creates a Session from a checkpoint the caller owns. A Session share token
-	// that names the checkpoint as its fork point also authorizes it; the new
-	// Session then belongs to the caller, not to the share's owner. This is the
-	// only method of this service a share token reaches.
+	// Creates a Session from a checkpoint the caller owns. A Session share link
+	// that allows forking also authorizes it, from the point the conversation was
+	// shared at; the new Session then belongs to the caller, not to the share's
+	// owner. This is the only method of this service a share link reaches.
 	ForkSession(ctx context.Context, in *ForkSessionRequest, opts ...grpc.CallOption) (*ForkSessionResponse, error)
 	UpdateCheckpointName(ctx context.Context, in *UpdateCheckpointNameRequest, opts ...grpc.CallOption) (*UpdateCheckpointNameResponse, error)
 }
@@ -118,11 +120,13 @@ type CheckpointServiceServer interface {
 	CreateCheckpoint(context.Context, *CreateCheckpointRequest) (*CreateCheckpointResponse, error)
 	GetCheckpoint(context.Context, *GetCheckpointRequest) (*GetCheckpointResponse, error)
 	ListCheckpoints(context.Context, *ListCheckpointsRequest) (*ListCheckpointsResponse, error)
+	// Deletes a checkpoint. One that a fork still starts from is hidden at once
+	// and its storage removed once no fork depends on it.
 	DeleteCheckpoint(context.Context, *DeleteCheckpointRequest) (*DeleteCheckpointResponse, error)
-	// Creates a Session from a checkpoint the caller owns. A Session share token
-	// that names the checkpoint as its fork point also authorizes it; the new
-	// Session then belongs to the caller, not to the share's owner. This is the
-	// only method of this service a share token reaches.
+	// Creates a Session from a checkpoint the caller owns. A Session share link
+	// that allows forking also authorizes it, from the point the conversation was
+	// shared at; the new Session then belongs to the caller, not to the share's
+	// owner. This is the only method of this service a share link reaches.
 	ForkSession(context.Context, *ForkSessionRequest) (*ForkSessionResponse, error)
 	UpdateCheckpointName(context.Context, *UpdateCheckpointNameRequest) (*UpdateCheckpointNameResponse, error)
 	mustEmbedUnimplementedCheckpointServiceServer()

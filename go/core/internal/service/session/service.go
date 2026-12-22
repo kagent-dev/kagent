@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
@@ -19,6 +20,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
 const (
@@ -32,9 +34,20 @@ type store interface {
 	GetSessionByID(context.Context, string) (*apiv1.Session, error)
 	ListSessions(context.Context, database.SessionQuery) ([]*apiv1.Session, error)
 	UpdateSessionName(context.Context, string, string, string) (*apiv1.Session, error)
-	CreateSessionShare(context.Context, *apiv1.SessionShare, []byte, string) (*apiv1.SessionShare, error)
-	ListSessionShares(context.Context, string, string, string, int) ([]*apiv1.SessionShare, error)
+	CreateSessionShare(context.Context, *apiv1.SessionShare, string, []byte, string, string) (*apiv1.SessionShare, error)
+	GetSessionShare(context.Context, string, string) (*apiv1.SessionShare, error)
+	UpdateSessionShare(context.Context, string, string, database.SessionShareChange) (*apiv1.SessionShare, error)
+	ListSessionShares(context.Context, string, string) ([]*apiv1.SessionShare, error)
 	DeleteSessionShare(context.Context, string, string) error
+	SessionShareHead(context.Context, string, string) (string, error)
+}
+
+// shareSnapshots saves the Session state that a share's readers fork from.
+// A saved one is never among the owner's checkpoints; the store removes it
+// with its share.
+type shareSnapshots interface {
+	CreateForShare(ctx context.Context, sessionID, requestID, expectedHeadTaskID string) (*apiv1.Checkpoint, error)
+	Delete(ctx context.Context, checkpointID string) error
 }
 
 type sessionWorkflow interface {
@@ -58,16 +71,23 @@ type ListResult struct {
 	NextPageToken string
 }
 
-type ShareListResult struct {
-	Shares        []*apiv1.SessionShare
-	NextPageToken string
-}
+const (
+	messageShareOutOfDate = "Update the shared conversation before allowing people to continue it"
+	// shareSnapshotRequestPrefix marks the checkpoint requests made for shares.
+	shareSnapshotRequestPrefix = "share-"
+	// defaultShareSnapshotWait bounds the wait for the runtime to suspend after
+	// its last turn, which a snapshot needs.
+	defaultShareSnapshotWait = 30 * time.Second
+	shareSnapshotPoll        = 250 * time.Millisecond
+)
 
 type Service struct {
-	store       store
-	authorizer  auth.Authorizer
-	workflow    sessionWorkflow
-	shareMaxTTL time.Duration
+	store             store
+	authorizer        auth.Authorizer
+	workflow          sessionWorkflow
+	snapshots         shareSnapshots
+	shareMaxTTL       time.Duration
+	shareSnapshotWait time.Duration
 }
 
 type Option func(*Service)
@@ -80,8 +100,16 @@ func WithShareMaxTTL(maxTTL time.Duration) Option {
 	}
 }
 
+// WithShareSnapshots lets a share allow its readers to continue the
+// conversation, from state that snapshots saves.
+func WithShareSnapshots(snapshots shareSnapshots) Option {
+	return func(service *Service) {
+		service.snapshots = snapshots
+	}
+}
+
 func NewService(store store, authorizer auth.Authorizer, workflow sessionWorkflow, options ...Option) *Service {
-	service := &Service{store: store, authorizer: authorizer, workflow: workflow}
+	service := &Service{store: store, authorizer: authorizer, workflow: workflow, shareSnapshotWait: defaultShareSnapshotWait}
 	for _, option := range options {
 		option(service)
 	}
@@ -142,7 +170,27 @@ func (s *Service) Create(ctx context.Context, agent *apiv1.ResourceReference, re
 }
 
 func (s *Service) Get(ctx context.Context, id string) (*apiv1.Session, error) {
-	return s.getAuthorized(ctx, id, auth.VerbGet)
+	session, err := s.getAuthorized(ctx, id, auth.VerbGet)
+	if err != nil {
+		return nil, err
+	}
+	if _, shared := auth.ShareContextFrom(ctx); shared {
+		return sharedSession(session), nil
+	}
+	return session, nil
+}
+
+// sharedSession is what a share's holder learns of the Session behind it: which
+// conversation it is and which Agent serves it, which reading the shared
+// messages needs. Its runtime state and activity since it was shared are the
+// owner's and are left out.
+func sharedSession(session *apiv1.Session) *apiv1.Session {
+	return &apiv1.Session{
+		Id:        session.GetId(),
+		Name:      session.GetName(),
+		Agent:     session.GetAgent(),
+		CreatedAt: session.GetCreatedAt(),
+	}
 }
 
 // getAuthorized loads a Session authorized for the requested operation. Reads are
@@ -159,7 +207,7 @@ func (s *Service) getAuthorized(ctx context.Context, id string, verb auth.Verb) 
 	}
 	var session *apiv1.Session
 	authSession, _ := auth.AuthSessionFrom(ctx)
-	share, shared := auth.ShareContextFrom(ctx)
+	_, shared := auth.ShareContextFrom(ctx)
 	// Internal controllers may access Sessions independently of ownership,
 	// after authorization. A share never grants that broader authority.
 	if _, controlPlane := authSession.(auth.ControlPlaneSession); controlPlane && !shared {
@@ -172,14 +220,6 @@ func (s *Service) getAuthorized(ctx context.Context, id string, verb auth.Verb) 
 	}
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to get Session", err)
-	}
-	if shared {
-		// Tells the reader what the token grants, so a client can offer the fork
-		// without reading checkpoints, which a share does not open.
-		session.Share = &apiv1.SessionShareGrant{
-			ForkCheckpointId: share.ForkCheckpointID, ForkHeadTaskId: share.ForkHeadTaskID,
-			ForkCheckpointName: share.ForkCheckpointName,
-		}
 	}
 	return session, nil
 }
@@ -227,7 +267,7 @@ func (s *Service) List(ctx context.Context, request ListRequest) (ListResult, er
 		result := ListResult{Sessions: []*apiv1.Session{}}
 		if session.Id > afterID && (request.Agent == nil ||
 			proto.Equal(session.GetAgent().GetRef(), request.Agent)) {
-			result.Sessions = append(result.Sessions, session)
+			result.Sessions = append(result.Sessions, sharedSession(session))
 		}
 		return result, nil
 	}
@@ -328,27 +368,33 @@ func (s *Service) Upgrade(ctx context.Context, id string) (*apiv1.Session, error
 	return session, nil
 }
 
-// CreateShare mints a share of the caller's session. A positive ttl bounds how long its
-// token grants access and must not exceed the configured maximum; zero takes the maximum,
-// or leaves the share valid until it is revoked or the session deleted when none is set.
-// The share is read-only unless forkCheckpointID names a ready volume checkpoint of
-// the session, which its readers may then fork from.
-func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Duration, forkCheckpointID string) (*apiv1.SessionShare, string, error) {
+// ShareGrant reports what the caller's share link grants beyond reading, or nil
+// for a caller without one.
+func ShareGrant(ctx context.Context) *apiv1.SessionShareGrant {
+	share, shared := auth.ShareContextFrom(ctx)
+	if !shared {
+		return nil
+	}
+	return &apiv1.SessionShareGrant{AllowFork: share.AllowsFork()}
+}
+
+// CreateShare shares the caller's Session as it stands: the link's holder reads
+// the conversation up to now, and nothing added later until the share is
+// refreshed. A positive ttl bounds how long the link grants access and must not
+// exceed the configured maximum; zero takes the maximum, or leaves the share
+// valid until it is revoked or the session deleted when none is set. With
+// allowFork the Session's state is saved so the holder can continue from it.
+func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Duration, allowFork bool) (*apiv1.SessionShare, error) {
 	sessionID, err := validateIdentity(sessionID)
 	if err != nil {
-		return nil, "", err
-	}
-	if forkCheckpointID != "" {
-		if forkCheckpointID, err = validateIdentity(forkCheckpointID); err != nil {
-			return nil, "", err
-		}
+		return nil, err
 	}
 	if ttl < 0 {
-		return nil, "", serviceerrors.NewInvalidArgument("share ttl must be positive", nil)
+		return nil, serviceerrors.NewInvalidArgument("share ttl must be positive", nil)
 	}
 	if s.shareMaxTTL > 0 {
 		if ttl > s.shareMaxTTL {
-			return nil, "", serviceerrors.NewInvalidArgument(fmt.Sprintf("share ttl must not exceed %s", s.shareMaxTTL), nil)
+			return nil, serviceerrors.NewInvalidArgument(fmt.Sprintf("share ttl must not exceed %s", s.shareMaxTTL), nil)
 		}
 		if ttl == 0 {
 			ttl = s.shareMaxTTL
@@ -356,71 +402,99 @@ func (s *Service) CreateShare(ctx context.Context, sessionID string, ttl time.Du
 	}
 	userID, err := s.authorize(ctx, auth.VerbCreate, sessionID+"/shares")
 	if err != nil {
-		return nil, "", err
-	}
-	if forkCheckpointID != "" {
-		// Sharing a fork hands out the checkpoint, so it needs the access the
-		// owner's own fork does.
-		if _, err := s.authorizeResource(ctx, auth.VerbGet, auth.Resource{Type: "Checkpoint", Name: forkCheckpointID}); err != nil {
-			return nil, "", err
-		}
+		return nil, err
 	}
 	token, tokenHash, err := generateShareToken()
 	if err != nil {
-		return nil, "", serviceerrors.NewInternal("Failed to create share token", err)
+		return nil, serviceerrors.NewInternal("Failed to create share token", err)
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return nil, "", serviceerrors.NewInternal("Failed to generate share identifier", err)
+		return nil, serviceerrors.NewInternal("Failed to generate share identifier", err)
 	}
-	value := &apiv1.SessionShare{Id: id.String(), SessionId: sessionID, ForkCheckpointId: forkCheckpointID}
+	value := &apiv1.SessionShare{Id: id.String(), SessionId: sessionID}
 	if ttl > 0 {
 		value.ExpiresAt = timestamppb.New(time.Now().Add(ttl))
 	}
-	share, err := s.store.CreateSessionShare(ctx, value, tokenHash, userID)
-	if errors.Is(err, database.ErrNotFound) {
-		return nil, "", serviceerrors.NewNotFound("Session not found", err)
+	checkpointID := ""
+	if allowFork {
+		if checkpointID, err = s.saveShareSnapshot(ctx, sessionID, userID); err != nil {
+			return nil, err
+		}
 	}
-	if errors.Is(err, database.ErrFailedPrecondition) {
-		return nil, "", serviceerrors.NewFailedPrecondition("Checkpoint is not available for sharing", err)
-	}
+	share, err := s.store.CreateSessionShare(ctx, value, token, tokenHash, userID, checkpointID)
 	if err != nil {
-		return nil, "", serviceerrors.NewInternal("Failed to create Session share", err)
+		s.discardShareSnapshot(ctx, checkpointID)
+		return nil, shareError("Failed to create Session share", err)
 	}
-	return share, token, nil
+	return share, nil
 }
 
-func (s *Service) ListShares(ctx context.Context, sessionID string, pageSize int, pageToken string) (ShareListResult, error) {
+// UpdateShare changes a share the caller owns and keeps its link. refresh
+// captures the conversation again; allowFork, when not nil, sets whether the
+// link's holder may continue the conversation. Allowing it saves the Session's
+// state at the point the share shows, so a share that is out of date must be
+// refreshed in the same call.
+func (s *Service) UpdateShare(ctx context.Context, shareID string, refresh bool, allowFork *bool) (*apiv1.SessionShare, error) {
+	shareID, err := validateIdentity(shareID)
+	if err != nil {
+		return nil, err
+	}
+	userID, err := s.authorize(ctx, auth.VerbUpdate, "shares/"+shareID)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.store.GetSessionShare(ctx, shareID, userID)
+	if err != nil {
+		return nil, shareError("Failed to get Session share", err)
+	}
+	wantFork := current.GetAllowFork()
+	if allowFork != nil {
+		wantFork = *allowFork
+	}
+	change := database.SessionShareChange{Refresh: refresh}
+	switch {
+	case wantFork && (refresh || !current.GetAllowFork()):
+		if !refresh && current.GetOutOfDate() {
+			return nil, serviceerrors.NewFailedPrecondition(messageShareOutOfDate, nil)
+		}
+		checkpointID, err := s.saveShareSnapshot(ctx, current.GetSessionId(), userID)
+		if err != nil {
+			return nil, err
+		}
+		change.ForkCheckpointID = &checkpointID
+	case !wantFork && current.GetAllowFork():
+		change.ForkCheckpointID = new("")
+	}
+	share, err := s.store.UpdateSessionShare(ctx, shareID, userID, change)
+	if err != nil {
+		if change.ForkCheckpointID != nil {
+			s.discardShareSnapshot(ctx, *change.ForkCheckpointID)
+		}
+		return nil, shareError("Failed to update Session share", err)
+	}
+	return share, nil
+}
+
+// ListShares returns the caller's share of a Session, if it has one.
+func (s *Service) ListShares(ctx context.Context, sessionID string) ([]*apiv1.SessionShare, error) {
 	sessionID, err := validateIdentity(sessionID)
 	if err != nil {
-		return ShareListResult{}, err
+		return nil, err
 	}
 	userID, err := s.authorize(ctx, auth.VerbList, sessionID+"/shares")
 	if err != nil {
-		return ShareListResult{}, err
+		return nil, err
 	}
-	if pageSize == 0 {
-		pageSize = defaultPageSize
-	}
-	if pageSize < 0 || pageSize > maxPageSize {
-		return ShareListResult{}, serviceerrors.NewInvalidArgument(fmt.Sprintf("page limit must be between 1 and %d", maxPageSize), nil)
-	}
-	afterID, err := decodePageToken(pageToken)
+	shares, err := s.store.ListSessionShares(ctx, sessionID, userID)
 	if err != nil {
-		return ShareListResult{}, serviceerrors.NewInvalidArgument("page token is invalid", err)
+		return nil, serviceerrors.NewInternal("Failed to list Session shares", err)
 	}
-	shares, err := s.store.ListSessionShares(ctx, sessionID, userID, afterID, pageSize+1)
-	if err != nil {
-		return ShareListResult{}, serviceerrors.NewInternal("Failed to list Session shares", err)
-	}
-	result := ShareListResult{Shares: shares}
-	if len(result.Shares) > pageSize {
-		result.NextPageToken = encodePageToken(result.Shares[pageSize-1].GetId())
-		result.Shares = result.Shares[:pageSize]
-	}
-	return result, nil
+	return shares, nil
 }
 
+// RevokeShare stops sharing: the link stops resolving and its copy of the
+// conversation is removed. Forks already made from it stay.
 func (s *Service) RevokeShare(ctx context.Context, shareID string) error {
 	shareID, err := validateIdentity(shareID)
 	if err != nil {
@@ -431,12 +505,82 @@ func (s *Service) RevokeShare(ctx context.Context, shareID string) error {
 		return err
 	}
 	if err := s.store.DeleteSessionShare(ctx, shareID, userID); err != nil {
-		if errors.Is(err, database.ErrNotFound) {
-			return serviceerrors.NewNotFound("Session share not found", err)
-		}
-		return serviceerrors.NewInternal("Failed to revoke Session share", err)
+		return shareError("Failed to revoke Session share", err)
 	}
 	return nil
+}
+
+// saveShareSnapshot saves the Session's state at its latest turn for a share's
+// readers to fork from. The runtime suspends shortly after a turn ends, so a
+// snapshot that is not ready yet is waited for.
+func (s *Service) saveShareSnapshot(ctx context.Context, sessionID, userID string) (string, error) {
+	if s.snapshots == nil {
+		return "", serviceerrors.NewFailedPrecondition("Sharing a conversation to continue is not available", nil)
+	}
+	head, err := s.store.SessionShareHead(ctx, sessionID, userID)
+	if err != nil {
+		return "", shareError("Failed to read Session head", err)
+	}
+	requestID := shareSnapshotRequestPrefix + uuid.NewString()
+	deadline := time.Now().Add(s.shareSnapshotWait)
+	for {
+		checkpoint, err := s.snapshots.CreateForShare(ctx, sessionID, requestID, head)
+		if err == nil {
+			if checkpoint.GetState() != apiv1.CheckpointState_CHECKPOINT_STATE_READY {
+				s.discardShareSnapshot(ctx, checkpoint.GetId())
+				return "", serviceerrors.NewUnavailable("The conversation's state could not be saved for sharing", nil)
+			}
+			return checkpoint.GetId(), nil
+		}
+		if !snapshotPending(err) || !time.Now().Before(deadline) {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(shareSnapshotPoll):
+		}
+	}
+}
+
+// discardShareSnapshot removes a snapshot saved for a share that was not made.
+// Failing to is logged: the share's outcome is already decided.
+func (s *Service) discardShareSnapshot(ctx context.Context, checkpointID string) {
+	if checkpointID == "" || s.snapshots == nil {
+		return
+	}
+	if err := s.snapshots.Delete(ctx, checkpointID); err != nil {
+		logging.FromContext(ctx).WarnContext(ctx, "failed to remove unused share checkpoint", "checkpoint_id", checkpointID, "error", err)
+	}
+}
+
+// snapshotPending reports a checkpoint refused because the runtime has not
+// finished suspending after its last turn.
+func snapshotPending(err error) bool {
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetReason() == serviceerrors.ReasonCheckpointSnapshotPending {
+			return true
+		}
+	}
+	return false
+}
+
+func shareError(message string, err error) error {
+	switch {
+	case errors.Is(err, database.ErrNotFound):
+		return serviceerrors.NewNotFound("Session share not found", err)
+	case errors.Is(err, database.ErrShareExists):
+		return serviceerrors.NewAlreadyExists("This Session is already shared", err)
+	case errors.Is(err, database.ErrShareBusy):
+		return serviceerrors.NewFailedPrecondition("Wait for the agent to finish replying before sharing", err)
+	case errors.Is(err, database.ErrShareEmpty):
+		return serviceerrors.NewFailedPrecondition("There is nothing to share yet: wait for the first reply", err)
+	case errors.Is(err, database.ErrShareOutOfDate):
+		return serviceerrors.NewFailedPrecondition(messageShareOutOfDate, err)
+	case errors.Is(err, database.ErrFailedPrecondition):
+		return serviceerrors.NewFailedPrecondition("The conversation's saved state is not available for sharing", err)
+	}
+	return serviceerrors.NewInternal(message, err)
 }
 
 // authorize preserves the authenticated caller while allowing a matching share
@@ -517,12 +661,14 @@ func decodePageToken(token string) (string, error) {
 	return validateIdentity(string(value))
 }
 
+// generateShareToken mints the secret a share's link carries. It is random and
+// kept with the share, so its owner can copy the link again.
 func generateShareToken() (string, []byte, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	id, err := uuid.NewRandom()
+	if err != nil {
 		return "", nil, err
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
+	token := id.String()
 	digest := sha256.Sum256([]byte(token))
 	return token, digest[:], nil
 }

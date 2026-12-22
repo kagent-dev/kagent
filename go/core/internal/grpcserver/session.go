@@ -25,7 +25,7 @@ func (s *sessionServer) GetSession(ctx context.Context, request *apiv1.GetSessio
 	if err != nil {
 		return nil, err
 	}
-	return &apiv1.GetSessionResponse{Session: session}, nil
+	return &apiv1.GetSessionResponse{Session: session, Share: sessionsvc.ShareGrant(ctx)}, nil
 }
 
 func (s *sessionServer) ListSessions(ctx context.Context, request *apiv1.ListSessionsRequest) (*apiv1.ListSessionsResponse, error) {
@@ -76,21 +76,27 @@ func (s *sessionServer) DeleteSession(ctx context.Context, request *apiv1.Delete
 }
 
 func (s *sessionServer) CreateSessionShare(ctx context.Context, request *apiv1.CreateSessionShareRequest) (*apiv1.CreateSessionShareResponse, error) {
-	share, token, err := s.service.CreateShare(ctx, request.GetSessionId(), request.GetTtl().AsDuration(), request.GetForkCheckpointId())
+	share, err := s.service.CreateShare(ctx, request.GetSessionId(), request.GetTtl().AsDuration(), request.GetAllowFork())
 	if err != nil {
 		return nil, err
 	}
-	return &apiv1.CreateSessionShareResponse{Share: share, Token: token}, nil
+	return &apiv1.CreateSessionShareResponse{Share: share, Token: share.GetToken()}, nil
+}
+
+func (s *sessionServer) UpdateSessionShare(ctx context.Context, request *apiv1.UpdateSessionShareRequest) (*apiv1.UpdateSessionShareResponse, error) {
+	share, err := s.service.UpdateShare(ctx, request.GetShareId(), request.GetRefresh(), request.AllowFork)
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.UpdateSessionShareResponse{Share: share}, nil
 }
 
 func (s *sessionServer) ListSessionShares(ctx context.Context, request *apiv1.ListSessionSharesRequest) (*apiv1.ListSessionSharesResponse, error) {
-	result, err := s.service.ListShares(ctx, request.GetSessionId(), int(request.GetPage().GetLimit()), request.GetPage().GetPageToken())
+	shares, err := s.service.ListShares(ctx, request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	return &apiv1.ListSessionSharesResponse{
-		Shares: result.Shares, Page: &apiv1.PageResponse{NextPageToken: result.NextPageToken},
-	}, nil
+	return &apiv1.ListSessionSharesResponse{Shares: shares, Page: &apiv1.PageResponse{}}, nil
 }
 
 func (s *sessionServer) RevokeSessionShare(ctx context.Context, request *apiv1.RevokeSessionShareRequest) (*apiv1.RevokeSessionShareResponse, error) {

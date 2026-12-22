@@ -617,6 +617,13 @@ func (c *Client) GetSettledSessionTask(ctx context.Context, sessionID, taskID st
 // getPublicTask keeps the public projection and archived messages at one read
 // snapshot. Checking settlement never waits while holding a transaction or lock.
 func (c *Client) getPublicTask(ctx context.Context, sessionID, taskID string, historyLength *int, settled bool) (*a2a.Task, error) {
+	return c.readPublicTask(ctx, sessionID, false, taskID, historyLength, settled)
+}
+
+// readPublicTask reads a task from the history scopeID names: the live
+// Session's, or with ofHistory a history no Session owns, such as a share's
+// copy.
+func (c *Client) readPublicTask(ctx context.Context, scopeID string, ofHistory bool, taskID string, historyLength *int, settled bool) (*a2a.Task, error) {
 	var task *a2a.Task
 	err := pgx.BeginTxFunc(ctx, c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		type publicTask struct {
@@ -633,9 +640,11 @@ func (c *Client) getPublicTask(ctx context.Context, sessionID, taskID string, hi
 			    ARRAY(SELECT e.data FROM session_task_event e
 			      WHERE e.history_id = t.history_id AND e.task_id = t.id AND e.sequence > t.projected_sequence
 			        AND e.message_id IS NULL AND e.published ORDER BY e.sequence) AS pending
-			FROM session_task t JOIN session_record i ON i.history_id = t.history_id
-			WHERE i.id = $1 AND i.state <> 'RUNTIME_STATE_DELETED' AND t.id = $2
-		`, pgx.RowToStructByName[publicTask], sessionID, taskID, settled)
+			FROM session_task t
+			WHERE t.id = $2 AND t.history_id = CASE WHEN $4::boolean THEN $1::uuid ELSE (
+			    SELECT i.history_id FROM session_record i
+			    WHERE i.id = $1::uuid AND i.state <> 'RUNTIME_STATE_DELETED') END
+		`, pgx.RowToStructByName[publicTask], scopeID, taskID, settled, ofHistory)
 		if err != nil {
 			return notFoundOr(err)
 		}
@@ -665,14 +674,33 @@ func (c *Client) ListSessionTasks(ctx context.Context, sessionID, afterID string
 	if err != nil {
 		return nil, 0, fmt.Errorf("get Session history: %w", notFoundOr(err))
 	}
+	return c.listHistoryTasks(ctx, session.HistoryID, afterID, state, statusTimestampAfter, limit, historyLength)
+}
 
+// GetSessionShareTask is GetSessionTask over a share's copy of a conversation.
+// Callers resolve the share and authorize its reader.
+func (c *Client) GetSessionShareTask(ctx context.Context, historyID, taskID string, historyLength *int) (*a2a.Task, error) {
+	return c.readPublicTask(ctx, historyID, true, taskID, historyLength, false)
+}
+
+// ListSessionShareTasks is ListSessionTasks over a share's copy of a
+// conversation. Callers resolve the share and authorize its reader.
+func (c *Client) ListSessionShareTasks(ctx context.Context, historyID, afterID string, state a2a.TaskState, statusTimestampAfter *time.Time, limit int, historyLength *int) ([]*a2a.Task, int, error) {
+	id, err := uuid.Parse(historyID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("invalid share history ID: %w", err)
+	}
+	return c.listHistoryTasks(ctx, id, afterID, state, statusTimestampAfter, limit, historyLength)
+}
+
+func (c *Client) listHistoryTasks(ctx context.Context, historyID uuid.UUID, afterID string, state a2a.TaskState, statusTimestampAfter *time.Time, limit int, historyLength *int) ([]*a2a.Task, int, error) {
 	total, err := queryOne(ctx, c.db, `
 		SELECT COUNT(*) FROM session_task
 		WHERE history_id = $1
 		  AND ($2::text = '' OR state = $2)
 		  AND ($3::timestamptz IS NULL
 		       OR status_timestamp > $3)
-	`, pgx.RowTo[int64], session.HistoryID, string(state), statusTimestampAfter)
+	`, pgx.RowTo[int64], historyID, string(state), statusTimestampAfter)
 	if err != nil {
 		return nil, 0, fmt.Errorf("count Session tasks: %w", err)
 	}
@@ -695,7 +723,7 @@ func (c *Client) ListSessionTasks(ctx context.Context, sessionID, afterID string
 		ORDER BY t.position
 		LIMIT $5
 	`,
-		pgx.RowToStructByName[sessionTaskRow], session.HistoryID, afterID, string(state), statusTimestampAfter,
+		pgx.RowToStructByName[sessionTaskRow], historyID, afterID, string(state), statusTimestampAfter,
 		int32(limit),
 	)
 	if err != nil {
@@ -710,7 +738,7 @@ func (c *Client) ListSessionTasks(ctx context.Context, sessionID, afterID string
 		apia2a.SetTaskCreatedAt(task, row.CreatedAt)
 		tasks = append(tasks, task)
 	}
-	if err := loadSessionTaskHistories(ctx, c.db, session.HistoryID, tasks, historyLength, false); err != nil {
+	if err := loadSessionTaskHistories(ctx, c.db, historyID, tasks, historyLength, false); err != nil {
 		return nil, 0, err
 	}
 	return tasks, int(total), nil

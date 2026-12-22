@@ -3,200 +3,210 @@ import { ThemeProvider } from "@emotion/react";
 import { ConfigProvider } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { themeFor } from "@/theme/theme";
-import type { AgentInstanceShare, Checkpoint, Harness } from "@/api";
+import type { AgentInstanceShare, Harness } from "@/api";
 
-const { list, create, harness } = vi.hoisted(() => ({
+const { list, create, update, revoke, harness, copyText } = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
+  update: vi.fn(),
+  revoke: vi.fn(),
   harness: vi.fn(),
+  copyText: vi.fn(),
 }));
 
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
-  apiClient: { agentInstances: { shares: { list, create } } },
+  apiClient: { agentInstances: { shares: { list, create, update, revoke } } },
 }));
 vi.mock("@/api/hooks/useAgentBuildingBlocks", () => ({ useAgentHarness: harness }));
+vi.mock("@/components/common/copyText", () => ({ copyText }));
 
-import { CUSTOM_IMAGE_WARNING, FORK_CONSENT, ShareDialog, type ShareForkSource } from "./ShareDialog";
+import {
+  ALLOW_FORK_LABEL,
+  CUSTOM_IMAGE_WARNING,
+  FORK_CONSENT,
+  SAVING_STATE,
+  SHARE_OUT_OF_DATE,
+  SHARE_UP_TO_DATE,
+  ShareDialog,
+} from "./ShareDialog";
 
-const snapshot = { id: "cp-1", agentInstanceId: "conv-1", name: "Before deploy", headTaskId: "t1", state: "ready" } as Checkpoint;
 const stock = { runtime: "kagent", workloadImage: "" } as Harness;
 
-function renderDialog(fork?: ShareForkSource) {
+function share(overrides: Partial<AgentInstanceShare> = {}): AgentInstanceShare {
+  return {
+    id: "share-1",
+    agentInstanceId: "conv-1",
+    token: "tok",
+    allowFork: false,
+    outOfDate: false,
+    sharedAt: "",
+    createdAt: "",
+    ...overrides,
+  };
+}
+
+function renderDialog() {
   render(
     <ThemeProvider theme={themeFor("dark")}>
       <ConfigProvider theme={{ token: { motion: false } }}>
-        <ShareDialog conversation={{ id: "conv-1", agent: "team-a/assistant" }} fork={fork} open onClose={vi.fn()} />
+        <ShareDialog conversation={{ id: "conv-1", agent: "team-a/assistant" }} open onClose={vi.fn()} />
       </ConfigProvider>
     </ThemeProvider>,
   );
 }
 
-const forkSwitch = () => screen.getByTestId("share-allow-fork");
-const createLink = () => fireEvent.click(screen.getByTestId("share-create"));
+const allowFork = () => screen.findByTestId("share-allow-fork");
+const copyLink = async () => fireEvent.click(await screen.findByTestId("share-copy-link"));
 
 describe("ShareDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    list.mockResolvedValue([] as AgentInstanceShare[]);
-    create.mockResolvedValue({ share: { id: "share-1", agentInstanceId: "conv-1", createdAt: "" }, token: "tok" });
+    list.mockResolvedValue([]);
+    create.mockImplementation((_id: string, options?: { allowFork?: boolean }) =>
+      Promise.resolve(share({ allowFork: Boolean(options?.allowFork) })),
+    );
     harness.mockReturnValue(stock);
+    copyText.mockResolvedValue(true);
   });
 
-  it("makes a read-only link by default, without saving a snapshot or reading the Harness", async () => {
-    const snapshotLatest = vi.fn();
-    renderDialog({ snapshotLatest });
+  it("shares read-only on Copy link by default, and copies the link without showing it", async () => {
+    renderDialog();
 
-    expect(forkSwitch()).not.toBeChecked();
-    expect(screen.queryByTestId("share-fork-consent")).not.toBeInTheDocument();
-    createLink();
+    expect(await screen.findByTestId("share-status")).toHaveTextContent(SHARE_UP_TO_DATE);
+    expect(await allowFork()).not.toBeChecked();
+    expect(screen.getByText(ALLOW_FORK_LABEL)).toBeInTheDocument();
+    expect(screen.queryByTestId("share-settings")).not.toBeInTheDocument();
+    await copyLink();
 
-    await waitFor(() => expect(create).toHaveBeenCalledWith("conv-1", undefined));
-    expect(snapshotLatest).not.toHaveBeenCalled();
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringMatching(/\/shared\/tok$/)));
+    expect(create).toHaveBeenCalledWith("conv-1", { allowFork: false });
     expect(harness).not.toHaveBeenCalled();
-    expect(await screen.findByTestId("share-fresh-link")).toHaveTextContent("/shared/agent/conv-1/tok");
+    expect(screen.getByTestId("share-dialog")).not.toHaveTextContent("/shared/tok");
+    expect(await screen.findByTestId("share-settings")).toBeInTheDocument();
   });
 
-  it("says what a fork copies, then snapshots the latest turn and names it in the link", async () => {
-    const discard = vi.fn();
-    const snapshotLatest = vi.fn().mockResolvedValue({ checkpoint: snapshot, discard });
-    renderDialog({ snapshotLatest });
+  it("says what continuing copies before the link is made, and shares with it allowed", async () => {
+    renderDialog();
 
-    fireEvent.click(forkSwitch());
+    fireEvent.click(await allowFork());
     expect(screen.getByTestId("share-fork-consent")).toHaveTextContent(FORK_CONSENT);
-    createLink();
-
-    await waitFor(() => expect(create).toHaveBeenCalledWith("conv-1", { forkCheckpointId: "cp-1" }));
-    expect(snapshotLatest).toHaveBeenCalledTimes(1);
-    expect(await screen.findByTestId("share-fresh-link")).toBeInTheDocument();
-    expect(discard).not.toHaveBeenCalled();
-  });
-
-  it("removes the snapshot it saved when the link cannot be made, and reports why the link failed", async () => {
-    const discard = vi.fn().mockRejectedValue(new Error("delete refused"));
-    create.mockRejectedValue(new Error("share limit reached"));
-    renderDialog({ snapshotLatest: vi.fn().mockResolvedValue({ checkpoint: snapshot, discard }) });
-
-    fireEvent.click(forkSwitch());
-    createLink();
-
-    expect(await screen.findByTestId("share-error")).toHaveTextContent("share limit reached");
-    expect(discard).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps a snapshot that was already there when the link cannot be made", async () => {
-    create.mockRejectedValue(new Error("share limit reached"));
-    // No `discard`: the page found the latest turn already saved.
-    renderDialog({ snapshotLatest: vi.fn().mockResolvedValue({ checkpoint: snapshot }) });
-
-    fireEvent.click(forkSwitch());
-    createLink();
-
-    expect(await screen.findByTestId("share-error")).toHaveTextContent("share limit reached");
-    expect(create).toHaveBeenCalledWith("conv-1", { forkCheckpointId: "cp-1" });
-  });
-
-  it("creates no link when the snapshot cannot be saved", async () => {
-    renderDialog({ snapshotLatest: vi.fn().mockRejectedValue(new Error("snapshot pending")) });
-
-    fireEvent.click(forkSwitch());
-    createLink();
-
-    expect(await screen.findByTestId("share-error")).toHaveTextContent("snapshot pending");
     expect(create).not.toHaveBeenCalled();
-  });
+    await copyLink();
 
-  it("opened from a snapshot, offers the fork already on and uses that snapshot", async () => {
-    const snapshotLatest = vi.fn();
-    renderDialog({ checkpoint: snapshot, snapshotLatest });
-
-    expect(forkSwitch()).toBeChecked();
-    expect(screen.getByTestId("share-fork-source")).toHaveTextContent("Before deploy");
-    createLink();
-
-    await waitFor(() => expect(create).toHaveBeenCalledWith("conv-1", { forkCheckpointId: "cp-1" }));
-    expect(snapshotLatest).not.toHaveBeenCalled();
+    await waitFor(() => expect(create).toHaveBeenCalledWith("conv-1", { allowFork: true }));
   });
 
   it.each([
-    ["the conversation list", undefined, "Open the conversation to let people fork a copy."],
-    ["a streaming reply", { unavailable: "Wait for the agent to finish replying to let people fork a copy." }, "Wait for the agent to finish replying"],
-    ["a conversation with no finished turn", {}, "There is no finished turn to fork from yet."],
-  ] as const)("cannot offer a fork from %s, says why, and still makes a read-only link", async (_name, fork, reason) => {
-    renderDialog(fork);
-
-    expect(forkSwitch()).toBeDisabled();
-    expect(screen.getByTestId("share-fork-unavailable")).toHaveTextContent(reason);
-    createLink();
-
-    await waitFor(() => expect(create).toHaveBeenCalledWith("conv-1", undefined));
-  });
-
-  it.each([
-    ["a kagent Harness with its own image", { runtime: "kagent", workloadImage: "example.com/agent:1" }, true],
-    ["a bring-your-own Harness", { runtime: "byo", workloadImage: "example.com/agent:1" }, true],
+    ["a custom image on the kagent runtime", { runtime: "kagent", workloadImage: "registry/app:1" }, true],
+    ["a runtime the reader brought", { runtime: "byo", workloadImage: "" }, true],
     ["a Harness that cannot be read", null, true],
-    ["the stock kagent Harness", stock, false],
-    ["a Claude Harness with its own image", { runtime: "claude", workloadImage: "example.com/claude:1" }, false],
-  ] as const)("for %s, warns about old Python runtimes: %s", (_name, found, warns) => {
-    harness.mockReturnValue(found);
-    renderDialog({ snapshotLatest: vi.fn() });
+    ["the stock kagent image", stock, false],
+  ])("warns about stored credentials for %s", async (_case, value, warns) => {
+    harness.mockReturnValue(value);
+    renderDialog();
 
-    expect(screen.queryByTestId("share-custom-image-warning")).not.toBeInTheDocument();
-    fireEvent.click(forkSwitch());
+    fireEvent.click(await allowFork());
 
-    expect(harness).toHaveBeenCalledWith("team-a/assistant");
     if (warns) expect(screen.getByTestId("share-custom-image-warning")).toHaveTextContent(CUSTOM_IMAGE_WARNING);
     else expect(screen.queryByTestId("share-custom-image-warning")).not.toBeInTheDocument();
   });
 
-  it("lists what each link grants, naming the snapshot when it is known", async () => {
-    list.mockResolvedValue([
-      { id: "read", agentInstanceId: "conv-1", createdAt: "" },
-      { id: "named", agentInstanceId: "conv-1", forkCheckpointId: "cp-1", createdAt: "" },
-      { id: "unnamed", agentInstanceId: "conv-1", forkCheckpointId: "cp-gone", createdAt: "" },
-    ] as AgentInstanceShare[]);
-    renderDialog({ checkpoints: [snapshot] });
-
-    expect(await screen.findByTestId("share-access-read")).toHaveTextContent("Read-only");
-    expect(screen.getByTestId("share-access-named")).toHaveTextContent("Fork from “Before deploy”");
-    expect(screen.getByTestId("share-access-unnamed")).toHaveTextContent("Fork from a snapshot");
-  });
-
-  it("lists the newest link first, whatever order the controller sent", async () => {
-    list.mockResolvedValue([
-      { id: "oldest", agentInstanceId: "conv-1", createdAt: "2026-12-01T10:00:00Z" },
-      { id: "undated", agentInstanceId: "conv-1", createdAt: "" },
-      { id: "newest", agentInstanceId: "conv-1", createdAt: "2026-12-14T10:00:00Z" },
-      { id: "middle", agentInstanceId: "conv-1", createdAt: "2026-12-07T10:00:00Z" },
-    ] as AgentInstanceShare[]);
+  it("copies the existing link again without making another share", async () => {
+    list.mockResolvedValue([share()]);
     renderDialog();
 
-    await screen.findByTestId("share-access-newest");
-    const order = screen.getAllByTestId(/^share-access-/).map((cell) => cell.getAttribute("data-testid"));
-    expect(order).toEqual(["share-access-newest", "share-access-middle", "share-access-oldest", "share-access-undated"]);
+    await copyLink();
+
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringMatching(/\/shared\/tok$/)));
+    expect(create).not.toHaveBeenCalled();
   });
 
-  it("starts with forking off again after the dialog is closed with it on", async () => {
-    renderDialog({ snapshotLatest: vi.fn().mockResolvedValue({ checkpoint: snapshot }) });
-    fireEvent.click(forkSwitch());
-    expect(forkSwitch()).toBeChecked();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    expect(forkSwitch()).not.toBeChecked();
-  });
-
-  it("cannot be closed while a link is being made, so its token is not lost", async () => {
-    let finish: (value: unknown) => void = () => {};
-    create.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  it("says a share is out of date and updates it under the same link", async () => {
+    list.mockResolvedValue([share({ outOfDate: true })]);
+    update.mockResolvedValue(share());
     renderDialog();
 
-    createLink();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument());
+    expect(await screen.findByTestId("share-status")).toHaveTextContent(SHARE_OUT_OF_DATE);
+    fireEvent.click(screen.getByTestId("share-update"));
 
-    finish({ share: { id: "share-1", agentInstanceId: "conv-1", createdAt: "" }, token: "tok" });
-    expect(await screen.findByTestId("share-fresh-link")).toHaveTextContent("/shared/agent/conv-1/tok");
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("share-status")).toHaveTextContent(SHARE_UP_TO_DATE));
+    expect(update).toHaveBeenCalledWith("share-1", { refresh: true });
+  });
+
+  it("applies the fork choice to an existing share at once", async () => {
+    list.mockResolvedValue([share()]);
+    update.mockResolvedValue(share({ allowFork: true }));
+    renderDialog();
+
+    fireEvent.click(await allowFork());
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith("share-1", { allowFork: true }));
+    expect(await allowFork()).toBeChecked();
+  });
+
+  it("makes the owner update an out-of-date share before allowing a fork, and never before forbidding one", async () => {
+    list.mockResolvedValue([share({ outOfDate: true })]);
+    renderDialog();
+    expect(await allowFork()).toBeDisabled();
+  });
+
+  it("lets the owner forbid forking on an out-of-date share", async () => {
+    list.mockResolvedValue([share({ outOfDate: true, allowFork: true })]);
+    update.mockResolvedValue(share({ outOfDate: true }));
+    renderDialog();
+
+    fireEvent.click(await allowFork());
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith("share-1", { allowFork: false }));
+  });
+
+  it("stops sharing from the settings and returns to an unshared dialog", async () => {
+    list.mockResolvedValue([share({ allowFork: true })]);
+    revoke.mockResolvedValue(undefined);
+    renderDialog();
+
+    fireEvent.click(await screen.findByTestId("share-settings"));
+    fireEvent.click(screen.getByTestId("share-stop"));
+
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("share-1"));
+    expect(await allowFork()).not.toBeChecked();
+    expect(screen.queryByTestId("share-settings")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["with continuing allowed", true, true],
+    ["read-only", false, false],
+  ])("while a share %s is being made, says the state is being saved only when it is", async (_case, forking, saving) => {
+    // Never settles: the dialog is read while the share is still being made.
+    create.mockReturnValue(new Promise(() => {}));
+    renderDialog();
+
+    if (forking) fireEvent.click(await allowFork());
+    await copyLink();
+
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    if (saving) expect(screen.getByTestId("share-saving")).toHaveTextContent(SAVING_STATE);
+    else expect(screen.queryByTestId("share-saving")).not.toBeInTheDocument();
+  });
+
+  it("says the state is being saved while a share that allows continuing is updated", async () => {
+    list.mockResolvedValue([share({ allowFork: true, outOfDate: true })]);
+    update.mockReturnValue(new Promise(() => {}));
+    renderDialog();
+
+    fireEvent.click(await screen.findByTestId("share-update"));
+
+    expect(await screen.findByTestId("share-saving")).toHaveTextContent(SAVING_STATE);
+  });
+
+  it("shows why a share could not be made", async () => {
+    create.mockRejectedValue(new Error("The agent is still replying"));
+    renderDialog();
+
+    await copyLink();
+
+    expect(await screen.findByTestId("share-error")).toHaveTextContent("The agent is still replying");
+    expect(copyText).not.toHaveBeenCalled();
   });
 });

@@ -33,8 +33,15 @@ func TestSessionSharesAreReadOnly(t *testing.T) {
 		read, err := fixture.sessions.GetSession(visitor, &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
 		require.NoError(t, err)
 		require.Equal(t, fixture.sessionID, read.Session.Id)
-		_, err = fixture.client.GetTask(visitor, &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: string(task.ID)})
+		// The link reads a copy of the conversation as it was shared, with task IDs
+		// of its own: the live task is not reachable through it.
+		listed, err := fixture.client.ListTasks(visitor, &a2apb.ListTasksRequest{Tenant: fixture.tenant, ContextId: fixture.sessionID})
 		require.NoError(t, err)
+		require.Len(t, listed.GetTasks(), 1)
+		_, err = fixture.client.GetTask(visitor, &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: listed.GetTasks()[0].GetId()})
+		require.NoError(t, err)
+		_, err = fixture.client.GetTask(visitor, &a2apb.GetTaskRequest{Tenant: fixture.tenant, Id: string(task.ID)})
+		require.Equal(t, codes.NotFound, status.Code(err), "%v", err)
 
 		_, request := e2efixture.NewMessageRequest(t, "What is 2+2?")
 		request.Tenant = fixture.tenant
@@ -75,28 +82,17 @@ func TestSessionSharesAreReadOnly(t *testing.T) {
 	})
 }
 
-// TestSessionShareFork walks one checkpoint through the life of a share that
-// lets its reader fork: a second user forks through the link and continues in
-// their own Session, and revoking the link or deleting the checkpoint stops
-// further forks without disturbing the one already made.
+// TestSessionShareFork walks one share through its life: it shows the
+// conversation as it was shared and nothing said since, its owner updates it
+// and allows forking, a second user continues from it in their own Session, and
+// stopping the share closes the link without disturbing the fork already made.
 func TestSessionShareFork(t *testing.T) {
 	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		t.Parallel()
 		const reader = "share-forker"
 		fixture := newInteractionFixture(t, harness, interactionTarget(t), startForkMemoryMock(t))
-		_, _, task := fixture.send(t, "What is 2+2?")
-		checkpoint := createCheckpoint(t, fixture.ctx, fixture.checkpoints, &apiv1.CreateCheckpointRequest{
-			SessionId: fixture.sessionID, RequestId: uuid.NewString(), ExpectedHeadTaskId: string(task.ID),
-		}).GetCheckpoint()
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"), 2*time.Minute)
-			defer cancel()
-			_, err := fixture.checkpoints.DeleteCheckpoint(ctx, &apiv1.DeleteCheckpointRequest{CheckpointId: checkpoint.GetId()})
-			if err != nil && status.Code(err) != codes.NotFound {
-				t.Errorf("delete checkpoint: %v", err)
-			}
-		})
+		fixture.send(t, "What is 2+2?")
 		// readerContext is the second user, holding token when it is not empty.
 		readerContext := func(token string) context.Context {
 			pairs := []string{"x-user-id", reader, a2atype.SvcParamVersion, string(a2atype.Version)}
@@ -105,39 +101,44 @@ func TestSessionShareFork(t *testing.T) {
 			}
 			return metadata.NewOutgoingContext(fixture.ctx, metadata.Pairs(pairs...))
 		}
-		share := func(forkCheckpointID string) *apiv1.CreateSessionShareResponse {
-			t.Helper()
-			created, err := fixture.sessions.CreateSessionShare(fixture.ctx, &apiv1.CreateSessionShareRequest{
-				SessionId: fixture.sessionID, ForkCheckpointId: forkCheckpointID,
-			})
-			require.NoError(t, err)
-			require.Equal(t, forkCheckpointID, created.GetShare().GetForkCheckpointId())
-			return created
-		}
 		forkRequest := func(token, requestID string) (*apiv1.Session, error) {
-			response, err := fixture.checkpoints.ForkSession(readerContext(token), &apiv1.ForkSessionRequest{
-				CheckpointId: checkpoint.GetId(), RequestId: requestID,
-			})
+			response, err := fixture.checkpoints.ForkSession(readerContext(token), &apiv1.ForkSessionRequest{RequestId: requestID})
 			return response.GetSession(), err
 		}
-		fork := func(token string) (*apiv1.Session, error) { return forkRequest(token, uuid.NewString()) }
-		readOnly, forkable, revoked := share(""), share(checkpoint.GetId()), share(checkpoint.GetId())
+		sharedTurns := func(token string) int {
+			t.Helper()
+			listed, err := fixture.client.ListTasks(readerContext(token), &a2apb.ListTasksRequest{Tenant: fixture.tenant, ContextId: fixture.sessionID})
+			require.NoError(t, err)
+			return len(listed.GetTasks())
+		}
 
-		_, err := fork(readOnly.GetToken())
-		require.Equal(t, codes.PermissionDenied, status.Code(err), "a read-only link must not fork: %v", err)
-		_, err = fork("")
-		require.Equal(t, codes.NotFound, status.Code(err), "another user's checkpoint is not found without a link: %v", err)
-		_, err = fixture.sessions.RevokeSessionShare(fixture.ctx, &apiv1.RevokeSessionShareRequest{ShareId: revoked.GetShare().GetId()})
+		created, err := fixture.sessions.CreateSessionShare(fixture.ctx, &apiv1.CreateSessionShareRequest{SessionId: fixture.sessionID, AllowFork: true})
 		require.NoError(t, err)
-		_, err = fork(revoked.GetToken())
-		require.Equal(t, codes.PermissionDenied, status.Code(err), "a revoked link must not fork: %v", err)
+		share, token := created.GetShare(), created.GetToken()
+		require.Equal(t, token, share.GetToken())
+		require.True(t, share.GetAllowFork())
+		_, err = fixture.sessions.CreateSessionShare(fixture.ctx, &apiv1.CreateSessionShareRequest{SessionId: fixture.sessionID})
+		require.Equal(t, codes.AlreadyExists, status.Code(err), "a Session has one share: %v", err)
+		// The state saved for the share is not one of the owner's snapshots.
+		checkpoints, err := fixture.checkpoints.ListCheckpoints(fixture.ctx, &apiv1.ListCheckpointsRequest{SessionId: fixture.sessionID})
+		require.NoError(t, err)
+		require.Empty(t, checkpoints.GetCheckpoints())
 
-		read, err := fixture.sessions.GetSession(readerContext(forkable.GetToken()), &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
+		// The conversation moves on; the link does not.
+		fixture.send(t, "What is 2+2?")
+		require.Equal(t, 1, sharedTurns(token), "a link shows nothing said after it was shared")
+		shares, err := fixture.sessions.ListSessionShares(fixture.ctx, &apiv1.ListSessionSharesRequest{SessionId: fixture.sessionID})
 		require.NoError(t, err)
-		require.Equal(t, checkpoint.GetId(), read.GetSession().GetShare().GetForkCheckpointId())
-		require.Equal(t, string(task.ID), read.GetSession().GetShare().GetForkHeadTaskId())
+		require.Len(t, shares.GetShares(), 1)
+		require.True(t, shares.GetShares()[0].GetOutOfDate())
+		read, err := fixture.sessions.GetSession(readerContext(token), &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
+		require.NoError(t, err)
+		require.True(t, read.GetShare().GetAllowFork())
+
+		// The reader forks from the point the link shows, not from where the
+		// conversation is now: the model mock refuses a fork that carries more.
 		readerRequest := uuid.NewString()
-		forked, err := forkRequest(forkable.GetToken(), readerRequest)
+		forked, err := forkRequest(token, readerRequest)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", reader), time.Minute)
@@ -151,29 +152,32 @@ func TestSessionShareFork(t *testing.T) {
 		require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, forked.GetState())
 		_, err = fixture.sessions.GetSession(fixture.ctx, &apiv1.GetSessionRequest{SessionId: forked.GetId()})
 		require.Equal(t, codes.NotFound, status.Code(err), "the fork belongs to the reader, not the owner: %v", err)
-
-		// The fork still starts from the checkpoint, so deleting it only hides it.
-		_, err = fixture.checkpoints.DeleteCheckpoint(fixture.ctx, &apiv1.DeleteCheckpointRequest{CheckpointId: checkpoint.GetId()})
+		retried, err := forkRequest(token, readerRequest)
 		require.NoError(t, err)
-		_, err = fixture.checkpoints.GetCheckpoint(fixture.ctx, &apiv1.GetCheckpointRequest{CheckpointId: checkpoint.GetId()})
-		require.Equal(t, codes.NotFound, status.Code(err))
-		read, err = fixture.sessions.GetSession(readerContext(forkable.GetToken()), &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
-		require.NoError(t, err, "the link still reads the conversation")
-		require.Empty(t, read.GetSession().GetShare().GetForkCheckpointId())
-		_, err = fork(forkable.GetToken())
-		require.Equal(t, codes.PermissionDenied, status.Code(err), "a link to a deleted checkpoint must not fork: %v", err)
+		require.Equal(t, forked.GetId(), retried.GetId(), "a repeated request answers with the fork it began")
 
-		// A retry of the reader's own request answers with their fork, whatever has
-		// become of the link since: read-only now, revoked, or not sent at all.
-		for name, token := range map[string]string{
-			"a link that no longer forks": forkable.GetToken(), "a revoked link": revoked.GetToken(), "no link": "",
-		} {
-			retried, err := forkRequest(token, readerRequest)
-			require.NoError(t, err, "retry with %s", name)
-			require.Equal(t, forked.GetId(), retried.GetId(), "retry with %s", name)
-		}
+		// Updating shows the later turn under the same link and keeps it forkable.
+		updated, err := fixture.sessions.UpdateSessionShare(fixture.ctx, &apiv1.UpdateSessionShareRequest{ShareId: share.GetId(), Refresh: true})
+		require.NoError(t, err)
+		require.Equal(t, token, updated.GetShare().GetToken(), "updating keeps the link")
+		require.True(t, updated.GetShare().GetAllowFork())
+		require.False(t, updated.GetShare().GetOutOfDate())
+		require.Equal(t, 2, sharedTurns(token))
 
-		// The reader continues without the link, from the state the checkpoint saved.
+		// Forbidding forks leaves the link readable.
+		updated, err = fixture.sessions.UpdateSessionShare(fixture.ctx, &apiv1.UpdateSessionShareRequest{ShareId: share.GetId(), AllowFork: new(false)})
+		require.NoError(t, err)
+		require.False(t, updated.GetShare().GetAllowFork())
+		require.Equal(t, 2, sharedTurns(token))
+		_, err = forkRequest(token, uuid.NewString())
+		require.Equal(t, codes.PermissionDenied, status.Code(err), "a read-only link must not fork: %v", err)
+
+		_, err = fixture.sessions.RevokeSessionShare(fixture.ctx, &apiv1.RevokeSessionShareRequest{ShareId: share.GetId()})
+		require.NoError(t, err)
+		_, err = fixture.sessions.GetSession(readerContext(token), &apiv1.GetSessionRequest{SessionId: fixture.sessionID})
+		require.Equal(t, codes.PermissionDenied, status.Code(err), "a stopped link opens nothing: %v", err)
+
+		// The reader continues without the link, from the state the share saved.
 		continued := &interactionFixture{ctx: readerContext(""), client: fixture.client, tenant: fixture.tenant, sessionID: forked.GetId(), contextID: forked.GetId()}
 		_, _, answer := continued.send(t, "What was the answer before the checkpoint?")
 		require.Equal(t, a2atype.TaskStateCompleted, answer.Status.State)

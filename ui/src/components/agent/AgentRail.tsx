@@ -174,13 +174,6 @@ export interface AgentRailProps {
    * ignore it — the list has already been re-read.
    */
   onDeleted?: (instance: AgentInstance) => void;
-  /**
-   * Opens the surface's own share dialog for the conversation it is showing.
-   *
-   * Only that surface knows the conversation's snapshots, which a link that lets
-   * people fork needs. A row for any other conversation opens its own dialog.
-   */
-  onShare?: () => void;
 }
 
 export function AgentRail({
@@ -194,7 +187,6 @@ export function AgentRail({
   autoTitle,
   onNewConversation,
   onDeleted,
-  onShare,
 }: AgentRailProps) {
   const theme = useTheme();
   const location = useLocation();
@@ -1267,7 +1259,6 @@ export function AgentRail({
                  * about the instance, not about the route.
                  */
                 isActive={location.pathname === href}
-                onShare={location.pathname === href ? onShare : undefined}
                 onDelete={deleteConversation}
                 onDuplicate={duplicateConversation}
                 isDeleting={deletingId === candidate.id}
@@ -1409,7 +1400,6 @@ function ConversationEntry({
   isTitleLoading,
   href,
   isActive,
-  onShare,
   onDelete,
   onDuplicate,
   isDeleting,
@@ -1424,8 +1414,6 @@ function ConversationEntry({
   isTitleLoading: boolean;
   href: string;
   isActive: boolean;
-  /** The open page's share dialog, when this row is the conversation it shows. */
-  onShare?: () => void;
   onDelete: (instance: AgentInstance, force: boolean) => void;
   /** Copies the conversation and opens the copy. */
   onDuplicate: (instance: AgentInstance) => void;
@@ -1707,7 +1695,7 @@ function ConversationEntry({
                 key: "share",
                 icon: <Share2 size={13} />,
                 label: "Share conversation",
-                onClick: () => (onShare ? onShare() : setSharing(true)),
+                onClick: () => setSharing(true),
               },
               {
                 key: "rename",

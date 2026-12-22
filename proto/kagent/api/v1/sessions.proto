@@ -27,6 +27,7 @@ service SessionService {
   rpc UpgradeSession(UpgradeSessionRequest) returns (UpgradeSessionResponse);
   rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
   rpc CreateSessionShare(CreateSessionShareRequest) returns (CreateSessionShareResponse);
+  rpc UpdateSessionShare(UpdateSessionShareRequest) returns (UpdateSessionShareResponse);
   rpc ListSessionShares(ListSessionSharesRequest) returns (ListSessionSharesResponse);
   rpc RevokeSessionShare(RevokeSessionShareRequest) returns (RevokeSessionShareResponse);
 }
@@ -59,19 +60,13 @@ message Session {
   // Output only. The Agent's latest successful revision, set only while the
   // Agent still exists and that revision differs from prepared_revision.
   string available_revision = 16;
-  // Output only. Set only when the call carries a share token, and describes
-  // what that share grants beyond reading.
-  SessionShareGrant share = 17;
 }
 
-// What a share token grants its holder on the shared Session.
+// What a share link grants its holder beyond reading the shared conversation.
 message SessionShareGrant {
-  // The checkpoint the holder may fork from. Empty means the share is
-  // read-only. The fields below are set only with it.
-  string fork_checkpoint_id = 1;
-  // The turn the fork checkpoint was taken at.
-  string fork_head_task_id = 2;
-  string fork_checkpoint_name = 3;
+  // The holder may continue the conversation in a Session of their own, with
+  // ForkSession.
+  bool allow_fork = 1;
 }
 
 message AgentProvenance {
@@ -102,6 +97,8 @@ message GetSessionRequest {
 
 message GetSessionResponse {
   Session session = 1;
+  // Set only when the call carries a share link.
+  SessionShareGrant share = 2;
 }
 
 message ListSessionsRequest {
@@ -158,37 +155,56 @@ message DeleteSessionResponse {
   Session session = 1;
 }
 
-// Grants read-only access to a session, including A2A get, list, and subscribe.
-// With fork_checkpoint_id it also lets the reader fork from that checkpoint.
+// Grants read-only access to a Session as it was when shared: its holder reads
+// the conversation up to shared_at through A2A get and list, and nothing the
+// owner adds afterwards until the share is refreshed. A Session has at most
+// one share.
 message SessionShare {
   string id = 1;
   string session_id = 2;
   google.protobuf.Timestamp created_at = 3;
-  // When the share's token stops granting access. Unset means never.
+  // When the share's link stops granting access. Unset means never.
   google.protobuf.Timestamp expires_at = 4;
-  // The checkpoint a reader may fork from. Empty means read-only, which a share
-  // also becomes once its checkpoint is deleted.
-  string fork_checkpoint_id = 5;
+  // The holder may also continue the conversation, from the point it was
+  // shared at, in a Session of their own.
+  bool allow_fork = 5;
+  // The link's secret, sent as the X-Share-Token header. Returned to the owner.
+  string token = 6;
+  // When the shared conversation was last captured.
+  google.protobuf.Timestamp shared_at = 7;
+  // Output only. The conversation has turns the share does not show.
+  bool out_of_date = 8;
 }
 
 message CreateSessionShareRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
-  // How long the share's token grants access, from its creation. Unset takes the
+  // How long the share's link grants access, from its creation. Unset takes the
   // controller's maximum share lifetime; without one, the share grants access
   // until it is revoked or the session deleted.
   google.protobuf.Duration ttl = 2 [(buf.validate.field).duration.gt = {}];
-  // A ready volume checkpoint of this session, owned by the caller, that readers
-  // may fork from. Unset creates a read-only share.
-  string fork_checkpoint_id = 3 [(buf.validate.field) = {
-    ignore: IGNORE_IF_ZERO_VALUE
-    string: {uuid: true}
-  }];
+  // Lets the holder continue the conversation in a Session of their own. The
+  // Session must then be at rest, so its state can be saved for them.
+  bool allow_fork = 3;
 }
 
 message CreateSessionShareResponse {
   SessionShare share = 1;
-  // Returned only when the share is created.
+  // The link's secret; the same value as share.token.
   string token = 2;
+}
+
+// Changes a Session's share without changing its link.
+message UpdateSessionShareRequest {
+  string share_id = 1 [(buf.validate.field).string.uuid = true];
+  // Captures the conversation again, so the share shows its latest finished turn.
+  bool refresh = 2;
+  // Whether the holder may continue the conversation. Unset leaves it as it is.
+  // Allowing it requires a share that is not out of date, or refresh.
+  optional bool allow_fork = 3;
+}
+
+message UpdateSessionShareResponse {
+  SessionShare share = 1;
 }
 
 message ListSessionSharesRequest {

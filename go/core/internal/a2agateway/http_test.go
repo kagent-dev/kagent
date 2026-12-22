@@ -52,7 +52,7 @@ type httpTestShares struct {
 
 func (s *httpTestShares) GetSessionShareByTokenHash(_ context.Context, digest []byte) (*database.ResolvedSessionShare, error) {
 	s.digest = digest
-	return &database.ResolvedSessionShare{Share: &apiv1.SessionShare{SessionId: s.sessionID}, OwnerUserID: "owner"}, s.err
+	return &database.ResolvedSessionShare{Share: &apiv1.SessionShare{SessionId: s.sessionID}, OwnerUserID: "owner", HistoryID: gatewayTestShareHistoryID}, s.err
 }
 
 func newHTTPTestServer(t *testing.T, store *gatewayTestStore, authorizer auth.Authorizer, shares *httpTestShares) (*httptest.Server, *gatewayTestRuntime) {
@@ -422,13 +422,14 @@ func TestGatewayReadOnlySharesAcrossTransports(t *testing.T) {
 					subscriptionEvents := 0
 					for _, err := range transport.SubscribeToTask(t.Context(), params, &a2atype.SubscribeToTaskRequest{Tenant: gatewayTestAgent, ID: "task"}) {
 						subscriptionEvents++
-						if test.canRead {
-							require.NoError(t, err)
-						} else {
-							require.Error(t, err)
-						}
+						// A share shows the conversation as it was shared: no holder
+						// follows the live one.
+						require.Error(t, err)
 					}
 					require.Equal(t, 1, subscriptionEvents)
+					if test.canRead {
+						require.Equal(t, gatewayTestShareHistoryID, store.shareHistoryID)
+					}
 					digest := sha256.Sum256([]byte("share"))
 					require.Equal(t, digest[:], shares.digest)
 					_, err = transport.CancelTask(t.Context(), params, &a2atype.CancelTaskRequest{Tenant: gatewayTestAgent, ID: "task"})

@@ -26,6 +26,10 @@ const (
 	// already hidden.
 	cleanupInterval = time.Minute
 	cleanupPageSize = 100
+	// unsharedGrace is how long a checkpoint saved for a share may go without a
+	// share naming it before it is removed. Making a share takes well under a
+	// minute; the margin covers a slow snapshot.
+	unsharedGrace = 10 * time.Minute
 	// cleanupTimeout bounds one checkpoint's Substrate and database calls so a
 	// stuck one cannot hold up the rest of the pass.
 	cleanupTimeout = 30 * time.Second
@@ -34,11 +38,13 @@ const (
 type cleanupStore interface {
 	removalStore
 	ListDeletingSessionCheckpoints(context.Context, string, int) ([]database.DeletingSessionCheckpoint, error)
+	DiscardUnsharedCheckpoints(context.Context, time.Duration, int) (int, error)
 }
 
 // CleanupWorker removes the tag and row of checkpoints whose owner deleted them
 // while a fork still started from them, once no fork does. It also finishes a
-// deletion whose tag removal failed and was never retried.
+// deletion whose tag removal failed and was never retried, and removes
+// checkpoints saved for a share that was never stored.
 type CleanupWorker struct {
 	store    cleanupStore
 	tags     removalTags
@@ -79,6 +85,10 @@ func (w *CleanupWorker) Start(ctx context.Context) error {
 // sweep visits every removable checkpoint once. A checkpoint that fails is left
 // for the next pass and does not stop the ones after it.
 func (w *CleanupWorker) sweep(ctx context.Context) {
+	// Before listing, so what it discards is removed in this same pass.
+	if _, err := w.store.DiscardUnsharedCheckpoints(ctx, unsharedGrace, cleanupPageSize); err != nil && ctx.Err() == nil {
+		logging.FromContext(ctx).ErrorContext(ctx, "discard unshared checkpoints", "error", err)
+	}
 	var afterID string
 	var pending int64
 	for ctx.Err() == nil {

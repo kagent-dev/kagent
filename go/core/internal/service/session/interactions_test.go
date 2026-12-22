@@ -31,6 +31,8 @@ type interactionTestStore struct {
 	taskReads   int
 	dispatchErr error
 	reservedIDs []string
+	// shareHistoryIDs records each read of a share's copy of a conversation.
+	shareHistoryIDs []string
 }
 
 func (s *interactionTestStore) ReserveSessionDispatch(_ context.Context, _ string, _ uuid.UUID, initialMessageID string) error {
@@ -184,6 +186,19 @@ func (s *interactionTestStore) GetSessionTask(context.Context, string, string, *
 	return s.task, nil
 }
 
+// A share's holder reads the share's copy of the conversation.
+func (s *interactionTestStore) GetSessionShareTask(_ context.Context, historyID, _ string, _ *int) (*a2atype.Task, error) {
+	s.taskReads++
+	s.shareHistoryIDs = append(s.shareHistoryIDs, historyID)
+	return s.task, nil
+}
+
+func (s *interactionTestStore) ListSessionShareTasks(_ context.Context, historyID, _ string, _ a2atype.TaskState, _ *time.Time, _ int, _ *int) ([]*a2atype.Task, int, error) {
+	s.taskReads++
+	s.shareHistoryIDs = append(s.shareHistoryIDs, historyID)
+	return []*a2atype.Task{s.task}, 1, nil
+}
+
 func (s *interactionTestStore) ListAgentTasks(context.Context, []string, string, a2atype.TaskState, *time.Time, int, *int) ([]*a2atype.Task, int, error) {
 	s.taskReads++
 	return []*a2atype.Task{s.task}, 1, nil
@@ -231,6 +246,9 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 	for _, operation := range []struct {
 		name string
 		verb auth.Verb
+		// live marks a read of the conversation as it is now, which a share's
+		// holder never gets: they read it as it was shared.
+		live bool
 		call func(context.Context, *InteractionService, types.NamespacedName) error
 	}{
 		{name: "settled task", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
@@ -265,18 +283,18 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 			_, err := s.CreateTaskPushConfig(ctx, agent, &a2atype.PushConfig{TaskID: "task", ID: "callback", URL: "https://receiver.example/callback", Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}})
 			return err
 		}},
-		{name: "push get", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push get", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.GetTaskPushConfig(ctx, agent, &a2atype.GetTaskPushConfigRequest{TaskID: "task", ID: "callback"})
 			return err
 		}},
-		{name: "push list", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push list", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.ListTaskPushConfigs(ctx, agent, &a2atype.ListTaskPushConfigRequest{TaskID: "task"})
 			return err
 		}},
 		{name: "push delete", verb: auth.VerbDelete, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			return s.DeleteTaskPushConfig(ctx, agent, &a2atype.DeleteTaskPushConfigRequest{TaskID: "task", ID: "callback"})
 		}},
-		{name: "subscribe", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "subscribe", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, _, err := s.PrepareTaskSubscription(ctx, agent, &a2atype.SubscribeToTaskRequest{ID: "task"})
 			return err
 		}},
@@ -321,7 +339,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 				service := NewInteractionService(tasks, nil, NewService(sessionStore, authorizer, nil), nil, false, false)
 				want := test.want
 				_, shared := auth.ShareContextFrom(test.ctx)
-				if shared && operation.verb != auth.VerbGet {
+				if shared && (operation.verb != auth.VerbGet || operation.live) {
 					want = a2atype.ErrUnauthorized
 				}
 				// No A2A SDK tenant or interceptor is installed for this call.
