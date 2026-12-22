@@ -15,6 +15,7 @@ import { ReturnBackLink } from "@/components/form/BackLink";
 import { useGoBack } from "@/router/backLink";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
+import { TLSPassthroughTable } from "@/components/egress-policy-form/TLSPassthroughTable";
 import {
   apiClient,
   isNotFound,
@@ -48,7 +49,9 @@ function RuleDetails({ rule, number, testId }: { rule: EgressRule; number: numbe
       ? egressCopy.auth.actorJwt
       : rule.credentialProvider
         ? egressCopy.auth.credentialProvider
-        : egressCopy.auth.none;
+        : rule.tokenExchange
+          ? egressCopy.auth.tokenExchange
+          : egressCopy.auth.none;
   const lifetime = rule.actorJwt?.expirationSeconds;
   const items: DescriptionsProps["items"] = [
     { key: "credential", label: egressCopy.destinationColumns.credential, children: <Tag>{credential}</Tag> },
@@ -85,6 +88,20 @@ function RuleDetails({ rule, number, testId }: { rule: EgressRule; number: numbe
               lifetime === undefined
                 ? egressCopy.details.defaultLifetime(durationLabel(DEFAULT_LIFETIME_SECONDS))
                 : durationLabel(lifetime),
+          },
+        ]
+      : []),
+    ...(rule.tokenExchange
+      ? [
+          { key: "tokenUrl", label: egressCopy.form.tokenUrl, children: <Text css={mono}>{rule.tokenExchange.tokenUrl}</Text> },
+          {
+            key: "subjectAudiences",
+            label: egressCopy.form.subjectAudiences,
+            children: (
+              <Space size={4} wrap>
+                {rule.tokenExchange.subjectActorJwt.audiences.map((audience) => <Tag key={audience} css={mono}>{audience}</Tag>)}
+              </Space>
+            ),
           },
         ]
       : []),
@@ -266,6 +283,15 @@ export function EgressPolicyDetailsPage() {
             ) : (
               <Skeleton active paragraph={{ rows: 3 }} data-testid="egress-policy-loading" />
             )}
+          </Card>
+        ) : null}
+
+        {policy.data?.resource.spec.tlsPassthrough?.length ? (
+          <Card title={egressCopy.details.tlsPassthrough} data-testid="egress-policy-tls-passthrough">
+            <Text css={{ display: "block", marginBottom: theme.space(3), color: theme.color.textMuted }}>
+              {egressCopy.details.tlsPassthroughHelp}
+            </Text>
+            <TLSPassthroughTable entries={policy.data.resource.spec.tlsPassthrough} />
           </Card>
         ) : null}
 

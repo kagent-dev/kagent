@@ -1859,7 +1859,7 @@ function admittedEgressPolicy(
   const name = requireOptionalName("egress policy", ref?.name);
   if (!name) throw new ConnectError("EgressPolicy name is required", Code.InvalidArgument);
   const resource = value as unknown as EgressPolicyResource | undefined;
-  const spec = { destinations: resource?.spec?.destinations ?? [] };
+  const spec = { ...resource?.spec, destinations: resource?.spec?.destinations ?? [] };
   const problems = [...specProblems(spec), ...spec.destinations.flatMap(destinationProblems)];
   if (problems.length > 0) {
     throw new ConnectError(`EgressPolicy.api.kagent.dev "${name}" is invalid: ${problems.join(" ")}`, Code.InvalidArgument);

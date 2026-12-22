@@ -45,7 +45,7 @@ func TestCompileActorJWTCredentials(t *testing.T) {
 	token := &v1alpha3.ActorJWT{Audiences: []string{"service"}}
 	input := credentialInput(v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderAnthropic, ActorJWT: token})
 	input.Root.MCPTools = []ResolvedMCPTool{{Server: &v1alpha3.RemoteMCPServer{Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.example.com/tools", ActorJWT: token}}}}
-	placeholder, err := ActorJWTEnvironment(input.Root.ResolvedModelConfig)
+	placeholder, err := GatewayCredentialEnvironment(input.Root.ResolvedModelConfig)
 	require.NoError(t, err)
 	environment, bindings, passthrough, err := CompileCredentials(input, nil, []corev1.EnvVar{placeholder})
 	require.NoError(t, err)

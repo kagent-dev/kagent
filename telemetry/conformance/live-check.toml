@@ -40,17 +40,18 @@ when = '''
 '''
 signal = "gen_ai.invoke_agent.internal"
 
+# The conventions report a workflow or a framework runner as an agent invocation.
 [[live-check.matchers]]
 id = "match.gen_ai.invoke_workflow"
 sample_type = "span"
-when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] == "invoke_workflow"'
-signal = "gen_ai.invoke_workflow.internal"
+when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] in ["invoke_workflow", "invoke_runner"]'
+signal = "gen_ai.invoke_agent.internal"
 
 [[live-check.matchers]]
 id = "match.gen_ai.execute_tool"
 sample_type = "span"
 when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] == "execute_tool"'
-signal = "gen_ai.execute_tool.internal"
+signal = "gen_ai.execute_tool"
 
 [[live-check.matchers]]
 id = "match.gen_ai.inference"
@@ -64,7 +65,7 @@ signal = "gen_ai.client.inference"
 [[live-check.matchers]]
 id = "match.kagent.request"
 sample_type = "span"
-when = '"a2a.task.id" in attributes || "gen_ai.conversation.id" in attributes || "a2a.method" in attributes'
+when = '"a2a.task.id" in attributes || "gen_ai.conversation.id" in attributes || "a2a.method.name" in attributes'
 attribute_groups = ["kagent.request"]
 
 [[live-check.matchers]]
@@ -107,10 +108,26 @@ exclude = ["not_stable", "opt_in_attribute_not_present"]
 signal_type = "resource"
 exclude = ["unexpected_attribute"]
 
-# Expected findings. Each names the upstream issue that removes it.
+# Expected findings. Each names the upstream issue or change behind it.
 
 # The Go ADK writes gcp.vertex.agent.event_id and invocation_id, and its
 # legacy payload keys only under the legacy schema (google/adk-go#1635).
 [[live-check.finding_level_overrides]]
 sample_names = ["gcp.vertex.agent.*"]
+level = "information"
+
+# otelgrpc v0.72.0 writes rpc.response.status_code, which core conventions
+# v1.45.0 renamed to rpc.status_code. v0.73.0 writes the new name
+# (open-telemetry/opentelemetry-go-contrib#10343).
+[[live-check.finding_level_overrides]]
+ids = ["deprecated"]
+sample_names = ["rpc.response.status_code"]
+level = "information"
+
+# The Go ADK names its invoke_workflow span with gen_ai.workflow.name, which
+# conventions v0.1.0 replaced with gen_ai.agent.name
+# (open-telemetry/semantic-conventions-genai#571).
+[[live-check.finding_level_overrides]]
+ids = ["deprecated"]
+sample_names = ["gen_ai.workflow.name"]
 level = "information"

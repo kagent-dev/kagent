@@ -22,6 +22,7 @@ import (
 
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestSessionModelStreamingDisabled(t *testing.T) {
@@ -45,8 +46,8 @@ func TestSessionModelStreamingDisabled(t *testing.T) {
 				}
 				return nil
 			})
-			kube := interactionKubeClient(t)
-			model := createInteractionModel(t, kube, reachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "non-streaming"})
+			kube := e2efixture.KubeClient(t)
+			model := e2efixture.CreateOpenAIModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), map[string]string{"X-Kagent-E2E-Model": "non-streaming"})
 			before := model.DeepCopy()
 			model.Spec.Stream = new(false)
 			model.Spec.OpenAI.APIFormat = new(format)
@@ -62,14 +63,14 @@ func TestSessionModelStreamingDisabled(t *testing.T) {
 			createAndWaitInteractionTemplate(t, harness, kube, template)
 			fixture := newInteractionFixtureForTemplate(t, harness, target, template.Name)
 			_, _, task := fixture.send(t, "What is 2+2?")
-			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-			require.Contains(t, taskText(task), "The answer is 4.")
+			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+			require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 
 			// A2A clients can still receive task events when model tokens are not streamed.
 			streamed := sendStreaming(t, fixture, "What is 3+3?")
 			require.Equal(t, a2atype.TaskStateCompleted, streamed.state, streamed.failureText)
 			require.Contains(t, streamed.text, "The answer is 6.")
-			require.Contains(t, taskText(getTask(t, fixture, streamed.taskID)), "The answer is 6.")
+			require.Contains(t, e2efixture.TaskText(getTask(t, fixture, streamed.taskID)), "The answer is 6.")
 			require.Len(t, recorder.Requests("X-Kagent-E2E-Model", "non-streaming"), 2)
 		})
 	}
@@ -94,8 +95,8 @@ func TestSessionCompletesAfterDisconnect(t *testing.T) {
 			}
 		})
 		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
-		fixture := newInteractionFixture(t, harness, interactionTarget(t), reachableModelURL(t, recorder.URL))
-		_, request := newMessageRequest(t, "What is 2+2?")
+		fixture := newInteractionFixture(t, harness, interactionTarget(t), e2efixture.ReachableModelURL(t, recorder.URL))
+		_, request := e2efixture.NewMessageRequest(t, "What is 2+2?")
 		request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 		ctx, disconnect := context.WithCancel(fixture.ctx)
 		defer disconnect()
@@ -129,7 +130,7 @@ func TestSessionCompletesAfterDisconnect(t *testing.T) {
 		require.NoError(t, err)
 		waitForTaskState(t, reconnected, a2atype.TaskStateCompleted)
 		assertTaskStreamClosed(t, reconnected)
-		require.Contains(t, taskText(getTask(t, fixture, a2atype.TaskID(taskID))), "The answer is 4.")
+		require.Contains(t, e2efixture.TaskText(getTask(t, fixture, a2atype.TaskID(taskID))), "The answer is 4.")
 	})
 }
 
@@ -150,15 +151,15 @@ func TestSessionStreamingResumeAndPersistence(t *testing.T) {
 			t.Fatalf("streamed mock response = %q, want The answer is 4.", streamed.text)
 		}
 		first := getTask(t, fixture, streamed.taskID)
-		if first.Status.State != a2atype.TaskStateCompleted || !strings.Contains(taskText(first), "The answer is 4.") {
-			t.Fatalf("persisted first task state = %s, text = %q", first.Status.State, taskText(first))
+		if first.Status.State != a2atype.TaskStateCompleted || !strings.Contains(e2efixture.TaskText(first), "The answer is 4.") {
+			t.Fatalf("persisted first task state = %s, text = %q", first.Status.State, e2efixture.TaskText(first))
 		}
 
 		_, _, resumed := fixture.send(t, "What is 3+3?")
 		if resumed.Status.State != a2atype.TaskStateCompleted {
-			t.Fatalf("resumed mock task state = %s, text = %q, want COMPLETED", resumed.Status.State, taskText(resumed))
+			t.Fatalf("resumed mock task state = %s, text = %q, want COMPLETED", resumed.Status.State, e2efixture.TaskText(resumed))
 		}
-		if text := taskText(resumed); !strings.Contains(text, "The answer is 6.") {
+		if text := e2efixture.TaskText(resumed); !strings.Contains(text, "The answer is 6.") {
 			t.Fatalf("resumed mock response = %q, want The answer is 6.", text)
 		}
 		assertTaskHistory(t, fixture, first.ID, resumed.ID)
@@ -192,7 +193,7 @@ func sendStreamingMessageWithRetry(ctx context.Context, client a2apb.A2AServiceC
 			attemptCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			stream, err := client.SendStreamingMessage(attemptCtx, request)
-			if sendNotAccepted(err) {
+			if e2efixture.SendNotAccepted(err) {
 				return false, nil
 			}
 			if err != nil {
@@ -201,7 +202,7 @@ func sendStreamingMessageWithRetry(ctx context.Context, client a2apb.A2AServiceC
 			received := false
 			for {
 				response, err := stream.Recv()
-				if !received && response == nil && sendNotAccepted(err) {
+				if !received && response == nil && e2efixture.SendNotAccepted(err) {
 					return false, nil
 				}
 				if errors.Is(err, io.EOF) {
@@ -221,7 +222,7 @@ func sendStreamingMessageWithRetry(ctx context.Context, client a2apb.A2AServiceC
 
 func sendStreaming(t *testing.T, fixture *interactionFixture, text string) streamResult {
 	t.Helper()
-	_, request := newMessageRequest(t, text)
+	_, request := e2efixture.NewMessageRequest(t, text)
 	request.Tenant, request.Message.ContextId = fixture.tenant, fixture.sessionID
 	var result streamResult
 	var output strings.Builder

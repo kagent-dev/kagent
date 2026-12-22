@@ -18,6 +18,7 @@ import (
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestSandboxAgentMCP(t *testing.T) {
@@ -26,7 +27,7 @@ func TestSandboxAgentMCP(t *testing.T) {
 	image := kagentenv.E2ERuntimeImage.Get()
 	require.NotEmpty(t, image, "KAGENT_E2E_RUNTIME_IMAGE must be set to a digest-pinned Go ADK image")
 	f := newSandboxFixture(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	server := &v1alpha3.RemoteMCPServer{}
 	require.NoError(t, kube.Get(f.ctx, ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: "kagent-api"}, server), "Helm must install the kagent-api RemoteMCPServer")
 	prepared := f.create(t, 5*time.Minute)
@@ -40,7 +41,7 @@ func TestSandboxAgentMCP(t *testing.T) {
 	}
 	require.NoError(t, kube.Create(f.ctx, harness))
 	t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), harness)) })
-	cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_mcp_agent.json", interactionMocks)
+	cfg, err := mockllm.LoadConfigFromFile("mocks/invoke_mcp_agent.json", e2efixture.Mocks)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(`{"role":"user","content":"Create a scratch sandbox."}`), &cfg.OpenAI[0].Match.Message))
 	arguments, err := json.Marshal(struct {
@@ -56,7 +57,7 @@ func TestSandboxAgentMCP(t *testing.T) {
 	cfg.OpenAI[1].Response.Choices[0].Message.Content = "Created the scratch sandbox."
 	model := &v1alpha3.ModelConfig{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "scratch-model-", Namespace: f.template.Namespace},
-		Spec:       v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4.1-mini", OpenAI: &v1alpha3.OpenAIConfig{BaseURL: reachableModelURL(t, startMockLLMConfig(t, cfg))}},
+		Spec:       v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4.1-mini", OpenAI: &v1alpha3.OpenAIConfig{BaseURL: e2efixture.ReachableModelURL(t, e2efixture.StartMockLLM(t, cfg))}},
 	}
 	require.NoError(t, kube.Create(f.ctx, model))
 	t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), model)) })
@@ -67,8 +68,8 @@ func TestSandboxAgentMCP(t *testing.T) {
 			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{Server: v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name}, Tools: []string{"create_sandbox"}}}},
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.Name)
-	conn := newControllerConn(t, target)
+	e2efixture.CreateAgent(t, kube, template, harness.Name)
+	conn := e2efixture.Conn(t, target)
 	instances := apiv1.NewSessionServiceClient(conn)
 	created, err := instances.CreateSession(f.ctx, &apiv1.CreateSessionRequest{
 		Agent: &apiv1.ResourceReference{Namespace: template.Namespace, Name: template.Name}, RequestId: uuid.NewString(),
@@ -77,13 +78,13 @@ func TestSandboxAgentMCP(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(f.ctx), time.Minute)
 		defer cancel()
-		err := deleteIdleSession(ctx, instances, created.Session.Id)
+		err := e2efixture.DeleteIdleSession(ctx, instances, created.Session.Id)
 		require.NoError(t, err)
 	})
 	agent := &interactionFixture{ctx: metadata.AppendToOutgoingContext(f.ctx, a2atype.SvcParamVersion, string(a2atype.Version)), client: a2apb.NewA2AServiceClient(conn), tenant: template.Namespace + "/" + template.Name, sessionID: created.Session.Id, contextID: created.Session.ContextId}
 	_, _, task := agent.send(t, "Create a scratch sandbox.")
-	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", taskText(task))
-	require.Contains(t, taskText(task), "Created the scratch sandbox")
+	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, "%s", e2efixture.TaskText(task))
+	require.Contains(t, e2efixture.TaskText(task), "Created the scratch sandbox")
 	owned, err := f.client.ListSandboxes(f.ctx, &apiv1.ListSandboxesRequest{SandboxTemplate: f.template})
 	require.NoError(t, err)
 	require.Len(t, owned.Sandboxes, 1, "MCP must create a sandbox for the invoking user")

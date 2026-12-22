@@ -26,7 +26,9 @@ var (
 // genAIMetrics are the GenAI metrics of a harness turn, recorded with the spans kagent writes.
 type genAIMetrics struct {
 	// agent is empty when the runtime has no agent name, so the label is left out.
-	agent                                           []attribute.KeyValue
+	agent []attribute.KeyValue
+	// invocation adds the invoke_agent operation to agent, for the call counts.
+	invocation                                      []attribute.KeyValue
 	inferenceDuration, toolDuration                 metric.Float64Histogram
 	inputPerCall, outputPerCall                     metric.Int64Histogram
 	input, output, cacheRead, cacheWrite, reasoning metric.Int64Counter
@@ -126,6 +128,9 @@ func newGenAIMetrics(meter metric.Meter, agentName string) (genAIMetrics, error)
 	if agentName != "" {
 		metrics.agent = []attribute.KeyValue{attribute.String(tracing.AttributeAgentName, agentName)}
 	}
+	metrics.invocation = append(
+		[]attribute.KeyValue{attribute.String(tracing.AttributeOperationName, tracing.OperationInvokeAgent)},
+		metrics.agent...)
 	return metrics, errors.Join(errs...)
 }
 
@@ -189,11 +194,14 @@ func (m genAIMetrics) addTokens(ctx context.Context, event runtime.ModelCall, at
 		{m.output, event.OutputTokens},
 		{m.cacheRead, event.CacheReadTokens},
 		{m.cacheWrite, event.CacheWriteTokens},
-		{m.reasoning, event.ReasoningOutputTokens},
 	} {
 		if u.count > 0 {
 			u.counter.Add(ctx, u.count, usage)
 		}
+	}
+	// The conventions give the reasoning counter no modality.
+	if event.ReasoningOutputTokens > 0 {
+		m.reasoning.Add(ctx, event.ReasoningOutputTokens, metric.WithAttributes(attributes...))
 	}
 }
 
@@ -210,9 +218,9 @@ func (m genAIMetrics) recordTool(ctx context.Context, tool pendingTool, end time
 // recordInvocation adds the agent's own model and tool calls of one segment.
 // ctx carries the invoke_agent span.
 func (m genAIMetrics) recordInvocation(ctx context.Context, inferenceCalls, toolCalls int64) {
-	agent := metric.WithAttributes(m.agent...)
-	m.inferenceCalls.Record(ctx, inferenceCalls, agent)
-	m.toolCalls.Record(ctx, toolCalls, agent)
+	invocation := metric.WithAttributes(m.invocation...)
+	m.inferenceCalls.Record(ctx, inferenceCalls, invocation)
+	m.toolCalls.Record(ctx, toolCalls, invocation)
 }
 
 func withError(attributes []attribute.KeyValue, errorType string) metric.MeasurementOption {
