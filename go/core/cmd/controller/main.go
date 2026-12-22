@@ -27,9 +27,9 @@ import (
 	"syscall"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
-	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/pkg/app"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth/providers"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
@@ -108,9 +108,9 @@ func run(path string, check bool, level string) error {
 func controllerAuthenticator(mode, userIDClaim string) (auth.AuthProvider, error) {
 	switch mode {
 	case "insecure":
-		return &authimpl.InsecureAuthenticator{}, nil
+		return providers.NewInsecure(), nil
 	case "trusted-proxy":
-		return app.NewTrustedProxyAuthenticator(userIDClaim), nil
+		return providers.NewTrustedProxy(userIDClaim), nil
 	default:
 		return nil, fmt.Errorf("unsupported server.auth.mode %q", mode)
 	}

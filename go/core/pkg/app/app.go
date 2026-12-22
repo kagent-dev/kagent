@@ -71,6 +71,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth/providers"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
@@ -88,7 +89,7 @@ import (
 // every service that takes one — so a library consumer cannot narrow where
 // its own policy applies.
 type Options struct {
-	// Authenticator identifies the caller. Nil selects InsecureAuthenticator,
+	// Authenticator identifies the caller. Nil selects providers.NewInsecure,
 	// which admits every request.
 	Authenticator auth.AuthProvider
 	// Authorizer decides what an identified caller may do and which collection
@@ -136,20 +137,12 @@ type Options struct {
 	EgressPolicyCompilers []egresspolicy.Compiler
 }
 
-// NewTrustedProxyAuthenticator returns the controller's trusted-proxy authenticator
-// for use with Options.Authenticator. The user ID claim defaults to "sub".
-// The proxy must verify bearer tokens and prevent direct access to the controller
-// because the authenticator reads claims without verifying signatures.
-func NewTrustedProxyAuthenticator(userIDClaim string) auth.AuthProvider {
-	return authimpl.NewProxyAuthenticator(userIDClaim)
-}
-
 // resolve substitutes core's defaults for whichever components the caller left
 // nil. It never returns a nil component, so callers do not have to check.
 func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
 	authenticator := o.Authenticator
 	if authenticator == nil {
-		authenticator = &authimpl.InsecureAuthenticator{}
+		authenticator = providers.NewInsecure()
 	}
 	authorizer := o.Authorizer
 	if authorizer == nil {
