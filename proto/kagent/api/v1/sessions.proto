@@ -59,6 +59,17 @@ message Session {
   // Output only. The Agent's latest successful revision, set only while the
   // Agent still exists and that revision differs from prepared_revision.
   string available_revision = 16;
+  // Output only. Latest summary of the conversation, written by the control
+  // plane. Stale once a newer message arrives than its generated_at.
+  SessionRecap recap = 17;
+  // Output only. A recap is being generated. Set only on a GetSession call
+  // with request_recap.
+  bool recap_pending = 18;
+}
+
+message SessionRecap {
+  string text = 1;
+  google.protobuf.Timestamp generated_at = 2;
 }
 
 message AgentProvenance {
@@ -85,6 +96,9 @@ message CreateSessionResponse {
 
 message GetSessionRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
+  // Queues a recap when the stored one is missing or stale, and reports
+  // recap_pending. Needs only read access; a no-op when summaries are off.
+  bool request_recap = 2;
 }
 
 message GetSessionResponse {

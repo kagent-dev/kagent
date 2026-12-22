@@ -854,3 +854,57 @@ func TestServiceCanonicalizesSessionAndShareIdentities(t *testing.T) {
 		}
 	}
 }
+
+type recapRequesterFunc func(context.Context, string) (bool, error)
+
+func (f recapRequesterFunc) RequestSessionRecap(ctx context.Context, id string) (bool, error) {
+	return f(ctx, id)
+}
+
+func TestServiceGetRequestingRecap(t *testing.T) {
+	sessionID := "11111111-1111-4111-8111-111111111111"
+
+	t.Run("Given summaries off, when a reader asks for a recap, assert that the session is returned without pending work", func(t *testing.T) {
+		service := NewService(&serviceTestStore{}, serviceTestAuthorizer{}, serviceTestWorkflow{})
+		session, err := service.GetRequestingRecap(serviceTestContext("alice"), sessionID)
+		require.NoError(t, err)
+		require.Equal(t, sessionID, session.GetId())
+		require.False(t, session.GetRecapPending())
+	})
+
+	t.Run("Given summaries on, when a reader asks for a recap, assert that read access suffices, the recap is pending and the worker woken", func(t *testing.T) {
+		authorizer := &recordingAuthorizer{}
+		wake := make(chan struct{}, 1)
+		var requested []string
+		recaps := recapRequesterFunc(func(_ context.Context, id string) (bool, error) {
+			requested = append(requested, id)
+			return true, nil
+		})
+		service := NewService(&serviceTestStore{}, authorizer, serviceTestWorkflow{}, WithSessionSummaries(recaps, wake))
+		session, err := service.GetRequestingRecap(serviceTestContext("alice"), sessionID)
+		require.NoError(t, err)
+		require.True(t, session.GetRecapPending())
+		require.Equal(t, []string{sessionID}, requested)
+		require.Equal(t, auth.VerbGet, authorizer.verb)
+		require.Len(t, wake, 1)
+	})
+
+	t.Run("Given a current recap, when a reader asks for one, assert that nothing is pending and the worker is not woken", func(t *testing.T) {
+		wake := make(chan struct{}, 1)
+		recaps := recapRequesterFunc(func(context.Context, string) (bool, error) { return false, nil })
+		service := NewService(&serviceTestStore{}, serviceTestAuthorizer{}, serviceTestWorkflow{}, WithSessionSummaries(recaps, wake))
+		session, err := service.GetRequestingRecap(serviceTestContext("alice"), sessionID)
+		require.NoError(t, err)
+		require.False(t, session.GetRecapPending())
+		require.Empty(t, wake)
+	})
+
+	t.Run("Given an unauthorized reader, when it asks for a recap, assert that no work is requested", func(t *testing.T) {
+		called := false
+		recaps := recapRequesterFunc(func(context.Context, string) (bool, error) { called = true; return true, nil })
+		service := NewService(&serviceTestStore{}, serviceTestAuthorizer{err: errors.New("denied")}, serviceTestWorkflow{}, WithSessionSummaries(recaps, make(chan struct{}, 1)))
+		_, err := service.GetRequestingRecap(serviceTestContext("alice"), sessionID)
+		require.True(t, serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied))
+		require.False(t, called)
+	})
+}

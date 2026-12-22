@@ -3417,6 +3417,48 @@ refinements:
     requirement_level: recommended
     stability: development
     unit: "{resume}"
+  - attributes:
+    - brief: \u003e-
+        What prompted a work claim, either initial discovery or continued backlog
+        processing.
+      key: kagent.worker.trigger
+      provenance:
+        path: telemetry/registry/kagent.yaml
+      requirement_level: required
+      stability: development
+      type:
+        members:
+        - brief: A local task settlement signal.
+          id: signal
+          stability: development
+          value: signal
+        - brief: The idle recovery timer expired.
+          id: recovery
+          stability: development
+          value: recovery
+        - brief: The initial processing pass after worker startup.
+          id: startup
+          stability: development
+          value: startup
+        - brief: A scheduled recheck for pending work or an earlier error.
+          id: retry
+          stability: development
+          value: retry
+        - brief: A follow-on claim, including worker handoffs and freed delivery capacity.
+          id: backlog
+          stability: development
+          value: backlog
+    brief: Number of session title and recap attempts claimed.
+    id: kagent.session.summary.claimed
+    instrument: counter
+    name: kagent.session.summary.claimed
+    note: |
+      A synchronous integer counter incremented before the model call. Each returned claim adds one, even if processing later fails; retries count as separate attempts. Every trigger series is initialized to zero at worker startup. Empty scans and failed claim requests add nothing. Triggers follow kagent.push.delivery.claimed. Session, summary kind, and error identities are excluded.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: "{attempt}"
   spans:
   - attributes:
     - brief: The name of the A2A request method.
@@ -7388,6 +7430,47 @@ registry:
     requirement_level: recommended
     stability: development
     unit: "{resume}"
+  - attributes:
+    - brief: \u003e-
+        What prompted a work claim, either initial discovery or continued backlog
+        processing.
+      key: kagent.worker.trigger
+      provenance:
+        path: telemetry/registry/kagent.yaml
+      requirement_level: required
+      stability: development
+      type:
+        members:
+        - brief: A local task settlement signal.
+          id: signal
+          stability: development
+          value: signal
+        - brief: The idle recovery timer expired.
+          id: recovery
+          stability: development
+          value: recovery
+        - brief: The initial processing pass after worker startup.
+          id: startup
+          stability: development
+          value: startup
+        - brief: A scheduled recheck for pending work or an earlier error.
+          id: retry
+          stability: development
+          value: retry
+        - brief: A follow-on claim, including worker handoffs and freed delivery capacity.
+          id: backlog
+          stability: development
+          value: backlog
+    brief: Number of session title and recap attempts claimed.
+    instrument: counter
+    name: kagent.session.summary.claimed
+    note: |
+      A synchronous integer counter incremented before the model call. Each returned claim adds one, even if processing later fails; retries count as separate attempts. Every trigger series is initialized to zero at worker startup. Empty scans and failed claim requests add nothing. Triggers follow kagent.push.delivery.claimed. Session, summary kind, and error identities are excluded.
+    provenance:
+      path: telemetry/registry/signals.yaml
+    requirement_level: recommended
+    stability: development
+    unit: "{attempt}"
   spans:
   - attributes:
     - brief: The name of the A2A request method.

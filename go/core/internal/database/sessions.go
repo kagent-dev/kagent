@@ -36,6 +36,7 @@ func toSession(row sessionRow) (*apiv1.Session, error) {
 	session.PreparedRevision = derefStr(row.PreparedRevision)
 	// Derived on user-facing reads only; a stored copy would go stale.
 	session.AvailableRevision = ""
+	session.RecapPending = false
 	return session, nil
 }
 

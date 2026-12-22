@@ -155,6 +155,26 @@ function cachedOwnRowsWith(cache: Cache, id: string): AgentInstance[] | undefine
   return undefined;
 }
 
+/** How often a pending recap is read again. */
+export const RECAP_POLL_MS = 2_000;
+
+/**
+ * The session read of a returning reader: it asks for a recap, and reads again while one is pending.
+ * Each new `ask` reads again; 0 holds it back. The key sits outside `agentInstances.` so sweeps never ask.
+ */
+export function useRequestedRecap(id: string | undefined, ask: number): ApiResource<AgentInstance> {
+  return useApiResource(
+    id && ask > 0 ? ["sessionRecap", id, ask] : null,
+    () => apiClient.agentInstances.get(id ?? "", { requestRecap: true }),
+    {
+      refreshInterval: (latest) => (latest?.recapPending ? RECAP_POLL_MS : 0),
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateIfStale: false,
+    },
+  );
+}
+
 /** One agent instance. Held back until the route has given us its ID. */
 export function useAgentInstance(
   id: string | undefined,

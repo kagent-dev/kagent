@@ -224,6 +224,14 @@ Instrument: counter. Unit: `{resume}`. Number of interrupted actor resumes a con
 | --- | --- | --- |
 | `kagent.session.resume.drop_reason` | required |  |
 
+### `kagent.session.summary.claimed`
+
+Instrument: counter. Unit: `{attempt}`. Number of session title and recap attempts claimed. A synchronous integer counter incremented before the model call. Each returned claim adds one, even if processing later fails; retries count as separate attempts. Every trigger series is initialized to zero at worker startup. Empty scans and failed claim requests add nothing. Triggers follow kagent.push.delivery.claimed. Session, summary kind, and error identities are excluded.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `kagent.worker.trigger` | required |  |
+
 ## Attribute groups
 
 ### `kagent.baggage.outbound`

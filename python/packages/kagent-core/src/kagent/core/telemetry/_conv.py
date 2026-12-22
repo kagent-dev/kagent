@@ -212,6 +212,10 @@ KAGENT_SESSION_RESUME_ABANDONED_DESCRIPTION: Final = (
     "Number of interrupted actor resumes a controller replica abandoned."
 )
 
+KAGENT_SESSION_SUMMARY_CLAIMED: Final = "kagent.session.summary.claimed"
+KAGENT_SESSION_SUMMARY_CLAIMED_UNIT: Final = "{attempt}"
+KAGENT_SESSION_SUMMARY_CLAIMED_DESCRIPTION: Final = "Number of session title and recap attempts claimed."
+
 
 class A2aMethodNameValues(StrEnum):
     """Values of A2A_METHOD_NAME."""

@@ -995,6 +995,24 @@ describe("agent instances", () => {
     expect(isNotFound(missing)).toBe(true);
   });
 
+  it("asks for a recap only when told to, and reports one pending", async () => {
+    const asked: boolean[] = [];
+    serve(({ service }) => {
+      service(SessionService, {
+        getSession: (request) => {
+          asked.push(request.requestRecap);
+          return { session: instanceMessage({ recapPending: request.requestRecap }) };
+        },
+      });
+    });
+
+    const plain = await apiClient.agentInstances.get(INSTANCE_ID);
+    const asking = await apiClient.agentInstances.get(INSTANCE_ID, { requestRecap: true });
+    expect(asked).toEqual([false, true]);
+    expect(plain.recapPending).toBeUndefined();
+    expect(asking.recapPending).toBe(true);
+  });
+
   it("reverts through the existing Session RPC", async () => {
     let received: string | undefined;
     serve(({ service }) => {
