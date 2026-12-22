@@ -1203,7 +1203,32 @@ func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alp
 			t.Errorf("delete interaction RemoteMCPServer: %v", err)
 		}
 	})
-	nativeName := translator.MCPRuntimeName("kagent", server)
+	modelURL, toolName := startMCPToolModel(t, harness, translator.MCPRuntimeName("kagent", server))
+	model := harness.createModel(t, kube, modelURL, nil)
+	template := &v1alpha3.AgentTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			GenerateName: "mcp-interaction-", Namespace: "kagent",
+			Labels: harness.labels(),
+		},
+		Spec: v1alpha3.AgentTemplateSpec{
+			ModelConfig:  &v1alpha3.ModelConfigReference{Name: model.Name},
+			Description:  "MCP interaction E2E fixture",
+			SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
+			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
+				Server:          v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name, Namespace: server.Namespace},
+				RequireApproval: requireApproval,
+			}}},
+		},
+	}
+	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)
+	return template.Name, toolName
+}
+
+// startMCPToolModel starts a model that calls add_numbers on the MCP server the
+// runtime knows as nativeName. It returns the model's URL and the tool's name in
+// the runtime.
+func startMCPToolModel(t *testing.T, harness testHarness, nativeName string) (string, string) {
+	t.Helper()
 	var modelURL string
 	toolName := "add_numbers"
 	switch harness.name {
@@ -1223,24 +1248,7 @@ func createMCPReferenceTemplate(t *testing.T, harness testHarness, server *v1alp
 		}
 		modelURL = reachableModelURL(t, startMockLLMConfig(t, cfg))
 	}
-	model := harness.createModel(t, kube, modelURL, nil)
-	template := &v1alpha3.AgentTemplate{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "mcp-interaction-", Namespace: "kagent",
-			Labels: harness.labels(),
-		},
-		Spec: v1alpha3.AgentTemplateSpec{
-			ModelConfig:  &v1alpha3.ModelConfigReference{Name: model.Name},
-			Description:  "MCP interaction E2E fixture",
-			SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
-			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-				Server:          v1alpha3.MCPServerReference{Kind: new("RemoteMCPServer"), Name: server.Name, Namespace: server.Namespace},
-				RequireApproval: requireApproval,
-			}}},
-		},
-	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, harness.name)
-	return template.Name, toolName
+	return modelURL, toolName
 }
 
 func createLocalSubagentTemplates(t *testing.T, harness testHarness, modelURL string, mode v1alpha3.SubAgentMode) (string, string) {

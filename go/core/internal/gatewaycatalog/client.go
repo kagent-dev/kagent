@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // Resource kinds of the gateway's configuration API.
@@ -68,7 +70,12 @@ func StatusCode(err error) int {
 	return 0
 }
 
-// Client calls the gateway's configuration API. It does not retry.
+// conflictBackoff spaces out writes that lost a race. The gateway refuses a write
+// when another one lands while it validates, and its own retries do not wait.
+var conflictBackoff = wait.Backoff{Duration: 50 * time.Millisecond, Factor: 2, Jitter: 1, Steps: 5}
+
+// Client calls the gateway's configuration API. It retries only conflicts, since
+// every write here can be repeated.
 type Client struct {
 	base *url.URL
 	http *http.Client
@@ -146,7 +153,25 @@ func (c *Client) resourceURL(kind, id string) string {
 	return address.String()
 }
 
+// do sends a request, and sends it again while the gateway answers with a
+// conflict. The status does not tell a lost race from a clash with an entry of the
+// gateway's file, so a clash is reported only after the last attempt.
 func (c *Client) do(ctx context.Context, method, address string, body []byte) ([]byte, error) {
+	backoff := conflictBackoff
+	for {
+		data, err := c.send(ctx, method, address, body)
+		if StatusCode(err) != http.StatusConflict || backoff.Steps <= 1 {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(backoff.Step()):
+		}
+	}
+}
+
+func (c *Client) send(ctx context.Context, method, address string, body []byte) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
 	if err != nil {
 		return nil, err

@@ -18,7 +18,6 @@ const substrateNamespace = "ate-system"
 // The egress gateway keeps its catalog of models and MCP servers in the bundled
 // database, under its own login and schema.
 const (
-	gatewayCatalogUser           = "agentgateway_user"
 	gatewayCatalogServiceAccount = "atenet-egress"
 	// gatewayCatalogURL is the gateway's configuration API, as the Substrate
 	// chart serves it when atenetEgress.catalog.enabled is set.
@@ -27,9 +26,6 @@ const (
 
 //go:embed bundled_postgres.yaml
 var bundledPostgresYAML string
-
-//go:embed gateway_catalog_setup.sql
-var gatewayCatalogSetupSQL string
 
 // SQLScript supplies SQL and psql variables, without starting a transaction.
 type SQLScript struct {
@@ -60,7 +56,7 @@ func (p Postgres) Manifest() (string, error) {
 	if _, err := name.ParseReference(p.Image); err != nil {
 		return "", fmt.Errorf("invalid PostgreSQL image %q: %w", p.Image, err)
 	}
-	const hba = "hostssl kagent " + kagentsetup.OwnerUser + "," + kagentsetup.ReadWriteUser + ",substrate_owner_user,substrate_readwrite_user," + gatewayCatalogUser + " all cert"
+	const hba = "hostssl kagent " + kagentsetup.OwnerUser + "," + kagentsetup.ReadWriteUser + ",substrate_owner_user,substrate_readwrite_user," + substratesetup.GatewayCatalogUser + " all cert"
 	manifest := bundledPostgresYAML
 	if len(p.ExtraHBA) > 0 {
 		if !strings.Contains(manifest, "    "+hba+"\n") {
@@ -76,7 +72,7 @@ func (p Postgres) Manifest() (string, error) {
 // application setup in one transaction.
 func (p Postgres) SetupScript() SQLScript {
 	var sql strings.Builder
-	sql.WriteString("BEGIN;\n" + kagentsetup.SQL() + "\n" + substratesetup.SQL() + "\n" + gatewayCatalogSetupSQL + "\n")
+	sql.WriteString("BEGIN;\n" + kagentsetup.SQL() + "\n" + substratesetup.SQL() + "\n" + substratesetup.GatewayCatalogSQL() + "\n")
 	args := append(kagentsetup.DefaultConfig().PSQLArgs(), substratesetup.DefaultConfig().PSQLArgs()...)
 	for _, script := range p.ExtraSetup {
 		sql.WriteString(script.SQL + "\n")

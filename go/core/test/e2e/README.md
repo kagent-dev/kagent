@@ -21,6 +21,11 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
   go test ./core/test/e2e -run '^TestSandbox' -v -count=1 -timeout 15m
 ```
 
+`TestGatewayCatalogInteraction` adds a model and an MCP server to the egress
+gateway's catalog through the CLI, runs an Agent that names both in each harness,
+and removes them. It needs an install with the catalog enabled, which is what
+`kagent install` does.
+
 `TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into
 a new namespace with one worker and runs an Agent on it. It needs Substrate
 to watch WorkerPools in all namespaces and capacity for that extra worker.
@@ -244,7 +249,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=0.0.0-alpha.20261222-818c7c082 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	substratesetup "go.ate.dev/substrate/pkg/postgressetup"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 
@@ -230,7 +231,7 @@ func postgresClientValues(namespace, serviceAccount string, includeBundledPostgr
 		result = append(result,
 			fmt.Sprintf("postgresClients[0]=%s/%s=%s", namespace, serviceAccount, kagentsetup.OwnerUser),
 			fmt.Sprintf("postgresClients[1]=%s/%s=%s", namespace, serviceAccount, kagentsetup.ReadWriteUser),
-			fmt.Sprintf("postgresClients[2]=%s/%s=%s", substrateNamespace, gatewayCatalogServiceAccount, gatewayCatalogUser))
+			fmt.Sprintf("postgresClients[2]=%s/%s=%s", substrateNamespace, gatewayCatalogServiceAccount, substratesetup.GatewayCatalogUser))
 	}
 	return result
 }

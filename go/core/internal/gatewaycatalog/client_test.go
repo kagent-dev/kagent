@@ -133,6 +133,33 @@ func TestClientReportsGatewayRefusals(t *testing.T) {
 	})
 }
 
+func TestClientRetriesAWriteThatLostARace(t *testing.T) {
+	t.Run("Given a gateway whose configuration changes during the first two writes, when a model is put, assert that the same request is sent until it is accepted", func(t *testing.T) {
+		var bodies []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			if len(bodies) <= 2 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `"config store changed during validation (expected generation 4, found 5)"`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"resources":[]}`)
+		}))
+		t.Cleanup(server.Close)
+		client, err := NewClient(server.URL, nil, 5*time.Second)
+		require.NoError(t, err)
+
+		err = client.Put(t.Context(), KindModel, []map[string]any{{"name": "gpt-5"}})
+
+		require.NoError(t, err)
+		require.Len(t, bodies, 3)
+		for _, body := range bodies {
+			require.JSONEq(t, `{"resources":[{"value":{"name":"gpt-5"}}]}`, body)
+		}
+	})
+}
+
 func TestClientBoundsEachCall(t *testing.T) {
 	t.Run("Given a gateway that does not answer, when the models are listed, assert that the call ends at the client's timeout", func(t *testing.T) {
 		release := make(chan struct{})
