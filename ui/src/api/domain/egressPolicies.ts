@@ -26,8 +26,16 @@ export interface EgressDestination {
   rules?: EgressRule[];
 }
 
+/** TLS the gateway forwards without decrypting, to every hostname on every port. Wildcards as in an origin. */
+export interface EgressTLSPassthrough {
+  hostnames: string[];
+  ports: { numbers: number[] };
+}
+
 export interface EgressPolicySpec {
+  /** Optional in the CRD; read as an empty list. */
   destinations: EgressDestination[];
+  tlsPassthrough?: EgressTLSPassthrough[];
 }
 
 export interface EgressPolicyResource {
@@ -205,11 +213,17 @@ function actorJwtProblems({ audiences, expirationSeconds }: ActorJWT): string[] 
   return problems;
 }
 
+/** The hostname and port pairs a spec passes through, each of which counts as a destination. */
+export function passthroughGrants(spec: Pick<EgressPolicySpec, "tlsPassthrough">): number {
+  return (spec.tlsPassthrough ?? []).reduce((sum, entry) => sum + entry.hostnames.length * entry.ports.numbers.length, 0);
+}
+
 /** Spec-level problems: the destination count and duplicate origins. */
 export function specProblems(spec: EgressPolicySpec): string[] {
   const problems: string[] = [];
-  if (spec.destinations.length === 0) problems.push("Add at least one destination.");
-  if (spec.destinations.length > EGRESS_LIMITS.destinations) {
+  const grants = spec.destinations.length + passthroughGrants(spec);
+  if (grants === 0) problems.push("Add at least one destination.");
+  if (grants > EGRESS_LIMITS.destinations) {
     problems.push(`Use at most ${EGRESS_LIMITS.destinations} destinations.`);
   }
   const origins = spec.destinations.map((entry) => entry.origin).filter(Boolean);

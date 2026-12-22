@@ -41,12 +41,14 @@ spec:
           metadata:
             type: object
           spec:
-            description: EgressPolicySpec grants additional HTTP(S) access to workloads
-              in its namespace.
+            description: |-
+              EgressPolicySpec grants additional network access to workloads in its namespace.
+              A policy grants at most 64 hostname and port pairs: each destination is one,
+              and each tlsPassthrough entry one per hostname and port.
             properties:
               destinations:
-                description: Destinations are additional origins the workload may
-                  reach.
+                description: Destinations are additional HTTP(S) origins the workload
+                  may reach.
                 items:
                   description: EgressDestination grants access to one HTTP(S) origin,
                     including all its paths.
@@ -332,14 +334,68 @@ spec:
                   - message: set rules or the deprecated authentication, not both
                     rule: '!(has(self.authentication) && has(self.rules))'
                 maxItems: 64
-                minItems: 1
                 type: array
                 x-kubernetes-list-map-keys:
                 - origin
                 x-kubernetes-list-type: map
-            required:
-            - destinations
+              tlsPassthrough:
+                description: |-
+                  TLSPassthrough grants TLS connections that the gateway forwards without
+                  decrypting, for clients that pin their server's certificate authority and
+                  for protocols over TLS that are not HTTP.
+                items:
+                  description: |-
+                    EgressTLSPassthrough grants TLS to each hostname on each port. The gateway
+                    matches the server name and port of the TLS handshake and forwards the
+                    connection without decrypting, so it injects no credentials and cannot
+                    authorize individual requests.
+                  properties:
+                    hostnames:
+                      description: |-
+                        Hostnames are DNS names the client sends as the TLS server name. A
+                        wildcard replaces exactly one leftmost DNS label, for example *.example.com.
+                      items:
+                        maxLength: 253
+                        pattern: ^(\*\.([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+|([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?$
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    ports:
+                      description: Ports are the destination ports the grant covers.
+                      properties:
+                        numbers:
+                          description: Numbers lists the ports.
+                          items:
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                          maxItems: 16
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - numbers
+                      type: object
+                  required:
+                  - hostnames
+                  - ports
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
             type: object
+            x-kubernetes-validations:
+            - message: requires a destination or a tlsPassthrough entry
+              rule: '(has(self.destinations) ? self.destinations.size() : 0) + (has(self.tlsPassthrough)
+                ? self.tlsPassthrough.size() : 0) > 0'
+            - message: grants at most 64 destinations, counting each tlsPassthrough
+                hostname and port
+              rule: '(has(self.destinations) ? self.destinations.size() : 0) + (has(self.tlsPassthrough)
+                ? self.tlsPassthrough.map(entry, entry.hostnames.size() * entry.ports.numbers.size()).sum()
+                : 0) <= 64'
         required:
         - spec
         type: object

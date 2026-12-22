@@ -2,9 +2,17 @@ package e2e_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -373,6 +381,38 @@ func lastEgressModelInput(raw []byte) (json.RawMessage, error) {
 
 func startEgressDestination(t *testing.T) (string, func(string) int) {
 	t.Helper()
+	return startEgressServer(t, (*httptest.Server).Start)
+}
+
+// startEgressTLSDestination serves HTTPS under a certificate made for this
+// test, which nothing trusts until a probe is given the returned PEM.
+func startEgressTLSDestination(t *testing.T) (string, []byte, func(string) int) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	// The destination's hostname is an alias Service generated in this namespace.
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "kagent e2e egress destination"},
+		DNSNames:              []string{"*.kagent.svc.cluster.local"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	destination, requests := startEgressServer(t, func(server *httptest.Server) {
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+		server.StartTLS()
+	})
+	return destination, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), requests
+}
+
+func startEgressServer(t *testing.T, start func(*httptest.Server)) (string, func(string) int) {
+	t.Helper()
 	var mu sync.Mutex
 	requests := map[string]int{}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -385,7 +425,7 @@ func startEgressDestination(t *testing.T) (string, func(string) int) {
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
 	server.Listener = listener
-	server.Start()
+	start(server)
 	t.Cleanup(server.Close)
 	destination, err := url.Parse(e2efixture.ReachableServerURL(t, server.URL, ""))
 	require.NoError(t, err)
@@ -492,6 +532,26 @@ func startEgressSkillMock(t *testing.T, root, destination string, runNames ...st
 	}
 }
 
+// probeEgress runs one wget in the sandbox and reports ALLOWED or DENIED.
+func (f *sandboxFixture) probeEgress(t *testing.T, sandboxID, wget, destination, phase string) string {
+	t.Helper()
+	command := fmt.Sprintf("if %s '%s/?phase=%s'; then printf ALLOWED; else printf DENIED; fi", wget, destination, phase)
+	process, err := f.processes.StartProcess(f.guestContext(sandboxID), &guestpb.StartProcessRequest{Command: []string{"sh", "-c", command}})
+	require.NoError(t, err)
+	outputs, err := f.processes.StreamProcessOutput(f.guestContext(sandboxID), &guestpb.StreamProcessOutputRequest{ProcessId: process.ProcessId, Follow: true})
+	require.NoError(t, err)
+	var result strings.Builder
+	for {
+		chunk, err := outputs.Recv()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		result.Write(chunk.GetStdout())
+	}
+	return result.String()
+}
+
 func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
@@ -503,21 +563,7 @@ func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	actorUID := actor.GetMetadata().GetUid()
 	probe := func(phase string) string {
 		t.Helper()
-		command := fmt.Sprintf("if wget -T 3 -qO- '%s/?phase=%s'; then printf ALLOWED; else printf DENIED; fi", destination, phase)
-		process, err := f.processes.StartProcess(f.guestContext(instance.Id), &guestpb.StartProcessRequest{Command: []string{"sh", "-c", command}})
-		require.NoError(t, err)
-		outputs, err := f.processes.StreamProcessOutput(f.guestContext(instance.Id), &guestpb.StreamProcessOutputRequest{ProcessId: process.ProcessId, Follow: true})
-		require.NoError(t, err)
-		var result strings.Builder
-		for {
-			chunk, err := outputs.Recv()
-			if err == io.EOF {
-				break
-			}
-			require.NoError(t, err)
-			result.Write(chunk.GetStdout())
-		}
-		return result.String()
+		return f.probeEgress(t, instance.Id, "wget -T 3 -qO-", destination, phase)
 	}
 	require.Contains(t, probe("initial"), "DENIED")
 	require.Zero(t, requests("initial"))
@@ -559,6 +605,85 @@ func TestSandboxEgressPolicyUpdatesLiveActor(t *testing.T) {
 	actor, err = e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 	require.Equal(t, actorUID, actor.GetMetadata().GetUid())
+}
+
+// The probe trusts the destination's certificate and no other, so a request
+// that arrives was not decrypted and re-encrypted by the gateway.
+func TestSandboxEgressPolicyPassesTLSThrough(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	kube := e2efixture.KubeClient(t)
+	destination, certificate, requests := startEgressTLSDestination(t)
+	target, err := url.Parse(destination)
+	require.NoError(t, err)
+	port, err := strconv.ParseInt(target.Port(), 10, 32)
+	require.NoError(t, err)
+	instance := f.create(t, 5*time.Minute)
+	// SSL_CERT_FILE replaces the trust store of BusyBox wget's TLS helper.
+	wget := fmt.Sprintf("printf '%%s' '%s' >/tmp/destination.pem && SSL_CERT_FILE=/tmp/destination.pem wget -T 3 -qO-", certificate)
+	probe := func(phase string) string {
+		t.Helper()
+		return f.probeEgress(t, instance.Id, wget, destination, phase)
+	}
+	policy := func(name string, spec v1alpha3.EgressPolicySpec) *v1alpha3.EgressPolicy {
+		t.Helper()
+		created := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: name, Namespace: f.template.Namespace}, Spec: spec}
+		require.NoError(t, kube.Create(f.ctx, created))
+		t.Cleanup(func() { require.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), created))) })
+		return created
+	}
+	key := ctrlclient.ObjectKey{Namespace: f.template.Namespace, Name: f.template.Name}
+	selectPolicies := func(policies ...*v1alpha3.EgressPolicy) {
+		t.Helper()
+		template := &v1alpha3.SandboxTemplate{}
+		require.NoError(t, kube.Get(f.ctx, key, template))
+		template.Spec.EgressPolicyRefs = nil
+		for _, selected := range policies {
+			template.Spec.EgressPolicyRefs = append(template.Spec.EgressPolicyRefs, v1alpha3.EgressPolicyReference{Name: selected.Name})
+		}
+		require.NoError(t, kube.Update(f.ctx, template))
+	}
+	waitForReason := func(reason string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			template := &v1alpha3.SandboxTemplate{}
+			if err := kube.Get(f.ctx, key, template); err != nil {
+				return false
+			}
+			condition := apimeta.FindStatusCondition(template.Status.Conditions, v1alpha3.SandboxTemplateConditionEgressPoliciesApplied)
+			return condition != nil && condition.Reason == reason
+		}, time.Minute, time.Second)
+	}
+	var passthrough *v1alpha3.EgressPolicy
+
+	t.Run("Given a sandbox with no egress policy, when it opens TLS to the destination, assert that the connection is denied", func(t *testing.T) {
+		require.Contains(t, probe("initial"), "DENIED")
+		require.Zero(t, requests("initial"))
+	})
+
+	t.Run("Given a running sandbox, when its template selects a policy that passes TLS through to the destination, assert that the sandbox reaches it under the destination's own certificate", func(t *testing.T) {
+		passthrough = policy("sandbox-passthrough-", v1alpha3.EgressPolicySpec{TLSPassthrough: []v1alpha3.EgressTLSPassthrough{{
+			Hostnames: []string{target.Hostname()},
+			Ports:     v1alpha3.EgressPorts{Numbers: []int32{int32(port)}},
+		}}})
+		selectPolicies(passthrough)
+		require.Eventually(t, func() bool { return strings.Contains(probe("allowed"), "ALLOWED") }, time.Minute, time.Second)
+		require.Positive(t, requests("allowed"))
+	})
+
+	t.Run("Given a template passing TLS through to the destination, when it also selects a policy that intercepts the same host and port, assert that the conflict is reported and the passthrough keeps working", func(t *testing.T) {
+		intercepted := policy("sandbox-intercepted-", v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{{Origin: destination}}})
+		selectPolicies(passthrough, intercepted)
+		waitForReason(v1alpha3.EgressPoliciesReasonConflict)
+		require.Contains(t, probe("conflict"), "ALLOWED")
+		selectPolicies(passthrough)
+		waitForReason(v1alpha3.EgressPoliciesReasonApplied)
+	})
+
+	t.Run("Given a sandbox reaching the destination, when the passthrough policy is deleted, assert that the connection is denied again", func(t *testing.T) {
+		require.NoError(t, kube.Delete(f.ctx, passthrough))
+		require.Eventually(t, func() bool { return strings.Contains(probe("revoked"), "DENIED") }, time.Minute, time.Second)
+	})
 }
 
 func TestSessionEgressDeniesUnconfiguredDestination(t *testing.T) {

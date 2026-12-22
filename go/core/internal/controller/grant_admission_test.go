@@ -113,6 +113,17 @@ func TestGrantAdmissionAcrossSources(t *testing.T) {
 				check(v1alpha3.EgressPoliciesReasonNotFound, a)
 				policies.UpdateObject(policy("b", "https://new.example.com"))
 				check(v1alpha3.EgressPoliciesReasonApplied, a, "https://new.example.com:443")
+				// TLS passed through on a's host and port conflicts with a as a
+				// second protocol does, and is admitted on a host of its own.
+				passthrough := func(hostname string) *v1alpha3.EgressPolicy {
+					return &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "b"}, Spec: v1alpha3.EgressPolicySpec{
+						TLSPassthrough: []v1alpha3.EgressTLSPassthrough{{Hostnames: []string{hostname}, Ports: v1alpha3.EgressPorts{Numbers: []int32{443}}}},
+					}}
+				}
+				policies.UpdateObject(passthrough("a.example.com"))
+				check(v1alpha3.EgressPoliciesReasonConflict, a)
+				policies.UpdateObject(passthrough("cache.example.com"))
+				check(v1alpha3.EgressPoliciesReasonApplied, a, "tls://cache.example.com:443")
 			})
 		})
 	}
