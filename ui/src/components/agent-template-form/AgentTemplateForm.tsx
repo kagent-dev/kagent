@@ -110,7 +110,7 @@ export function AgentTemplateForm({
   const theme = useTheme();
   const location = useLocation();
   const models = useModels();
-  const servers = useMcpServers();
+  const servers = useMcpServers(namespace || undefined);
   const tools = useTools();
   const templates = useAgentTemplates(namespace || undefined);
 

@@ -140,7 +140,8 @@ export interface OperationMap {
   "models.providers": { input: NoInput; output: Provider[] };
   "models.providerModels": { input: NoInput; output: ProviderModelsResponse };
 
-  "mcpServers.list": { input: NoInput; output: ToolServerResponse[] };
+  /** With a namespace, only the servers an agent there may reference. */
+  "mcpServers.list": { input: { namespace?: string }; output: ToolServerResponse[] };
   "mcpServers.create": {
     input: { payload: ToolServerCreateRequest };
     output: ToolServerResponse;

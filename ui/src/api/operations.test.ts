@@ -234,6 +234,23 @@ describe("tool servers and tools", () => {
     ]);
   });
 
+  it("asks for the servers a namespace may reference, or every server without one", async () => {
+    const received: string[] = [];
+    serve(({ service }) => {
+      service(ToolService, {
+        listToolServers: (request) => {
+          received.push(request.referencingNamespace);
+          return { toolServers: [] };
+        },
+      });
+    });
+
+    await apiClient.mcpServers.list("team-a");
+    await apiClient.mcpServers.list();
+
+    expect(received).toEqual(["team-a", ""]);
+  });
+
   it("sends the server as a resource whose kind is the server type", async () => {
     let received: unknown;
     serve(({ service }) => {
