@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -20,10 +21,12 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
 	adkplugin "google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -34,6 +37,125 @@ import (
 	"github.com/kagent-dev/kagent/go/adk/pkg/sts"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 )
+
+func TestCollidingMCPToolsUseReadableServerPrefixes(t *testing.T) {
+	t.Run("Given two MCP servers sharing search and exposing distinct tools, when ADK packs and invokes them, assert that only search is prefixed and each call reaches its own server", func(t *testing.T) {
+		sets := CreateToolsets(t.Context(), []*configv1.ADKHTTPMCPServerConfig{
+			newTestMCPBinding(t, "kagent", "books", true,
+				&mcpsdk.Tool{Name: "search", Meta: mcpsdk.Meta{"ui": map[string]any{"resourceUri": "ui://books/search"}}},
+				&mcpsdk.Tool{Name: "list_books"},
+			),
+			newTestMCPBinding(t, "kagent", "articles", false,
+				&mcpsdk.Tool{Name: "search"},
+				&mcpsdk.Tool{Name: "list_articles"},
+			),
+		}, nil, nil, false, nil)
+		require.Len(t, sets, 2)
+
+		const appName = "collision-test"
+		outputs := map[string]any{}
+		a, err := adkagent.New(adkagent.Config{Name: appName, Run: func(ic adkagent.InvocationContext) iter.Seq2[*session.Event, error] {
+			return func(func(*session.Event, error) bool) {
+				var request model.LLMRequest
+				ctx := adkagent.NewContext(ic)
+				for _, set := range sets {
+					listed, err := set.Tools(ctx)
+					require.NoError(t, err)
+					for _, item := range listed {
+						require.NoError(t, item.(functionTool).ProcessRequest(ctx, &request))
+					}
+				}
+				var declared []string
+				for _, decl := range request.Config.Tools[0].FunctionDeclarations {
+					declared = append(declared, decl.Name)
+				}
+				slices.Sort(declared)
+				require.Equal(t, []string{"kagent_articles__search", "kagent_books__search", "list_articles", "list_books"}, declared)
+				require.Equal(t, map[string]bool{"kagent_books__search": true}, MCPAppToolNamesFromToolsets(ic, sets))
+
+				for i, name := range declared {
+					registered := request.Tools[name].(functionTool)
+					callCtx := adkagent.NewToolContext(ic, fmt.Sprintf("call-%d", i), nil, nil)
+					if name == "kagent_books__search" || name == "list_books" {
+						_, err := registered.Run(callCtx, map[string]any{})
+						require.ErrorIs(t, err, tool.ErrConfirmationRequired)
+						callCtx = adkagent.NewToolContext(ic, callCtx.FunctionCallID(), nil, &toolconfirmation.ToolConfirmation{Confirmed: true})
+					}
+					result, err := registered.Run(callCtx, map[string]any{})
+					require.NoError(t, err)
+					outputs[name] = result["output"]
+				}
+			}
+		}})
+		require.NoError(t, err)
+
+		sessions := session.InMemoryService()
+		created, err := sessions.Create(t.Context(), &session.CreateRequest{AppName: appName, UserID: "reader"})
+		require.NoError(t, err)
+		r, err := runner.New(runner.Config{AppName: appName, Agent: a, SessionService: sessions})
+		require.NoError(t, err)
+		for _, err := range r.Run(WithDiscoveryScope(t.Context()), "reader", created.Session.ID(), genai.NewContentFromText("search", genai.RoleUser), adkagent.RunConfig{}) {
+			require.NoError(t, err)
+		}
+		require.Equal(t, map[string]any{
+			"kagent_books__search":    map[string]any{"source": "books", "tool": "search"},
+			"kagent_articles__search": map[string]any{"source": "articles", "tool": "search"},
+			"list_books":              map[string]any{"source": "books", "tool": "list_books"},
+			"list_articles":           map[string]any{"source": "articles", "tool": "list_articles"},
+		}, outputs)
+	})
+}
+
+func TestMCPToolNameDiscoveryScenarios(t *testing.T) {
+	t.Run("Given two servers with the same name in different namespaces exposing search, when tools are discovered with or without a scope, assert that namespaces disambiguate search", func(t *testing.T) {
+		sets := CreateToolsets(t.Context(), []*configv1.ADKHTTPMCPServerConfig{
+			newTestMCPBinding(t, "team-a", "docs", false, &mcpsdk.Tool{Name: "search"}),
+			newTestMCPBinding(t, "team-b", "docs", false, &mcpsdk.Tool{Name: "search"}),
+		}, nil, nil, false, nil)
+		for _, base := range []context.Context{WithDiscoveryScope(t.Context()), t.Context()} {
+			require.Equal(t, []string{"team_a_docs__search", "team_b_docs__search"}, collectToolsetNames(t, sets, base))
+		}
+	})
+
+	t.Run("Given two servers exposing disjoint tools, when tools are discovered, assert that original names are kept", func(t *testing.T) {
+		sets := CreateToolsets(t.Context(), []*configv1.ADKHTTPMCPServerConfig{
+			newTestMCPBinding(t, "kagent", "reader", false, &mcpsdk.Tool{Name: "read_file"}),
+			newTestMCPBinding(t, "kagent", "writer", false, &mcpsdk.Tool{Name: "write_file"}),
+		}, nil, nil, false, nil)
+		require.Equal(t, []string{"read_file", "write_file"}, collectToolsetNames(t, sets, WithDiscoveryScope(t.Context())))
+	})
+}
+
+func newTestMCPBinding(t *testing.T, namespace, name string, requireApproval bool, descriptors ...*mcpsdk.Tool) *configv1.ADKHTTPMCPServerConfig {
+	t.Helper()
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: name}, nil)
+	for _, descriptor := range descriptors {
+		toolName := descriptor.Name
+		mcpsdk.AddTool(server, descriptor, func(context.Context, *mcpsdk.CallToolRequest, map[string]any) (*mcpsdk.CallToolResult, map[string]any, error) {
+			return nil, map[string]any{"source": name, "tool": toolName}, nil
+		})
+	}
+	return &configv1.ADKHTTPMCPServerConfig{
+		Name:            name,
+		Namespace:       namespace,
+		Params:          &configv1.ADKHTTPConnectionParams{Url: serveDiscoveryServer(t, server, nil, nil, true).URL},
+		RequireApproval: requireApproval,
+	}
+}
+
+func collectToolsetNames(t *testing.T, sets []tool.Toolset, base context.Context) []string {
+	t.Helper()
+	ctx := testReadonlyContext{Context: base}
+	var names []string
+	for _, set := range sets {
+		listed, err := set.Tools(ctx)
+		require.NoError(t, err)
+		for _, item := range listed {
+			names = append(names, item.Name())
+		}
+	}
+	return names
+}
 
 func TestSTSDelegatedTokenReachesMCP(t *testing.T) {
 	for _, transport := range []string{"http", "sse"} {
