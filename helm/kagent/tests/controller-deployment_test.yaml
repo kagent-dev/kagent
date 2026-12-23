@@ -16,7 +16,10 @@ tests:
           value: 1
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 180
+          value: 190
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 10
       - hasDocuments:
           count: 1
 
@@ -38,6 +41,14 @@ tests:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 180
+
+  - it: should omit the controller preStop hook when the sleep is 0
+    template: controller-deployment.yaml
+    set:
+      controller.preStopSleepSeconds: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
 
   - it: should have correct controller container image
     template: controller-deployment.yaml

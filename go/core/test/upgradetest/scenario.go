@@ -41,12 +41,17 @@ const (
 	cleanSchema   = "upgrade_clean_install"
 	probeInterval = 200 * time.Millisecond
 	probeSettle   = 15 * time.Second
-	// probeTimeout covers two connection attempts and the request.
-	probeTimeout = 8 * time.Second
-	// maxProbeRetries bounds the connections the probe retries in one upgrade.
-	// Remove the retry when https://github.com/kagent-dev/kagent/issues/3928
-	// is fixed.
-	maxProbeRetries = 3
+	// probeTimeout covers about ten seconds of connection retries and the
+	// request.
+	probeTimeout = 15 * time.Second
+	// maxProbeRetries bounds the requests whose connection the probe retries in
+	// one upgrade.
+	// The chart's controller preStop sleep fixes the refused connections, but
+	// the pods an upgrade replaces come from the release it upgrades from.
+	// TODO(remove-legacy): remove the probe retry once every upgrade leg starts
+	// from a release with the controller preStop sleep; removable in release
+	// v1.2.x if the fix is backported to v1.1.x.
+	maxProbeRetries = 10
 	turnTimeout     = 5 * time.Minute
 	sandboxLifetime = 12 * time.Hour
 )
@@ -383,11 +388,11 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 // sessionProbe alternates a read and a write of one Session. Each request
 // opens a new connection to target without waiting for readiness, so it
 // reaches the Service as a new client does. A connection that cannot be opened
-// is retried once after a second and added to retries, because for a second
-// or two after a controller pod starts terminating, new connections to it are
-// refused or time out (https://github.com/kagent-dev/kagent/issues/3928). The
-// scenario allows maxProbeRetries in one upgrade. Any other error fails the
-// request.
+// is retried every second until the request times out, and the request is
+// added to retries, because for a few seconds after a controller pod starts
+// terminating, new connections to it are refused or time out
+// (https://github.com/kagent-dev/kagent/issues/3928). The scenario allows
+// maxProbeRetries in one upgrade. Any other error fails the request.
 func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
 	requests := 0
 	return func(ctx context.Context) error {
@@ -395,14 +400,14 @@ func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retri
 		tcp, err := dialTCP(ctx, target)
 		if err != nil {
 			*retries = append(*retries, fmt.Sprintf("%s: %v", time.Now().UTC().Format(time.RFC3339Nano), err))
+		}
+		for err != nil {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("connect until the request timed out: %w", err)
 			case <-time.After(time.Second):
 			}
-			if tcp, err = dialTCP(ctx, target); err != nil {
-				return fmt.Errorf("connect after one retry: %w", err)
-			}
+			tcp, err = dialTCP(ctx, target)
 		}
 		used := false
 		conn, err := grpc.NewClient("passthrough:///"+target, append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials()),

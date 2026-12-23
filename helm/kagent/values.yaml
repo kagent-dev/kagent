@@ -253,9 +253,14 @@ config:
 # ==============================================================================
 
 controller:
-  # Allow the 150-second Anthropic self-hosted sandboxes controller drain plus process cleanup.
-  # Established CLI workers continue independently in their sandboxes.
-  terminationGracePeriodSeconds: 180
+  # Seconds the controller keeps serving after Kubernetes starts terminating
+  # it, so Services and load balancers stop routing new connections to it
+  # before it closes its listeners. 0 disables the wait.
+  preStopSleepSeconds: 10
+  # Allow the preStop sleep, the 150-second Anthropic self-hosted sandboxes
+  # controller drain, and process cleanup. Established CLI workers continue
+  # independently in their sandboxes.
+  terminationGracePeriodSeconds: 190
   # Standard OTEL overrides and external SDK credentials for this process only.
   env: []
   envFrom: []
