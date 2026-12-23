@@ -4,14 +4,16 @@ import { Bell } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { ExtensionSlot, useExtensionConversationPartRenderers } from "@/appExtensions";
 import type { ConversationPartRendererProps, ExtensionConversationPartRenderers } from "@/appExtensions";
-import type { ConversationDataPart, ConversationMessage, ConversationPart } from "@/api";
+import type { ConversationDataPart, ConversationMessage } from "@/api";
 import { DataPartCard, ToolCallCard, ToolCallGroup } from "./ToolCallCard";
-import { isToolPart, type ToolApprovals, type ToolPairing } from "./toolRuns";
+import { isCoreToolPart, type ToolApprovals, type ToolPairing } from "./toolRuns";
 import { StructuredOutputCard } from "./StructuredOutputCard";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolApprovalRecord } from "./ToolApprovalRecord";
 import { AskUserRecord } from "./AskUserRecord";
 import { AttachmentChip } from "./AttachmentChip";
+import { AccessRequestCard } from "./AccessRequestCard";
+import { isReportBlockerPart } from "./reportBlocker";
 import { isAwaitingContent, messageText } from "./messageText";
 import { MESSAGE_MAX_WIDTH, messageHeaderCss } from "./messageLayout";
 
@@ -56,12 +58,11 @@ export function ConversationMessageItem({
   const text = messageText(message);
   const partRenderers = useExtensionConversationPartRenderers();
   // Tool parts no extension replaces are drawn as groups, keyed by the index of each run's first part.
-  const isCoreToolPart = (part: ConversationPart) => isToolPart(part) && !partRenderers[part.dataKind];
   const toolRuns = useMemo(() => {
     const runs = new Map<number, ConversationDataPart[]>();
     let run: ConversationDataPart[] | undefined;
     for (const [index, part] of message.parts.entries()) {
-      if (!isToolPart(part) || partRenderers[part.dataKind]) {
+      if (!isCoreToolPart(part, partRenderers)) {
         run = undefined;
         continue;
       }
@@ -137,7 +138,7 @@ export function ConversationMessageItem({
           if (part.kind === "text" && !part.text) return null;
           const key = part.kind === "data" ? part.dataKind : part.kind;
           if (toolRuns.has(index)) return <ToolCallGroup key={index} parts={toolRuns.get(index)!} pairing={toolPairing} approvals={approvals} />;
-          if (isCoreToolPart(part)) return null;
+          if (isCoreToolPart(part, partRenderers)) return null;
           // The key picks a renderer typed for this part; TS cannot correlate the two.
           const Renderer = (partRenderers[key] ?? CORE_PART_RENDERERS[key]) as ComponentType<
             ConversationPartRendererProps
@@ -203,12 +204,21 @@ function FilePart({ part, role }: ConversationPartRendererProps<"file">) {
   );
 }
 
+/** A report_blocker call renders nothing: its result's card shows what it sent. */
+function ToolCallPart({ part }: ConversationPartRendererProps<"tool_call">) {
+  return isReportBlockerPart(part, "tool_call") ? null : <ToolCallCard part={part} />;
+}
+
+function ToolResultPart(props: ConversationPartRendererProps<"tool_result">) {
+  return isReportBlockerPart(props.part, "tool_result") ? <AccessRequestCard {...props} /> : <ToolCallCard part={props.part} />;
+}
+
 /** What renders each part when no extension replaces it. */
 const CORE_PART_RENDERERS: Required<ExtensionConversationPartRenderers> = {
   text: TextPart,
   file: FilePart,
-  tool_call: ToolCallCard,
-  tool_result: ToolCallCard,
+  tool_call: ToolCallPart,
+  tool_result: ToolResultPart,
   tool_not_run: ToolCallCard,
   unknown: DataPartCard,
   structured_output: StructuredOutputCard,
