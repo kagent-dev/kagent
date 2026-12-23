@@ -96,6 +96,17 @@ func TestChildEvidenceCall(t *testing.T) {
 	}
 }
 
+func TestChildEvidenceWithoutArguments(t *testing.T) {
+	for _, mode := range toolCallResponseModes {
+		t.Run("Given a structured child, when a "+mode.name+" reply sends empty, blank and null arguments, assert that each evidence call runs without arguments", func(t *testing.T) {
+			serve := toolCallReply(mode.stream, "", []string{"", " ", "null"}, "tool_calls")
+			reply, err := requestChild(t, serve, mode.stream, "search")
+			require.NoError(t, err)
+			require.Equal(t, []map[string]any{nil, nil, nil}, functionCallArgsOf(reply))
+		})
+	}
+}
+
 func TestChildRejectsAmbiguousAnswers(t *testing.T) {
 	final := testFunction("end", "set_model_response", `{"answer":"blue"}`)
 	evidence := testFunction("lookup", "read", `{}`)
@@ -115,7 +126,8 @@ func TestChildRejectsAmbiguousAnswers(t *testing.T) {
 		{"a legacy function with an answer", `{"choices":[{"message":{"function_call":{"name":"read","arguments":"{}"},"content":"{\"answer\":\"blue\"}"},"finish_reason":"stop"}]}`, false},
 		{"a streamed legacy fragment", `{"choices":[{"index":0,"delta":{"function_call":{"arguments":"{}"},"content":"{\"answer\":\"blue\"}"},"finish_reason":"stop"}]}`, true},
 		{"multiple streamed choices", `{"choices":[{"index":0,"delta":{"content":"{\"answer\":\"blue\"}"},"finish_reason":"stop"},{"index":1,"delta":{}}]}`, true},
-		{"null evidence arguments", calls(testFunction("read", "read", "null")), false},
+		{"null final arguments", calls(testFunction("end", "set_model_response", "null")), false},
+		{"empty streamed final arguments", withProse("delta", testFunction("end", "set_model_response", "")), true},
 		{"array evidence arguments", calls(testFunction("read", "read", "[]")), false},
 		{"duplicate evidence arguments", calls(testFunction("read", "read", `{"q":"secret","q":"other"}`)), false},
 		{"a valid read followed by malformed arguments", calls(badBatch), false},

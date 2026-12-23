@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -43,22 +44,25 @@ func (c *ChildContract) Schema() map[string]any { return c.schema }
 // Validate checks a single original JSON object, including duplicate names
 // at every depth, before a lossy map conversion can hide an invalid answer.
 func (c *ChildContract) Validate(raw string) error {
-	value, err := DecodeChildObject(raw)
-	if err != nil || c.resolved.Validate(value) != nil {
+	value, err := DecodeChildArguments(raw)
+	if err != nil || value == nil || c.resolved.Validate(value) != nil {
 		return ErrInvalidChildOutput
 	}
 	return nil
 }
 
-// DecodeChildObject checks the wire format of both final answers and ordinary
-// tool arguments. Invalid arguments must never turn into a zero-argument call.
-func DecodeChildObject(raw string) (map[string]any, error) {
+// DecodeChildArguments matches Chat Completions for calls without arguments:
+// blanks and JSON null yield nil. A final answer still requires an object.
+func DecodeChildArguments(raw string) (map[string]any, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
 	if !utf8.ValidString(raw) {
 		return nil, ErrInvalidChildOutput
 	}
 	var value map[string]any
 	duplicates, err := kjson.UnmarshalStrict([]byte(raw), &value, kjson.DisallowDuplicateFields)
-	if err != nil || len(duplicates) != 0 || value == nil {
+	if err != nil || len(duplicates) != 0 {
 		return nil, ErrInvalidChildOutput
 	}
 	return value, nil

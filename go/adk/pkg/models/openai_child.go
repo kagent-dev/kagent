@@ -95,7 +95,7 @@ func (m *OpenAIModel) childCompletion(ctx context.Context, params openai.ChatCom
 				// assistant text just as we do for evidence calls.
 				return m.childAnswer(call.Function.Arguments, completion.Usage)
 			}
-			args, err := outputschema.DecodeChildObject(call.Function.Arguments)
+			args, err := outputschema.DecodeChildArguments(call.Function.Arguments)
 			if err != nil {
 				return nil, err
 			}
