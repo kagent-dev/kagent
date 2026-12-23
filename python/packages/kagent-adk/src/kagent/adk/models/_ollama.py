@@ -261,8 +261,6 @@ def create_ollama_llm(
     options: dict[str, object] | None,
     extra_headers: dict[str, str],
     tls_disable_verify: Optional[bool] = None,
-    tls_ca_cert_path: Optional[str] = None,
-    tls_disable_system_cas: Optional[bool] = None,
     api_key_passthrough: Optional[bool] = None,
 ) -> KAgentOllamaLlm:
     """Build a KAgentOllamaLlm from Ollama options.
@@ -276,7 +274,5 @@ def create_ollama_llm(
         ollama_options=options or None,
         default_headers=extra_headers or {},
         tls_disable_verify=tls_disable_verify,
-        tls_ca_cert_path=tls_ca_cert_path,
-        tls_disable_system_cas=tls_disable_system_cas,
         api_key_passthrough=api_key_passthrough,
     )

@@ -308,7 +308,7 @@ Limits of the exchange:
 ## Deferred API fields
 
 The source retains commented declarations for Harness and SandboxTemplate
-`env[].credentialRef`, ModelConfig `openAI.tokenExchange`, and TLS
+`env[].credentialRef` and TLS
 `caCertSecretRef`, `caCertSecretKey`, and `disableSystemCAs`. These fields are
 absent from the served CRDs until their runtime paths are implemented. The
 RemoteMCPServer TLS rotation `status.secretHash` is deferred with custom CAs.

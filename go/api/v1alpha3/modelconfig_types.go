@@ -192,18 +192,6 @@ type AnthropicConfig struct {
 	CacheTTL string `json:"cacheTTL,omitempty"`
 }
 
-// Deferred until service-account credentials can be provided to the runtime:
-//
-// type TokenExchangeType string
-// const TokenExchangeTypeGDCH TokenExchangeType = "GDCHServiceAccount"
-// type GDCHServiceAccountConfig struct {
-//     Audience string `json:"audience"`
-// }
-// type TokenExchangeConfig struct {
-//     Type TokenExchangeType `json:"type"`
-//     GDCHServiceAccount *GDCHServiceAccountConfig `json:"gdchServiceAccount,omitempty"`
-// }
-
 // OpenAIConfig contains OpenAI-specific configuration options
 //
 // +kubebuilder:validation:AtMostOneOf=maxTokens;maxCompletionTokens
@@ -275,9 +263,6 @@ type OpenAIConfig struct {
 	// +optional
 	// +kubebuilder:default=chatCompletions
 	APIFormat *OpenAIAPIFormat `json:"apiFormat,omitempty"`
-
-	// Deferred until service-account credentials can be provided to the runtime.
-	// TokenExchange *TokenExchangeConfig `json:"tokenExchange,omitempty"`
 }
 
 // OpenAIAPIFormat selects the OpenAI HTTP API shape used by the ADK runtime.

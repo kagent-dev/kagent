@@ -55,7 +55,6 @@ from ._azure import (
     resolve_foundry_config,
 )
 from ._ssl import KAgentTLSMixin
-from ._token_source import GDCHTokenSource
 from ._utils import function_declaration_schema
 
 if TYPE_CHECKING:
@@ -594,9 +593,6 @@ class BaseOpenAI(KAgentTLSMixin, BaseLlm):
     # API key passthrough: forward the Bearer token from incoming requests as the LLM API key
     api_key_passthrough: Optional[bool] = None
 
-    # GDCH token exchange: refreshes a short-lived bearer token before each model call.
-    token_exchange: Optional[GDCHTokenSource] = Field(default=None, exclude=True)
-
     @model_validator(mode="after")
     def _warn_on_ignored_responses_params(self) -> "BaseOpenAI":
         if self.api_format == OPENAI_API_FORMAT_RESPONSES:
@@ -648,14 +644,6 @@ class BaseOpenAI(KAgentTLSMixin, BaseLlm):
         self, llm_request: LlmRequest, stream: bool = False
     ) -> AsyncGenerator[LlmResponse, None]:
         """Generate content using OpenAI API."""
-
-        # Refresh token-exchange credential before every call (no-op when not configured).
-        if self.token_exchange is not None:
-            try:
-                self.set_passthrough_key(await self.token_exchange.get_token())
-            except Exception as exc:
-                yield LlmResponse(error_message=f"Failed to refresh token-exchange credential: {exc}")
-                return
 
         if self.api_format == OPENAI_API_FORMAT_RESPONSES:
             generator = self._generate_content_responses_async(llm_request, stream)

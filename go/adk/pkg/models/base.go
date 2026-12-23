@@ -23,8 +23,6 @@ const defaultTimeout = 30 * time.Minute
 type TransportConfig struct {
 	Headers               map[string]string
 	TLSInsecureSkipVerify *bool
-	TLSCACertPath         *string
-	TLSDisableSystemCAs   *bool
 	APIKeyPassthrough     bool
 	Timeout               *time.Duration // nil = defaultTimeout. Bounds the whole request (connect + write + read).
 	ConnectTimeout        *time.Duration // nil = Go transport default. Bounds connection establishment only.
@@ -33,12 +31,7 @@ type TransportConfig struct {
 // BuildHTTPClient creates an http.Client with the full transport stack:
 // TLS → custom headers → trace propagation → timeout.
 func BuildHTTPClient(tc TransportConfig) (*http.Client, error) {
-	transport, err := BuildTLSTransport(
-		http.DefaultTransport,
-		tc.TLSInsecureSkipVerify,
-		tc.TLSCACertPath,
-		tc.TLSDisableSystemCAs,
-	)
+	transport, err := BuildTLSTransport(http.DefaultTransport, tc.TLSInsecureSkipVerify)
 	if err != nil {
 		return nil, err
 	}

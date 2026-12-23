@@ -40,7 +40,6 @@ from kagent.adk.types import HttpMcpServerConfig, SseMcpServerConfig, _mcp_param
 
 # Path to test certificates
 CERT_DIR = Path(__file__).parent.parent.parent / "fixtures" / "certs"
-CA_CERT = CERT_DIR / "ca-cert.pem"
 SERVER_CERT = CERT_DIR / "server-cert.pem"
 SERVER_KEY = CERT_DIR / "server-key.pem"
 
@@ -161,11 +160,10 @@ class TestHTTPSServer:
 @pytest.mark.parametrize(
     "tls_kwargs, trusted",
     [
-        ({"tls_ca_cert_path": str(CA_CERT), "tls_disable_system_cas": True}, True),
         ({"tls_disable_verify": True}, True),
-        ({"tls_disable_system_cas": True}, False),
+        ({"tls_disable_verify": False}, False),
     ],
-    ids=["custom-ca", "verification-disabled", "untrusted-ca"],
+    ids=["verification-disabled", "untrusted-ca"],
 )
 async def test_anthropic_tls_against_local_server(model_cls, tls_kwargs, trusted):
     with TestHTTPSServer() as server:
@@ -188,41 +186,8 @@ async def test_anthropic_tls_against_local_server(model_cls, tls_kwargs, trusted
 
 
 @pytest.mark.asyncio
-async def test_e2e_with_self_signed_cert_with_custom_ca():
-    """E2E test: Connect to HTTPS server with self-signed certificate using custom CA.
-
-    This test verifies the SSL infrastructure layer (not BaseOpenAI integration):
-    1. Start test HTTPS server with self-signed certificate
-    2. Create SSL context with custom CA certificate using create_ssl_context()
-    3. Create httpx client with SSL context
-    4. Make actual HTTPS request
-    5. Verify TLS handshake succeeds
-    6. Verify request/response works end-to-end
-
-    Note: This tests SSL context creation and httpx client integration directly.
-    For BaseOpenAI integration tests, see tests that use generate_content_async().
-    """
-    with TestHTTPSServer() as server:
-        # Create SSL context with custom CA (no system CAs to isolate test)
-        ssl_context = create_ssl_context(
-            disable_verify=False,
-            ca_cert_path=str(CA_CERT),
-            disable_system_cas=True,
-        )
-
-        # Create httpx client with custom SSL context
-        async with httpx.AsyncClient(verify=ssl_context) as client:
-            # Make request to test server
-            response = await client.get(f"{server.url}/health")
-
-            # Verify response
-            assert response.status_code == 200
-            assert response.text == "OK"
-
-
-@pytest.mark.asyncio
-async def test_e2e_with_self_signed_cert_fails_without_custom_ca():
-    """E2E test: Connection fails when custom CA is not provided.
+async def test_e2e_with_self_signed_cert_fails_with_system_cas():
+    """E2E test: Connection fails when the server's CA is not a system CA.
 
     This test verifies the SSL infrastructure layer (not BaseOpenAI integration):
     - Attempting to connect to a server with a self-signed certificate fails
@@ -233,38 +198,8 @@ async def test_e2e_with_self_signed_cert_fails_without_custom_ca():
     For BaseOpenAI integration tests, see test_e2e_openai_generate_content_fails_without_custom_ca.
     """
     with TestHTTPSServer() as server:
-        # Create SSL context WITHOUT custom CA (should fail verification)
-        ssl_context = create_ssl_context(
-            disable_verify=False,
-            ca_cert_path=None,
-            disable_system_cas=False,
-        )
-
-        # Attempt to connect should fail with SSL verification error
-        async with httpx.AsyncClient(verify=ssl_context) as client:
-            with pytest.raises(httpx.ConnectError):
-                await client.get(f"{server.url}/health")
-
-
-@pytest.mark.asyncio
-async def test_e2e_with_self_signed_cert_fails_without_custom_ca_or_system_cas():
-    """E2E test: Connection fails when custom CA is not provided.
-
-    This test verifies the SSL infrastructure layer (not BaseOpenAI integration):
-    - Attempting to connect to a server with a self-signed certificate fails
-      when the CA is not trusted
-    - Tests create_ssl_context() with empty trust store and real HTTPS server
-
-    Note: This tests SSL context creation and httpx client integration directly.
-    For BaseOpenAI integration tests, see test_e2e_openai_generate_content_fails_without_custom_ca.
-    """
-    with TestHTTPSServer() as server:
-        # Create SSL context WITHOUT custom CA (should fail verification)
-        ssl_context = create_ssl_context(
-            disable_verify=False,
-            ca_cert_path=None,
-            disable_system_cas=True,  # Empty trust store - no CAs at all
-        )
+        # Create SSL context with system CAs only (should fail verification)
+        ssl_context = create_ssl_context(disable_verify=False)
 
         # Attempt to connect should fail with SSL verification error
         async with httpx.AsyncClient(verify=ssl_context) as client:
@@ -288,11 +223,7 @@ async def test_e2e_with_verification_disabled():
     """
     with TestHTTPSServer() as server:
         # Create SSL context with verification disabled
-        ssl_context = create_ssl_context(
-            disable_verify=True,
-            ca_cert_path=None,
-            disable_system_cas=True,
-        )
+        ssl_context = create_ssl_context(disable_verify=True)
 
         # Verify that False is returned (httpx special value)
         assert ssl_context is False
@@ -311,11 +242,7 @@ async def test_e2e_with_verification_disabled():
 async def test_e2e_with_verification_disabled_logs_warning(caplog):
     """E2E test: Verify warning logs when verification is disabled."""
     with caplog.at_level(logging.WARNING):
-        _ = create_ssl_context(
-            disable_verify=True,
-            ca_cert_path=None,
-            disable_system_cas=False,
-        )
+        _ = create_ssl_context(disable_verify=True)
 
         # Verify warning was logged
         assert "SSL VERIFICATION DISABLED" in caplog.text
@@ -326,59 +253,22 @@ async def test_e2e_with_verification_disabled_logs_warning(caplog):
 
 
 @pytest.mark.asyncio
-async def test_e2e_with_system_and_custom_ca():
-    """E2E test: Connect with both system CAs and custom CA.
-
-    This test verifies the additive behavior where both system CAs
-    and custom CA are trusted.
-    """
-    with TestHTTPSServer() as server:
-        # Create OpenAI client with both system and custom CAs
-        model = BaseOpenAI(
-            model="gpt-4",
-            api_key="test-key",
-            base_url=f"{server.url}/v1",
-            tls_disable_verify=False,
-            tls_ca_cert_path=str(CA_CERT),
-            tls_disable_system_cas=False,  # Use both system and custom CAs
-        )
-
-        # Create a proper LlmRequest
-        llm_request = LlmRequest(
-            model="gpt-4",
-            contents=[Content(role="user", parts=[Part.from_text(text="Hello, test!")])],
-        )
-
-        # Call generate_content_async() - should succeed with custom CA + system CAs
-        responses = [resp async for resp in model.generate_content_async(llm_request, stream=False)]
-
-        # Verify we got a successful response
-        assert len(responses) == 1
-        assert isinstance(responses[0], LlmResponse)
-        assert responses[0].content is not None
-        assert len(responses[0].content.parts) > 0
-        assert responses[0].content.parts[0].text == "Hello from test server!"
-
-
-@pytest.mark.asyncio
-async def test_e2e_fails_without_custom_ca():
-    """E2E test: generate_content_async() fails when custom CA is required but not provided.
+async def test_e2e_fails_with_untrusted_cert():
+    """E2E test: generate_content_async() fails when the server's CA is not trusted.
 
     This test verifies the complete end-to-end flow including TLS verification:
     1. Start test HTTPS server with self-signed certificate
-    2. Create BaseOpenAI model WITHOUT custom CA (empty trust store)
+    2. Create BaseOpenAI model with verification enabled (system CAs only)
     3. Call generate_content_async() which should fail due to SSL verification
     4. Verify the error is properly handled
     """
     with TestHTTPSServer() as server:
-        # Create OpenAI client WITHOUT custom CA (should fail verification)
+        # Create OpenAI client with system CAs only (should fail verification)
         model = BaseOpenAI(
             model="gpt-4",
             api_key="test-key",
             base_url=f"{server.url}/v1",
             tls_disable_verify=False,
-            tls_ca_cert_path=None,  # No custom CA
-            tls_disable_system_cas=True,  # Empty trust store - no CAs at all
         )
 
         # Create a proper LlmRequest
@@ -413,74 +303,22 @@ async def test_e2e_fails_without_custom_ca():
         )
 
 
-@pytest.mark.asyncio
-async def test_e2e_with_custom_ca_no_system_cas():
-    """E2E test: OpenAI client with custom CA certificate.
-
-    This test verifies the complete integration with OpenAI client:
-    1. Start test HTTPS server that mimics LiteLLM/OpenAI API
-    2. Create BaseOpenAI model with TLS configuration
-    3. Make actual API call through OpenAI SDK
-    4. Verify response works end-to-end
-    """
-    with TestHTTPSServer() as server:
-        # Create OpenAI client with custom TLS configuration
-        model = BaseOpenAI(
-            model="gpt-4",
-            api_key="test-key",
-            base_url=f"{server.url}/v1",
-            tls_disable_verify=False,
-            tls_ca_cert_path=str(CA_CERT),
-            tls_disable_system_cas=True,
-        )
-
-        # Create a proper LlmRequest
-        llm_request = LlmRequest(
-            model="gpt-4",
-            contents=[Content(role="user", parts=[Part.from_text(text="Hello, test!")])],
-        )
-
-        # Call generate_content_async() - should succeed with custom CA
-        responses = [resp async for resp in model.generate_content_async(llm_request, stream=False)]
-
-        # Verify we got a successful response
-        assert len(responses) == 1
-        assert isinstance(responses[0], LlmResponse)
-        assert responses[0].content is not None
-        assert len(responses[0].content.parts) > 0
-        assert responses[0].content.parts[0].text == "Hello from test server!"
-
-
 @pytest.mark.skip(
     reason="We'll need to figure out how to properly verify the backward compatibility (all None) without being able to verify against api.openai.com (which the default client properly configures)"
 )
 @pytest.mark.asyncio
 async def test_e2e_backward_compatibility_default_behavior():
-    """E2E test: Backward compatibility - default behavior when minimal TLS config is provided.
+    """E2E test: Backward compatibility - default behavior when no TLS config is provided.
 
-    This test verifies backward compatibility: when only a custom CA is provided
-    (required for our test server) and other TLS fields are not set, the default
-    behavior is used (system CAs enabled, verification enabled).
-
-    This simulates the backward compatibility scenario:
-    - Before TLS support: clients used system CAs (default Python/httpx behavior)
-    - After TLS support: when only custom CA is provided, system CAs are still
-      enabled by default (tls_disable_system_cas defaults to False)
-    - This ensures existing behavior is preserved
-
-    Note: We can't test with zero TLS config because our test server requires
-    a custom CA. But we test that defaults work correctly (system CAs enabled).
+    Before TLS support, clients used system CAs (default Python/httpx behavior).
+    With tls_disable_verify unset, verification stays enabled with system CAs.
     """
     with TestHTTPSServer() as server:
-        # Create OpenAI client with minimal TLS config (only custom CA for test server)
-        # tls_disable_verify and tls_disable_system_cas are NOT set (use defaults)
         model = BaseOpenAI(
             model="gpt-4",
             api_key="test-key",
             base_url=f"{server.url}/v1",
             tls_disable_verify=None,  # Not set - defaults to False (verification enabled)
-            tls_ca_cert_path=None,
-            tls_disable_system_cas=None,  # Not set - defaults to False (system CAs enabled)
         )
 
         # Create a proper LlmRequest
@@ -490,7 +328,6 @@ async def test_e2e_backward_compatibility_default_behavior():
         )
 
         # Call generate_content_async() - should succeed with default behavior
-        # (system CAs + custom CA, verification enabled)
         responses = [resp async for resp in model.generate_content_async(llm_request, stream=False)]
 
         # Verify we got a successful response
@@ -502,7 +339,7 @@ async def test_e2e_backward_compatibility_default_behavior():
 
 
 @pytest.mark.asyncio
-async def test_e2e_with_verification_disabled_no_system_cas():
+async def test_e2e_openai_with_verification_disabled():
     """E2E test: OpenAI client with verification disabled.
 
     This test verifies that OpenAI client can connect to servers with
@@ -515,8 +352,6 @@ async def test_e2e_with_verification_disabled_no_system_cas():
             api_key="test-key",
             base_url=f"{server.url}/v1",
             tls_disable_verify=True,
-            tls_ca_cert_path=None,
-            tls_disable_system_cas=True,
         )
 
         # Create a proper LlmRequest
@@ -538,7 +373,7 @@ async def test_e2e_with_verification_disabled_no_system_cas():
 
 @pytest.mark.asyncio
 async def test_e2e_multiple_requests_with_connection_pooling():
-    """E2E test: Verify connection pooling works with custom SSL context.
+    """E2E test: Verify connection pooling works with the SSL context.
 
     This test verifies the SSL infrastructure layer (not BaseOpenAI integration):
     - Multiple requests reuse the same connection pool and SSL context efficiently
@@ -548,12 +383,8 @@ async def test_e2e_multiple_requests_with_connection_pooling():
     For BaseOpenAI integration tests, see tests that use generate_content_async().
     """
     with TestHTTPSServer() as server:
-        # Create SSL context with custom CA
-        ssl_context = create_ssl_context(
-            disable_verify=False,
-            ca_cert_path=str(CA_CERT),
-            disable_system_cas=True,
-        )
+        # Disable verification so the self-signed test server is accepted
+        ssl_context = create_ssl_context(disable_verify=True)
 
         # Create httpx client with connection pooling
         async with httpx.AsyncClient(verify=ssl_context) as client:
@@ -570,36 +401,6 @@ async def test_e2e_multiple_requests_with_connection_pooling():
                 assert response.text == "OK"
 
 
-@pytest.mark.asyncio
-async def test_e2e_ssl_error_contains_troubleshooting_info():
-    """E2E test: Verify SSL errors include troubleshooting information.
-
-    This test verifies that when an SSL error occurs, the error message
-    includes helpful troubleshooting steps.
-    """
-    from kagent.adk.models._ssl import get_ssl_troubleshooting_message
-
-    # Create a mock SSL error
-    error = ssl.SSLError("certificate verify failed: self signed certificate")
-
-    # Generate troubleshooting message
-    message = get_ssl_troubleshooting_message(
-        error=error,
-        ca_cert_path="/etc/ssl/certs/custom/corp-ca/ca.crt",
-        server_url="localhost:8443",
-    )
-
-    # Verify message contains helpful information
-    assert "SSL/TLS Connection Error" in message
-    assert "certificate verify failed" in message
-    assert "kubectl exec" in message
-    assert "openssl x509" in message
-    assert "openssl s_client" in message
-    assert "/etc/ssl/certs/custom/corp-ca/ca.crt" in message
-    assert "localhost:8443" in message
-    assert "kagent.dev/docs" in message
-
-
 if __name__ == "__main__":
     # Run tests with pytest
     pytest.main([__file__, "-v", "-s"])
@@ -614,11 +415,10 @@ if __name__ == "__main__":
 @pytest.mark.parametrize(
     "tls_kwargs, trusted",
     [
-        ({"tls_ca_cert_path": str(CA_CERT), "tls_disable_system_cas": True}, True),
         ({"tls_insecure_skip_verify": True}, True),
-        ({"tls_disable_system_cas": True}, False),
+        ({"tls_insecure_skip_verify": False}, False),
     ],
-    ids=["custom-ca", "verification-disabled", "untrusted-ca"],
+    ids=["verification-disabled", "untrusted-ca"],
 )
 async def test_mcp_tls_against_local_server(config_cls, params_cls, tls_kwargs, trusted):
     with TestHTTPSServer() as server:

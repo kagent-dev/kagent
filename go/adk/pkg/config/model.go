@@ -25,7 +25,7 @@ func ModelToEmbeddingConfig(m *configv1.ADKModelConfig) *configv1.ADKEmbeddingCo
 	if m == nil {
 		return nil
 	}
-	e := &configv1.ADKEmbeddingConfig{Provider: ModelType(m), Model: m.Model, TlsInsecureSkipVerify: m.TlsInsecureSkipVerify, TlsCaCertPath: m.TlsCaCertPath, TlsDisableSystemCas: m.TlsDisableSystemCas}
+	e := &configv1.ADKEmbeddingConfig{Provider: ModelType(m), Model: m.Model, TlsInsecureSkipVerify: m.TlsInsecureSkipVerify}
 	switch p := m.Provider.(type) {
 	case *configv1.ADKModelConfig_Openai:
 		e.BaseUrl = p.Openai.BaseUrl

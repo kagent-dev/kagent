@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -88,8 +87,6 @@ type mcpServerParams struct {
 	Timeout               *durationpb.Duration
 	SseReadTimeout        *durationpb.Duration
 	TLSInsecureSkipVerify *bool
-	TLSCACertPath         *string
-	TLSDisableSystemCAs   *bool
 }
 
 // displayName names the server for the person: its configured name, or else
@@ -153,8 +150,6 @@ func CreateToolsets(
 			Timeout:               httpTool.Params.Timeout,
 			SseReadTimeout:        httpTool.Params.SseReadTimeout,
 			TLSInsecureSkipVerify: httpTool.Params.TlsInsecureSkipVerify,
-			TLSCACertPath:         httpTool.Params.TlsCaCertPath,
-			TLSDisableSystemCAs:   httpTool.Params.TlsDisableSystemCas,
 		}
 		ts, err := addToolset(ctx, log, params, httpTool.Tools, httpTool.RequireApproval, "HTTP", i+1)
 		if err != nil {
@@ -177,8 +172,6 @@ func CreateToolsets(
 			Timeout:               sseTool.Params.Timeout,
 			SseReadTimeout:        sseTool.Params.SseReadTimeout,
 			TLSInsecureSkipVerify: sseTool.Params.TlsInsecureSkipVerify,
-			TLSCACertPath:         sseTool.Params.TlsCaCertPath,
-			TLSDisableSystemCAs:   sseTool.Params.TlsDisableSystemCas,
 		}
 		ts, err := addToolset(ctx, log, params, sseTool.Tools, sseTool.RequireApproval, "SSE", i+1)
 		if err != nil {
@@ -257,29 +250,6 @@ func createTransport(ctx context.Context, params mcpServerParams) (mcpsdk.Transp
 		baseTransport.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true,
 		}
-	} else if params.TLSCACertPath != nil && *params.TLSCACertPath != "" {
-		caCert, err := os.ReadFile(*params.TLSCACertPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read CA certificate from %s: %w", *params.TLSCACertPath, err)
-		}
-		caCertPool := x509.NewCertPool()
-		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse CA certificate from %s", *params.TLSCACertPath)
-		}
-
-		tlsConfig := &tls.Config{}
-		if params.TLSDisableSystemCAs != nil && *params.TLSDisableSystemCAs {
-			tlsConfig.RootCAs = caCertPool
-		} else {
-			systemCAs, err := x509.SystemCertPool()
-			if err != nil {
-				tlsConfig.RootCAs = caCertPool
-			} else {
-				systemCAs.AppendCertsFromPEM(caCert)
-				tlsConfig.RootCAs = systemCAs
-			}
-		}
-		baseTransport.TLSClientConfig = tlsConfig
 	}
 
 	var httpTransport http.RoundTripper = baseTransport

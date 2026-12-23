@@ -377,8 +377,6 @@ func embeddingHTTPClient(cfg *configv1.ADKEmbeddingConfig) (*http.Client, error)
 	timeout := 5 * time.Minute
 	return models.BuildHTTPClient(models.TransportConfig{
 		TLSInsecureSkipVerify: cfg.TlsInsecureSkipVerify,
-		TLSCACertPath:         cfg.TlsCaCertPath,
-		TLSDisableSystemCAs:   cfg.TlsDisableSystemCas,
 		Timeout:               &timeout,
 	})
 }
