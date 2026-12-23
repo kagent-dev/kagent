@@ -33,8 +33,8 @@ recovery decisions; there is no public generic runtime-instance API.
 
 `SandboxTemplate` is a namespaced `api.kagent.dev/v1alpha3` Kubernetes resource.
 Creating one prepares a reusable runtime; it does not allocate a user Sandbox.
-An optional [workspace source](workspace-sources.md) checks out a repository
-before golden readiness. New Sandboxes reuse that prepared commit; restored
+Optional [workspace sources](workspace-sources.md) prepare Git checkouts
+before golden readiness. New Sandboxes reuse the prepared commits. Restored
 Sandboxes retain their own files.
 The workload image must be pinned by SHA-256 digest. The template has no startup
 command or guest toggle: kagent supplies the guest entrypoint.
@@ -223,6 +223,11 @@ The Actor mounts a durable directory at `/data`. The guest creates
 `/data/workspace` before readiness and stores process output in `/data/guest-logs`.
 A fresh mount hides directories baked into the tools image, so the workspace
 must exist before the first command can use it as its working directory.
+With `spec.workspace.workingDir: frontend`, a command reads the frontend README
+as `README.md`. The file API reads it as `frontend/README.md` and can also read
+`api/README.md`. Its root stays at `/data/workspace` regardless of the process
+directory. The CLI honors the template default unless `sandbox exec --cwd`
+overrides it.
 See the [guest runtime contract](../../go/sandbox/guest/README.md) for packaging
 and upstream process semantics.
 

@@ -45,6 +45,12 @@ def test_shared_go_agent_contract():
         {"agent": {"model": {"openai": {}, "anthropic": {}}}},
         {"runtime": {"max_content_length": -1}},
         {"future_setting": True, "runtime": {"max_content_length": -1}},
+        {
+            "workspace": {
+                "repositories": [{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}],
+                "working_dir": "api-v2/src",
+            }
+        },
     ],
 )
 def test_invalid_contract(value):
@@ -52,9 +58,19 @@ def test_invalid_contract(value):
         parse_config(value)
 
 
-def test_workspace_source_requires_supported_runtime():
+@pytest.mark.parametrize(
+    "workspace",
+    [
+        {"url": "https://github.com/org/repo.git", "ref": "main"},
+        {
+            "repositories": [{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}],
+            "working_dir": "api",
+        },
+    ],
+)
+def test_workspace_source_requires_supported_runtime(workspace):
     with pytest.raises(ValueError, match="require the Go ADK, Codex, or Claude runtime"):
-        parse_config({"workspace": {"url": "https://github.com/org/repo.git", "ref": "main"}})
+        parse_config({"workspace": workspace})
 
 
 @pytest.mark.parametrize(

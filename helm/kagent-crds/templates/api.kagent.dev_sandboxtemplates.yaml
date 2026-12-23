@@ -170,8 +170,8 @@ spec:
                   repositories:
                     description: |-
                       Repositories selects the Git repositories to check out during preparation.
-                      Currently, at most one repository is supported. It is checked out directly
-                      into /data/workspace. An empty list leaves the workspace empty.
+                      Named repositories occupy /data/workspace/<name>. A single unnamed
+                      repository occupies /data/workspace. An empty list leaves it empty.
                     items:
                       description: |-
                         GitWorkspaceSource prepares one repository. New instances reuse the prepared
@@ -247,6 +247,14 @@ spec:
                           format: int32
                           minimum: 0
                           type: integer
+                        name:
+                          description: |-
+                            Name overrides this checkout's directory name. With multiple repositories,
+                            the default is the last URL path segment without a trailing .git suffix.
+                            Set a unique name if the default is invalid or conflicts with another checkout.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
                         ref:
                           description: |-
                             Ref selects a full commit SHA (recommended), branch, or tag.
@@ -271,10 +279,34 @@ spec:
                           may be set
                         rule: (has(self.credentialRef)?1:0)+(has(self.credentialProvider)?1:0)
                           <= 1
-                    maxItems: 1
+                    maxItems: 16
                     type: array
                     x-kubernetes-list-type: atomic
+                  workingDir:
+                    description: |-
+                      WorkingDir selects the starting directory relative to /data/workspace.
+                      Omitted or '.' selects the workspace root. For named repositories, any
+                      other path must start with a checkout name. The directory must exist after preparation.
+                    maxLength: 1024
+                    pattern: ^(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$
+                    type: string
                 type: object
+                x-kubernetes-validations:
+                - message: set an explicit name when the repository URL does not end
+                    in a valid checkout name
+                  rule: '!has(self.repositories) || size(self.repositories) <= 1 ||
+                    self.repositories.all(r, has(r.name) || r.url.matches(''^https://[^/]+/(.*/)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.]git)?/*$''))'
+                - message: repository names must be unique, set an explicit name to
+                    resolve a collision
+                  rule: '!has(self.repositories) || size(self.repositories) <= 1 ||
+                    [self.repositories.map(r, has(r.name) ? r.name : r.url.find(''[^/]+/*$'').find(''^[^/.]+''))].all(names,
+                    names.all(n, names.indexOf(n) == names.lastIndexOf(n)))'
+                - message: a non-root workingDir requires a repository and must start
+                    with an exact checkout name for named repositories
+                  rule: '!has(self.workingDir) || self.workingDir == ''.'' || (has(self.repositories)
+                    && ((size(self.repositories) == 1 && !has(self.repositories[0].name))
+                    || self.workingDir.split(''/'')[0] in self.repositories.map(r,
+                    has(r.name) ? r.name : r.url.find(''[^/]+/*$'').find(''^[^/.]+''))))'
             required:
             - substrate
             - workload

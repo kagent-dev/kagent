@@ -34,17 +34,23 @@ const StartupTimeout = 3 * time.Minute
 
 const stateDirectory = ".kagent-workspace"
 
+// Sixteen 63-byte names and SHA-256 commits fit in less than 3 KiB of JSON.
+const maxReceiptBytes = 4 * 1024
+
+var repositoryNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
 var commitPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 var diagnosticURLPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s]+`)
 
 type receipt struct {
-	Version int    `json:"version"`
-	Input   string `json:"input"`
-	Commit  string `json:"commit"`
+	Version int               `json:"version"`
+	Input   string            `json:"input"`
+	Commit  string            `json:"commit,omitempty"`
+	Commits map[string]string `json:"commits,omitempty"`
 }
 
-// Path is the repository root shared by a runtime and its subagents.
+// Path is the workspace root shared by a runtime and its subagents.
 func Path(dataDir string) string { return filepath.Join(dataDir, "workspace") }
 
 // Validate checks source syntax without contacting Git or reading credentials.
@@ -55,14 +61,106 @@ func Validate(config *configv1.GitWorkspaceConfig) error {
 	if err := protovalidate.Validate(config); err != nil {
 		return fmt.Errorf("invalid workspace source: %w", err)
 	}
-	u, err := url.Parse(config.Url)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Contains(u.Hostname(), "*") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(config.Url, "\\\x00\r\n#") {
+	for _, source := range repositories(config) {
+		if source == nil {
+			return fmt.Errorf("workspace repository must not be null")
+		}
+		if err := validateSource(source.Url, source.Ref); err != nil {
+			return fmt.Errorf("workspace repository %q: %w", source.Name, err)
+		}
+	}
+	return nil
+}
+
+func validateSource(repositoryURL, ref string) error {
+	u, err := url.Parse(repositoryURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Contains(u.Hostname(), "*") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(repositoryURL, "\\\x00\r\n#") {
 		return fmt.Errorf("workspace URL must be HTTPS without credentials, a query, or a fragment")
 	}
-	for part := range strings.SplitSeq(config.Ref, "/") {
+	for part := range strings.SplitSeq(ref, "/") {
 		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".") || strings.HasSuffix(part, ".lock") || strings.Contains(part, "..") {
 			return fmt.Errorf("workspace ref must be a branch, tag, or full commit")
 		}
+	}
+	return nil
+}
+
+func repositories(config *configv1.GitWorkspaceConfig) []*configv1.GitRepositoryConfig {
+	if len(config.Repositories) > 0 {
+		return config.Repositories
+	}
+	return []*configv1.GitRepositoryConfig{{Url: config.Url, Ref: config.Ref, Depth: config.Depth, Authorization: config.Authorization}}
+}
+
+// WithLayout appends the named checkout locations to the Agent's instructions.
+func WithLayout(instructions, dataDir, workingDir string, config *configv1.GitWorkspaceConfig) string {
+	if len(config.GetRepositories()) == 0 {
+		return instructions
+	}
+	var note strings.Builder
+	if instructions != "" {
+		note.WriteString(instructions)
+		note.WriteString("\n\n")
+	}
+	fmt.Fprintf(&note, "Starting directory %s\n", workingDir)
+	for _, repo := range config.Repositories {
+		fmt.Fprintf(&note, "- %s at %s\n", repo.Name, filepath.Join(Path(dataDir), repo.Name))
+	}
+	note.WriteString("\nInstruction files in sibling checkouts are not loaded automatically at startup.")
+	return note.String()
+}
+
+// ResolveWorkingDirectory selects the startup directory after Initialize.
+// Preparation already checked the original checkout. A restored session may
+// have renamed or removed that directory since then.
+func ResolveWorkingDirectory(dataDir string, config *configv1.GitWorkspaceConfig) (string, error) {
+	root, relative := Path(dataDir), config.GetWorkingDir()
+	if relative == "" {
+		return root, nil
+	}
+	err := checkWorkingDirectory(root, relative)
+	if err == nil {
+		return filepath.Join(root, relative), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	// A missing child of an escaping symlink also reports ENOENT.
+	// Confirm the directory is missing within the workspace before falling back.
+	base, openErr := os.OpenRoot(root)
+	if openErr != nil {
+		if _, statErr := os.Lstat(root); errors.Is(statErr, os.ErrNotExist) {
+			return root, nil
+		}
+		return "", fmt.Errorf("open workspace root: %w", openErr)
+	}
+	defer base.Close()
+	if _, statErr := base.Stat(relative); !errors.Is(statErr, os.ErrNotExist) {
+		return "", err
+	}
+	return root, nil
+}
+
+func checkWorkingDirectory(root, relative string) error {
+	directory := filepath.Join(root, relative)
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve workspace root: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return fmt.Errorf("workspace workingDir %q is unavailable: %w", relative, err)
+	}
+	within, err := filepath.Rel(resolvedRoot, resolved)
+	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("workspace workingDir %q leaves the workspace", relative)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return fmt.Errorf("inspect workspace workingDir %q: %w", relative, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("workspace workingDir %q is not a directory", relative)
 	}
 	return nil
 }
@@ -113,11 +211,31 @@ func Initialize(ctx context.Context, dataDir string, config *configv1.GitWorkspa
 		if err := os.Mkdir(staging, 0o755); err != nil {
 			return fmt.Errorf("create workspace staging: %w", err)
 		}
-		commit, err := checkout(ctx, staging, config)
-		if err != nil {
+		saved := receipt{Version: 1, Input: input}
+		if len(config.Repositories) > 0 {
+			saved.Version, saved.Commits = 2, make(map[string]string)
+		}
+		for _, source := range repositories(config) {
+			directory := filepath.Join(staging, source.Name)
+			if source.Name != "" {
+				if err := os.Mkdir(directory, 0o755); err != nil {
+					return fmt.Errorf("create checkout %q: %w", source.Name, err)
+				}
+			}
+			commit, err := checkout(ctx, directory, source)
+			if err != nil {
+				return fmt.Errorf("prepare repository %q: %w", source.Name, err)
+			}
+			if saved.Version == 1 {
+				saved.Commit = commit
+			} else {
+				saved.Commits[source.Name] = commit
+			}
+		}
+		if err := checkWorkingDirectory(staging, config.WorkingDir); err != nil {
 			return err
 		}
-		data, err := json.Marshal(receipt{Version: 1, Input: input, Commit: commit})
+		data, err := json.Marshal(saved)
 		if err != nil {
 			return fmt.Errorf("encode workspace receipt: %w", err)
 		}
@@ -165,12 +283,18 @@ func verifyPreparedCommit(ctx context.Context, directory, prepared, input string
 	if err != nil {
 		return err
 	}
-	head, err := git(ctx, directory, "rev-parse", "HEAD")
-	if err != nil {
-		return fmt.Errorf("verify unfinished workspace: %w", err)
+	commits := saved.Commits
+	if saved.Version == 1 {
+		commits = map[string]string{"": saved.Commit}
 	}
-	if strings.TrimSpace(string(head)) != saved.Commit {
-		return fmt.Errorf("workspace does not match unfinished initialization")
+	for name, commit := range commits {
+		head, err := git(ctx, filepath.Join(directory, name), "rev-parse", "HEAD")
+		if err != nil {
+			return fmt.Errorf("verify unfinished workspace repository %q: %w", name, err)
+		}
+		if strings.TrimSpace(string(head)) != commit {
+			return fmt.Errorf("workspace does not match unfinished initialization for repository %q", name)
+		}
 	}
 	return nil
 }
@@ -194,7 +318,7 @@ func readReceipt(path, input string) (receipt, error) {
 	if err != nil {
 		return receipt{}, fmt.Errorf("inspect workspace receipt: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > 1024 {
+	if !info.Mode().IsRegular() || info.Size() > maxReceiptBytes {
 		return receipt{}, fmt.Errorf("workspace receipt must be a small regular file")
 	}
 	data, err := os.ReadFile(path)
@@ -205,7 +329,16 @@ func readReceipt(path, input string) (receipt, error) {
 	if err := json.Unmarshal(data, &value); err != nil {
 		return receipt{}, fmt.Errorf("decode workspace receipt: %w", err)
 	}
-	if value.Version != 1 || value.Input != input || !commitPattern.MatchString(value.Commit) {
+	valid := value.Version == 1 && commitPattern.MatchString(value.Commit) && len(value.Commits) == 0
+	if value.Version == 2 && value.Commit == "" && len(value.Commits) > 0 {
+		valid = true
+		for name, commit := range value.Commits {
+			if !repositoryNamePattern.MatchString(name) || !commitPattern.MatchString(commit) {
+				valid = false
+			}
+		}
+	}
+	if !valid || value.Input != input {
 		return receipt{}, fmt.Errorf("workspace receipt conflicts with the configured source")
 	}
 	return value, nil
@@ -232,7 +365,7 @@ func requireEmpty(path string) error {
 	return nil
 }
 
-func checkout(ctx context.Context, directory string, config *configv1.GitWorkspaceConfig) (string, error) {
+func checkout(ctx context.Context, directory string, config *configv1.GitRepositoryConfig) (string, error) {
 	transport := []string{"-c", "http.followRedirects=false"}
 	if config.Authorization {
 		transport = append(transport, "-c", "http.extraHeader=Authorization: kagent-credential-injected")
