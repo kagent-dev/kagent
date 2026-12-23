@@ -323,6 +323,13 @@ reachable IPv4 address. Its Service and EndpointSlice route to the receiver.
 `TestMCPInteraction` starts `mockmcp` on the same reachable host, registers it
 as a `RemoteMCPServer`, and verifies an actual `tools/call` request.
 
+`TestE2ESharedAttribution` delegates to the same named, prompt-only reviewer
+on Claude and Codex with `mode` omitted. The parent's final answer is fixed.
+Through `GetTask` alone the caller must distinguish a single review, overlapping
+reviews that finish in reverse order, and a failed review alongside a success.
+Claude pairs each result with its `Agent` call. Codex links each wait outcome
+to its original spawn. Go ADK Shared delegation transfers control instead.
+
 `TestSessionContextCompaction` clones the `kagent` Harness into one whose
 `spec.kagent.compaction` fires a sliding window after two turns, with a
 dedicated summarizer `ModelConfig` pointing at the same mock LLM behind a
