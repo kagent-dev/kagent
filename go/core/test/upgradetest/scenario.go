@@ -44,14 +44,15 @@ const (
 	// probeTimeout covers about ten seconds of connection retries and the
 	// request.
 	probeTimeout = 15 * time.Second
-	// maxProbeRetries bounds the requests whose connection the probe retries in
-	// one upgrade.
-	// The chart's controller preStop sleep fixes the refused connections, but
-	// the pods an upgrade replaces come from the release it upgrades from.
+	// maxProbeRedial bounds the total time the probe spends redialing
+	// connections in one upgrade, so an outage that users would notice fails
+	// the scenario. The chart's controller preStop sleep fixes the refused
+	// connections, but the pods an upgrade replaces come from the release it
+	// upgrades from.
 	// TODO(remove-legacy): remove the probe retry once every upgrade leg starts
 	// from a release with the controller preStop sleep; removable in release
 	// v1.2.x if the fix is backported to v1.1.x.
-	maxProbeRetries = 10
+	maxProbeRedial  = 15 * time.Second
 	turnTimeout     = 5 * time.Minute
 	sandboxLifetime = 12 * time.Hour
 )
@@ -148,25 +149,19 @@ func Run(t *testing.T, product Product) {
 
 	s.step(6, "upgrade while a probe sends requests")
 	restarts := watchControllerRestarts(t, kube, s.labels)
-	var probeRetries []string
-	probe := startProbe(t.Context(), probeInterval, probeTimeout, sessionProbe(target, completed.session.ID, product.DialOptions, &probeRetries))
-	product.Upgrade(t)
-	waitForController(t, s.labels)
-	// kube-proxy stops routing to a deleted pod after a delay; clients that
-	// connect in that window must also succeed.
-	time.Sleep(probeSettle)
-	sent, failures := probe.finish()
+	var upgradeRetries probeRetries
+	sent, failures := probeWhile(t, s.labels, sessionProbe(target, completed.session.ID, product.DialOptions, &upgradeRetries), func() { product.Upgrade(t) })
 	upgradeRestarts := restarts()
 
 	s.step(7, "check the probe, the controller restarts, and the worker image")
-	t.Logf("probe sent %d requests during the upgrade, and retried %d of at most %d connections", sent, len(probeRetries), maxProbeRetries)
-	for _, retry := range probeRetries {
-		t.Logf("probe retried a connection: %s", retry)
+	t.Logf("probe sent %d requests during the upgrade, and redialed %d connections for %s of at most %s", sent, len(upgradeRetries.log), upgradeRetries.redial, maxProbeRedial)
+	for _, retry := range upgradeRetries.log {
+		t.Logf("probe redialed a connection: %s", retry)
 	}
 	require.Positive(t, sent, "the probe sent no requests")
 	require.Empty(t, failures, "requests failed during the upgrade:\n%s", strings.Join(failures, "\n"))
-	require.LessOrEqual(t, len(probeRetries), maxProbeRetries,
-		"the probe retried %d connections, more than %d. New connections fail while a controller pod terminates (https://github.com/kagent-dev/kagent/issues/3928)", len(probeRetries), maxProbeRetries)
+	require.LessOrEqual(t, upgradeRetries.redial, maxProbeRedial,
+		"the probe redialed connections for %s, more than %s. New connections fail while a controller pod terminates (https://github.com/kagent-dev/kagent/issues/3928)", upgradeRetries.redial, maxProbeRedial)
 	requireNoRestarts(t, upgradeRestarts)
 	waitForWorkers(t, kube, workerPool, product.WorkerImage)
 
@@ -188,12 +183,19 @@ func Run(t *testing.T, product Product) {
 	s.turn(current)
 	conversations = append(conversations, current)
 
-	s.step(11, "roll the application back and continue all Sessions and Sandboxes")
+	s.step(11, "roll the application back while a probe sends requests, and continue all Sessions and Sandboxes")
 	restarts = watchControllerRestarts(t, kube, s.labels)
-	product.Rollback(t)
-	waitForController(t, s.labels)
-	// The rollback has no probe. Wait until the connection reaches a serving
-	// controller before the next request.
+	// The rollback replaces controller pods of the release under test, whose
+	// preStop sleep keeps them serving until routing stops sending them new
+	// connections. No request may fail or need a redial.
+	var rollbackRetries probeRetries
+	sent, failures = probeWhile(t, s.labels, sessionProbe(target, completed.session.ID, product.DialOptions, &rollbackRetries), func() { product.Rollback(t) })
+	t.Logf("probe sent %d requests during the rollback", sent)
+	require.Positive(t, sent, "the probe sent no requests")
+	require.Empty(t, failures, "requests failed during the rollback:\n%s", strings.Join(failures, "\n"))
+	require.Empty(t, rollbackRetries.log, "the probe redialed connections during the rollback, so a controller pod with the preStop sleep refused new connections")
+	// Wait until the scenario's connection reaches a serving controller before
+	// the next request.
 	require.NoError(t, e2efixture.WaitForControllerAPI(t.Context(), s.cluster.Conn))
 	requireNoRestarts(t, restarts())
 	s.continueAll(conversations, sandboxIDs, StageApplicationRolledBack)
@@ -385,29 +387,41 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 	}
 }
 
+// probeWhile runs change while request is sent every probeInterval, and keeps
+// probing until the replaced controller pods are gone and routing has settled.
+// It returns the number of requests and each failure.
+func probeWhile(t *testing.T, labels map[string]string, request func(context.Context) error, change func()) (int, []string) {
+	t.Helper()
+	probe := startProbe(t.Context(), probeInterval, probeTimeout, request)
+	change()
+	waitForController(t, labels)
+	// kube-proxy stops routing to a deleted pod after a delay; clients that
+	// connect in that window must also succeed.
+	time.Sleep(probeSettle)
+	return probe.finish()
+}
+
+// probeRetries records the connections a probe redialed, and the total time it
+// spent redialing them.
+type probeRetries struct {
+	log    []string
+	redial time.Duration
+}
+
 // sessionProbe alternates a read and a write of one Session. Each request
 // opens a new connection to target without waiting for readiness, so it
 // reaches the Service as a new client does. A connection that cannot be opened
-// is retried every second until the request times out, and the request is
-// added to retries, because for a few seconds after a controller pod starts
-// terminating, new connections to it are refused or time out
-// (https://github.com/kagent-dev/kagent/issues/3928). The scenario allows
-// maxProbeRetries in one upgrade. Any other error fails the request.
-func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
+// is redialed as connect describes, because for a few seconds after a
+// controller pod starts terminating, new connections to it are refused or time
+// out (https://github.com/kagent-dev/kagent/issues/3928). Any other error
+// fails the request.
+func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *probeRetries) func(context.Context) error {
 	requests := 0
 	return func(ctx context.Context) error {
 		requests++
-		tcp, err := dialTCP(ctx, target)
+		tcp, err := connect(ctx, target, retries)
 		if err != nil {
-			*retries = append(*retries, fmt.Sprintf("%s: %v", time.Now().UTC().Format(time.RFC3339Nano), err))
-		}
-		for err != nil {
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("connect until the request timed out: %w", err)
-			case <-time.After(time.Second):
-			}
-			tcp, err = dialTCP(ctx, target)
+			return err
 		}
 		used := false
 		conn, err := grpc.NewClient("passthrough:///"+target, append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -432,6 +446,29 @@ func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retri
 		}
 		_, err = sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: sessionID})
 		return err
+	}
+}
+
+// connect opens a TCP connection to target. When the first attempt fails, it
+// redials every second until ctx ends, and adds the connection and the time
+// from the first attempt to the end to retries.
+func connect(ctx context.Context, target string, retries *probeRetries) (net.Conn, error) {
+	started := time.Now()
+	tcp, err := dialTCP(ctx, target)
+	if err == nil {
+		return tcp, nil
+	}
+	retries.log = append(retries.log, fmt.Sprintf("%s: %v", started.UTC().Format(time.RFC3339Nano), err))
+	defer func() { retries.redial += time.Since(started) }()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("connect until the request timed out: %w", err)
+		case <-time.After(time.Second):
+		}
+		if tcp, err = dialTCP(ctx, target); err == nil {
+			return tcp, nil
+		}
 	}
 }
 

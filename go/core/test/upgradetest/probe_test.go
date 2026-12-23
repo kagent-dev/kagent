@@ -3,6 +3,7 @@ package upgradetest
 import (
 	"context"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,4 +46,61 @@ func TestRestartsSince(t *testing.T) {
 	t.Run("Given a pod that restarted during the install, when the upgrade adds none, assert that it reports no restart", func(t *testing.T) {
 		require.Equal(t, map[string]int32{"old": 0, "new": 2}, restartsSince(map[string]int32{"old": 1}, map[string]int32{"old": 1, "new": 2}))
 	})
+}
+
+func TestConnect(t *testing.T) {
+	t.Run("Given a listening controller, when the probe connects, assert that it records no redial", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		var retries probeRetries
+
+		tcp, err := connect(t.Context(), listener.Addr().String(), &retries)
+
+		require.NoError(t, err)
+		_ = tcp.Close()
+		require.Empty(t, retries.log)
+		require.Zero(t, retries.redial)
+	})
+	t.Run("Given a controller that starts listening after the first attempt fails, when the probe connects, assert that it redials and records the time", func(t *testing.T) {
+		target := refusedTarget(t)
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			listener, err := net.Listen("tcp", target)
+			if err == nil {
+				t.Cleanup(func() { _ = listener.Close() })
+			}
+		}()
+		var retries probeRetries
+
+		tcp, err := connect(t.Context(), target, &retries)
+
+		require.NoError(t, err)
+		_ = tcp.Close()
+		require.Len(t, retries.log, 1)
+		require.Contains(t, retries.log[0], "connection refused")
+		require.GreaterOrEqual(t, retries.redial, time.Second)
+	})
+	t.Run("Given a controller that refuses every connection, when the request times out, assert that connect fails and records the time", func(t *testing.T) {
+		target := refusedTarget(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		var retries probeRetries
+
+		_, err := connect(ctx, target, &retries)
+
+		require.ErrorContains(t, err, "connect until the request timed out")
+		require.Len(t, retries.log, 1)
+		require.GreaterOrEqual(t, retries.redial, time.Second)
+	})
+}
+
+// refusedTarget returns a local address that nothing listens on.
+func refusedTarget(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	target := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	return target
 }
