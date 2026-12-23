@@ -455,7 +455,7 @@ func TestCompileAgentStructuredOutput(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "child", Namespace: "test", Labels: map[string]string{"runtime": "kagent"}},
 		Spec: v1alpha3.AgentTemplateSpec{
 			ModelConfig: &v1alpha3.ModelConfigReference{Name: "default-model"},
-			// A child contract is intentionally not resolved while this template is nested.
+			// A Handoff child does not return a structured tool result.
 			OutputSchema: &apiextensionsv1.JSON{Raw: []byte(`{"type":"object","oneOf":[]}`)},
 		},
 	}
