@@ -324,13 +324,13 @@ export function AgentForm({
               value={namespace}
               disabled={Boolean(agent) || Boolean(start)}
               onChange={(value) => {
-                // Refs resolve in the agent's namespace, so a new one clears them, sub-agents included.
+                // Refs resolve in the agent's namespace, so a new one clears them, MCP servers and sub-agents included.
                 setNamespace(value);
                 setTemplateRef(undefined);
                 setHarnessRef(undefined);
                 setEgressRefs([]);
                 setOtherEgressRefs([]);
-                setTemplateDraft({ ...templateDraft, modelConfig: undefined, subAgentTools: [] });
+                setTemplateDraft({ ...templateDraft, modelConfig: undefined, mcpTools: [], subAgentTools: [] });
               }}
             />
           </FormField>
