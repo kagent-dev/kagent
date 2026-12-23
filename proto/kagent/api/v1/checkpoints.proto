@@ -13,7 +13,13 @@ service CheckpointService {
   rpc CreateCheckpoint(CreateCheckpointRequest) returns (CreateCheckpointResponse);
   rpc GetCheckpoint(GetCheckpointRequest) returns (GetCheckpointResponse);
   rpc ListCheckpoints(ListCheckpointsRequest) returns (ListCheckpointsResponse);
+  // Deletes a checkpoint. One that a fork still starts from is hidden at once
+  // and its storage removed once no fork depends on it.
   rpc DeleteCheckpoint(DeleteCheckpointRequest) returns (DeleteCheckpointResponse);
+  // Creates a Session from a checkpoint the caller owns. A Session share link
+  // that allows forking also authorizes it, from the point the conversation was
+  // shared at; the new Session then belongs to the caller, not to the share's
+  // owner. This is the only method of this service a share link reaches.
   rpc ForkSession(ForkSessionRequest) returns (ForkSessionResponse);
   rpc UpdateCheckpointName(UpdateCheckpointNameRequest) returns (UpdateCheckpointNameResponse);
 }
@@ -80,7 +86,15 @@ message DeleteCheckpointRequest {
 message DeleteCheckpointResponse {}
 
 message ForkSessionRequest {
-  string checkpoint_id = 1 [(buf.validate.field).string.uuid = true];
+  // The checkpoint to fork from. Left empty by a caller forking through a
+  // Session share link, which names the point to fork from itself.
+  string checkpoint_id = 1 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {uuid: true}
+  }];
+  // Identifies the fork to its caller. Repeating a request returns the same
+  // Session and finishes creating it if an earlier attempt failed, even when the
+  // checkpoint was deleted since.
   string request_id = 2 [(buf.validate.field).string = {
     min_len: 1
     max_len: 128

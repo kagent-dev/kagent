@@ -10,6 +10,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	a2apb "github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -37,7 +38,7 @@ func TestMalformedDatabaseIDsReturnErrors(t *testing.T) {
 			return err
 		}},
 		{"create share", func() error {
-			_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: "invalid"}, []byte("token"), "alice")
+			_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: "invalid"}, "token", []byte("token"), "alice", "")
 			return err
 		}},
 		{"create task", func() error {
@@ -234,9 +235,9 @@ func TestSessionCheckpointRetainsRootFSFidelity(t *testing.T) {
 	require.Equal(t, want, snapshot)
 	_, err = client.FinalizeSessionCheckpoint(ctx, checkpoint.Id, "tag-uid", "s3://tags/rootfs", "")
 	require.NoError(t, err)
-	retained, _, err := client.GetSessionCheckpointSnapshot(ctx, checkpoint.Id, "alice")
+	retained, err := client.GetSessionCheckpointForkSource(ctx, checkpoint.Id, "alice")
 	require.NoError(t, err)
-	require.Equal(t, want.Fidelity, retained.Fidelity)
+	require.Equal(t, want.Fidelity, retained.Snapshot.Fidelity)
 }
 
 func TestSessionCheckpointRetainsRecordedBoundary(t *testing.T) {
@@ -270,14 +271,8 @@ func TestSessionCheckpointRetainsRecordedBoundary(t *testing.T) {
 	if _, err := client.GetSessionCheckpoint(ctx, checkpoint.GetId(), "alice"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("creating checkpoint is publicly visible: %v", err)
 	}
-	if _, _, err := client.GetSessionCheckpointSnapshot(ctx, checkpoint.GetId(), "alice"); err != nil {
-		t.Fatalf("creating checkpoint is unavailable to lifecycle work: %v", err)
-	}
 	if _, _, err := client.ForkSession(ctx, checkpoint.GetId(), "alice", "premature-fork", uuid.NewString()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("fork from creating checkpoint = %v, want not found", err)
-	}
-	if _, _, err := client.GetSessionCheckpointSnapshot(ctx, checkpoint.GetId(), "mallory"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("snapshot lookup by another user = %v, want not found", err)
 	}
 	require.Equal(t, "11111111-1111-4111-8111-111111111111-task-1", checkpoint.GetName())
 	if _, err := client.UpdateCheckpointName(ctx, checkpoint.GetId(), "alice", "too early"); !errors.Is(err, ErrNotFound) {
@@ -317,7 +312,10 @@ func TestSessionCheckpointRetainsRecordedBoundary(t *testing.T) {
 	restored, err := client.UpdateCheckpointName(ctx, checkpoint.GetId(), "alice", "")
 	require.NoError(t, err)
 	require.Equal(t, "11111111-1111-4111-8111-111111111111-task-1", restored.GetName())
-	retained, tagUID, err := client.GetSessionCheckpointSnapshot(ctx, checkpoint.GetId(), "alice")
+	var tagUID string
+	retained := &SessionTaskSnapshot{}
+	err = db.QueryRow(ctx, `SELECT tag_uid, snapshot_atespace, snapshot_uri, snapshot_fidelity FROM session_checkpoint WHERE id = $1`,
+		checkpoint.GetId()).Scan(&tagUID, &retained.Atespace, &retained.URI, &retained.Fidelity)
 	if err != nil || tagUID != "tag-uid" || retained.URI != "s3://tags/checkpoint" || retained.Fidelity != snapshot.Fidelity {
 		t.Fatalf("checkpoint tag = %q, error %v", tagUID, err)
 	}
@@ -525,8 +523,8 @@ func TestForkSessionCopiesBoundedHistory(t *testing.T) {
 	if _, _, err := client.ForkSession(ctx, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "alice", "fork-request-1", "ignored"); !errors.Is(err, ErrIdempotencyConflict) {
 		t.Fatalf("conflicting fork request error = %v", err)
 	}
-	if _, _, err := client.BeginDeleteSessionCheckpoint(ctx, checkpoint.GetId(), "alice"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("delete referenced checkpoint error = %v", err)
+	if pinned, err := client.SessionCheckpointPinned(ctx, checkpoint.GetId()); err != nil || !pinned {
+		t.Fatalf("referenced checkpoint pinned = %v, error %v", pinned, err)
 	}
 
 	if _, err := markSessionReady(ctx, client, fork.GetId(), "fork.example"); err != nil {
@@ -898,12 +896,15 @@ func TestSessionShareCreationRequiresOwner(t *testing.T) {
 	share := &apiv1.SessionShare{
 		Id: uuid.NewString(), SessionId: session.Id,
 	}
-	_, err = client.CreateSessionShare(ctx, share, []byte("token"), "bob")
+	_, err = client.CreateSessionShare(ctx, share, "token", []byte("token"), "alice", "")
+	require.ErrorIs(t, err, ErrShareEmpty, "a conversation nobody has spoken in has nothing to share")
+	startConversation(t, client, session)
+	_, err = client.CreateSessionShare(ctx, share, "token", []byte("token"), "bob", "")
 	require.ErrorIs(t, err, ErrNotFound)
-	_, _, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
+	_, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
 	require.ErrorIs(t, err, ErrNotFound)
 
-	created, err := client.CreateSessionShare(ctx, share, []byte("token"), "alice")
+	created, err := client.CreateSessionShare(ctx, share, "token", []byte("token"), "alice", "")
 	require.NoError(t, err)
 	require.Equal(t, share.Id, created.Id)
 	require.NotNil(t, created.CreatedAt)
@@ -911,7 +912,7 @@ func TestSessionShareCreationRequiresOwner(t *testing.T) {
 
 	require.NoError(t, deleteSession(ctx, client, session.Id))
 	share.Id = uuid.NewString()
-	_, err = client.CreateSessionShare(ctx, share, []byte("missing-token"), "alice")
+	_, err = client.CreateSessionShare(ctx, share, "missing-token", []byte("missing-token"), "alice", "")
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -921,6 +922,7 @@ func TestSessionShareExpiry(t *testing.T) {
 	sessionFixture(t, client, ctx, "team-a", "revision", "assistant", "kagent")
 	session, _, err := client.CreateSession(ctx, newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), "create")
 	require.NoError(t, err)
+	startConversation(t, client, session)
 	newShare := func(expiresAt time.Time) *apiv1.SessionShare {
 		return &apiv1.SessionShare{
 			Id: uuid.NewString(), SessionId: session.Id,
@@ -928,23 +930,36 @@ func TestSessionShareExpiry(t *testing.T) {
 		}
 	}
 
-	live, err := client.CreateSessionShare(ctx, newShare(time.Now().Add(time.Hour)), []byte("live"), "alice")
+	live, err := client.CreateSessionShare(ctx, newShare(time.Now().Add(time.Hour)), "live", []byte("live"), "alice", "")
 	require.NoError(t, err)
-	resolved, owner, err := client.GetSessionShareByTokenHash(ctx, []byte("live"))
+	resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("live"))
 	require.NoError(t, err)
-	require.Equal(t, "alice", owner)
-	require.True(t, proto.Equal(live, resolved), "the expiry survives the round trip")
+	require.Equal(t, "alice", resolved.OwnerUserID)
+	require.True(t, proto.Equal(live, resolved.Share), "the expiry survives the round trip")
 
-	expired, err := client.CreateSessionShare(ctx, newShare(time.Now().Add(-time.Second)), []byte("expired"), "alice")
+	// A Session has one share, so the live one makes way for one that expires.
+	require.NoError(t, client.DeleteSessionShare(ctx, live.GetId(), "alice"))
+	short := newShare(time.Now().Add(time.Hour))
+	_, err = client.CreateSessionShare(ctx, short, "expired", []byte("expired"), "alice", "")
 	require.NoError(t, err)
-	_, _, err = client.GetSessionShareByTokenHash(ctx, []byte("expired"))
+	require.NoError(t, execSQL(ctx, client.db, `UPDATE session_share SET expires_at = now() - interval '1 second' WHERE id = $1`, short.Id))
+
+	_, err = client.GetSessionShareByTokenHash(ctx, []byte("expired"))
 	require.ErrorIs(t, err, ErrNotFound, "an expired share's token grants nothing")
-
-	listed, err := client.ListSessionShares(ctx, session.Id, "alice", "", 10)
+	listed, err := client.ListSessionShares(ctx, session.Id, "alice")
 	require.NoError(t, err)
-	require.Len(t, listed, 2, "the owner still sees an expired share, to revoke it")
-	require.ElementsMatch(t, []string{live.GetId(), expired.GetId()}, []string{listed[0].GetId(), listed[1].GetId()})
-	require.NoError(t, client.DeleteSessionShare(ctx, expired.GetId(), "alice"))
+	require.Empty(t, listed, "an expired share is as good as none")
+
+	// So sharing again replaces it, under a new link, rather than being refused.
+	_, err = client.CreateSessionShare(ctx, newShare(time.Now().Add(time.Hour)), "again", []byte("again"), "alice", "")
+	require.NoError(t, err)
+	listed, err = client.ListSessionShares(ctx, session.Id, "alice")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, "again", listed[0].GetToken())
+	shares, err := queryOne(ctx, client.db, `SELECT count(*) FROM session_share WHERE session_id = $1`, pgx.RowTo[int], session.Id)
+	require.NoError(t, err)
+	require.Equal(t, 1, shares, "the expired share is removed, not left beside the new one")
 }
 
 func TestDeletedSessionPreservesRequestIdentityAndHidesAccess(t *testing.T) {
@@ -963,7 +978,7 @@ func TestDeletedSessionPreservesRequestIdentityAndHidesAccess(t *testing.T) {
 	task.Status.State = a2a.TaskStateInputRequired
 	require.NoError(t, saveRuntimeTask(t, client, session.Id, task, task, nil))
 	share := &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}
-	_, err = client.CreateSessionShare(ctx, share, []byte("token"), "alice")
+	_, err = client.CreateSessionShare(ctx, share, "token", []byte("token"), "alice", "")
 	require.NoError(t, err)
 	require.NoError(t, deleteSession(ctx, client, session.Id))
 	require.NoError(t, deleteSession(ctx, client, session.Id))
@@ -976,9 +991,9 @@ func TestDeletedSessionPreservesRequestIdentityAndHidesAccess(t *testing.T) {
 	require.Empty(t, sessions)
 	_, err = client.UpdateSessionName(ctx, session.Id, "alice", "resurrect")
 	require.ErrorIs(t, err, ErrNotFound)
-	_, _, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
+	_, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = client.CreateSessionShare(ctx, share, []byte("new token"), "alice")
+	_, err = client.CreateSessionShare(ctx, share, "new token", []byte("new token"), "alice", "")
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = client.GetSessionTask(ctx, session.Id, string(task.ID), nil)
 	require.ErrorIs(t, err, ErrNotFound)
@@ -1011,13 +1026,14 @@ func TestShareCreationRacesSessionDeletion(t *testing.T) {
 	for range 8 {
 		session, _, err := client.CreateSession(ctx, newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
 		require.NoError(t, err)
+		startConversation(t, client, session)
 		token := []byte(uuid.NewString())
 		share := &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}
 		start := make(chan struct{})
 		shared, deleted := make(chan error, 1), make(chan error, 1)
 		go func() {
 			<-start
-			_, err := client.CreateSessionShare(ctx, share, token, "alice")
+			_, err := client.CreateSessionShare(ctx, share, string(token), token, "alice", "")
 			shared <- err
 		}()
 		go func() {
@@ -1030,13 +1046,639 @@ func TestShareCreationRacesSessionDeletion(t *testing.T) {
 		if shareErr != nil {
 			require.ErrorIs(t, shareErr, ErrNotFound)
 		}
-		_, _, err = client.GetSessionShareByTokenHash(ctx, token)
+		_, err = client.GetSessionShareByTokenHash(ctx, token)
 		require.ErrorIs(t, err, ErrNotFound)
 		// A revoked share must actually be removed, releasing its unique token hash.
 		other, _, err := client.CreateSession(ctx, newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
 		require.NoError(t, err)
+		startConversation(t, client, other)
 		share.SessionId = other.Id
-		_, err = client.CreateSessionShare(ctx, share, token, "alice")
+		_, err = client.CreateSessionShare(ctx, share, string(token), token, "alice", "")
 		require.NoError(t, err)
 	}
+}
+
+// readyCheckpointFixture gives owner a ready session whose one completed turn is
+// saved as a READY checkpoint of the given fidelity.
+func readyCheckpointFixture(t *testing.T, client *Client, owner, fidelity string) (*apiv1.Session, *apiv1.Checkpoint) {
+	t.Helper()
+	return checkpointFixture(t, client, owner, fidelity, client.ReserveSessionCheckpoint)
+}
+
+// shareCheckpointFixture is readyCheckpointFixture with the checkpoint saved for
+// a share, as the state its readers fork from.
+func shareCheckpointFixture(t *testing.T, client *Client, owner, fidelity string) (*apiv1.Session, *apiv1.Checkpoint) {
+	t.Helper()
+	return checkpointFixture(t, client, owner, fidelity, client.ReserveShareCheckpoint)
+}
+
+// startConversation readies session and gives it one finished turn, which is
+// what sharing it needs.
+func startConversation(t *testing.T, client *Client, session *apiv1.Session) *apiv1.Session {
+	t.Helper()
+	ready, err := markSessionReady(t.Context(), client, session.Id, "agent.example")
+	require.NoError(t, err)
+	continueConversation(t, client, ready)
+	return ready
+}
+
+func checkpointFixture(t *testing.T, client *Client, owner, fidelity string,
+	reserve func(context.Context, *apiv1.Checkpoint, string, string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error),
+) (*apiv1.Session, *apiv1.Checkpoint) {
+	t.Helper()
+	session, checkpoint := reservedCheckpointFixture(t, client, owner, fidelity, reserve)
+	checkpoint, err := client.FinalizeSessionCheckpoint(t.Context(), checkpoint.Id, "tag-uid", "s3://tags/checkpoint", "")
+	require.NoError(t, err)
+	return session, checkpoint
+}
+
+// reservedCheckpointFixture leaves a checkpoint CREATING, as a save that has
+// not ended does.
+func reservedCheckpointFixture(t *testing.T, client *Client, owner, fidelity string,
+	reserve func(context.Context, *apiv1.Checkpoint, string, string) (*apiv1.Checkpoint, *SessionTaskSnapshot, error),
+) (*apiv1.Session, *apiv1.Checkpoint) {
+	t.Helper()
+	ctx := t.Context()
+	request := newSessionRequest(uuid.NewString(), "assistant", "kagent", "")
+	request.Creator = owner
+	session, _, err := client.CreateSession(ctx, request, uuid.NewString())
+	require.NoError(t, err)
+	session, err = markSessionReady(ctx, client, session.Id, "agent.example")
+	require.NoError(t, err)
+	task := newSessionTask(uuid.NewString(), "message")
+	task.ContextID = session.ContextId
+	task.Status.State = a2a.TaskStateCompleted
+	require.NoError(t, saveRuntimeTask(t, client, session.Id, task, task,
+		&SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/turn", Fidelity: fidelity}))
+	checkpoint, _, err := reserve(ctx,
+		&apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(task.ID)}, owner, uuid.NewString())
+	require.NoError(t, err)
+	return session, checkpoint
+}
+
+func checkpointShareClient(t *testing.T) *Client {
+	t.Helper()
+	client := NewClient(setupTestDB(t), "public")
+	sessionFixture(t, client, t.Context(), "team-a", "revision", "assistant", "kagent")
+	return client
+}
+
+func TestDeleteCheckpointAForkStartsFrom(t *testing.T) {
+	t.Run("Given a deleted checkpoint a fork still starts from, when its owner repeats the request that created it, assert that the request is refused as deleted", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		requestID, err := queryOne(ctx, client.db, `SELECT request_id FROM session_checkpoint WHERE id = $1`, pgx.RowTo[string], checkpoint.Id)
+		require.NoError(t, err)
+		repeat := func() (*apiv1.Checkpoint, error) {
+			repeated, _, err := client.ReserveSessionCheckpoint(ctx,
+				&apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: checkpoint.HeadTaskId}, "alice", requestID)
+			return repeated, err
+		}
+		// While it is live the repeat answers with it, so the refusal below is the deletion's.
+		repeated, err := repeat()
+		require.NoError(t, err)
+		require.Equal(t, checkpoint.Id, repeated.Id)
+		_, _, err = client.ForkSession(ctx, checkpoint.Id, "alice", "fork-request", uuid.NewString())
+		require.NoError(t, err)
+		_, _, err = client.BeginDeleteSessionCheckpoint(ctx, checkpoint.Id, "alice")
+		require.NoError(t, err)
+
+		_, err = repeat()
+
+		require.ErrorIs(t, err, ErrCheckpointDeleted)
+		require.ErrorIs(t, err, ErrFailedPrecondition)
+	})
+
+	t.Run("Given a checkpoint a fork starts from, when its owner deletes it, assert that it is hidden and kept until the fork is deleted", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		_, checkpoint := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		fork, _, err := client.ForkSession(ctx, checkpoint.Id, "alice", "fork-request", uuid.NewString())
+		require.NoError(t, err)
+
+		_, _, err = client.BeginDeleteSessionCheckpoint(ctx, checkpoint.Id, "alice")
+		require.NoError(t, err)
+
+		_, err = client.GetSessionCheckpoint(ctx, checkpoint.Id, "alice")
+		require.ErrorIs(t, err, ErrNotFound, "a deleted checkpoint is hidden at once")
+		_, _, err = client.ForkSession(ctx, checkpoint.Id, "alice", "second-fork", uuid.NewString())
+		require.ErrorIs(t, err, ErrNotFound, "a deleted checkpoint takes no new fork")
+		pinned, err := client.SessionCheckpointPinned(ctx, checkpoint.Id)
+		require.NoError(t, err)
+		require.True(t, pinned)
+		removable, err := client.ListDeletingSessionCheckpoints(ctx, "", 10)
+		require.NoError(t, err)
+		require.Empty(t, removable, "cleanup must not see a checkpoint a fork starts from")
+		require.NoError(t, client.DeleteSessionCheckpoint(ctx, checkpoint.Id, "alice"))
+		snapshot, err := client.GetSessionForkSnapshot(ctx, fork.Id)
+		require.NoError(t, err, "the fork still reads the snapshot it starts from")
+		require.Equal(t, "s3://tags/checkpoint", snapshot.URI)
+		retried, created, err := client.ForkSession(ctx, checkpoint.Id, "alice", "fork-request", uuid.NewString())
+		require.NoError(t, err, "a retry of the existing fork survives the deletion")
+		require.False(t, created)
+		require.Equal(t, fork.Id, retried.Id)
+
+		require.NoError(t, deleteSession(ctx, client, fork.Id))
+
+		removable, err = client.ListDeletingSessionCheckpoints(ctx, "", 10)
+		require.NoError(t, err)
+		require.Len(t, removable, 1)
+		require.Equal(t, DeletingSessionCheckpoint{
+			ID: checkpoint.Id, UserID: "alice", TagUID: "tag-uid",
+			Snapshot: &SessionTaskSnapshot{Atespace: "team-a", URI: "s3://tags/checkpoint", Fidelity: testVolumesFidelity},
+		}, removable[0])
+		require.NoError(t, client.DeleteSessionCheckpoint(ctx, checkpoint.Id, "alice"))
+		removable, err = client.ListDeletingSessionCheckpoints(ctx, "", 10)
+		require.NoError(t, err)
+		require.Empty(t, removable)
+	})
+
+	t.Run("Given a checkpoint no fork starts from, when its owner deletes it, assert that cleanup may remove it at once", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		_, checkpoint := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		_, kept := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+
+		_, _, err := client.BeginDeleteSessionCheckpoint(ctx, checkpoint.Id, "alice")
+		require.NoError(t, err)
+
+		pinned, err := client.SessionCheckpointPinned(ctx, checkpoint.Id)
+		require.NoError(t, err)
+		require.False(t, pinned)
+		removable, err := client.ListDeletingSessionCheckpoints(ctx, "", 10)
+		require.NoError(t, err)
+		require.Len(t, removable, 1, "a READY checkpoint is never listed for cleanup")
+		require.Equal(t, checkpoint.Id, removable[0].ID)
+		_, err = client.GetSessionCheckpoint(ctx, kept.Id, "alice")
+		require.NoError(t, err)
+	})
+}
+
+// continueConversation adds one more completed turn to session.
+func continueConversation(t *testing.T, client *Client, session *apiv1.Session) *a2a.Task {
+	t.Helper()
+	task := newSessionTask(uuid.NewString(), uuid.NewString())
+	task.ContextID = session.ContextId
+	task.Status.State = a2a.TaskStateCompleted
+	require.NoError(t, saveRuntimeTask(t, client, session.Id, task, task,
+		&SessionTaskSnapshot{Atespace: "team-a", URI: "s3://snapshots/later", Fidelity: testVolumesFidelity}))
+	return task
+}
+
+// sharedTaskIDs lists the tasks a share's holder reads.
+func sharedTaskIDs(t *testing.T, client *Client, tokenHash []byte) []string {
+	t.Helper()
+	resolved, err := client.GetSessionShareByTokenHash(t.Context(), tokenHash)
+	require.NoError(t, err)
+	tasks, _, err := client.ListSessionShareTasks(t.Context(), resolved.HistoryID, "", "", nil, 10, nil)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, string(task.ID))
+	}
+	return ids
+}
+
+func TestSessionShareShowsTheConversationAsItWasShared(t *testing.T) {
+	t.Run("Given a shared session, when the conversation continues, assert that the link shows only what was shared until its owner updates it", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+		require.NoError(t, err)
+		require.False(t, share.OutOfDate)
+		require.False(t, share.AllowFork)
+
+		later := continueConversation(t, client, session)
+
+		before := sharedTaskIDs(t, client, []byte("token"))
+		require.Len(t, before, 1, "a link never shows what was said after it was shared")
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err)
+		// The copy is its own conversation: neither live task is reachable through it.
+		for _, live := range []string{checkpoint.HeadTaskId, string(later.ID)} {
+			_, err = client.GetSessionShareTask(ctx, resolved.HistoryID, live, nil)
+			require.ErrorIs(t, err, ErrNotFound)
+		}
+		shared, err := client.GetSessionShareTask(ctx, resolved.HistoryID, before[0], nil)
+		require.NoError(t, err)
+		require.NotEqual(t, session.ContextId, shared.ContextID)
+		require.NotEmpty(t, shared.History, "the copy carries the turn's messages")
+		listed, err := client.ListSessionShares(ctx, session.Id, "alice")
+		require.NoError(t, err)
+		require.True(t, listed[0].OutOfDate)
+
+		updated, err := client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{Refresh: true})
+
+		require.NoError(t, err)
+		require.False(t, updated.OutOfDate)
+		require.Equal(t, "token", updated.Token, "updating keeps the link")
+		require.Len(t, sharedTaskIDs(t, client, []byte("token")), 2)
+		copies, err := queryOne(ctx, client.db, `SELECT count(*) FROM a2a_context WHERE id = $1`, pgx.RowTo[int], resolved.HistoryID)
+		require.NoError(t, err)
+		require.Zero(t, copies, "the replaced copy is removed")
+	})
+
+	t.Run("Given a shared session, when its owner shares it again, assert that the second share is refused", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, _ := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+		require.NoError(t, err)
+
+		_, err = client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "second", []byte("second"), "alice", "")
+
+		require.ErrorIs(t, err, ErrShareExists)
+		_, err = client.GetSessionShareByTokenHash(ctx, []byte("second"))
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+
+	t.Run("Given a session whose agent is replying, when its owner shares it, assert that the share is refused", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, _ := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		working := newSessionTask(uuid.NewString(), uuid.NewString())
+		working.ContextID = session.ContextId
+		working.Status.State = a2a.TaskStateWorking
+		require.NoError(t, saveRuntimeTask(t, client, session.Id, working, working, nil))
+
+		_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+
+		require.ErrorIs(t, err, ErrShareBusy)
+	})
+
+	t.Run("Given a shared session, when its owner stops sharing, assert that the link and its copy are gone", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, _ := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+		require.NoError(t, err)
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err)
+
+		require.NoError(t, client.DeleteSessionShare(ctx, share.Id, "alice"))
+
+		_, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.ErrorIs(t, err, ErrNotFound)
+		tasks, _, err := client.ListSessionShareTasks(ctx, resolved.HistoryID, "", "", nil, 10, nil)
+		require.NoError(t, err)
+		require.Empty(t, tasks)
+		_, err = client.GetSessionTask(ctx, session.Id, sharedOwnTaskID(t, client, session), nil)
+		require.NoError(t, err, "the owner's conversation is untouched")
+	})
+}
+
+// sharedOwnTaskID returns the ID of a task in session's own conversation.
+func sharedOwnTaskID(t *testing.T, client *Client, session *apiv1.Session) string {
+	t.Helper()
+	tasks, _, err := client.ListSessionTasks(t.Context(), session.Id, "", "", nil, 1, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, tasks)
+	return string(tasks[0].ID)
+}
+
+func TestSessionShareForkCheckpoint(t *testing.T) {
+	// hidden reports whether the owner's checkpoint list omits checkpointID.
+	hidden := func(t *testing.T, client *Client, sessionID, checkpointID string) bool {
+		t.Helper()
+		listed, err := client.ListSessionCheckpoints(t.Context(), sessionID, "alice", "", 10)
+		require.NoError(t, err)
+		for _, checkpoint := range listed {
+			if checkpoint.Id == checkpointID {
+				return false
+			}
+		}
+		return true
+	}
+	deleting := func(t *testing.T, client *Client) []string {
+		t.Helper()
+		removable, err := client.ListDeletingSessionCheckpoints(t.Context(), "", 10)
+		require.NoError(t, err)
+		ids := make([]string, 0, len(removable))
+		for _, checkpoint := range removable {
+			ids = append(ids, checkpoint.ID)
+		}
+		return ids
+	}
+
+	t.Run("Given state saved for a share, when its owner shares allowing a fork, assert that the link forks from it and the owner's snapshot list omits it", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+
+		created, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", checkpoint.Id)
+
+		require.NoError(t, err)
+		require.True(t, created.AllowFork)
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err)
+		require.Equal(t, "alice", resolved.OwnerUserID)
+		require.Equal(t, checkpoint.Id, resolved.ForkCheckpointID)
+		require.True(t, hidden(t, client, session.Id, checkpoint.Id), "state saved for a share is never one of the owner's snapshots")
+		require.Len(t, sharedTaskIDs(t, client, []byte("token")), 1)
+	})
+
+	t.Run("Given a share that allows forking, when its owner stops sharing, assert that its saved state is left for cleanup", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", checkpoint.Id)
+		require.NoError(t, err)
+		require.Empty(t, deleting(t, client))
+
+		require.NoError(t, client.DeleteSessionShare(ctx, share.Id, "alice"))
+
+		require.Equal(t, []string{checkpoint.Id}, deleting(t, client))
+	})
+
+	t.Run("Given a share that allows forking, when its owner forbids it, assert that the link turns read-only and its saved state is left for cleanup", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", checkpoint.Id)
+		require.NoError(t, err)
+
+		updated, err := client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{ForkCheckpointID: new("")})
+
+		require.NoError(t, err)
+		require.False(t, updated.AllowFork)
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err, "the link still opens the conversation")
+		require.Empty(t, resolved.ForkCheckpointID)
+		require.Equal(t, []string{checkpoint.Id}, deleting(t, client))
+	})
+
+	t.Run("Given a read-only share that is up to date, when its owner allows forking from state saved at that point, assert that the link forks from it", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+		require.NoError(t, err)
+
+		updated, err := client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{ForkCheckpointID: &checkpoint.Id})
+
+		require.NoError(t, err)
+		require.True(t, updated.AllowFork)
+		require.True(t, hidden(t, client, session.Id, checkpoint.Id))
+	})
+
+	t.Run("Given a read-only share the conversation has moved past, when its owner allows forking from later state without updating, assert that the change is refused and nothing is hidden", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, _ := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", "")
+		require.NoError(t, err)
+		later := continueConversation(t, client, session)
+		newer, _, err := client.ReserveShareCheckpoint(ctx,
+			&apiv1.Checkpoint{Id: uuid.NewString(), SessionId: session.Id, HeadTaskId: string(later.ID)}, "alice", uuid.NewString())
+		require.NoError(t, err)
+		newer, err = client.FinalizeSessionCheckpoint(ctx, newer.Id, "tag-uid-2", "s3://tags/later", "")
+		require.NoError(t, err)
+
+		_, err = client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{ForkCheckpointID: &newer.Id})
+
+		require.ErrorIs(t, err, ErrShareOutOfDate)
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err)
+		require.Empty(t, resolved.ForkCheckpointID, "a refused change leaves the link read-only")
+
+		updated, err := client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{Refresh: true, ForkCheckpointID: &newer.Id})
+		require.NoError(t, err, "updating and allowing in one change is accepted")
+		require.True(t, updated.AllowFork)
+		require.False(t, updated.OutOfDate)
+		require.Len(t, sharedTaskIDs(t, client, []byte("token")), 2)
+	})
+
+	for _, scenario := range []struct {
+		name       string
+		checkpoint func(*testing.T, *Client, *apiv1.Session) string
+	}{
+		{"another owner's checkpoint", func(t *testing.T, client *Client, _ *apiv1.Session) string {
+			_, checkpoint := shareCheckpointFixture(t, client, "bob", testVolumesFidelity)
+			return checkpoint.Id
+		}},
+		{"a checkpoint of another of their sessions", func(t *testing.T, client *Client, _ *apiv1.Session) string {
+			_, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+			return checkpoint.Id
+		}},
+		{"a checkpoint that is not a volume snapshot", func(t *testing.T, client *Client, _ *apiv1.Session) string {
+			_, checkpoint := shareCheckpointFixture(t, client, "alice", "SNAPSHOT_FIDELITY_ROOTFS")
+			return checkpoint.Id
+		}},
+		{"a deleted checkpoint of the session", func(t *testing.T, client *Client, _ *apiv1.Session) string {
+			_, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+			_, _, err := client.BeginDeleteSessionCheckpoint(t.Context(), checkpoint.Id, "alice")
+			require.NoError(t, err)
+			return checkpoint.Id
+		}},
+		{"a snapshot of their own that was not saved for a share", func(t *testing.T, client *Client, _ *apiv1.Session) string {
+			_, checkpoint := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+			return checkpoint.Id
+		}},
+		{"a checkpoint that does not exist", func(*testing.T, *Client, *apiv1.Session) string { return uuid.NewString() }},
+	} {
+		t.Run("Given a session, when its owner shares it to fork from "+scenario.name+", assert that no share is created", func(t *testing.T) {
+			client, ctx := checkpointShareClient(t), t.Context()
+			session, _ := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+
+			_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id},
+				"token", []byte("token"), "alice", scenario.checkpoint(t, client, session))
+
+			require.ErrorIs(t, err, ErrFailedPrecondition)
+			_, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
+			require.ErrorIs(t, err, ErrNotFound)
+		})
+	}
+
+	t.Run("Given a ready volume checkpoint, when someone who does not own its session shares that session with it, assert that the session is reported not found", func(t *testing.T) {
+		client, ctx := checkpointShareClient(t), t.Context()
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+
+		_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id},
+			"token", []byte("token"), "mallory", checkpoint.Id)
+
+		// Not the checkpoint error: that would tell mallory the session exists.
+		require.ErrorIs(t, err, ErrNotFound)
+		require.NotErrorIs(t, err, ErrFailedPrecondition)
+		_, err = client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
+func TestForkSessionFromShare(t *testing.T) {
+	type fixture struct {
+		client     *Client
+		session    *apiv1.Session
+		checkpoint *apiv1.Checkpoint
+		share      *apiv1.SessionShare
+	}
+	given := func(t *testing.T) fixture {
+		t.Helper()
+		client := checkpointShareClient(t)
+		session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+		share, err := client.CreateSessionShare(t.Context(), &apiv1.SessionShare{
+			Id: uuid.NewString(), SessionId: session.Id, ExpiresAt: timestamppb.New(time.Now().Add(time.Hour)),
+		}, "token", []byte("token"), "alice", checkpoint.Id)
+		require.NoError(t, err)
+		return fixture{client, session, checkpoint, share}
+	}
+
+	t.Run("Given a share that allows forking, when a reader forks through it, assert that the reader owns a fork of the owner's checkpoint", func(t *testing.T) {
+		f, ctx := given(t), t.Context()
+
+		fork, created, err := f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, f.share.Id, "bob", "bob-request", uuid.NewString())
+
+		require.NoError(t, err)
+		require.True(t, created)
+		require.Equal(t, "bob", fork.Creator)
+		_, err = f.client.GetSession(ctx, fork.Id, "alice")
+		require.ErrorIs(t, err, ErrNotFound, "the checkpoint's owner does not own the reader's fork")
+		snapshot, err := f.client.GetSessionForkSnapshot(ctx, fork.Id)
+		require.NoError(t, err, "the fork starts from a checkpoint its creator does not own")
+		require.Equal(t, "s3://tags/checkpoint", snapshot.URI)
+		reserved, checkpointID, err := f.client.GetSessionForkRequest(ctx, "bob", "bob-request")
+		require.NoError(t, err)
+		require.Equal(t, fork.Id, reserved.Id)
+		require.Equal(t, f.checkpoint.Id, checkpointID)
+		_, _, err = f.client.GetSessionForkRequest(ctx, "alice", "bob-request")
+		require.ErrorIs(t, err, ErrNotFound, "a request belongs to the caller who made it")
+		_, _, err = f.client.ForkSession(ctx, f.checkpoint.Id, "bob", "tokenless-request", uuid.NewString())
+		require.ErrorIs(t, err, ErrNotFound, "without the share a reader cannot fork the owner's checkpoint")
+	})
+
+	t.Run("Given a reader's fork made through a share, when the share is revoked, assert that the fork's request still resolves and no new fork is made", func(t *testing.T) {
+		f, ctx := given(t), t.Context()
+		fork, _, err := f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, f.share.Id, "bob", "bob-request", uuid.NewString())
+		require.NoError(t, err)
+
+		require.NoError(t, f.client.DeleteSessionShare(ctx, f.share.Id, "alice"))
+
+		retried, created, err := f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, f.share.Id, "bob", "bob-request", uuid.NewString())
+		require.NoError(t, err)
+		require.False(t, created)
+		require.Equal(t, fork.Id, retried.Id)
+		_, _, err = f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, f.share.Id, "bob", "new-request", uuid.NewString())
+		require.ErrorIs(t, err, ErrNotFound, "stopping a share discards the state it forked from")
+		_, _, err = f.client.GetSessionForkRequest(ctx, "bob", "new-request")
+		require.ErrorIs(t, err, ErrNotFound, "a refused fork reserves nothing")
+	})
+
+	t.Run("Given an expired share, when a reader forks through it, assert that the fork is refused", func(t *testing.T) {
+		f, ctx := given(t), t.Context()
+		require.NoError(t, execSQL(ctx, f.client.db, `UPDATE session_share SET expires_at = now() - interval '1 second' WHERE id = $1`, f.share.Id))
+
+		_, _, err := f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, f.share.Id, "bob", "bob-request", uuid.NewString())
+
+		require.ErrorIs(t, err, ErrShareRevoked)
+	})
+
+	t.Run("Given a share that forks from one checkpoint, when a reader forks another of the owner's checkpoints through it, assert that the fork is refused", func(t *testing.T) {
+		f, ctx := given(t), t.Context()
+		_, other := shareCheckpointFixture(t, f.client, "alice", testVolumesFidelity)
+
+		_, _, err := f.client.ForkSessionFromShare(ctx, other.Id, f.share.Id, "bob", "bob-request", uuid.NewString())
+
+		require.ErrorIs(t, err, ErrShareRevoked)
+	})
+
+	t.Run("Given a read-only share, when a reader forks through it, assert that the fork is refused", func(t *testing.T) {
+		f, ctx := given(t), t.Context()
+		readOnly, err := f.client.UpdateSessionShare(ctx, f.share.Id, "alice", SessionShareChange{ForkCheckpointID: new("")})
+		require.NoError(t, err)
+
+		_, _, err = f.client.ForkSessionFromShare(ctx, f.checkpoint.Id, readOnly.Id, "bob", "bob-request", uuid.NewString())
+
+		require.ErrorIs(t, err, ErrNotFound, "forbidding forks discards the state they started from")
+	})
+}
+
+func TestListAbandonedShareCheckpoints(t *testing.T) {
+	client, ctx := checkpointShareClient(t), t.Context()
+	// One whose save for a share never ended, one saved for a share, and one
+	// the owner is still saving and can retry.
+	_, interrupted := reservedCheckpointFixture(t, client, "alice", testVolumesFidelity, client.ReserveShareCheckpoint)
+	shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	reservedCheckpointFixture(t, client, "alice", testVolumesFidelity, client.ReserveSessionCheckpoint)
+
+	t.Run("Given a checkpoint being saved for a share, when abandoned ones are listed within the grace period, assert that it is left to finish", func(t *testing.T) {
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, time.Hour, 10)
+		require.NoError(t, err)
+		require.Empty(t, abandoned)
+	})
+
+	t.Run("Given a share's checkpoint still being saved after the grace period, when abandoned ones are listed, assert that only it is returned", func(t *testing.T) {
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, []AbandonedShareCheckpoint{{ID: interrupted.Id, Atespace: "team-a"}}, abandoned)
+	})
+
+	t.Run("Given an abandoned checkpoint, when it is recorded as failed, assert that it is no longer listed and is discarded with the unshared", func(t *testing.T) {
+		_, err := client.FinalizeSessionCheckpoint(ctx, interrupted.Id, "", "", "interrupted")
+		require.NoError(t, err)
+
+		abandoned, err := client.ListAbandonedShareCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Empty(t, abandoned)
+		discarded, err := client.DiscardUnsharedCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, 2, discarded, "the failed one and the one no share names")
+	})
+}
+
+func TestSessionShareForkCheckpointFollowsTheShare(t *testing.T) {
+	client, ctx := checkpointShareClient(t), t.Context()
+	session, checkpoint := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	share, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", checkpoint.Id)
+	require.NoError(t, err)
+
+	t.Run("Given a share that allows forking, when its fork checkpoint is read, assert that it is the one saved for the share", func(t *testing.T) {
+		current, err := client.SessionShareForkCheckpoint(ctx, share.Id)
+		require.NoError(t, err)
+		require.Equal(t, checkpoint.Id, current)
+	})
+
+	t.Run("Given a share whose owner forbids forking, when its fork checkpoint is read, assert that there is none", func(t *testing.T) {
+		none := ""
+		_, err := client.UpdateSessionShare(ctx, share.Id, "alice", SessionShareChange{ForkCheckpointID: &none})
+		require.NoError(t, err)
+
+		current, err := client.SessionShareForkCheckpoint(ctx, share.Id)
+		require.NoError(t, err)
+		require.Empty(t, current)
+	})
+
+	t.Run("Given a share its owner stopped, when its fork checkpoint is read, assert that the share is not found", func(t *testing.T) {
+		require.NoError(t, client.DeleteSessionShare(ctx, share.Id, "alice"))
+
+		_, err := client.SessionShareForkCheckpoint(ctx, share.Id)
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
+func TestDiscardUnsharedCheckpoints(t *testing.T) {
+	client, ctx := checkpointShareClient(t), t.Context()
+	// One saved for a share that was never stored, one a share names, and one
+	// the owner saved for themselves.
+	_, stray := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	session, shared := shareCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	_, err := client.CreateSessionShare(ctx, &apiv1.SessionShare{Id: uuid.NewString(), SessionId: session.Id}, "token", []byte("token"), "alice", shared.Id)
+	require.NoError(t, err)
+	_, own := readyCheckpointFixture(t, client, "alice", testVolumesFidelity)
+	deleting := func() []string {
+		removable, err := client.ListDeletingSessionCheckpoints(ctx, "", 10)
+		require.NoError(t, err)
+		ids := make([]string, 0, len(removable))
+		for _, checkpoint := range removable {
+			ids = append(ids, checkpoint.ID)
+		}
+		return ids
+	}
+
+	t.Run("Given a checkpoint just saved for a share, when unshared checkpoints are discarded, assert that it is kept while its share may still be stored", func(t *testing.T) {
+		discarded, err := client.DiscardUnsharedCheckpoints(ctx, time.Hour, 10)
+		require.NoError(t, err)
+		require.Zero(t, discarded)
+		require.Empty(t, deleting())
+	})
+
+	t.Run("Given a checkpoint no share came to name, when unshared checkpoints are discarded after the grace period, assert that only it is left for cleanup", func(t *testing.T) {
+		discarded, err := client.DiscardUnsharedCheckpoints(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Equal(t, 1, discarded)
+		require.Equal(t, []string{stray.Id}, deleting())
+		_, err = client.GetSessionCheckpoint(ctx, own.Id, "alice")
+		require.NoError(t, err, "the owner's own snapshot is not a share's")
+		resolved, err := client.GetSessionShareByTokenHash(ctx, []byte("token"))
+		require.NoError(t, err)
+		require.Equal(t, shared.Id, resolved.ForkCheckpointID)
+	})
 }

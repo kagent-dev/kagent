@@ -117,6 +117,13 @@ func TestRevertSessionThroughGRPC(t *testing.T) {
 				Status: &ateapipb.ActorStatus{State: ateapipb.ActorState_ACTOR_STATE_RUNNING,
 					Snapshots: []*ateapipb.Snapshot{{Generation: 1, Fidelity: ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, DurableSnapshot: &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: "s3://snapshots/last-good"}}}}},
 			}
+			// Shared after a finished turn and before the next begins: a Session
+			// is shared neither empty nor mid-reply.
+			finishTaskStoreTurn(t, store, session)
+			share, err := client.CreateSessionShare(owner, &apiv1.CreateSessionShareRequest{
+				SessionId: session.Id,
+			})
+			require.NoError(t, err)
 			var task *a2a.Task
 			if test.task != "" {
 				message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("original input"))
@@ -134,10 +141,6 @@ func TestRevertSessionThroughGRPC(t *testing.T) {
 			if test.noSnapshot {
 				control.actors[name].Status.Snapshots = nil
 			}
-			share, err := client.CreateSessionShare(owner, &apiv1.CreateSessionShareRequest{
-				SessionId: session.Id,
-			})
-			require.NoError(t, err)
 			readOnly := metadata.AppendToOutgoingContext(visitor, "x-share-token", share.Token)
 			_, err = client.RevertSession(readOnly, request)
 			require.Equal(t, codes.PermissionDenied, status.Code(err))

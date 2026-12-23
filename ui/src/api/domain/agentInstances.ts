@@ -112,6 +112,11 @@ export interface AgentInstance {
   createdAt: string;
   /** RFC3339, or empty when the record carried no timestamp. */
   updatedAt: string;
+  /**
+   * What the share link this record was read through grants. Absent on an
+   * ordinary read, so its presence also says "this is somebody else's".
+   */
+  share?: AgentInstanceShareGrant;
 }
 
 /**
@@ -161,22 +166,29 @@ export function conversationNameProblem(name: string): string | undefined {
   return undefined;
 }
 
-/** One read-only share link over one instance. The token is returned only on create. */
+/**
+ * The share of one instance: a link to the conversation as it was when shared.
+ *
+ * An instance has at most one. Whoever holds the link reads the conversation up
+ * to `sharedAt` and nothing added since, until the owner updates the share.
+ */
 export interface AgentInstanceShare {
   id: string;
   agentInstanceId: string;
+  /** The link's secret. The controller keeps it, so the link can be copied again. */
+  token: string;
+  /** Whether the link's holder may continue the conversation in a fork of their own. */
+  allowFork: boolean;
+  /** The conversation has turns the link does not show. */
+  outOfDate: boolean;
+  /** RFC3339, or empty when the record carried no timestamp. */
+  sharedAt: string;
   /** RFC3339, or empty when the record carried no timestamp. */
   createdAt: string;
 }
 
-/**
- * A newly created share, with the one thing that is never shown again.
- *
- * The controller returns the token only from the create call — only its digest is
- * stored — so a caller that does not keep it here cannot offer it later. That is
- * why this is a separate shape rather than a field on `AgentInstanceShare`.
- */
-export interface CreatedAgentInstanceShare {
-  share: AgentInstanceShare;
-  token: string;
+/** What a share link lets its reader do beyond reading. */
+interface AgentInstanceShareGrant {
+  /** The reader may continue the conversation in a fork of their own. */
+  allowFork: boolean;
 }

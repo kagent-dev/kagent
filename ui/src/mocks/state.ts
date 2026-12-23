@@ -244,98 +244,120 @@ export function saveAgent(row: Agent): Agent {
 // ---------------------------------------------------------------------------
 
 /**
- * Where share links live between page loads.
+ * A conversation's share as the fixture keeps it: the record, and the turn it
+ * was shared at, which is what says whether the conversation has moved on.
+ */
+export interface MockInstanceShare extends Omit<AgentInstanceShare, "outOfDate"> {
+  headTaskId: string;
+}
+
+/**
+ * Where shares live between page loads.
  *
- * `sessionStorage` for the reason the session shares use it: a share is created on
- * one page and *spent* on another, which is a full page load — a module variable
- * would mean the token stopped existing at the moment it was used, and the one flow
- * this exists to support would be the one flow it could not serve.
+ * `sessionStorage` because a share is created on one page and *spent* on
+ * another, which is a full page load — a module variable would mean the link
+ * stopped existing at the moment it was used, and the one flow this exists to
+ * support would be the one flow it could not serve.
  */
 const INSTANCE_SHARES_KEY = "kagent.mock.instanceShares";
 
+export const SEEDED_INSTANCE_SHARE_TOKEN = "mock-instance-token-seed";
+export const SEEDED_FORK_SHARE_TOKEN = "mock-instance-token-fork-seed";
+
 /**
- * A share issued before this tab opened.
+ * A read-only share issued before this tab opened.
  *
  * Seeded so a link can be *spent* without first being created: opening one is a
- * full page load, and the flow this exists to support is the one where somebody was
- * sent a link last week. Its token is `SEEDED_INSTANCE_SHARE_TOKEN`.
+ * full page load, and the flow this exists to support is the one where somebody
+ * was sent a link last week.
  */
-export const SEEDED_INSTANCE_SHARE: AgentInstanceShare = {
+export const SEEDED_INSTANCE_SHARE: MockInstanceShare = {
   id: "mock-instance-share-seed",
-
-  agentInstanceId: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
+  agentInstanceId: "b28e4f13-5c66-4d90-8f2b-77a1e9c34d05",
+  token: SEEDED_INSTANCE_SHARE_TOKEN,
+  allowFork: false,
+  headTaskId: "",
+  sharedAt: "2026-08-01T09:00:00Z",
   createdAt: "2026-08-01T09:00:00Z",
 };
 
-export const SEEDED_INSTANCE_SHARE_TOKEN = "mock-instance-token-seed";
+/**
+ * A share issued before this tab opened that lets its reader continue.
+ *
+ * Seeded for the reason the read-only one is. It was shared at the seeded
+ * transcript's latest turn, so it starts up to date.
+ */
+export const SEEDED_FORK_SHARE: MockInstanceShare = {
+  id: "mock-instance-share-fork-seed",
+  agentInstanceId: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
+  token: SEEDED_FORK_SHARE_TOKEN,
+  allowFork: true,
+  headTaskId: "seed-task-1",
+  sharedAt: "2026-08-02T09:00:00Z",
+  createdAt: "2026-08-02T09:00:00Z",
+};
 
-export function readInstanceShares(): AgentInstanceShare[] {
+export function readInstanceShares(): MockInstanceShare[] {
   try {
     const stored = window.sessionStorage.getItem(INSTANCE_SHARES_KEY);
-    // Absent, not empty: a tab that has revoked the seeded share stores `[]`, and
-    // re-seeding it there would make a revoke impossible to observe.
-    if (stored === null) return [SEEDED_INSTANCE_SHARE];
-    return JSON.parse(stored) as AgentInstanceShare[];
+    // Absent, not empty: a tab that has stopped a seeded share stores what is
+    // left, and re-seeding it there would make stopping impossible to observe.
+    if (stored === null) return [SEEDED_INSTANCE_SHARE, SEEDED_FORK_SHARE];
+    return JSON.parse(stored) as MockInstanceShare[];
   } catch {
     return [];
   }
 }
 
-function writeInstanceShares(rows: AgentInstanceShare[]): void {
+function writeInstanceShares(rows: MockInstanceShare[]): void {
   try {
     window.sessionStorage.setItem(INSTANCE_SHARES_KEY, JSON.stringify(rows));
   } catch {
     // Storage can be refused; the list is then empty for this load, which is the
-    // same answer as a tab that has created nothing.
+    // same answer as a tab that has shared nothing.
   }
 }
 
-/** The token a share was issued with, so the fixture can honour the link. */
-const instanceShareTokens = new Map<string, string>();
-const TOKENS_KEY = "kagent.mock.instanceShareTokens";
-
-function readTokens(): Record<string, string> {
-  const seeded = { [SEEDED_INSTANCE_SHARE_TOKEN]: SEEDED_INSTANCE_SHARE.id };
-  try {
-    return {
-      ...seeded,
-      ...(JSON.parse(window.sessionStorage.getItem(TOKENS_KEY) ?? "{}") as Record<
-        string,
-        string
-      >),
-    };
-  } catch {
-    return seeded;
-  }
-}
-
+/** Shares a conversation at `headTaskId`. A conversation has at most one share. */
 export function createInstanceShare(
   agentInstanceId: string,
-): { share: AgentInstanceShare; token: string } {
+  headTaskId: string,
+  allowFork: boolean,
+): MockInstanceShare | undefined {
   const existing = readInstanceShares();
-  const share: AgentInstanceShare = {
-    id: `mock-share-${existing.length + 1}`,
+  if (existing.some((share) => share.agentInstanceId === agentInstanceId)) return undefined;
+  const now = new Date().toISOString();
+  const serial = existing.length + 1;
+  const share: MockInstanceShare = {
+    id: `mock-share-${serial}`,
     agentInstanceId,
-    createdAt: new Date().toISOString(),
+    // Obviously fake, and unlike any other in the tab.
+    token: `mock-instance-token-${serial}-${Date.now().toString(36)}`,
+    allowFork,
+    headTaskId,
+    sharedAt: now,
+    createdAt: now,
   };
-  // Obviously fake, and long enough to look like the controller's own.
-  const token = `mock-instance-token-${existing.length + 1}`;
   writeInstanceShares([...existing, share]);
-  const tokens = { ...readTokens(), [token]: share.id };
-  instanceShareTokens.set(token, share.id);
-  try {
-    window.sessionStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
-  } catch {
-    // See writeInstanceShares.
-  }
-  return { share, token };
+  return share;
+}
+
+/** Applies `change` to a share, or returns `undefined` when there is none. */
+export function updateInstanceShare(
+  shareId: string,
+  change: Partial<Pick<MockInstanceShare, "allowFork" | "headTaskId" | "sharedAt">>,
+): MockInstanceShare | undefined {
+  const existing = readInstanceShares();
+  const current = existing.find((share) => share.id === shareId);
+  if (!current) return undefined;
+  const next = { ...current, ...change };
+  writeInstanceShares(existing.map((share) => (share.id === shareId ? next : share)));
+  return next;
 }
 
 /** The share a token names, or `undefined` — which is a refusal, not an empty read. */
-export function instanceShareForToken(token: string): AgentInstanceShare | undefined {
-  const id = readTokens()[token] ?? instanceShareTokens.get(token);
-  if (!id) return undefined;
-  return readInstanceShares().find((share) => share.id === id);
+export function instanceShareForToken(token: string): MockInstanceShare | undefined {
+  return readInstanceShares().find((share) => share.token === token);
 }
 
 export function revokeInstanceShare(shareId: string): boolean {

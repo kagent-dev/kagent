@@ -118,6 +118,7 @@ import type {
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { createContextValues } from "@connectrpc/connect";
 import { getConversationClient } from "../conversation";
+import { SHARE_HEADER } from "../shareToken";
 
 /**
  * The call options every RPC is given.
@@ -631,6 +632,10 @@ function toAgentInstanceShare(share: PbSessionShare): AgentInstanceShare {
   return {
     id: share.id,
     agentInstanceId: share.sessionId,
+    token: share.token,
+    allowFork: share.allowFork,
+    outOfDate: share.outOfDate,
+    sharedAt: isoFrom(share.sharedAt),
     createdAt: isoFrom(share.createdAt),
   };
 }
@@ -671,7 +676,10 @@ const agentInstances: Pick<
   | "agentInstances.checkpoints.rename"
   | "agentInstances.shares.list"
   | "agentInstances.shares.create"
+  | "agentInstances.shares.update"
   | "agentInstances.shares.revoke"
+  | "agentInstances.shares.resolve"
+  | "agentInstances.shares.fork"
   | "agentInstances.list"
   | "agentInstances.get"
   | "agentInstances.create"
@@ -920,18 +928,62 @@ const agentInstances: Pick<
     const name = "SessionService/CreateSessionShare";
     const response = await rpc(name, options.signal, () =>
       serviceClient(SessionService).createSessionShare(
-        {
-          sessionId: input.id,
-        },
+        { sessionId: input.id, allowFork: input.allowFork ?? false },
         call("agentInstances.shares.create", options),
       ),
     );
-    return {
-      share: toAgentInstanceShare(required(response.share, name, "created share")),
-      // Returned only here: the controller stores the digest, so this is the one
-      // moment the token exists to be shown.
-      token: response.token,
-    };
+    return toAgentInstanceShare(required(response.share, name, "created share"));
+  },
+
+  "agentInstances.shares.update": async (input, options) => {
+    const name = "SessionService/UpdateSessionShare";
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).updateSessionShare(
+        { shareId: input.shareId, refresh: input.refresh ?? false, allowFork: input.allowFork },
+        call("agentInstances.shares.update", options),
+      ),
+    );
+    return toAgentInstanceShare(required(response.share, name, "updated share"));
+  },
+
+  /*
+   * The conversation a link opens. A link carries no conversation id, and with
+   * its token the controller answers a list with that one conversation.
+   *
+   * The header is set here rather than by the share transform, which sends a
+   * token only for the conversation it is registered for: this is the call that
+   * finds out which one that is.
+   */
+  "agentInstances.shares.resolve": async (input, options) => {
+    const name = "SessionService/ListSessions";
+    const response = await rpc(name, options.signal, () =>
+      serviceClient(SessionService).listSessions(
+        {},
+        {
+          ...call("agentInstances.shares.resolve", options),
+          headers: { [SHARE_HEADER]: input.token },
+        },
+      ),
+    );
+    return toAgentInstance(required(list(response.sessions)[0], name, "shared agent instance"));
+  },
+
+  /*
+   * A fork of somebody else's conversation, through their link. The link names
+   * the point to fork from, so no snapshot is sent.
+   */
+  "agentInstances.shares.fork": async (input, options) => {
+    const name = "CheckpointService/ForkSession";
+    const forked = await rpc(name, options.signal, () =>
+      serviceClient(CheckpointService).forkSession(
+        { checkpointId: "", requestId: input.requestId },
+        {
+          ...call("agentInstances.shares.fork", options),
+          headers: { [SHARE_HEADER]: input.token },
+        },
+      ),
+    );
+    return toAgentInstance(required(forked.session, name, "forked agent instance"));
   },
 
   "agentInstances.shares.revoke": async (input, options) => {
@@ -951,7 +1003,8 @@ const agentInstances: Pick<
         call("agentInstances.get", options),
       ),
     );
-    return toAgentInstance(required(response.session, name, "agent instance"));
+    const instance = toAgentInstance(required(response.session, name, "agent instance"));
+    return response.share ? { ...instance, share: { allowFork: response.share.allowFork } } : instance;
   },
 
   "agentInstances.revert": async (input, options) => {
