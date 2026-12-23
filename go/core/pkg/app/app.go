@@ -55,6 +55,7 @@ import (
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/internal/mcp"
 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
+	"github.com/kagent-dev/kagent/go/core/internal/sandboxtunnel"
 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
 	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
 	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
@@ -443,6 +444,11 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	defer guests.Close()
+	tunnels, err := substrate.NewRouterConnectDialer(cfg.GetSubstrate())
+	if err != nil {
+		return err
+	}
+	defer tunnels.Close()
 	policy := substrate.SandboxPolicy{
 		GuestImage: cfg.GetSandboxes().GetGuestImage(),
 		CPU:        cfg.GetSandboxes().GetCpu(),
@@ -526,6 +532,9 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		CheckpointService:      checkpoints,
 		A2AHandler:             gateway,
 		HTTPHandler:            mux,
+		TunnelHandler:          sandboxTunnelHandler(sandboxtunnel.NewHandler(sandboxes, tunnels, authenticator)),
+		TunnelBindAddress:      cfg.GetServer().GetTunnelBindAddress(),
+		TunnelTLSBindAddress:   cfg.GetServer().GetTunnelTlsBindAddress(),
 	})
 	if err != nil {
 		return err
@@ -536,6 +545,11 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	group.Go(func() error { return manager.Start(ctx) })
 	group.Go(func() error { return server.Start(ctx) })
 	return group.Wait()
+}
+
+// sandboxTunnelHandler avoids a metric series for every CONNECT authority.
+func sandboxTunnelHandler(tunnel http.Handler) http.Handler {
+	return otelhttp.NewHandler(tunnel, "sandbox-tunnel", otelhttp.WithServerName("sandbox-tunnel:0"))
 }
 
 // mergePolicies overlays a consumer's method policies onto core's defaults.

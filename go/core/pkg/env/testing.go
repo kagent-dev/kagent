@@ -51,6 +51,7 @@ var (
 var (
 	TestPython           = RegisterStringVar("KAGENT_TEST_PYTHON", "", "Python executable enabling the Python TaskStore/PostgreSQL interoperability test. That subtest is not run when unset.", ComponentTesting)
 	E2EAPIURL            = RegisterStringVar("KAGENT_E2E_API_URL", "", "Controller URL for Go E2E tests. Tests skip when it is unset.", ComponentTesting)
+	E2ETunnelURL         = RegisterStringVar("KAGENT_E2E_TUNNEL_URL", "", "Sandbox tunnel URL for Go E2E tests; defaults to the API host on port 8084.", ComponentTesting)
 	E2ECLI               = RegisterStringVar("KAGENT_E2E_CLI", "", "CLI executable of the build under test, for catalog lifecycle and upgrade E2E tests; make supplies it.", ComponentTesting)
 	E2ERuntimeImage      = RegisterStringVar("KAGENT_E2E_RUNTIME_IMAGE", "", "Required digest-pinned Go ADK image for sandbox E2E tests and lifecycle manifests.", ComponentTesting)
 	_                    = RegisterStringVar("KAGENT_E2E_BYO_IMAGE", "", "Digest-pinned BYO image substituted into E2E lifecycle manifests.", ComponentTesting)

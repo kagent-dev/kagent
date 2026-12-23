@@ -371,6 +371,27 @@ tests:
           path: data["controller.yaml"]
           pattern: 'tls:\n\s+bindAddress: :9444'
 
+  - it: binds the separate tunnel listeners to their configured ports
+    template: controller-configmap.yaml
+    set:
+      controller.tunnel.port: 9084
+      controller.tunnel.tlsPort: 9445
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tunnelBindAddress: :9084'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tunnelTlsBindAddress: :9445'
+
+  - it: rejects a tunnel port that overlaps the API port
+    template: controller-deployment.yaml
+    set:
+      controller.tunnel.port: 8083
+    asserts:
+      - failedTemplate:
+          errorMessage: controller tunnel ports must differ from each other and the API ports
+
   - it: rejects a TLS port that is also the plaintext port
     template: controller-deployment.yaml
     set:

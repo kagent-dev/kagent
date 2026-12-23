@@ -18,7 +18,7 @@ import (
 // DefaultCLI supplies defaults without consulting process environment.
 func DefaultCLI(cfg *configv1.CLIConfig) {
 	defaults(cfg, &configv1.CLIConfig{
-		Connection: &configv1.ConnectionConfig{ApiUrl: new("http://localhost:8083"), GatewayUrl: new("http://localhost:8083"), Namespace: new("kagent"), UserId: new("admin@kagent.dev"), Timeout: durationpb.New(5 * time.Minute)},
+		Connection: &configv1.ConnectionConfig{ApiUrl: new("http://localhost:8083"), GatewayUrl: new("http://localhost:8083"), TunnelUrl: new("http://localhost:8084"), Namespace: new("kagent"), UserId: new("admin@kagent.dev"), Timeout: durationpb.New(5 * time.Minute)},
 		Output:     &configv1.OutputConfig{Format: new("table")},
 		Logging:    &configv1.LoggingConfig{Level: new("info")},
 		Install:    &configv1.InstallConfig{DefaultModelProvider: new("OpenAI"), BundledPostgresImage: new("postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15"), Kagent: &configv1.ChartConfig{Repository: new("oci://ghcr.io/kagent-dev/kagent/helm/"), Version: new(version.Version)}, Substrate: &configv1.ChartConfig{Repository: new("oci://ghcr.io/kagent-dev/substrate/helm/"), Version: new(version.SubstrateVersion)}},
@@ -40,9 +40,9 @@ func DefaultCLI(cfg *configv1.CLIConfig) {
 func DefaultController(cfg *configv1.ControllerConfig) {
 	defaults(cfg, &configv1.ControllerConfig{
 		Kubernetes:       &configv1.KubernetesConfig{Namespace: new("kagent"), LeaderElection: new(true)},
-		Server:           &configv1.ControllerServerConfig{BindAddress: new(":8083"), Auth: &configv1.AuthenticationConfig{Mode: new("insecure")}},
+		Server:           &configv1.ControllerServerConfig{BindAddress: new(":8083"), TunnelBindAddress: new(":8084"), Auth: &configv1.AuthenticationConfig{Mode: new("insecure")}},
 		Database:         defaultDatabase(),
-		Substrate:        &configv1.SubstrateConfig{ApiEndpoint: new("dns:///api.ate-system.svc:443"), RouterUrl: new("https://atenet-router.ate-system.svc:443"), ActorJwtIssuer: new("https://idp.ate-system.svc")},
+		Substrate:        &configv1.SubstrateConfig{ApiEndpoint: new("dns:///api.ate-system.svc:443"), RouterUrl: new("https://atenet-router.ate-system.svc:443"), RouterConnectUrl: new("https://atenet-router.ate-system.svc:8444"), ActorJwtIssuer: new("https://idp.ate-system.svc")},
 		Sessions:         &configv1.SessionsConfig{IdleTtl: durationpb.New(7 * 24 * time.Hour), ExpirationInterval: durationpb.New(time.Minute), QuiescenceRecoveryInterval: durationpb.New(time.Minute), AutomaticRecoveryInterval: durationpb.New(time.Minute)},
 		Gateway:          &configv1.GatewayConfig{PublicUrl: new("http://localhost:8083")},
 		Push:             &configv1.PushConfig{SigningKeyActivationDelay: durationpb.New(5 * time.Minute), RecoveryInterval: durationpb.New(time.Minute), MaxConcurrency: new(int32(10)), SendTimeout: durationpb.New(5 * time.Second)},

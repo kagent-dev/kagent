@@ -214,6 +214,8 @@ config:
   substrate:
     apiEndpoint: dns:///api.ate-system.svc:443
     routerUrl: https://atenet-router.ate-system.svc:443
+    # Router CONNECT listener for sandbox tunnels; uses the same mTLS as routerUrl.
+    routerConnectUrl: https://atenet-router.ate-system.svc:8444
     # Must match Substrate's ateApi.actorJWTIssuer; discovery uses substrate.caFile.
     actorJwtIssuer: https://idp.ate-system.svc
   logging:
@@ -281,6 +283,10 @@ controller:
   tls:
     # Must differ from the plaintext port and from the metrics port.
     port: 8444
+  # Sandbox tunnels use dedicated plaintext and TLS listeners.
+  tunnel:
+    port: 8084
+    tlsPort: 8445
   push:
     signing:
       # Optional operator-managed Secret with an unencrypted PKCS#8 Ed25519 key

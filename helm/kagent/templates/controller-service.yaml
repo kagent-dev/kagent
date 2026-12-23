@@ -27,5 +27,13 @@ spec:
       targetPort: {{ .Values.controller.tls.port }}
       protocol: TCP
       name: controller-tls
+    - port: {{ .Values.controller.tunnel.port }}
+      targetPort: {{ .Values.controller.tunnel.port }}
+      protocol: TCP
+      name: tunnel
+    - port: {{ .Values.controller.tunnel.tlsPort }}
+      targetPort: {{ .Values.controller.tunnel.tlsPort }}
+      protocol: TCP
+      name: tunnel-tls
   selector:
     {{- include "kagent.controller.selectorLabels" . | nindent 4 }}

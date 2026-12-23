@@ -11,11 +11,13 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -77,6 +79,53 @@ func TestServerTLSListener(t *testing.T) {
 	})
 }
 
+func TestSandboxTunnelListeners(t *testing.T) {
+	t.Run("Given separate API and tunnel listeners, when callers connect over plaintext and TLS, assert that each reaches only its own handler", func(t *testing.T) {
+		fixture := newTLSServerFixture(t)
+		apiHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
+		tunnelHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		server, err := New(Config{
+			BindAddress: "127.0.0.1:0", TLSBindAddress: "127.0.0.1:0",
+			TLSCertFile: fixture.bundlePath, TLSKeyFile: fixture.bundlePath,
+			TunnelBindAddress: "127.0.0.1:0", TunnelTLSBindAddress: "127.0.0.1:0",
+			HTTPHandler: apiHandler, TunnelHandler: tunnelHandler, SystemService: testSystemService(),
+		})
+		require.NoError(t, err)
+		listeners, err := server.listen()
+		require.NoError(t, err)
+		require.Len(t, listeners, 4)
+		for _, listener := range listeners {
+			go func() { _ = listener.server.Serve(listener.listener) }()
+			t.Cleanup(func() { _ = listener.server.Close() })
+		}
+		for i, listener := range listeners {
+			protocols := new(http.Protocols)
+			scheme := "http"
+			transport := &http.Transport{Protocols: protocols}
+			if i == 0 || i == 2 {
+				protocols.SetUnencryptedHTTP2(true)
+			} else {
+				scheme = "https"
+				protocols.SetHTTP2(true)
+				transport.TLSClientConfig = &tls.Config{RootCAs: fixture.roots, ServerName: "kagent-controller.kagent.svc", MinVersion: tls.VersionTLS12}
+			}
+			t.Cleanup(transport.CloseIdleConnections)
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, scheme+"://"+listener.listener.Addr().String(), nil)
+			require.NoError(t, err)
+			request.Host = "tunnel.example:8080"
+			response, err := transport.RoundTrip(request)
+			require.NoError(t, err, "listener %d", i)
+			require.NoError(t, response.Body.Close())
+			want := http.StatusAccepted
+			if i >= 2 {
+				want = http.StatusNoContent
+			}
+			require.Equal(t, want, response.StatusCode)
+			require.Equal(t, 2, response.ProtoMajor)
+		}
+	})
+}
+
 func TestNewRejectsIncompleteTLSListenerConfiguration(t *testing.T) {
 	bundle := writeKeyPair(t, filepath.Join(t.TempDir(), "credential-bundle.pem"), big.NewInt(1), time.Now())
 	scenarios := map[string]Config{
@@ -88,6 +137,12 @@ func TestNewRejectsIncompleteTLSListenerConfiguration(t *testing.T) {
 		},
 		"Given a key pair file that does not exist, when the server is built, assert that it is rejected": {
 			TLSBindAddress: "127.0.0.1:0", TLSCertFile: "missing.pem", TLSKeyFile: "missing.pem",
+		},
+		"Given a tunnel TLS address without a key pair, when the server is built, assert that it is rejected": {
+			TunnelTLSBindAddress: "127.0.0.1:0",
+		},
+		"Given a tunnel handler without a bind address, when the server is built, assert that it is rejected": {
+			TunnelHandler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
 		},
 	}
 	for name, config := range scenarios {

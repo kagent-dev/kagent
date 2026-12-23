@@ -21,11 +21,22 @@
 {{- if and (include "kagent.controller.metricsEnabled" .) (eq $tlsPort (include "kagent.controller.metricsPort" .)) -}}
 {{- fail "controller.tls.port must differ from the metrics port in config.metrics.bindAddress" -}}
 {{- end -}}
+{{- $tunnelPort := .Values.controller.tunnel.port | toString -}}
+{{- $tunnelTLSPort := .Values.controller.tunnel.tlsPort | toString -}}
+{{- $otherPorts := list (.Values.controller.service.ports.port | toString) (.Values.controller.service.ports.targetPort | toString) $tlsPort -}}
+{{- if or (eq $tunnelPort $tunnelTLSPort) (has $tunnelPort $otherPorts) (has $tunnelTLSPort $otherPorts) -}}
+{{- fail "controller tunnel ports must differ from each other and the API ports" -}}
+{{- end -}}
+{{- if and (include "kagent.controller.metricsEnabled" .) (or (eq $tunnelPort (include "kagent.controller.metricsPort" .)) (eq $tunnelTLSPort (include "kagent.controller.metricsPort" .))) -}}
+{{- fail "controller tunnel ports must differ from the metrics port" -}}
+{{- end -}}
 {{- $_ := set $base.server "tls" (dict
   "bindAddress" (printf ":%v" .Values.controller.tls.port)
   "certFile" "/run/kagent-controller-tls/credential-bundle.pem"
   "keyFile" "/run/kagent-controller-tls/credential-bundle.pem"
 ) -}}
+{{- $_ := set $base.server "tunnelBindAddress" (printf ":%v" .Values.controller.tunnel.port) -}}
+{{- $_ := set $base.server "tunnelTlsBindAddress" (printf ":%v" .Values.controller.tunnel.tlsPort) -}}
 {{- $config := mergeOverwrite $base (deepCopy .Values.config) -}}
 {{- if and $config.sandboxes $config.sandboxes.guestImage -}}
 {{- $_ := set $config.sandboxes "guestImage" (include "kagent.mirroredImage" (dict "root" . "image" $config.sandboxes.guestImage)) -}}

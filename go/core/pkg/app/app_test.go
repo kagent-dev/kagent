@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	apiauthorization "github.com/kagent-dev/kagent/go/api/authorization"
@@ -276,5 +281,43 @@ func TestMergePolicies(t *testing.T) {
 		if err != nil || len(merged) != len(defaults) {
 			t.Fatalf("mergePolicies(nil) = %v, %v", merged, err)
 		}
+	})
+}
+
+func TestSandboxTunnelMetricsOmitSandboxAuthority(t *testing.T) {
+	t.Run("Given instrumented sandbox tunnels, when CONNECTs reach two sandboxes, assert that their requests share one metric series without the sandbox host or port", func(t *testing.T) {
+		reader := sdkmetric.NewManualReader()
+		previous := otel.GetMeterProvider()
+		otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+		t.Cleanup(func() { otel.SetMeterProvider(previous) })
+		handler := sandboxTunnelHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+
+		for _, authority := range []string{
+			"tunnel.example:8080",
+			"tunnel.example:9090",
+		} {
+			request := httptest.NewRequest(http.MethodConnect, "http://"+authority, nil)
+			request.Host = authority
+			handler.ServeHTTP(httptest.NewRecorder(), request)
+		}
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(t.Context(), &collected))
+		var series []attribute.Set
+		for _, scope := range collected.ScopeMetrics {
+			for _, m := range scope.Metrics {
+				if histogram, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "http.server.request.duration" {
+					for _, point := range histogram.DataPoints {
+						series = append(series, point.Attributes)
+					}
+				}
+			}
+		}
+		require.Len(t, series, 1)
+		address, _ := series[0].Value("server.address")
+		require.Equal(t, "sandbox-tunnel", address.AsString())
+		require.False(t, series[0].HasValue("server.port"))
 	})
 }
