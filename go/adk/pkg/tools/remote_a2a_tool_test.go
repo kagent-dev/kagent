@@ -3,12 +3,17 @@ package tools
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
@@ -583,5 +588,399 @@ func TestSecondPauseCancelTaskErrorIsLoggedAndIgnored(t *testing.T) {
 	}
 	if !strings.Contains(logBuf.String(), "failed to cancel child task") {
 		t.Fatalf("expected CancelTask failure warning in logs, got %q", logBuf.String())
+	}
+}
+
+// A delegation the caller gives up on must not leave the remote task running.
+// This drives the tool built by NewKAgentRemoteA2ATool against a streaming A2A
+// server over HTTP, so it covers moving the HTTP client's Timeout onto the
+// call and the real a2a-go client sending tasks/cancel.
+func TestRemoteA2AToolCancelsAnAbandonedRemoteTask(t *testing.T) {
+	t.Run("Given a streaming remote agent whose task keeps running, when the delegation's HTTP client timeout expires, assert that the remote agent receives tasks/cancel for that task", func(t *testing.T) {
+		remote := newHangingStreamingRemote(t, "remote-task-1")
+		runnable := newRemoteA2ATool(t, remote.URL, &http.Client{Timeout: 200 * time.Millisecond})
+
+		result, err := runnable.Run(newRemoteToolContext(t, t.Context()), map[string]any{"request": "check the link"})
+
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+		message, _ := result["error"].(string)
+		for _, want := range []string{"no result within 200ms", "remote task remote-task-1 cancelled"} {
+			if !strings.Contains(message, want) {
+				t.Errorf("tool error %q does not contain %q", message, want)
+			}
+		}
+		remote.assertCancelled(t, "remote-task-1")
+	})
+
+	t.Run("Given a streaming remote agent whose task keeps running, when the calling agent's context is cancelled, assert that the remote agent receives tasks/cancel for that task", func(t *testing.T) {
+		remote := newHangingStreamingRemote(t, "remote-task-2")
+		runnable := newRemoteA2ATool(t, remote.URL, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			// The server has written the task event; give the client time to
+			// read it, so the tool knows which task to cancel.
+			<-remote.streaming
+			time.Sleep(200 * time.Millisecond)
+			cancel()
+		}()
+
+		result, err := runnable.Run(newRemoteToolContext(t, ctx), map[string]any{"request": "check the link"})
+
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+		if message, _ := result["error"].(string); !strings.Contains(message, "cancelled by its caller") {
+			t.Errorf("tool error %q does not report the caller's cancellation", message)
+		}
+		remote.assertCancelled(t, "remote-task-2")
+	})
+}
+
+func TestSendAndWaitResult(t *testing.T) {
+	reply := a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("hi"))
+	completed := remoteTaskIn(a2atype.TaskStateCompleted)
+	statusUpdate := a2atype.NewStatusUpdateEvent(remoteTaskIn(a2atype.TaskStateWorking), a2atype.TaskStateCompleted, nil)
+
+	scenarios := []struct {
+		name      string
+		remote    *fakeRemote
+		wantState a2atype.TaskState
+		wantReply bool
+	}{
+		{
+			name:      "Given a remote agent that answers with a message, when the delegation runs, assert that the message is returned",
+			remote:    &fakeRemote{stream: streamOf(reply)},
+			wantReply: true,
+		},
+		{
+			name:      "Given a remote task that completes, when the delegation runs, assert that the completed task is returned",
+			remote:    &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateWorking), completed)},
+			wantState: a2atype.TaskStateCompleted,
+		},
+		{
+			name:      "Given a remote task that pauses for input, when the delegation runs, assert that the input-required task is returned",
+			remote:    &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateInputRequired))},
+			wantState: a2atype.TaskStateInputRequired,
+		},
+		{
+			name:      "Given a remote task that pauses for a URL elicitation, when the delegation runs, assert that the auth-required task is returned",
+			remote:    &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateAuthRequired))},
+			wantState: a2atype.TaskStateAuthRequired,
+		},
+		{
+			name:      "Given a stream that ends on an auth-required status update, when the delegation runs, assert that the fetched auth-required task is returned",
+			remote:    &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateWorking), a2atype.NewStatusUpdateEvent(remoteTaskIn(a2atype.TaskStateWorking), a2atype.TaskStateAuthRequired, nil)), getTask: remoteTaskIn(a2atype.TaskStateAuthRequired)},
+			wantState: a2atype.TaskStateAuthRequired,
+		},
+		{
+			name:      "Given a stream that ends on a completed status update, when the delegation runs, assert that the fetched completed task is returned",
+			remote:    &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateWorking), statusUpdate), getTask: completed},
+			wantState: a2atype.TaskStateCompleted,
+		},
+	}
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			got, err := (&remoteA2AState{name: "worker"}).sendAndWait(t.Context(), sc.remote, newSendRequest())
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			switch r := got.(type) {
+			case *a2atype.Message:
+				if !sc.wantReply {
+					t.Fatalf("got a message, want a task in %s", sc.wantState)
+				}
+			case *a2atype.Task:
+				if r.Status.State != sc.wantState {
+					t.Fatalf("state = %s, want %s", r.Status.State, sc.wantState)
+				}
+			default:
+				t.Fatalf("got %T, want a message or task", got)
+			}
+			if len(sc.remote.cancelled) != 0 {
+				t.Fatalf("cancelled %v, want no cancel for a delegation that finished", sc.remote.cancelled)
+			}
+		})
+	}
+
+	t.Run("Given a stream that ends while the remote task is still working, when the delegation runs, assert that it fails without a result", func(t *testing.T) {
+		remote := &fakeRemote{stream: streamOf(remoteTaskIn(a2atype.TaskStateWorking)), getTask: remoteTaskIn(a2atype.TaskStateWorking)}
+
+		got, err := (&remoteA2AState{name: "worker"}).sendAndWait(t.Context(), remote, newSendRequest())
+
+		if got != nil || err == nil || !strings.Contains(err.Error(), "still") {
+			t.Fatalf("got (%v, %v), want no result and a still-running error", got, err)
+		}
+	})
+
+	t.Run("Given a remote agent that sends no events, when the delegation runs, assert that no result and no error are returned", func(t *testing.T) {
+		got, err := (&remoteA2AState{name: "worker"}).sendAndWait(t.Context(), &fakeRemote{stream: streamOf()}, newSendRequest())
+
+		if got != nil || err != nil {
+			t.Fatalf("got (%v, %v), want (nil, nil)", got, err)
+		}
+	})
+}
+
+func TestSendAndWaitAbandoned(t *testing.T) {
+	const callTimeout = 20 * time.Millisecond
+	// ownTimeout bounds the call by the delegation's own timeout.
+	ownTimeout := func(t *testing.T, s *remoteA2AState) (context.Context, context.CancelFunc) {
+		return s.withCallTimeout(t.Context())
+	}
+	// callerDeadline gives the caller a deadline shorter than the delegation's own.
+	callerDeadline := func(t *testing.T, s *remoteA2AState) (context.Context, context.CancelFunc) {
+		s.callTimeout = time.Hour
+		parent, cancelParent := context.WithTimeout(t.Context(), callTimeout)
+		ctx, cancel := s.withCallTimeout(parent)
+		return ctx, func() { cancel(); cancelParent() }
+	}
+	callerCancels := func(t *testing.T, s *remoteA2AState) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(callTimeout, cancel)
+		return ctx, cancel
+	}
+
+	scenarios := []struct {
+		name       string
+		call       func(*testing.T, *remoteA2AState) (context.Context, context.CancelFunc)
+		stream     func(context.Context) iter.Seq2[a2atype.Event, error]
+		cancelErr  error
+		wantCancel []a2atype.TaskID
+		wantInErr  []string
+	}{
+		{
+			name:       "Given a running remote task, when the delegation's own timeout expires, assert that the task is cancelled and the timeout is reported",
+			call:       ownTimeout,
+			stream:     hangAfter(remoteTaskIn(a2atype.TaskStateWorking)),
+			wantCancel: []a2atype.TaskID{"task-1"},
+			wantInErr:  []string{"no result within 20ms", "remote task task-1 cancelled"},
+		},
+		{
+			name:       "Given a running remote task, when the caller's shorter deadline expires, assert that the task is cancelled and the caller's deadline is reported",
+			call:       callerDeadline,
+			stream:     hangAfter(remoteTaskIn(a2atype.TaskStateWorking)),
+			wantCancel: []a2atype.TaskID{"task-1"},
+			wantInErr:  []string{"caller's deadline exceeded", "remote task task-1 cancelled"},
+		},
+		{
+			name:       "Given a running remote task, when the caller cancels the delegation, assert that the task is cancelled and the cancellation is reported",
+			call:       callerCancels,
+			stream:     hangAfter(remoteTaskIn(a2atype.TaskStateWorking)),
+			wantCancel: []a2atype.TaskID{"task-1"},
+			wantInErr:  []string{"cancelled by its caller", "remote task task-1 cancelled"},
+		},
+		{
+			name:      "Given a remote agent that has not reported a task yet, when the delegation's own timeout expires, assert that nothing is cancelled and the timeout is reported",
+			call:      ownTimeout,
+			stream:    hangAfter(),
+			wantInErr: []string{"no result within 20ms"},
+		},
+		{
+			name:       "Given a running remote task whose cancel fails, when the delegation's own timeout expires, assert that the timeout and the failed cancel are both reported",
+			call:       ownTimeout,
+			stream:     hangAfter(remoteTaskIn(a2atype.TaskStateWorking)),
+			cancelErr:  errors.New("boom"),
+			wantCancel: []a2atype.TaskID{"task-1"},
+			wantInErr:  []string{"no result within 20ms", "cancelling remote task task-1 failed", "boom"},
+		},
+	}
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			s := &remoteA2AState{name: "worker", callTimeout: callTimeout}
+			ctx, cancel := sc.call(t, s)
+			defer cancel()
+			remote := &fakeRemote{stream: sc.stream, cancelErr: sc.cancelErr}
+
+			got, err := s.sendAndWait(ctx, remote, newSendRequest())
+
+			if got != nil || err == nil {
+				t.Fatalf("got (%v, %v), want an error and no result", got, err)
+			}
+			for _, want := range sc.wantInErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			if !slices.Equal(remote.cancelled, sc.wantCancel) {
+				t.Errorf("cancelled = %v, want %v", remote.cancelled, sc.wantCancel)
+			}
+			if len(sc.wantCancel) > 0 && !remote.cancelCtxLive {
+				t.Error("tasks/cancel was sent on the already-ended call context")
+			}
+		})
+	}
+
+	t.Run("Given a HITL resume that names its task, when the delegation's own timeout expires before any event, assert that the named task is cancelled", func(t *testing.T) {
+		req := newSendRequest()
+		req.Message.TaskID = "task-9"
+		remote := &fakeRemote{stream: hangAfter()}
+		s := &remoteA2AState{name: "worker", callTimeout: callTimeout}
+		ctx, cancel := s.withCallTimeout(t.Context())
+		defer cancel()
+
+		if _, err := s.sendAndWait(ctx, remote, req); err == nil {
+			t.Fatal("want an error")
+		}
+
+		if !slices.Equal(remote.cancelled, []a2atype.TaskID{"task-9"}) {
+			t.Fatalf("cancelled = %v, want [task-9]", remote.cancelled)
+		}
+	})
+}
+
+// fakeRemote stands in for the remote agent's A2A client.
+type fakeRemote struct {
+	stream    func(ctx context.Context) iter.Seq2[a2atype.Event, error]
+	getTask   *a2atype.Task
+	cancelErr error
+
+	cancelled     []a2atype.TaskID
+	cancelCtxLive bool
+}
+
+func (f *fakeRemote) SendStreamingMessage(ctx context.Context, _ *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
+	return f.stream(ctx)
+}
+
+func (f *fakeRemote) GetTask(_ context.Context, req *a2atype.GetTaskRequest) (*a2atype.Task, error) {
+	if f.getTask == nil {
+		return nil, fmt.Errorf("task %s not found", req.ID)
+	}
+	return f.getTask, nil
+}
+
+func (f *fakeRemote) CancelTask(ctx context.Context, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
+	f.cancelled = append(f.cancelled, req.ID)
+	f.cancelCtxLive = ctx.Err() == nil
+	return nil, f.cancelErr
+}
+
+func streamOf(evs ...a2atype.Event) func(context.Context) iter.Seq2[a2atype.Event, error] {
+	return func(context.Context) iter.Seq2[a2atype.Event, error] {
+		return func(yield func(a2atype.Event, error) bool) {
+			for _, e := range evs {
+				if !yield(e, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// hangAfter yields evs, then blocks until ctx ends and reports its error, like
+// a stream whose remote task keeps running.
+func hangAfter(evs ...a2atype.Event) func(context.Context) iter.Seq2[a2atype.Event, error] {
+	return func(ctx context.Context) iter.Seq2[a2atype.Event, error] {
+		return func(yield func(a2atype.Event, error) bool) {
+			for _, e := range evs {
+				if !yield(e, nil) {
+					return
+				}
+			}
+			<-ctx.Done()
+			yield(nil, ctx.Err())
+		}
+	}
+}
+
+func remoteTaskIn(state a2atype.TaskState) *a2atype.Task {
+	return &a2atype.Task{ID: "task-1", ContextID: "ctx-1", Status: a2atype.TaskStatus{State: state}}
+}
+
+func newSendRequest() *a2atype.SendMessageRequest {
+	return &a2atype.SendMessageRequest{Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("go"))}
+}
+
+// hangingStreamingRemote is an A2A server that advertises streaming, streams
+// one working task, then holds the stream open until the client goes away.
+type hangingStreamingRemote struct {
+	*httptest.Server
+	streaming chan struct{}
+	cancelled chan a2atype.TaskID
+}
+
+type streamingA2AHandler struct {
+	a2asrv.RequestHandler
+	remote *hangingStreamingRemote
+	taskID a2atype.TaskID
+}
+
+func (h *streamingA2AHandler) SendStreamingMessage(ctx context.Context, _ *a2atype.SendMessageRequest) iter.Seq2[a2atype.Event, error] {
+	return func(yield func(a2atype.Event, error) bool) {
+		task := &a2atype.Task{ID: h.taskID, ContextID: "remote-context", Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}}
+		if !yield(task, nil) {
+			return
+		}
+		close(h.remote.streaming)
+		<-ctx.Done()
+	}
+}
+
+func (h *streamingA2AHandler) CancelTask(_ context.Context, req *a2atype.CancelTaskRequest) (*a2atype.Task, error) {
+	h.remote.cancelled <- req.ID
+	return &a2atype.Task{ID: req.ID, ContextID: "remote-context", Status: a2atype.TaskStatus{State: a2atype.TaskStateCanceled}}, nil
+}
+
+func newHangingStreamingRemote(t *testing.T, taskID a2atype.TaskID) *hangingStreamingRemote {
+	t.Helper()
+	mux := http.NewServeMux()
+	remote := &hangingStreamingRemote{
+		Server:    httptest.NewServer(mux),
+		streaming: make(chan struct{}),
+		cancelled: make(chan a2atype.TaskID, 1),
+	}
+	t.Cleanup(remote.Close)
+	card := &a2atype.AgentCard{
+		Name:         "worker",
+		Capabilities: a2atype.AgentCapabilities{Streaming: true},
+		SupportedInterfaces: []*a2atype.AgentInterface{{
+			URL:             remote.URL,
+			ProtocolBinding: a2atype.TransportProtocolJSONRPC,
+			ProtocolVersion: a2atype.Version,
+		}},
+	}
+	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(card))
+	mux.Handle("/", a2asrv.NewJSONRPCHandler(&streamingA2AHandler{remote: remote, taskID: taskID}))
+	return remote
+}
+
+func (r *hangingStreamingRemote) assertCancelled(t *testing.T, want a2atype.TaskID) {
+	t.Helper()
+	select {
+	case got := <-r.cancelled:
+		if got != want {
+			t.Fatalf("tasks/cancel for %q, want %q", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("remote agent never received tasks/cancel for %q", want)
+	}
+}
+
+func newRemoteA2ATool(t *testing.T, url string, client *http.Client) interface {
+	Run(adkagent.Context, any) (map[string]any, error)
+} {
+	t.Helper()
+	built, err := NewKAgentRemoteA2ATool("worker", "Does the work.", url, client, nil, false, false)
+	if err != nil {
+		t.Fatalf("NewKAgentRemoteA2ATool: %v", err)
+	}
+	runnable, ok := built.(interface {
+		Run(adkagent.Context, any) (map[string]any, error)
+	})
+	if !ok {
+		t.Fatalf("tool %T cannot be run", built)
+	}
+	return runnable
+}
+
+func newRemoteToolContext(t *testing.T, ctx context.Context) *fakeRemoteToolContext {
+	t.Helper()
+	return &fakeRemoteToolContext{
+		StrictContextMock: adkagent.NewStrictContextMock(ctx),
+		userID:            "user-1",
+		sessionID:         "parent-session",
 	}
 }
