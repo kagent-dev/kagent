@@ -140,7 +140,8 @@ func TestPrepareSendRetriesAcrossSettlement(t *testing.T) {
 		require.Nil(t, replay)
 	})
 
-	require.NoError(t, store.SettleSessionTask(ctx, session.Id, string(task.ID), version))
+	_, err = store.SettleSessionTask(ctx, session.Id, string(task.ID), version)
+	require.NoError(t, err)
 
 	t.Run("Given a settled task, when the opening is repeated, assert that the completed task is returned without dispatch", func(t *testing.T) {
 		replay, err := service.PrepareSend(ctx, agent, request("hello"))
@@ -400,7 +401,8 @@ func lifecycleForkFixture(t *testing.T, store *lifecycleTestStore, actors *lifec
 	hash := sha256.Sum256([]byte("fixture-complete"))
 	version, err := store.UpdateSessionTask(t.Context(), source.Id, initialVersion, hash[:], task, task, "")
 	require.NoError(t, err)
-	require.NoError(t, store.SettleSessionTask(t.Context(), source.Id, string(task.ID), version))
+	_, err = store.SettleSessionTask(t.Context(), source.Id, string(task.ID), version)
+	require.NoError(t, err)
 	boundary, err := store.ClaimSessionQuiescence(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, store.FinishSessionQuiescence(t.Context(), boundary,
