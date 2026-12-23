@@ -81,12 +81,6 @@ func DefaultMethodPolicies() MethodPolicies {
 		apiv1.EgressPolicyService_DeleteEgressPolicy_FullMethodName: auth.AccessDelete,
 
 		// Apply creates an entry or replaces it, and is classed as an update.
-		apiv1.CatalogService_ListModels_FullMethodName:            auth.AccessRead,
-		apiv1.CatalogService_ApplyModel_FullMethodName:            auth.AccessUpdate,
-		apiv1.CatalogService_DeleteModel_FullMethodName:           auth.AccessDelete,
-		apiv1.CatalogService_ListMCPServers_FullMethodName:        auth.AccessRead,
-		apiv1.CatalogService_ApplyMCPServer_FullMethodName:        auth.AccessUpdate,
-		apiv1.CatalogService_DeleteMCPServer_FullMethodName:       auth.AccessDelete,
 		apiv1.CatalogService_ListCatalogResources_FullMethodName:  auth.AccessRead,
 		apiv1.CatalogService_ApplyCatalogResource_FullMethodName:  auth.AccessUpdate,
 		apiv1.CatalogService_DeleteCatalogResource_FullMethodName: auth.AccessDelete,

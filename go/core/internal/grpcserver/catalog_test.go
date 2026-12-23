@@ -35,25 +35,29 @@ func TestCatalogModelsOverGRPC(t *testing.T) {
 		gateway := newRESTGateway(t)
 		gateway.store("llm.model", "file", map[string]any{"name": "claude-*", "provider": "anthropic"})
 		client := newCatalogGRPCClient(t, gateway.service(t))
-		spec := gatewayStruct(t, map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"}})
+		spec := map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"}}
+		stored := catalogEntry(t, "Model", "gpt-catalog", spec)
+		stored.Source, stored.Revision = "database", "1"
+		fromFile := catalogEntry(t, "Model", "claude-*", map[string]any{"provider": "anthropic"})
+		fromFile.Source, fromFile.Revision = "file", "1"
 
-		applied, err := client.ApplyModel(t.Context(), &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-catalog", Spec: spec}})
+		applied, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: catalogEntry(t, "Model", "gpt-catalog", spec)})
 		require.NoError(t, err)
-		require.True(t, proto.Equal(&apiv1.Model{Name: "gpt-catalog", Spec: spec}, applied.GetModel()))
+		require.True(t, proto.Equal(stored, applied.GetResource()))
 		require.Equal(t, map[string]any{"name": "gpt-catalog", "provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"}},
 			gateway.value("llm.model", "gpt-catalog"))
 
-		listed, err := client.ListModels(t.Context(), &apiv1.ListModelsRequest{})
+		listed, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "Model"})
 		require.NoError(t, err)
-		require.Len(t, listed.GetModels(), 2)
-		require.True(t, proto.Equal(&apiv1.Model{Name: "claude-*", Spec: gatewayStruct(t, map[string]any{"provider": "anthropic"}), Source: "file", Revision: "1"}, listed.GetModels()[0]))
-		require.True(t, proto.Equal(&apiv1.Model{Name: "gpt-catalog", Spec: spec, Source: "database", Revision: "1"}, listed.GetModels()[1]))
+		require.Len(t, listed.GetResources(), 2)
+		require.True(t, proto.Equal(fromFile, listed.GetResources()[0]))
+		require.True(t, proto.Equal(stored, listed.GetResources()[1]))
 
-		_, err = client.DeleteModel(t.Context(), &apiv1.DeleteModelRequest{Name: "gpt-catalog"})
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "gpt-catalog"})
 		require.NoError(t, err)
 		require.Equal(t, []string{"claude-*"}, gateway.ids("llm.model"))
 
-		_, err = client.DeleteModel(t.Context(), &apiv1.DeleteModelRequest{Name: "claude-*"})
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "claude-*"})
 		assertGRPCCode(t, err, codes.FailedPrecondition)
 		require.Contains(t, status.Convert(err).Message(), "claude-* is owned by the config file", "the gateway's own text reaches the caller")
 	})
@@ -66,34 +70,37 @@ func TestCatalogMCPServersOverGRPC(t *testing.T) {
 		gateway.store("mcp.target", "database", map[string]any{"name": "beta", "endpoint": "/merged/mcp"})
 		gateway.store("mcp.target", "database", map[string]any{"name": "beta", "endpoint": "/other/mcp"})
 		client := newCatalogGRPCClient(t, gateway.service(t))
-		spec := gatewayStruct(t, map[string]any{"mcp": map[string]any{"host": "http://alpha/mcp"}, "policies": map[string]any{"backendAuth": map[string]any{"key": map[string]any{"file": "/run/catalog-secrets/ALPHA"}}}})
-		settings := gatewayStruct(t, map[string]any{"prefixMode": "always", "failureMode": "failOpen"})
-		policies := gatewayStruct(t, map[string]any{"authorization": map[string]any{"rules": []any{"true"}}, "localRateLimit": []any{map[string]any{"maxTokens": 1}}})
-		entry := &apiv1.MCPServer{Name: "merged", Servers: []*apiv1.MCPServerTarget{{Name: "alpha", Spec: spec}}, Settings: settings, Policies: policies}
+		merged := func(server map[string]any) *apiv1.CatalogResource {
+			server["name"] = "alpha"
+			server["spec"] = map[string]any{"mcp": map[string]any{"host": "http://alpha/mcp"}}
+			return catalogEntry(t, "MCPServer", "merged", map[string]any{
+				"servers":  []any{server},
+				"settings": map[string]any{"prefixMode": "always", "failureMode": "failOpen"},
+				"policies": map[string]any{"authorization": map[string]any{"rules": []any{"true"}}, "localRateLimit": []any{map[string]any{"maxTokens": 1}}},
+			})
+		}
 
-		applied, err := client.ApplyMCPServer(t.Context(), &apiv1.ApplyMCPServerRequest{McpServer: entry})
+		applied, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: merged(map[string]any{})})
 		require.NoError(t, err)
-		require.True(t, proto.Equal(entry, applied.GetMcpServer()))
+		require.True(t, proto.Equal(merged(map[string]any{}), applied.GetResource()))
 		require.Equal(t, []string{"/merged/mcp:alpha", "/other/mcp:beta"}, gateway.ids("mcp.target"), "the server the apply did not list is deleted, in this entry only")
-		require.Equal(t, map[string]any{"name": "alpha", "endpoint": "/merged/mcp", "mcp": map[string]any{"host": "http://alpha/mcp"},
-			"policies": map[string]any{"backendAuth": map[string]any{"key": map[string]any{"file": "/run/catalog-secrets/ALPHA"}}}}, gateway.value("mcp.target", "/merged/mcp:alpha"))
+		require.Equal(t, map[string]any{"name": "alpha", "endpoint": "/merged/mcp", "mcp": map[string]any{"host": "http://alpha/mcp"}}, gateway.value("mcp.target", "/merged/mcp:alpha"))
 		require.Equal(t, map[string]any{"endpoint": "/merged/mcp", "prefixMode": "always", "failureMode": "failOpen"}, gateway.value("mcp.settings", "/merged/mcp"))
 
-		listed, err := client.ListMCPServers(t.Context(), &apiv1.ListMCPServersRequest{})
+		listed, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "MCPServer"})
 		require.NoError(t, err)
-		require.Len(t, listed.GetMcpServers(), 2)
-		require.True(t, proto.Equal(&apiv1.MCPServer{Name: "merged", Settings: settings, Policies: policies,
-			Servers: []*apiv1.MCPServerTarget{{Name: "alpha", Spec: spec, Source: "database", Revision: "1"}}}, listed.GetMcpServers()[0]))
-		require.Equal(t, "other", listed.GetMcpServers()[1].GetName())
-		require.Nil(t, listed.GetMcpServers()[1].GetSettings())
+		require.Len(t, listed.GetResources(), 2)
+		require.True(t, proto.Equal(merged(map[string]any{"source": "database", "revision": "1"}), listed.GetResources()[0]))
+		require.Equal(t, "other", listed.GetResources()[1].GetName())
+		require.NotContains(t, listed.GetResources()[1].GetSpec().GetStructValue().GetFields(), "settings")
 
-		_, err = client.DeleteMCPServer(t.Context(), &apiv1.DeleteMCPServerRequest{Name: "merged"})
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "MCPServer", Name: "merged"})
 		require.NoError(t, err)
 		require.Equal(t, []string{"/other/mcp:beta"}, gateway.ids("mcp.target"))
 		require.Empty(t, gateway.ids("mcp.settings"))
 		require.Empty(t, gateway.ids("mcp.policy"))
 
-		_, err = client.DeleteMCPServer(t.Context(), &apiv1.DeleteMCPServerRequest{Name: "merged"})
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "MCPServer", Name: "merged"})
 		assertGRPCCode(t, err, codes.NotFound)
 	})
 }
@@ -129,30 +136,17 @@ func TestCatalogResourcesOverGRPC(t *testing.T) {
 
 func TestCatalogWithoutAGatewayURL(t *testing.T) {
 	client := newCatalogGRPCClient(t, catalogservice.NewService(nil, &pkgauth.NoopAuthorizer{}))
-	spec := gatewayStruct(t, map[string]any{"provider": "openAI"})
 	for name, call := range map[string]func(context.Context) error{
-		"models are listed": func(ctx context.Context) error {
-			_, err := client.ListModels(ctx, &apiv1.ListModelsRequest{})
+		"the catalog is listed": func(ctx context.Context) error {
+			_, err := client.ListCatalogResources(ctx, &apiv1.ListCatalogResourcesRequest{})
 			return err
 		},
-		"a model is applied": func(ctx context.Context) error {
-			_, err := client.ApplyModel(ctx, &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-5", Spec: spec}})
+		"an entry is applied": func(ctx context.Context) error {
+			_, err := client.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: catalogEntry(t, "Model", "gpt-5", map[string]any{"provider": "openAI"})})
 			return err
 		},
-		"a model is deleted": func(ctx context.Context) error {
-			_, err := client.DeleteModel(ctx, &apiv1.DeleteModelRequest{Name: "gpt-5"})
-			return err
-		},
-		"MCP servers are listed": func(ctx context.Context) error {
-			_, err := client.ListMCPServers(ctx, &apiv1.ListMCPServersRequest{})
-			return err
-		},
-		"an MCP server is applied": func(ctx context.Context) error {
-			_, err := client.ApplyMCPServer(ctx, &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{{Name: "weather", Spec: spec}}}})
-			return err
-		},
-		"an MCP server is deleted": func(ctx context.Context) error {
-			_, err := client.DeleteMCPServer(ctx, &apiv1.DeleteMCPServerRequest{Name: "tools"})
+		"an entry is deleted": func(ctx context.Context) error {
+			_, err := client.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "gpt-5"})
 			return err
 		},
 	} {
@@ -166,39 +160,34 @@ func TestCatalogWithoutAGatewayURL(t *testing.T) {
 }
 
 func TestCatalogRequestValidation(t *testing.T) {
-	spec := func(value map[string]any) *structpb.Struct { return gatewayStruct(t, value) }
-	target := func(name string, value map[string]any) *apiv1.MCPServerTarget {
-		return &apiv1.MCPServerTarget{Name: name, Spec: spec(value)}
+	apply := func(kind, name string, spec map[string]any) *apiv1.ApplyCatalogResourceRequest {
+		return &apiv1.ApplyCatalogResourceRequest{Resource: catalogEntry(t, kind, name, spec)}
 	}
 	applyResource := func(kind, name string) *apiv1.ApplyCatalogResourceRequest {
-		return &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: kind, Name: name, Spec: structpb.NewStructValue(spec(map[string]any{"a": "b"}))}}
+		return apply(kind, name, map[string]any{"a": "b"})
 	}
+	tools := map[string]any{"servers": []any{map[string]any{"name": "weather", "spec": map[string]any{}}}}
 	for _, scenario := range []struct {
 		name    string
 		request proto.Message
 		valid   bool
 	}{
-		{"a model with a spec", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-5", Spec: spec(map[string]any{"provider": "openAI"})}}, true},
-		{"a model whose name is a pattern", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-*", Spec: spec(map[string]any{"provider": "openAI"})}}, true},
-		{"no model", &apiv1.ApplyModelRequest{}, false},
-		{"a model without a name", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Spec: spec(map[string]any{"provider": "openAI"})}}, false},
-		{"a model whose name holds a space", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt 5", Spec: spec(map[string]any{"provider": "openAI"})}}, false},
-		{"a model without a spec", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-5"}}, false},
-		{"a model whose spec sets another name", &apiv1.ApplyModelRequest{Model: &apiv1.Model{Name: "gpt-5", Spec: spec(map[string]any{"name": "gpt-4", "provider": "openAI"})}}, false},
-		{"a model delete by name", &apiv1.DeleteModelRequest{Name: "gpt-*"}, true},
-		{"a model delete without a name", &apiv1.DeleteModelRequest{}, false},
-		{"an MCP server with two servers and settings", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Settings: spec(map[string]any{"prefixMode": "always"}),
-			Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}), target("notes", map[string]any{})}}}, true},
-		{"no MCP server", &apiv1.ApplyMCPServerRequest{}, false},
-		{"an MCP server without servers", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools"}}, false},
-		{"an MCP server whose name is a path", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "team/tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{})}}}, false},
-		{"an MCP server with two servers of one name", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{}), target("weather", map[string]any{})}}}, false},
-		{"an MCP server whose server name holds a colon", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("a:b", map[string]any{})}}}, false},
-		{"an MCP server whose server has no spec", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{{Name: "weather"}}}}, false},
-		{"an MCP server whose server spec sets an endpoint", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{"endpoint": "/other/mcp"})}}}, false},
-		{"an MCP server whose server spec sets a name", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{"name": "other"})}}}, false},
-		{"an MCP server delete by name", &apiv1.DeleteMCPServerRequest{Name: "tools"}, true},
-		{"an MCP server delete whose name is a path", &apiv1.DeleteMCPServerRequest{Name: "tools/mcp"}, false},
+		{"a model", applyResource("Model", "gpt-5"), true},
+		{"a model whose name is a pattern", applyResource("Model", "gpt-*"), true},
+		{"no entry", &apiv1.ApplyCatalogResourceRequest{}, false},
+		{"a model without a name", applyResource("Model", ""), false},
+		{"a model whose name holds a space", applyResource("Model", "gpt 5"), false},
+		{"a model whose spec sets another name", apply("Model", "gpt-5", map[string]any{"name": "gpt-4"}), false},
+		{"a model delete by pattern", &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "gpt-*"}, true},
+		{"a model delete whose name holds a space", &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "gpt 5"}, false},
+		{"an MCP server", apply("MCPServer", "tools", tools), true},
+		{"an MCP server without servers", applyResource("MCPServer", "tools"), false},
+		{"an MCP server without a name", apply("MCPServer", "", tools), false},
+		{"an MCP server whose name is a path", apply("MCPServer", "team/tools", tools), false},
+		{"an MCP server whose name has 63 letters", apply("MCPServer", strings.Repeat("a", 63), tools), true},
+		{"an MCP server whose name has 64 letters", apply("MCPServer", strings.Repeat("a", 64), tools), false},
+		{"an MCP server delete by name", &apiv1.DeleteCatalogResourceRequest{Kind: "MCPServer", Name: "tools"}, true},
+		{"an MCP server delete whose name is a path", &apiv1.DeleteCatalogResourceRequest{Kind: "MCPServer", Name: "tools/mcp"}, false},
 		{"a policy with a name", applyResource("ModelPolicy", "authorization"), true},
 		{"a policy without a name", applyResource("ModelPolicy", ""), false},
 		{"a policy of one MCP server as an entry of its own", applyResource("MCPServerPolicy", "/tools/mcp:authorization"), false},
@@ -208,7 +197,6 @@ func TestCatalogRequestValidation(t *testing.T) {
 		{"the model catalog without a name", applyResource("ModelCatalog", ""), true},
 		{"a second model catalog", applyResource("ModelCatalog", "other"), false},
 		{"a gateway kind", applyResource("traffic.route", "x"), false},
-		{"a model as another kind of entry", applyResource("Model", "gpt-5"), false},
 		{"an entry without a spec", &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "ModelProvider", Name: "openai"}}, false},
 		{"a list of every kind", &apiv1.ListCatalogResourcesRequest{}, true},
 		{"a list of an unknown kind", &apiv1.ListCatalogResourcesRequest{Kind: "ui.policy"}, false},
@@ -226,14 +214,6 @@ func TestCatalogRequestValidation(t *testing.T) {
 
 			var err error
 			switch request := scenario.request.(type) {
-			case *apiv1.ApplyModelRequest:
-				_, err = client.ApplyModel(t.Context(), request)
-			case *apiv1.DeleteModelRequest:
-				_, err = client.DeleteModel(t.Context(), request)
-			case *apiv1.ApplyMCPServerRequest:
-				_, err = client.ApplyMCPServer(t.Context(), request)
-			case *apiv1.DeleteMCPServerRequest:
-				_, err = client.DeleteMCPServer(t.Context(), request)
 			case *apiv1.ListCatalogResourcesRequest:
 				_, err = client.ListCatalogResources(t.Context(), request)
 			case *apiv1.ApplyCatalogResourceRequest:
@@ -261,12 +241,6 @@ func TestCatalogPoliciesMatchTheirEffect(t *testing.T) {
 		want   pkgauth.AccessMode
 		code   codes.Code
 	}{
-		{"lists models", apiv1.CatalogService_ListModels_FullMethodName, pkgauth.AccessRead, codes.OK},
-		{"applies a model", apiv1.CatalogService_ApplyModel_FullMethodName, pkgauth.AccessUpdate, codes.PermissionDenied},
-		{"deletes a model", apiv1.CatalogService_DeleteModel_FullMethodName, pkgauth.AccessDelete, codes.PermissionDenied},
-		{"lists MCP servers", apiv1.CatalogService_ListMCPServers_FullMethodName, pkgauth.AccessRead, codes.OK},
-		{"applies an MCP server", apiv1.CatalogService_ApplyMCPServer_FullMethodName, pkgauth.AccessUpdate, codes.PermissionDenied},
-		{"deletes an MCP server", apiv1.CatalogService_DeleteMCPServer_FullMethodName, pkgauth.AccessDelete, codes.PermissionDenied},
 		{"lists catalog resources", apiv1.CatalogService_ListCatalogResources_FullMethodName, pkgauth.AccessRead, codes.OK},
 		{"applies a catalog resource", apiv1.CatalogService_ApplyCatalogResource_FullMethodName, pkgauth.AccessUpdate, codes.PermissionDenied},
 		{"deletes a catalog resource", apiv1.CatalogService_DeleteCatalogResource_FullMethodName, pkgauth.AccessDelete, codes.PermissionDenied},
@@ -307,11 +281,11 @@ func newCatalogGRPCClient(t *testing.T, service *catalogservice.Service) apiv1.C
 	return apiv1.NewCatalogServiceClient(connection)
 }
 
-func gatewayStruct(t *testing.T, value map[string]any) *structpb.Struct {
+func catalogEntry(t *testing.T, kind, name string, spec map[string]any) *apiv1.CatalogResource {
 	t.Helper()
-	result, err := structpb.NewStruct(value)
+	value, err := structpb.NewValue(spec)
 	require.NoError(t, err)
-	return result
+	return &apiv1.CatalogResource{Kind: kind, Name: name, Spec: value}
 }
 
 // restGateway serves the gateway's configuration API from memory: it takes each

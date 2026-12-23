@@ -23,238 +23,26 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Model is one model that sandboxes reach at http://llm.internal.
-type Model struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The name an Agent asks for. A "*" at one end makes it a pattern, such as "gpt-*".
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The gateway's llm.model configuration, without the name.
-	Spec *structpb.Struct `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
-	// Output only. Where the gateway keeps the model: "file" or "database".
-	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Output only. The gateway's revision of the model, when it reports one.
-	Revision      string `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Model) Reset() {
-	*x = Model{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Model) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Model) ProtoMessage() {}
-
-func (x *Model) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Model.ProtoReflect.Descriptor instead.
-func (*Model) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *Model) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Model) GetSpec() *structpb.Struct {
-	if x != nil {
-		return x.Spec
-	}
-	return nil
-}
-
-func (x *Model) GetSource() string {
-	if x != nil {
-		return x.Source
-	}
-	return ""
-}
-
-func (x *Model) GetRevision() string {
-	if x != nil {
-		return x.Revision
-	}
-	return ""
-}
-
-// MCPServerTarget is one upstream MCP server behind a catalog entry.
-type MCPServerTarget struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The gateway's mcp.target configuration, without the name and endpoint.
-	Spec *structpb.Struct `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
-	// Output only. Where the gateway keeps the target: "file" or "database".
-	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Output only. The gateway's revision of the target, when it reports one.
-	Revision      string `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MCPServerTarget) Reset() {
-	*x = MCPServerTarget{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MCPServerTarget) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MCPServerTarget) ProtoMessage() {}
-
-func (x *MCPServerTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MCPServerTarget.ProtoReflect.Descriptor instead.
-func (*MCPServerTarget) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *MCPServerTarget) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *MCPServerTarget) GetSpec() *structpb.Struct {
-	if x != nil {
-		return x.Spec
-	}
-	return nil
-}
-
-func (x *MCPServerTarget) GetSource() string {
-	if x != nil {
-		return x.Source
-	}
-	return ""
-}
-
-func (x *MCPServerTarget) GetRevision() string {
-	if x != nil {
-		return x.Revision
-	}
-	return ""
-}
-
-// MCPServer is one catalog entry that sandboxes reach at
-// http://mcp.internal/<name>/mcp. The gateway serves the tools of all its
-// servers there.
-type MCPServer struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The name an Agent asks for, and the entry's path on the gateway.
-	Name    string             `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Servers []*MCPServerTarget `protobuf:"bytes,2,rep,name=servers,proto3" json:"servers,omitempty"`
-	// The gateway's mcp.settings for the entry, such as prefixMode and failureMode.
-	Settings *structpb.Struct `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
-	// The gateway's mcp.policy values for the entry, by policy name, such as
-	// authorization. Policies of the entry that a request does not list are deleted.
-	Policies      *structpb.Struct `protobuf:"bytes,4,opt,name=policies,proto3" json:"policies,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MCPServer) Reset() {
-	*x = MCPServer{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MCPServer) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MCPServer) ProtoMessage() {}
-
-func (x *MCPServer) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MCPServer.ProtoReflect.Descriptor instead.
-func (*MCPServer) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *MCPServer) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *MCPServer) GetServers() []*MCPServerTarget {
-	if x != nil {
-		return x.Servers
-	}
-	return nil
-}
-
-func (x *MCPServer) GetSettings() *structpb.Struct {
-	if x != nil {
-		return x.Settings
-	}
-	return nil
-}
-
-func (x *MCPServer) GetPolicies() *structpb.Struct {
-	if x != nil {
-		return x.Policies
-	}
-	return nil
-}
-
-// CatalogResource is one entry of the gateway's model and MCP configuration that
-// is neither a Model nor an MCPServer.
+// CatalogResource is one entry of the gateway's model and MCP configuration.
+// Sandboxes reach a Model or VirtualModel at http://llm.internal, and an MCPServer
+// at http://mcp.internal/<name>/mcp. The other kinds configure how those are served.
 type CatalogResource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The name of the entry. A policy's name says what the policy does, such as
-	// authorization. The gateway names a new ModelAPIKey. In a response it is always set.
+	// authorization. A Model's name can have a "*" at one end, such as "gpt-*". The
+	// gateway names a new ModelAPIKey. In a response it is always set.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The gateway's own configuration for the entry, without the name. A policy may
-	// be a list; any other kind is an object.
+	// be a list; any other kind is an object. An MCPServer's holds:
+	//
+	//	servers: a list of {name, spec}, where spec is the gateway's mcp.target
+	//	  without its name and endpoint. In a list each also has source and revision.
+	//	settings: optional, the gateway's mcp.settings, such as prefixMode.
+	//	policies: optional, the gateway's mcp.policy values by policy name.
 	Spec *structpb.Value `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
 	// Output only. Where the gateway keeps the entry: "file" or "database".
+	// Not set for an MCPServer, whose servers can differ.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	// Output only. The gateway's revision of the entry, when it reports one.
 	Revision      string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
@@ -264,7 +52,7 @@ type CatalogResource struct {
 
 func (x *CatalogResource) Reset() {
 	*x = CatalogResource{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[3]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -276,7 +64,7 @@ func (x *CatalogResource) String() string {
 func (*CatalogResource) ProtoMessage() {}
 
 func (x *CatalogResource) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[3]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -289,7 +77,7 @@ func (x *CatalogResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogResource.ProtoReflect.Descriptor instead.
 func (*CatalogResource) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{3}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *CatalogResource) GetKind() string {
@@ -327,504 +115,6 @@ func (x *CatalogResource) GetRevision() string {
 	return ""
 }
 
-type ListModelsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListModelsRequest) Reset() {
-	*x = ListModelsRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListModelsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListModelsRequest) ProtoMessage() {}
-
-func (x *ListModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListModelsRequest.ProtoReflect.Descriptor instead.
-func (*ListModelsRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{4}
-}
-
-type ListModelsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Models        []*Model               `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListModelsResponse) Reset() {
-	*x = ListModelsResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListModelsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListModelsResponse) ProtoMessage() {}
-
-func (x *ListModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListModelsResponse.ProtoReflect.Descriptor instead.
-func (*ListModelsResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ListModelsResponse) GetModels() []*Model {
-	if x != nil {
-		return x.Models
-	}
-	return nil
-}
-
-type ApplyModelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Model         *Model                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ApplyModelRequest) Reset() {
-	*x = ApplyModelRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplyModelRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplyModelRequest) ProtoMessage() {}
-
-func (x *ApplyModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplyModelRequest.ProtoReflect.Descriptor instead.
-func (*ApplyModelRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *ApplyModelRequest) GetModel() *Model {
-	if x != nil {
-		return x.Model
-	}
-	return nil
-}
-
-type ApplyModelResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The model as applied. Source and revision are not set.
-	Model         *Model `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ApplyModelResponse) Reset() {
-	*x = ApplyModelResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplyModelResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplyModelResponse) ProtoMessage() {}
-
-func (x *ApplyModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplyModelResponse.ProtoReflect.Descriptor instead.
-func (*ApplyModelResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *ApplyModelResponse) GetModel() *Model {
-	if x != nil {
-		return x.Model
-	}
-	return nil
-}
-
-type DeleteModelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteModelRequest) Reset() {
-	*x = DeleteModelRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteModelRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteModelRequest) ProtoMessage() {}
-
-func (x *DeleteModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteModelRequest.ProtoReflect.Descriptor instead.
-func (*DeleteModelRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *DeleteModelRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type DeleteModelResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteModelResponse) Reset() {
-	*x = DeleteModelResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteModelResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteModelResponse) ProtoMessage() {}
-
-func (x *DeleteModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteModelResponse.ProtoReflect.Descriptor instead.
-func (*DeleteModelResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{9}
-}
-
-type ListMCPServersRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMCPServersRequest) Reset() {
-	*x = ListMCPServersRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMCPServersRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMCPServersRequest) ProtoMessage() {}
-
-func (x *ListMCPServersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMCPServersRequest.ProtoReflect.Descriptor instead.
-func (*ListMCPServersRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{10}
-}
-
-type ListMCPServersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	McpServers    []*MCPServer           `protobuf:"bytes,1,rep,name=mcp_servers,json=mcpServers,proto3" json:"mcp_servers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMCPServersResponse) Reset() {
-	*x = ListMCPServersResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMCPServersResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMCPServersResponse) ProtoMessage() {}
-
-func (x *ListMCPServersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMCPServersResponse.ProtoReflect.Descriptor instead.
-func (*ListMCPServersResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *ListMCPServersResponse) GetMcpServers() []*MCPServer {
-	if x != nil {
-		return x.McpServers
-	}
-	return nil
-}
-
-type ApplyMCPServerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	McpServer     *MCPServer             `protobuf:"bytes,1,opt,name=mcp_server,json=mcpServer,proto3" json:"mcp_server,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ApplyMCPServerRequest) Reset() {
-	*x = ApplyMCPServerRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplyMCPServerRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplyMCPServerRequest) ProtoMessage() {}
-
-func (x *ApplyMCPServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplyMCPServerRequest.ProtoReflect.Descriptor instead.
-func (*ApplyMCPServerRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *ApplyMCPServerRequest) GetMcpServer() *MCPServer {
-	if x != nil {
-		return x.McpServer
-	}
-	return nil
-}
-
-type ApplyMCPServerResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The entry as applied. Source and revision are not set.
-	McpServer     *MCPServer `protobuf:"bytes,1,opt,name=mcp_server,json=mcpServer,proto3" json:"mcp_server,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ApplyMCPServerResponse) Reset() {
-	*x = ApplyMCPServerResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplyMCPServerResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplyMCPServerResponse) ProtoMessage() {}
-
-func (x *ApplyMCPServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplyMCPServerResponse.ProtoReflect.Descriptor instead.
-func (*ApplyMCPServerResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *ApplyMCPServerResponse) GetMcpServer() *MCPServer {
-	if x != nil {
-		return x.McpServer
-	}
-	return nil
-}
-
-type DeleteMCPServerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteMCPServerRequest) Reset() {
-	*x = DeleteMCPServerRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteMCPServerRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteMCPServerRequest) ProtoMessage() {}
-
-func (x *DeleteMCPServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteMCPServerRequest.ProtoReflect.Descriptor instead.
-func (*DeleteMCPServerRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *DeleteMCPServerRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type DeleteMCPServerResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteMCPServerResponse) Reset() {
-	*x = DeleteMCPServerResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[15]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteMCPServerResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteMCPServerResponse) ProtoMessage() {}
-
-func (x *DeleteMCPServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[15]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteMCPServerResponse.ProtoReflect.Descriptor instead.
-func (*DeleteMCPServerResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{15}
-}
-
 type ListCatalogResourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The kind to list. Empty lists every kind.
@@ -835,7 +125,7 @@ type ListCatalogResourcesRequest struct {
 
 func (x *ListCatalogResourcesRequest) Reset() {
 	*x = ListCatalogResourcesRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[16]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +137,7 @@ func (x *ListCatalogResourcesRequest) String() string {
 func (*ListCatalogResourcesRequest) ProtoMessage() {}
 
 func (x *ListCatalogResourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[16]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +150,7 @@ func (x *ListCatalogResourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogResourcesRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogResourcesRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{16}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ListCatalogResourcesRequest) GetKind() string {
@@ -879,7 +169,7 @@ type ListCatalogResourcesResponse struct {
 
 func (x *ListCatalogResourcesResponse) Reset() {
 	*x = ListCatalogResourcesResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[17]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -891,7 +181,7 @@ func (x *ListCatalogResourcesResponse) String() string {
 func (*ListCatalogResourcesResponse) ProtoMessage() {}
 
 func (x *ListCatalogResourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[17]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -904,7 +194,7 @@ func (x *ListCatalogResourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogResourcesResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogResourcesResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{17}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListCatalogResourcesResponse) GetResources() []*CatalogResource {
@@ -923,7 +213,7 @@ type ApplyCatalogResourceRequest struct {
 
 func (x *ApplyCatalogResourceRequest) Reset() {
 	*x = ApplyCatalogResourceRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[18]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -935,7 +225,7 @@ func (x *ApplyCatalogResourceRequest) String() string {
 func (*ApplyCatalogResourceRequest) ProtoMessage() {}
 
 func (x *ApplyCatalogResourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[18]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -948,7 +238,7 @@ func (x *ApplyCatalogResourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyCatalogResourceRequest.ProtoReflect.Descriptor instead.
 func (*ApplyCatalogResourceRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{18}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ApplyCatalogResourceRequest) GetResource() *CatalogResource {
@@ -960,7 +250,7 @@ func (x *ApplyCatalogResourceRequest) GetResource() *CatalogResource {
 
 type ApplyCatalogResourceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The resource as the gateway stored it. When the gateway generated a key, its
+	// The entry as applied. When the gateway generated a key, its
 	// spec carries the secret here and in no later response.
 	Resource      *CatalogResource `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -969,7 +259,7 @@ type ApplyCatalogResourceResponse struct {
 
 func (x *ApplyCatalogResourceResponse) Reset() {
 	*x = ApplyCatalogResourceResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[19]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -981,7 +271,7 @@ func (x *ApplyCatalogResourceResponse) String() string {
 func (*ApplyCatalogResourceResponse) ProtoMessage() {}
 
 func (x *ApplyCatalogResourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[19]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -994,7 +284,7 @@ func (x *ApplyCatalogResourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyCatalogResourceResponse.ProtoReflect.Descriptor instead.
 func (*ApplyCatalogResourceResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{19}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ApplyCatalogResourceResponse) GetResource() *CatalogResource {
@@ -1014,7 +304,7 @@ type DeleteCatalogResourceRequest struct {
 
 func (x *DeleteCatalogResourceRequest) Reset() {
 	*x = DeleteCatalogResourceRequest{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[20]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1026,7 +316,7 @@ func (x *DeleteCatalogResourceRequest) String() string {
 func (*DeleteCatalogResourceRequest) ProtoMessage() {}
 
 func (x *DeleteCatalogResourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[20]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1039,7 +329,7 @@ func (x *DeleteCatalogResourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCatalogResourceRequest.ProtoReflect.Descriptor instead.
 func (*DeleteCatalogResourceRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{20}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *DeleteCatalogResourceRequest) GetKind() string {
@@ -1064,7 +354,7 @@ type DeleteCatalogResourceResponse struct {
 
 func (x *DeleteCatalogResourceResponse) Reset() {
 	*x = DeleteCatalogResourceResponse{}
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[21]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1076,7 +366,7 @@ func (x *DeleteCatalogResourceResponse) String() string {
 func (*DeleteCatalogResourceResponse) ProtoMessage() {}
 
 func (x *DeleteCatalogResourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1_catalog_proto_msgTypes[21]
+	mi := &file_kagent_api_v1_catalog_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1089,87 +379,42 @@ func (x *DeleteCatalogResourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCatalogResourceResponse.ProtoReflect.Descriptor instead.
 func (*DeleteCatalogResourceResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{21}
+	return file_kagent_api_v1_catalog_proto_rawDescGZIP(), []int{6}
 }
 
 var File_kagent_api_v1_catalog_proto protoreflect.FileDescriptor
 
 const file_kagent_api_v1_catalog_proto_rawDesc = "" +
 	"\n" +
-	"\x1bkagent/api/v1/catalog.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x8e\x02\n" +
-	"\x05Model\x12%\n" +
-	"\x04name\x18\x01 \x01(\tB\x11\xbaH\x0er\f\x10\x01\x18\xfd\x012\x05^\\S+$R\x04name\x123\n" +
-	"\x04spec\x18\x02 \x01(\v2\x17.google.protobuf.StructB\x06\xbaH\x03\xc8\x01\x01R\x04spec\x12\x16\n" +
-	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1a\n" +
-	"\brevision\x18\x04 \x01(\tR\brevision:u\xbaHr\x1ap\n" +
-	"\x17model.spec_without_name\x12?spec must not set name; the model takes its name from the entry\x1a\x14!has(this.spec.name)\"\xe7\x02\n" +
-	"\x0fMCPServerTarget\x12I\n" +
-	"\x04name\x18\x01 \x01(\tB5\xbaH2r0\x10\x01\x18?2*^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$R\x04name\x123\n" +
-	"\x04spec\x18\x02 \x01(\v2\x17.google.protobuf.StructB\x06\xbaH\x03\xc8\x01\x01R\x04spec\x12\x16\n" +
-	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1a\n" +
-	"\brevision\x18\x04 \x01(\tR\brevision:\x9f\x01\xbaH\x9b\x01\x1a\x98\x01\n" +
-	"'mcp_server_target.spec_without_identity\x12;spec must not set name or endpoint; the entry supplies both\x1a0!has(this.spec.name) && !has(this.spec.endpoint)\"\xfe\x02\n" +
-	"\tMCPServer\x12I\n" +
-	"\x04name\x18\x01 \x01(\tB5\xbaH2r0\x10\x01\x18?2*^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$R\x04name\x12B\n" +
-	"\aservers\x18\x02 \x03(\v2\x1e.kagent.api.v1.MCPServerTargetB\b\xbaH\x05\x92\x01\x02\b\x01R\aservers\x123\n" +
-	"\bsettings\x18\x03 \x01(\v2\x17.google.protobuf.StructR\bsettings\x123\n" +
-	"\bpolicies\x18\x04 \x01(\v2\x17.google.protobuf.StructR\bpolicies:x\xbaHu\x1as\n" +
-	"\x1emcp_server.unique_server_names\x12!servers must have different names\x1a.this.servers.map(server, server.name).unique()\"\xe8\x05\n" +
-	"\x0fCatalogResource\x12o\n" +
-	"\x04kind\x18\x01 \x01(\tB[\xbaHXrVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1c\n" +
+	"\x1bkagent/api/v1/catalog.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xd8\b\n" +
+	"\x0fCatalogResource\x12\x81\x01\n" +
+	"\x04kind\x18\x01 \x01(\tBm\xbaHjrhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1c\n" +
 	"\x04name\x18\x02 \x01(\tB\b\xbaH\x05r\x03\x18\xfd\x01R\x04name\x122\n" +
 	"\x04spec\x18\x03 \x01(\v2\x16.google.protobuf.ValueB\x06\xbaH\x03\xc8\x01\x01R\x04spec\x12\x16\n" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\tR\brevision:\xdd\x03\xbaH\xd9\x03\x1a\xa1\x01\n" +
-	"\x15catalog_resource.name\x12Gname is required, except for a new ModelAPIKey and the one ModelCatalog\x1a?this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''\x1a\x8c\x01\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision:\xba\x06\xbaH\xb6\x06\x1a\xa1\x01\n" +
+	"\x15catalog_resource.name\x12Gname is required, except for a new ModelAPIKey and the one ModelCatalog\x1a?this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''\x1a{\n" +
+	"\x1bcatalog_resource.model_name\x12'a Model's name must not hold whitespace\x1a3this.kind != 'Model' || this.name.matches(r'^\\S+$')\x1a\xdd\x01\n" +
+	" catalog_resource.mcp_server_name\x12Wan MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'\x1a`this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')\x1a\x8c\x01\n" +
 	"#catalog_resource.model_catalog_name\x12(there is one ModelCatalog, named default\x1a;this.kind != 'ModelCatalog' || this.name in ['', 'default']\x1a\xa3\x01\n" +
-	"\"catalog_resource.one_server_policy\x12?a policy of one MCP server belongs in that MCPServer's policies\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\x13\n" +
-	"\x11ListModelsRequest\"B\n" +
-	"\x12ListModelsResponse\x12,\n" +
-	"\x06models\x18\x01 \x03(\v2\x14.kagent.api.v1.ModelR\x06models\"G\n" +
-	"\x11ApplyModelRequest\x122\n" +
-	"\x05model\x18\x01 \x01(\v2\x14.kagent.api.v1.ModelB\x06\xbaH\x03\xc8\x01\x01R\x05model\"@\n" +
-	"\x12ApplyModelResponse\x12*\n" +
-	"\x05model\x18\x01 \x01(\v2\x14.kagent.api.v1.ModelR\x05model\";\n" +
-	"\x12DeleteModelRequest\x12%\n" +
-	"\x04name\x18\x01 \x01(\tB\x11\xbaH\x0er\f\x10\x01\x18\xfd\x012\x05^\\S+$R\x04name\"\x15\n" +
-	"\x13DeleteModelResponse\"\x17\n" +
-	"\x15ListMCPServersRequest\"S\n" +
-	"\x16ListMCPServersResponse\x129\n" +
-	"\vmcp_servers\x18\x01 \x03(\v2\x18.kagent.api.v1.MCPServerR\n" +
-	"mcpServers\"X\n" +
-	"\x15ApplyMCPServerRequest\x12?\n" +
-	"\n" +
-	"mcp_server\x18\x01 \x01(\v2\x18.kagent.api.v1.MCPServerB\x06\xbaH\x03\xc8\x01\x01R\tmcpServer\"Q\n" +
-	"\x16ApplyMCPServerResponse\x127\n" +
-	"\n" +
-	"mcp_server\x18\x01 \x01(\v2\x18.kagent.api.v1.MCPServerR\tmcpServer\"c\n" +
-	"\x16DeleteMCPServerRequest\x12I\n" +
-	"\x04name\x18\x01 \x01(\tB5\xbaH2r0\x10\x01\x18?2*^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$R\x04name\"\x19\n" +
-	"\x17DeleteMCPServerResponse\"\x91\x01\n" +
-	"\x1bListCatalogResourcesRequest\x12r\n" +
-	"\x04kind\x18\x01 \x01(\tB^\xbaH[\xd8\x01\x01rVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\"\\\n" +
+	"\"catalog_resource.one_server_policy\x12?a policy of one MCP server belongs in that MCPServer's policies\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\xa4\x01\n" +
+	"\x1bListCatalogResourcesRequest\x12\x84\x01\n" +
+	"\x04kind\x18\x01 \x01(\tBp\xbaHm\xd8\x01\x01rhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\"\\\n" +
 	"\x1cListCatalogResourcesResponse\x12<\n" +
 	"\tresources\x18\x01 \x03(\v2\x1e.kagent.api.v1.CatalogResourceR\tresources\"a\n" +
 	"\x1bApplyCatalogResourceRequest\x12B\n" +
 	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceB\x06\xbaH\x03\xc8\x01\x01R\bresource\"Z\n" +
 	"\x1cApplyCatalogResourceResponse\x12:\n" +
-	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xee\x02\n" +
-	"\x1cDeleteCatalogResourceRequest\x12o\n" +
-	"\x04kind\x18\x01 \x01(\tB[\xbaHXrVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1e\n" +
+	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xed\x05\n" +
+	"\x1cDeleteCatalogResourceRequest\x12\x81\x01\n" +
+	"\x04kind\x18\x01 \x01(\tBm\xbaHjrhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1e\n" +
 	"\x04name\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x04name:\xbc\x01\xbaH\xb8\x01\x1a\xb5\x01\n" +
+	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x04name:\xa8\x04\xbaH\xa4\x04\x1a\x82\x01\n" +
+	"\"delete_catalog_resource.model_name\x12'a Model's name must not hold whitespace\x1a3this.kind != 'Model' || this.name.matches(r'^\\S+$')\x1a\xe4\x01\n" +
+	"'delete_catalog_resource.mcp_server_name\x12Wan MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'\x1a`this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')\x1a\xb5\x01\n" +
 	")delete_catalog_resource.one_server_policy\x12Ja policy of one MCP server is deleted by applying the MCPServer without it\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\x1f\n" +
-	"\x1dDeleteCatalogResourceResponse2\x82\a\n" +
-	"\x0eCatalogService\x12Q\n" +
-	"\n" +
-	"ListModels\x12 .kagent.api.v1.ListModelsRequest\x1a!.kagent.api.v1.ListModelsResponse\x12Q\n" +
-	"\n" +
-	"ApplyModel\x12 .kagent.api.v1.ApplyModelRequest\x1a!.kagent.api.v1.ApplyModelResponse\x12T\n" +
-	"\vDeleteModel\x12!.kagent.api.v1.DeleteModelRequest\x1a\".kagent.api.v1.DeleteModelResponse\x12]\n" +
-	"\x0eListMCPServers\x12$.kagent.api.v1.ListMCPServersRequest\x1a%.kagent.api.v1.ListMCPServersResponse\x12]\n" +
-	"\x0eApplyMCPServer\x12$.kagent.api.v1.ApplyMCPServerRequest\x1a%.kagent.api.v1.ApplyMCPServerResponse\x12`\n" +
-	"\x0fDeleteMCPServer\x12%.kagent.api.v1.DeleteMCPServerRequest\x1a&.kagent.api.v1.DeleteMCPServerResponse\x12o\n" +
+	"\x1dDeleteCatalogResourceResponse2\xe6\x02\n" +
+	"\x0eCatalogService\x12o\n" +
 	"\x14ListCatalogResources\x12*.kagent.api.v1.ListCatalogResourcesRequest\x1a+.kagent.api.v1.ListCatalogResourcesResponse\x12o\n" +
 	"\x14ApplyCatalogResource\x12*.kagent.api.v1.ApplyCatalogResourceRequest\x1a+.kagent.api.v1.ApplyCatalogResourceResponse\x12r\n" +
 	"\x15DeleteCatalogResource\x12+.kagent.api.v1.DeleteCatalogResourceRequest\x1a,.kagent.api.v1.DeleteCatalogResourceResponseB=Z;github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1b\x06proto3"
@@ -1186,72 +431,33 @@ func file_kagent_api_v1_catalog_proto_rawDescGZIP() []byte {
 	return file_kagent_api_v1_catalog_proto_rawDescData
 }
 
-var file_kagent_api_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_kagent_api_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_kagent_api_v1_catalog_proto_goTypes = []any{
-	(*Model)(nil),                         // 0: kagent.api.v1.Model
-	(*MCPServerTarget)(nil),               // 1: kagent.api.v1.MCPServerTarget
-	(*MCPServer)(nil),                     // 2: kagent.api.v1.MCPServer
-	(*CatalogResource)(nil),               // 3: kagent.api.v1.CatalogResource
-	(*ListModelsRequest)(nil),             // 4: kagent.api.v1.ListModelsRequest
-	(*ListModelsResponse)(nil),            // 5: kagent.api.v1.ListModelsResponse
-	(*ApplyModelRequest)(nil),             // 6: kagent.api.v1.ApplyModelRequest
-	(*ApplyModelResponse)(nil),            // 7: kagent.api.v1.ApplyModelResponse
-	(*DeleteModelRequest)(nil),            // 8: kagent.api.v1.DeleteModelRequest
-	(*DeleteModelResponse)(nil),           // 9: kagent.api.v1.DeleteModelResponse
-	(*ListMCPServersRequest)(nil),         // 10: kagent.api.v1.ListMCPServersRequest
-	(*ListMCPServersResponse)(nil),        // 11: kagent.api.v1.ListMCPServersResponse
-	(*ApplyMCPServerRequest)(nil),         // 12: kagent.api.v1.ApplyMCPServerRequest
-	(*ApplyMCPServerResponse)(nil),        // 13: kagent.api.v1.ApplyMCPServerResponse
-	(*DeleteMCPServerRequest)(nil),        // 14: kagent.api.v1.DeleteMCPServerRequest
-	(*DeleteMCPServerResponse)(nil),       // 15: kagent.api.v1.DeleteMCPServerResponse
-	(*ListCatalogResourcesRequest)(nil),   // 16: kagent.api.v1.ListCatalogResourcesRequest
-	(*ListCatalogResourcesResponse)(nil),  // 17: kagent.api.v1.ListCatalogResourcesResponse
-	(*ApplyCatalogResourceRequest)(nil),   // 18: kagent.api.v1.ApplyCatalogResourceRequest
-	(*ApplyCatalogResourceResponse)(nil),  // 19: kagent.api.v1.ApplyCatalogResourceResponse
-	(*DeleteCatalogResourceRequest)(nil),  // 20: kagent.api.v1.DeleteCatalogResourceRequest
-	(*DeleteCatalogResourceResponse)(nil), // 21: kagent.api.v1.DeleteCatalogResourceResponse
-	(*structpb.Struct)(nil),               // 22: google.protobuf.Struct
-	(*structpb.Value)(nil),                // 23: google.protobuf.Value
+	(*CatalogResource)(nil),               // 0: kagent.api.v1.CatalogResource
+	(*ListCatalogResourcesRequest)(nil),   // 1: kagent.api.v1.ListCatalogResourcesRequest
+	(*ListCatalogResourcesResponse)(nil),  // 2: kagent.api.v1.ListCatalogResourcesResponse
+	(*ApplyCatalogResourceRequest)(nil),   // 3: kagent.api.v1.ApplyCatalogResourceRequest
+	(*ApplyCatalogResourceResponse)(nil),  // 4: kagent.api.v1.ApplyCatalogResourceResponse
+	(*DeleteCatalogResourceRequest)(nil),  // 5: kagent.api.v1.DeleteCatalogResourceRequest
+	(*DeleteCatalogResourceResponse)(nil), // 6: kagent.api.v1.DeleteCatalogResourceResponse
+	(*structpb.Value)(nil),                // 7: google.protobuf.Value
 }
 var file_kagent_api_v1_catalog_proto_depIdxs = []int32{
-	22, // 0: kagent.api.v1.Model.spec:type_name -> google.protobuf.Struct
-	22, // 1: kagent.api.v1.MCPServerTarget.spec:type_name -> google.protobuf.Struct
-	1,  // 2: kagent.api.v1.MCPServer.servers:type_name -> kagent.api.v1.MCPServerTarget
-	22, // 3: kagent.api.v1.MCPServer.settings:type_name -> google.protobuf.Struct
-	22, // 4: kagent.api.v1.MCPServer.policies:type_name -> google.protobuf.Struct
-	23, // 5: kagent.api.v1.CatalogResource.spec:type_name -> google.protobuf.Value
-	0,  // 6: kagent.api.v1.ListModelsResponse.models:type_name -> kagent.api.v1.Model
-	0,  // 7: kagent.api.v1.ApplyModelRequest.model:type_name -> kagent.api.v1.Model
-	0,  // 8: kagent.api.v1.ApplyModelResponse.model:type_name -> kagent.api.v1.Model
-	2,  // 9: kagent.api.v1.ListMCPServersResponse.mcp_servers:type_name -> kagent.api.v1.MCPServer
-	2,  // 10: kagent.api.v1.ApplyMCPServerRequest.mcp_server:type_name -> kagent.api.v1.MCPServer
-	2,  // 11: kagent.api.v1.ApplyMCPServerResponse.mcp_server:type_name -> kagent.api.v1.MCPServer
-	3,  // 12: kagent.api.v1.ListCatalogResourcesResponse.resources:type_name -> kagent.api.v1.CatalogResource
-	3,  // 13: kagent.api.v1.ApplyCatalogResourceRequest.resource:type_name -> kagent.api.v1.CatalogResource
-	3,  // 14: kagent.api.v1.ApplyCatalogResourceResponse.resource:type_name -> kagent.api.v1.CatalogResource
-	4,  // 15: kagent.api.v1.CatalogService.ListModels:input_type -> kagent.api.v1.ListModelsRequest
-	6,  // 16: kagent.api.v1.CatalogService.ApplyModel:input_type -> kagent.api.v1.ApplyModelRequest
-	8,  // 17: kagent.api.v1.CatalogService.DeleteModel:input_type -> kagent.api.v1.DeleteModelRequest
-	10, // 18: kagent.api.v1.CatalogService.ListMCPServers:input_type -> kagent.api.v1.ListMCPServersRequest
-	12, // 19: kagent.api.v1.CatalogService.ApplyMCPServer:input_type -> kagent.api.v1.ApplyMCPServerRequest
-	14, // 20: kagent.api.v1.CatalogService.DeleteMCPServer:input_type -> kagent.api.v1.DeleteMCPServerRequest
-	16, // 21: kagent.api.v1.CatalogService.ListCatalogResources:input_type -> kagent.api.v1.ListCatalogResourcesRequest
-	18, // 22: kagent.api.v1.CatalogService.ApplyCatalogResource:input_type -> kagent.api.v1.ApplyCatalogResourceRequest
-	20, // 23: kagent.api.v1.CatalogService.DeleteCatalogResource:input_type -> kagent.api.v1.DeleteCatalogResourceRequest
-	5,  // 24: kagent.api.v1.CatalogService.ListModels:output_type -> kagent.api.v1.ListModelsResponse
-	7,  // 25: kagent.api.v1.CatalogService.ApplyModel:output_type -> kagent.api.v1.ApplyModelResponse
-	9,  // 26: kagent.api.v1.CatalogService.DeleteModel:output_type -> kagent.api.v1.DeleteModelResponse
-	11, // 27: kagent.api.v1.CatalogService.ListMCPServers:output_type -> kagent.api.v1.ListMCPServersResponse
-	13, // 28: kagent.api.v1.CatalogService.ApplyMCPServer:output_type -> kagent.api.v1.ApplyMCPServerResponse
-	15, // 29: kagent.api.v1.CatalogService.DeleteMCPServer:output_type -> kagent.api.v1.DeleteMCPServerResponse
-	17, // 30: kagent.api.v1.CatalogService.ListCatalogResources:output_type -> kagent.api.v1.ListCatalogResourcesResponse
-	19, // 31: kagent.api.v1.CatalogService.ApplyCatalogResource:output_type -> kagent.api.v1.ApplyCatalogResourceResponse
-	21, // 32: kagent.api.v1.CatalogService.DeleteCatalogResource:output_type -> kagent.api.v1.DeleteCatalogResourceResponse
-	24, // [24:33] is the sub-list for method output_type
-	15, // [15:24] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	7, // 0: kagent.api.v1.CatalogResource.spec:type_name -> google.protobuf.Value
+	0, // 1: kagent.api.v1.ListCatalogResourcesResponse.resources:type_name -> kagent.api.v1.CatalogResource
+	0, // 2: kagent.api.v1.ApplyCatalogResourceRequest.resource:type_name -> kagent.api.v1.CatalogResource
+	0, // 3: kagent.api.v1.ApplyCatalogResourceResponse.resource:type_name -> kagent.api.v1.CatalogResource
+	1, // 4: kagent.api.v1.CatalogService.ListCatalogResources:input_type -> kagent.api.v1.ListCatalogResourcesRequest
+	3, // 5: kagent.api.v1.CatalogService.ApplyCatalogResource:input_type -> kagent.api.v1.ApplyCatalogResourceRequest
+	5, // 6: kagent.api.v1.CatalogService.DeleteCatalogResource:input_type -> kagent.api.v1.DeleteCatalogResourceRequest
+	2, // 7: kagent.api.v1.CatalogService.ListCatalogResources:output_type -> kagent.api.v1.ListCatalogResourcesResponse
+	4, // 8: kagent.api.v1.CatalogService.ApplyCatalogResource:output_type -> kagent.api.v1.ApplyCatalogResourceResponse
+	6, // 9: kagent.api.v1.CatalogService.DeleteCatalogResource:output_type -> kagent.api.v1.DeleteCatalogResourceResponse
+	7, // [7:10] is the sub-list for method output_type
+	4, // [4:7] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_kagent_api_v1_catalog_proto_init() }
@@ -1265,7 +471,7 @@ func file_kagent_api_v1_catalog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_api_v1_catalog_proto_rawDesc), len(file_kagent_api_v1_catalog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

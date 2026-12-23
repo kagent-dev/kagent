@@ -1,9 +1,13 @@
 package gatewaycatalog
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -15,40 +19,38 @@ const (
 	endpointKey = "endpoint"
 )
 
-// Model is one model of the catalog. Spec is the gateway's llm.model value
-// without its name.
-type Model struct {
-	Name     string
-	Spec     map[string]any
-	Source   string
-	Revision string
-}
-
 // MCPTarget is one upstream MCP server behind a catalog entry. Spec is the
 // gateway's mcp.target value without its name and endpoint.
 type MCPTarget struct {
-	Name     string
-	Spec     map[string]any
-	Source   string
-	Revision string
+	Name     string         `json:"name"`
+	Spec     map[string]any `json:"spec"`
+	Source   string         `json:"source,omitempty"`
+	Revision string         `json:"revision,omitempty"`
 }
 
 // MCPServer is one MCP entry of the catalog: the targets the gateway serves
 // together at the entry's endpoint, and the settings and policies of that endpoint.
+// Its JSON is the spec of the entry.
 type MCPServer struct {
-	Name     string
-	Servers  []MCPTarget
-	Settings map[string]any
+	Name    string      `json:"-"`
+	Servers []MCPTarget `json:"servers"`
+	// Settings are nil when the entry has none; empty settings are still settings.
+	Settings map[string]any `json:"settings,omitzero"`
 	// Policies are the gateway's mcp.policy values by policy name.
-	Policies map[string]any
+	Policies map[string]any `json:"policies,omitzero"`
 }
 
-// Entry is one entry of the catalog that is neither a Model nor an MCPServer.
+// MCPServerKind is the one kind of Entry that is several gateway resources. Read and
+// write it as an MCPServer.
+const MCPServerKind = "MCPServer"
+
+// Entry is one entry of the catalog.
 type Entry struct {
 	Kind string
 	Name string
 	// Spec is the gateway's own configuration without the entry's name.
-	Spec     any
+	Spec any
+	// Source and Revision are empty for an MCPServer: each of its servers has its own.
 	Source   string
 	Revision string
 }
@@ -62,12 +64,13 @@ type entryKind struct {
 	named bool
 }
 
-// entryKinds leave out the gateway kinds behind a Model or an MCPServer, and those
-// that configure the gateway's listeners, routes and own API: every sandbox's egress
+// entryKinds are in listing order. They leave out the gateway kinds that configure the gateway's listeners, routes and own API: every sandbox's egress
 // runs through them. llm.settings holds nothing but that listener configuration.
 var entryKinds = []entryKind{
-	{kind: "ModelProvider", gateway: KindProvider, named: true},
+	{kind: "Model", gateway: KindModel, named: true},
 	{kind: "VirtualModel", gateway: KindVirtualModel, named: true},
+	{kind: MCPServerKind},
+	{kind: "ModelProvider", gateway: KindProvider, named: true},
 	{kind: "ModelPolicy", gateway: KindModelPolicy},
 	{kind: "ModelAPIKey", gateway: KindAPIKey},
 	{kind: "MCPServerPolicy", gateway: KindMCPPolicy},
@@ -92,7 +95,7 @@ func lookupEntryKind(kind string) (entryKind, error) {
 	return entryKind{}, fmt.Errorf("unknown catalog kind %q", kind)
 }
 
-// GatewayKind is the gateway's kind for a kind of Entry.
+// GatewayKind is the gateway's kind for a kind of Entry, or "" for an MCPServer.
 func GatewayKind(kind string) (string, error) {
 	found, err := lookupEntryKind(kind)
 	return found.gateway, err
@@ -125,7 +128,7 @@ func EntryValue(entry Entry) (id string, value any, err error) {
 	return entry.Name, spec, nil
 }
 
-// Entries reads entries of one kind from the gateway's resources. The policies of
+// Entries reads entries of one kind from the gateway's resources, in name order. The policies of
 // single MCP servers are left out: they are part of their MCPServer.
 func Entries(kind string, resources []Resource) ([]Entry, error) {
 	found, err := lookupEntryKind(kind)
@@ -139,10 +142,14 @@ func Entries(kind string, resources []Resource) ([]Entry, error) {
 		}
 		entry := Entry{Kind: kind, Name: resource.ID, Spec: resource.Value, Source: resource.Source, Revision: resource.Revision}
 		if found.named {
-			entry.Name, entry.Spec = resource.field(nameKey), without(resource.Value, nameKey)
+			entry.Name, entry.Spec = ResourceName(resource), without(resource.Value, nameKey)
+		}
+		if entry.Name == "" {
+			continue // nothing can refer to it
 		}
 		entries = append(entries, entry)
 	}
+	slices.SortStableFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
 	return entries, nil
 }
 
@@ -209,29 +216,6 @@ func EntryForEndpoint(endpoint string) (string, bool) {
 	return name, true
 }
 
-// ModelValue is the llm.model value the gateway stores for the model.
-func ModelValue(model Model) map[string]any {
-	return withName(model.Spec, model.Name)
-}
-
-// Models reads the catalog's models from llm.model resources, in name order.
-// A resource without a name is not a model an Agent can ask for and is left out.
-func Models(resources []Resource) []Model {
-	models := make([]Model, 0, len(resources))
-	for _, resource := range resources {
-		name := resource.field(nameKey)
-		if name == "" {
-			continue
-		}
-		models = append(models, Model{
-			Name: name, Spec: without(resource.Value, nameKey),
-			Source: resource.Source, Revision: resource.Revision,
-		})
-	}
-	slices.SortStableFunc(models, func(a, b Model) int { return cmp.Compare(a.Name, b.Name) })
-	return models
-}
-
 // TargetValue is the mcp.target value the gateway stores for a target of the entry.
 func TargetValue(entry string, target MCPTarget) map[string]any {
 	value := withName(target.Spec, target.Name)
@@ -251,9 +235,67 @@ func EntryTargets(entry string, targets []Resource) []Resource {
 	return result
 }
 
-// TargetName is the name of a target within its entry.
-func TargetName(target Resource) string {
-	return target.field(nameKey)
+// ResourceName is the name a resource's value holds, such as a model's, or a
+// target's within its entry.
+func ResourceName(resource Resource) string {
+	return resource.field(nameKey)
+}
+
+// ParseMCPServer reads an MCPServer entry. An unknown field is an error, so a
+// misspelled key is not silently dropped. The source and revision of a server are
+// the gateway's to set and are ignored, so a listed entry can be applied again.
+func ParseMCPServer(entry Entry) (MCPServer, error) {
+	data, err := json.Marshal(entry.Spec)
+	if err != nil {
+		return MCPServer{}, fmt.Errorf("invalid MCPServer spec: %w", err)
+	}
+	server := MCPServer{Name: entry.Name}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&server); err != nil {
+		return MCPServer{}, fmt.Errorf("invalid MCPServer spec: %w", err)
+	}
+	if len(server.Servers) == 0 {
+		return MCPServer{}, errors.New("an MCPServer needs at least one server")
+	}
+	seen := make(map[string]bool, len(server.Servers))
+	for i := range server.Servers {
+		target := &server.Servers[i]
+		target.Source, target.Revision = "", ""
+		_, setsName := target.Spec[nameKey]
+		_, setsEndpoint := target.Spec[endpointKey]
+		switch {
+		case len(target.Name) > maxServerName || !serverName.MatchString(target.Name):
+			return MCPServer{}, fmt.Errorf("invalid server name %q: use at most %d letters, digits, '-', '_' and '.'", target.Name, maxServerName)
+		case seen[target.Name]:
+			return MCPServer{}, fmt.Errorf("two servers are named %q", target.Name)
+		case target.Spec == nil:
+			return MCPServer{}, fmt.Errorf("server %q has no spec", target.Name)
+		case setsName || setsEndpoint:
+			return MCPServer{}, fmt.Errorf("the spec of server %q must not set name or endpoint; the entry supplies both", target.Name)
+		}
+		seen[target.Name] = true
+	}
+	return server, nil
+}
+
+const maxServerName = 63
+
+// serverName keeps ":" out of a server's name: the gateway's id of a target is its
+// endpoint and name joined by one.
+var serverName = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+
+// Entry is the server as an entry, the reverse of ParseMCPServer.
+func (s MCPServer) Entry() (Entry, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return Entry{}, fmt.Errorf("encode MCPServer %q: %w", s.Name, err)
+	}
+	var spec map[string]any
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return Entry{}, fmt.Errorf("encode MCPServer %q: %w", s.Name, err)
+	}
+	return Entry{Kind: MCPServerKind, Name: s.Name, Spec: spec}, nil
 }
 
 // MCPServers groups mcp.target resources into the catalog's MCP entries, in name
@@ -273,7 +315,7 @@ func MCPServers(targets, settings, policies []Resource) []MCPServer {
 			entries[name] = entry
 		}
 		entry.Servers = append(entry.Servers, MCPTarget{
-			Name: TargetName(target), Spec: without(target.Value, nameKey, endpointKey),
+			Name: ResourceName(target), Spec: without(target.Value, nameKey, endpointKey),
 			Source: target.Source, Revision: target.Revision,
 		})
 	}

@@ -19,46 +19,6 @@ import (
 	pkgauth "github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
-func TestModelsPassThroughToTheGateway(t *testing.T) {
-	t.Run("Given a gateway with a file model and a database model, when models are listed, assert that both are returned as the gateway holds them", func(t *testing.T) {
-		fixture := newFixture(t)
-		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "provider": "openAI", "params": map[string]any{"apiKey": "$OPENAI_API_KEY"}})
-		fixture.gateway.store(catalog.KindModel, "file", map[string]any{"name": "claude-*", "provider": "anthropic"})
-
-		models, err := fixture.service.ListModels(fixture.ctx)
-
-		require.NoError(t, err)
-		require.Equal(t, []catalog.Model{
-			{Name: "claude-*", Spec: map[string]any{"provider": "anthropic"}, Source: "file", Revision: "1"},
-			{Name: "gpt-5", Spec: map[string]any{"provider": "openAI", "params": map[string]any{"apiKey": "$OPENAI_API_KEY"}}, Source: "database", Revision: "1"},
-		}, models)
-	})
-
-	t.Run("Given a gateway with one model, when another model is applied, assert that the gateway stores the spec under the model's name beside the first", func(t *testing.T) {
-		fixture := newFixture(t)
-		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "provider": "openAI"})
-
-		err := fixture.service.ApplyModel(fixture.ctx, catalog.Model{Name: "claude-catalog", Spec: map[string]any{"provider": "anthropic", "params": map[string]any{"baseUrl": "http://host/v1"}}})
-
-		require.NoError(t, err)
-		require.Equal(t, map[string]map[string]any{
-			"gpt-5":          {"name": "gpt-5", "provider": "openAI"},
-			"claude-catalog": {"name": "claude-catalog", "provider": "anthropic", "params": map[string]any{"baseUrl": "http://host/v1"}},
-		}, fixture.gateway.values(catalog.KindModel))
-	})
-
-	t.Run("Given a gateway with two models, when one is deleted, assert that only that model is gone", func(t *testing.T) {
-		fixture := newFixture(t)
-		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
-		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5-mini"})
-
-		err := fixture.service.DeleteModel(fixture.ctx, "gpt-5")
-
-		require.NoError(t, err)
-		require.Equal(t, []string{"gpt-5-mini"}, fixture.gateway.ids(catalog.KindModel))
-	})
-}
-
 func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 	t.Run("Given an entry with two servers and settings beside another entry, when the entry is applied with one kept server, one new server and no settings, assert that exactly the listed servers remain and the other entry is untouched", func(t *testing.T) {
 		fixture := newFixture(t)
@@ -68,7 +28,7 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "notes", "endpoint": "/github/mcp"})
 		fixture.gateway.store(catalog.KindMCPSettings, "database", map[string]any{"endpoint": "/github/mcp", "prefixMode": "never"})
 
-		err := fixture.service.ApplyMCPServer(fixture.ctx, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{
+		err := fixture.applyMCPServer(t, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{
 			{Name: "weather", Spec: map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}},
 			{Name: "search", Spec: map[string]any{"mcp": map[string]any{"host": "http://search/mcp"}}},
 		}})
@@ -87,7 +47,7 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 	t.Run("Given a gateway without the entry, when the entry is applied with settings, assert that its server and its settings are stored under the entry's endpoint", func(t *testing.T) {
 		fixture := newFixture(t)
 
-		err := fixture.service.ApplyMCPServer(fixture.ctx, catalog.MCPServer{
+		err := fixture.applyMCPServer(t, catalog.MCPServer{
 			Name:     "merged",
 			Servers:  []catalog.MCPTarget{{Name: "alpha", Spec: map[string]any{"mcp": map[string]any{"host": "http://alpha/mcp"}}}},
 			Settings: map[string]any{"prefixMode": "always", "failureMode": "failOpen"},
@@ -110,8 +70,8 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "/github/mcp:localRateLimit", "database", []any{})
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "localRateLimit", "database", []any{})
 
-		err := fixture.service.ApplyMCPServer(fixture.ctx, catalog.MCPServer{Name: "tools",
-			Servers:  []catalog.MCPTarget{{Name: "search"}},
+		err := fixture.applyMCPServer(t, catalog.MCPServer{Name: "tools",
+			Servers:  []catalog.MCPTarget{{Name: "search", Spec: map[string]any{}}},
 			Policies: map[string]any{"authorization": map[string]any{"rules": []any{"true"}}},
 		})
 
@@ -127,7 +87,7 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "file", map[string]any{"name": "builtin", "endpoint": "/tools/mcp"})
 
-		err := fixture.service.ApplyMCPServer(fixture.ctx, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{{Name: "weather", Spec: map[string]any{}}}})
+		err := fixture.applyMCPServer(t, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{{Name: "weather", Spec: map[string]any{}}}})
 
 		require.Equal(t, serviceerrors.CodeFailedPrecondition, serviceerrors.CodeOf(err))
 		require.Contains(t, serviceerrors.MessageOf(err), "/tools/mcp:builtin is owned by the config file")
@@ -144,7 +104,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 			fixture.gateway.storeID(catalog.KindMCPPolicy, endpoint+":authorization", "database", map[string]any{})
 		}
 
-		err := fixture.service.DeleteMCPServer(fixture.ctx, "tools")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools")
 
 		require.NoError(t, err)
 		require.Equal(t, []string{"/github/mcp:a", "/github/mcp:b"}, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -158,7 +118,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
 
-		err := fixture.service.DeleteMCPServer(fixture.ctx, "tools")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools")
 
 		require.NoError(t, err)
 		require.Empty(t, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -168,7 +128,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
 
-		err := fixture.service.DeleteMCPServer(fixture.ctx, "github")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "github")
 
 		require.Equal(t, serviceerrors.CodeNotFound, serviceerrors.CodeOf(err))
 		require.Equal(t, []string{"/tools/mcp:weather"}, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -182,23 +142,27 @@ func TestListMCPServersGroupsTargetsIntoEntries(t *testing.T) {
 		fixture.gateway.store(catalog.KindMCPTarget, "file", map[string]any{"name": "github", "endpoint": "/github/mcp"})
 		fixture.gateway.store(catalog.KindMCPSettings, "database", map[string]any{"endpoint": "/tools/mcp", "prefixMode": "always"})
 
-		servers, err := fixture.service.ListMCPServers(fixture.ctx)
+		entries, err := fixture.service.ListEntries(fixture.ctx, catalog.MCPServerKind)
 
 		require.NoError(t, err)
-		require.Equal(t, []catalog.MCPServer{
-			{Name: "github", Servers: []catalog.MCPTarget{{Name: "github", Spec: map[string]any{}, Source: "file", Revision: "1"}}},
-			{Name: "tools", Settings: map[string]any{"prefixMode": "always"}, Servers: []catalog.MCPTarget{
-				{Name: "weather", Spec: map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}, Source: "database", Revision: "1"},
+		require.Equal(t, []catalog.Entry{
+			{Kind: "MCPServer", Name: "github", Spec: map[string]any{
+				"servers": []any{map[string]any{"name": "github", "spec": map[string]any{}, "source": "file", "revision": "1"}},
 			}},
-		}, servers)
+			{Kind: "MCPServer", Name: "tools", Spec: map[string]any{
+				"servers":  []any{map[string]any{"name": "weather", "spec": map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}, "source": "database", "revision": "1"}},
+				"settings": map[string]any{"prefixMode": "always"},
+			}},
+		}, entries)
 	})
 }
 
 func TestEntriesPassThroughToTheGateway(t *testing.T) {
-	t.Run("Given resources of several kinds, when every kind is listed, assert that each is named by its catalog kind and models and single servers' policies are left out", func(t *testing.T) {
+	t.Run("Given resources of several kinds, when every kind is listed, assert that each is named by its catalog kind and a single server's policy is part of its MCPServer", func(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
 		fixture.gateway.store(catalog.KindVirtualModel, "database", map[string]any{"name": "smart", "routing": "x"})
+		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
 		fixture.gateway.storeID(catalog.KindModelPolicy, "localRateLimit", "file", []any{map[string]any{"maxTokens": 1.0}})
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "authorization", "database", map[string]any{})
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:authorization", "database", map[string]any{})
@@ -207,7 +171,12 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, []catalog.Entry{
+			{Kind: "Model", Name: "gpt-5", Spec: map[string]any{}, Source: "database", Revision: "1"},
 			{Kind: "VirtualModel", Name: "smart", Spec: map[string]any{"routing": "x"}, Source: "database", Revision: "1"},
+			{Kind: "MCPServer", Name: "tools", Spec: map[string]any{
+				"servers":  []any{map[string]any{"name": "weather", "spec": map[string]any{}, "source": "database", "revision": "1"}},
+				"policies": map[string]any{"authorization": map[string]any{}},
+			}},
 			{Kind: "ModelPolicy", Name: "localRateLimit", Spec: []any{map[string]any{"maxTokens": 1.0}}, Source: "file", Revision: "1"},
 			{Kind: "MCPServerPolicy", Name: "authorization", Spec: map[string]any{}, Source: "database", Revision: "1"},
 		}, entries)
@@ -221,6 +190,7 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 		wantID      string
 		wantValue   map[string]any
 	}{
+		{"a model", catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: spec}, catalog.KindModel, "gpt-5", map[string]any{"name": "gpt-5", "a": "b"}},
 		{"a policy", catalog.Entry{Kind: "ModelPolicy", Name: "authorization", Spec: spec}, catalog.KindModelPolicy, "authorization", spec},
 		{"a policy for every MCP server", catalog.Entry{Kind: "MCPServerPolicy", Name: "authorization", Spec: spec}, catalog.KindMCPPolicy, "authorization", spec},
 		{"a virtual model", catalog.Entry{Kind: "VirtualModel", Name: "smart", Spec: spec}, catalog.KindVirtualModel, "smart", map[string]any{"name": "smart", "a": "b"}},
@@ -246,6 +216,7 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 	}{
 		{"a virtual model whose spec sets a name", catalog.Entry{Kind: "VirtualModel", Name: "smart", Spec: map[string]any{"name": "other"}}},
 		{"a provider whose spec is a list", catalog.Entry{Kind: "ModelProvider", Name: "openai", Spec: []any{}}},
+		{"an MCP server without servers", catalog.Entry{Kind: "MCPServer", Name: "tools", Spec: spec}},
 		{"a gateway kind", catalog.Entry{Kind: "traffic.route", Name: "x", Spec: spec}},
 	} {
 		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that it is refused before the gateway is called", func(t *testing.T) {
@@ -266,16 +237,16 @@ func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 		code    serviceerrors.Code
 		message string
 	}{
-		{name: "rejects the entry as invalid", failure: &catalog.Error{StatusCode: http.StatusUnprocessableEntity, Message: `unknown provider "openAi"`}, code: serviceerrors.CodeInvalidArgument, message: `Failed to apply catalog model "gpt-5": unknown provider "openAi"`},
-		{name: "reports a clash with a file-owned entry", failure: &catalog.Error{StatusCode: http.StatusConflict, Message: "gpt-5 is owned by the config file"}, code: serviceerrors.CodeFailedPrecondition, message: `Failed to apply catalog model "gpt-5": gpt-5 is owned by the config file`},
-		{name: "fails internally", failure: &catalog.Error{StatusCode: http.StatusInternalServerError, Message: "database is down"}, code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog model "gpt-5": database is down`},
-		{name: "cannot be reached", failure: errors.New("dial tcp: connection refused"), code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog model "gpt-5": the gateway could not be reached`},
+		{name: "rejects the entry as invalid", failure: &catalog.Error{StatusCode: http.StatusUnprocessableEntity, Message: `unknown provider "openAi"`}, code: serviceerrors.CodeInvalidArgument, message: `Failed to apply catalog Model "gpt-5": unknown provider "openAi"`},
+		{name: "reports a clash with a file-owned entry", failure: &catalog.Error{StatusCode: http.StatusConflict, Message: "gpt-5 is owned by the config file"}, code: serviceerrors.CodeFailedPrecondition, message: `Failed to apply catalog Model "gpt-5": gpt-5 is owned by the config file`},
+		{name: "fails internally", failure: &catalog.Error{StatusCode: http.StatusInternalServerError, Message: "database is down"}, code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog Model "gpt-5": database is down`},
+		{name: "cannot be reached", failure: errors.New("dial tcp: connection refused"), code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog Model "gpt-5": the gateway could not be reached`},
 	} {
 		t.Run("Given a gateway that "+scenario.name+", when a model is applied, assert that the caller gets the matching code and the gateway's text", func(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.putFailure = fmt.Errorf("failed to apply gateway llm.model resources: %w", scenario.failure)
 
-			err := fixture.service.ApplyModel(fixture.ctx, catalog.Model{Name: "gpt-5", Spec: map[string]any{"provider": "openAi"}})
+			_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAi"}})
 
 			require.Equal(t, scenario.code, serviceerrors.CodeOf(err))
 			require.Equal(t, scenario.message, serviceerrors.MessageOf(err))
@@ -286,7 +257,7 @@ func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 	t.Run("Given a gateway without the model, when the model is deleted, assert that the caller is told it was not found", func(t *testing.T) {
 		fixture := newFixture(t)
 
-		err := fixture.service.DeleteModel(fixture.ctx, "gpt-5")
+		err := fixture.service.DeleteEntry(fixture.ctx, "Model", "gpt-5")
 
 		require.Equal(t, serviceerrors.CodeNotFound, serviceerrors.CodeOf(err))
 	})
@@ -298,29 +269,27 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 		call func(context.Context, *gatewaycatalog.Service) error
 	}
 	operations := []operation{
-		{"models are listed", func(ctx context.Context, s *gatewaycatalog.Service) error { _, err := s.ListModels(ctx); return err }},
-		{"a model is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.ApplyModel(ctx, catalog.Model{Name: "gpt-5", Spec: map[string]any{"provider": "openAI"}})
-		}},
-		{"a model is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error { return s.DeleteModel(ctx, "gpt-5") }},
-		{"MCP servers are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ListMCPServers(ctx)
-			return err
-		}},
-		{"an MCP server is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.ApplyMCPServer(ctx, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{{Name: "weather"}}})
-		}},
-		{"an MCP server is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error { return s.DeleteMCPServer(ctx, "tools") }},
-		{"other entries are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
+		{"every kind is listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
 			_, err := s.ListEntries(ctx, "")
 			return err
 		}},
-		{"another entry is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "ModelProvider", Name: "openai", Spec: map[string]any{}})
+		{"a model is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAI"}})
 			return err
 		}},
-		{"another entry is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.DeleteEntry(ctx, "ModelPolicy", "authorization")
+		{"a model is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			return s.DeleteEntry(ctx, "Model", "gpt-5")
+		}},
+		{"MCP servers are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ListEntries(ctx, "MCPServer")
+			return err
+		}},
+		{"an MCP server is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "MCPServer", Name: "tools", Spec: map[string]any{"servers": []any{map[string]any{"name": "weather", "spec": map[string]any{}}}}})
+			return err
+		}},
+		{"an MCP server is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			return s.DeleteEntry(ctx, "MCPServer", "tools")
 		}},
 	}
 	for _, operation := range operations {
@@ -338,7 +307,6 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
-			fixture.gateway.storeID(catalog.KindModelPolicy, "authorization", "database", map[string]any{})
 			fixture.gateway.calls = nil
 			service := gatewaycatalog.NewService(fixture.gateway, denyAuthorizer{})
 
@@ -352,7 +320,6 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
-			fixture.gateway.storeID(catalog.KindModelPolicy, "authorization", "database", map[string]any{})
 			fixture.gateway.calls = nil
 
 			err := operation.call(fixture.ctx, fixture.service)
@@ -362,10 +329,26 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 		})
 	}
 
+	t.Run("Given an authorizer, when entries of different kinds are listed, applied and deleted, assert that it is asked about each entry's kind and name", func(t *testing.T) {
+		fixture := newFixture(t)
+		authorizer := &recordingAuthorizer{}
+		service := gatewaycatalog.NewService(fixture.gateway, authorizer)
+
+		_, err := service.ListEntries(fixture.ctx, "MCPServer")
+		require.NoError(t, err)
+		_, err = service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{}})
+		require.NoError(t, err)
+		require.NoError(t, service.DeleteEntry(fixture.ctx, "Model", "gpt-5"))
+
+		require.Equal(t, []string{
+			fmt.Sprintf("%s MCPServer", pkgauth.VerbList), fmt.Sprintf("%s Model gpt-5", pkgauth.VerbUpdate), fmt.Sprintf("%s Model gpt-5", pkgauth.VerbDelete),
+		}, authorizer.checks)
+	})
+
 	t.Run("Given a request without an authenticated caller, when models are listed, assert that the call is unauthenticated", func(t *testing.T) {
 		fixture := newFixture(t)
 
-		_, err := fixture.service.ListModels(t.Context())
+		_, err := fixture.service.ListEntries(t.Context(), "Model")
 
 		require.Equal(t, serviceerrors.CodeUnauthenticated, serviceerrors.CodeOf(err))
 		require.Empty(t, fixture.gateway.calls)
@@ -386,6 +369,22 @@ func newFixture(t *testing.T) fixture {
 		gateway: gateway,
 		service: gatewaycatalog.NewService(gateway, &pkgauth.NoopAuthorizer{}),
 	}
+}
+
+func (f fixture) applyMCPServer(t *testing.T, server catalog.MCPServer) error {
+	t.Helper()
+	entry, err := server.Entry()
+	require.NoError(t, err)
+	_, err = f.service.ApplyEntry(f.ctx, entry)
+	return err
+}
+
+// recordingAuthorizer admits every call and keeps what it was asked.
+type recordingAuthorizer struct{ checks []string }
+
+func (a *recordingAuthorizer) Check(_ context.Context, _ pkgauth.Principal, verb pkgauth.Verb, resource pkgauth.Resource) error {
+	a.checks = append(a.checks, strings.TrimSpace(fmt.Sprintf("%s %s %s", verb, resource.Type, resource.Name)))
+	return nil
 }
 
 type denyAuthorizer struct{}

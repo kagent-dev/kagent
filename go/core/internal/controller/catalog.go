@@ -36,9 +36,13 @@ func (CatalogSnapshot) ResourceName() string { return catalogSnapshotName }
 func newCatalogSnapshot(models, virtualModels, targets []gatewaycatalog.Resource) CatalogSnapshot {
 	var snapshot CatalogSnapshot
 	// An Agent names a virtual model like any other.
-	for _, model := range gatewaycatalog.Models(slices.Concat(models, virtualModels)) {
-		snapshot.Models = append(snapshot.Models, model.Name)
+	for _, model := range slices.Concat(models, virtualModels) {
+		// A model without a name is not one an Agent can ask for.
+		if name := gatewaycatalog.ResourceName(model); name != "" {
+			snapshot.Models = append(snapshot.Models, name)
+		}
 	}
+	slices.Sort(snapshot.Models)
 	for _, server := range gatewaycatalog.MCPServers(targets, nil, nil) {
 		snapshot.MCPServers = append(snapshot.MCPServers, server.Name)
 	}

@@ -92,8 +92,8 @@ own configuration. One file can hold several, applied in order:
 | `ModelCatalog` | Model prices and limits. There is one, named `default` | `modelCatalog` |
 
 The gateway serves the tools of an MCPServer's servers together, each prefixed
-with its server's name. `Model` and `MCPServer` have typed calls in the API; the
-other kinds share the `CatalogResource` calls.
+with its server's name. The API has one `CatalogResource` message for every kind,
+and authorizes each call by the entry's kind and name.
 
 The gateway's listeners, routes and own API (`traffic.*`, `frontend.policy`,
 `ui.*`, `identity.apiKey`, `llm.settings`) are not exposed. All sandbox egress

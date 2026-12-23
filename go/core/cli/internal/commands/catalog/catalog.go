@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kagent-dev/kagent/go/api/client"
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/cli/internal/connection"
 	clioutput "github.com/kagent-dev/kagent/go/core/cli/internal/output"
 )
@@ -80,7 +81,7 @@ A policy's name says what it does, such as authorization. A ModelAPIKey without 
 name creates a key. When its spec has no key, the gateway generates one and it is
 printed once; it cannot be read again.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Read every entry before connecting, so a bad file changes nothing.
+			// Read every entry before connecting, so a file that does not parse changes nothing.
 			data, err := readFile(file, cmd.InOrStdin())
 			if err != nil {
 				return err
@@ -112,22 +113,17 @@ func newListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use: "list [KIND]", Short: "List the entries of one kind, or of every kind", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			listed := kinds
+			kind := ""
 			if len(args) == 1 {
-				kind, err := parseKind(args[0])
-				if err != nil {
+				var err error
+				if kind, err = parseKind(args[0]); err != nil {
 					return err
 				}
-				listed = []string{kind}
 			}
 			return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-				entries := []entry{}
-				for _, kind := range listed {
-					found, err := listEntries(ctx, c, kind)
-					if err != nil {
-						return fmt.Errorf("list catalog %s: %w", kind, err)
-					}
-					entries = append(entries, found...)
+				entries, err := listEntries(ctx, c, kind)
+				if err != nil {
+					return fmt.Errorf("list the catalog: %w", err)
 				}
 				if format == clioutput.FormatJSON {
 					return clioutput.WriteJSON(cmd.OutOrStdout(), entries)
@@ -148,7 +144,7 @@ func newDeleteCmd() *cobra.Command {
 			}
 			name := args[1]
 			return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-				if err := deleteEntry(ctx, c, kind, name); err != nil {
+				if _, err := c.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: kind, Name: name}); err != nil {
 					return fmt.Errorf("delete catalog %s %q: %w", kind, name, err)
 				}
 				if format == clioutput.FormatJSON {

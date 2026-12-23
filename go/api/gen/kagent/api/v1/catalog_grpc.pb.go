@@ -19,12 +19,6 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CatalogService_ListModels_FullMethodName            = "/kagent.api.v1.CatalogService/ListModels"
-	CatalogService_ApplyModel_FullMethodName            = "/kagent.api.v1.CatalogService/ApplyModel"
-	CatalogService_DeleteModel_FullMethodName           = "/kagent.api.v1.CatalogService/DeleteModel"
-	CatalogService_ListMCPServers_FullMethodName        = "/kagent.api.v1.CatalogService/ListMCPServers"
-	CatalogService_ApplyMCPServer_FullMethodName        = "/kagent.api.v1.CatalogService/ApplyMCPServer"
-	CatalogService_DeleteMCPServer_FullMethodName       = "/kagent.api.v1.CatalogService/DeleteMCPServer"
 	CatalogService_ListCatalogResources_FullMethodName  = "/kagent.api.v1.CatalogService/ListCatalogResources"
 	CatalogService_ApplyCatalogResource_FullMethodName  = "/kagent.api.v1.CatalogService/ApplyCatalogResource"
 	CatalogService_DeleteCatalogResource_FullMethodName = "/kagent.api.v1.CatalogService/DeleteCatalogResource"
@@ -41,19 +35,11 @@ const (
 // Every call fails with FAILED_PRECONDITION when the controller has no gateway
 // catalog URL.
 type CatalogServiceClient interface {
-	ListModels(ctx context.Context, in *ListModelsRequest, opts ...grpc.CallOption) (*ListModelsResponse, error)
-	// ApplyModel creates the model or replaces the one with the same name.
-	ApplyModel(ctx context.Context, in *ApplyModelRequest, opts ...grpc.CallOption) (*ApplyModelResponse, error)
-	DeleteModel(ctx context.Context, in *DeleteModelRequest, opts ...grpc.CallOption) (*DeleteModelResponse, error)
-	ListMCPServers(ctx context.Context, in *ListMCPServersRequest, opts ...grpc.CallOption) (*ListMCPServersResponse, error)
-	// ApplyMCPServer creates the entry or replaces it: servers of the entry
-	// that the request does not list are deleted.
-	ApplyMCPServer(ctx context.Context, in *ApplyMCPServerRequest, opts ...grpc.CallOption) (*ApplyMCPServerResponse, error)
-	DeleteMCPServer(ctx context.Context, in *DeleteMCPServerRequest, opts ...grpc.CallOption) (*DeleteMCPServerResponse, error)
-	// The other kinds of entry, such as a VirtualModel and the policies that apply to
-	// every model.
+	// ListCatalogResources lists the entries of one kind, or of every kind.
 	ListCatalogResources(ctx context.Context, in *ListCatalogResourcesRequest, opts ...grpc.CallOption) (*ListCatalogResourcesResponse, error)
 	// ApplyCatalogResource creates the entry or replaces the one with the same name.
+	// An MCPServer is replaced as a whole: servers, settings and policies that the
+	// request leaves out are deleted.
 	ApplyCatalogResource(ctx context.Context, in *ApplyCatalogResourceRequest, opts ...grpc.CallOption) (*ApplyCatalogResourceResponse, error)
 	DeleteCatalogResource(ctx context.Context, in *DeleteCatalogResourceRequest, opts ...grpc.CallOption) (*DeleteCatalogResourceResponse, error)
 }
@@ -64,66 +50,6 @@ type catalogServiceClient struct {
 
 func NewCatalogServiceClient(cc grpc.ClientConnInterface) CatalogServiceClient {
 	return &catalogServiceClient{cc}
-}
-
-func (c *catalogServiceClient) ListModels(ctx context.Context, in *ListModelsRequest, opts ...grpc.CallOption) (*ListModelsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListModelsResponse)
-	err := c.cc.Invoke(ctx, CatalogService_ListModels_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *catalogServiceClient) ApplyModel(ctx context.Context, in *ApplyModelRequest, opts ...grpc.CallOption) (*ApplyModelResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ApplyModelResponse)
-	err := c.cc.Invoke(ctx, CatalogService_ApplyModel_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *catalogServiceClient) DeleteModel(ctx context.Context, in *DeleteModelRequest, opts ...grpc.CallOption) (*DeleteModelResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeleteModelResponse)
-	err := c.cc.Invoke(ctx, CatalogService_DeleteModel_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *catalogServiceClient) ListMCPServers(ctx context.Context, in *ListMCPServersRequest, opts ...grpc.CallOption) (*ListMCPServersResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListMCPServersResponse)
-	err := c.cc.Invoke(ctx, CatalogService_ListMCPServers_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *catalogServiceClient) ApplyMCPServer(ctx context.Context, in *ApplyMCPServerRequest, opts ...grpc.CallOption) (*ApplyMCPServerResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ApplyMCPServerResponse)
-	err := c.cc.Invoke(ctx, CatalogService_ApplyMCPServer_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *catalogServiceClient) DeleteMCPServer(ctx context.Context, in *DeleteMCPServerRequest, opts ...grpc.CallOption) (*DeleteMCPServerResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeleteMCPServerResponse)
-	err := c.cc.Invoke(ctx, CatalogService_DeleteMCPServer_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *catalogServiceClient) ListCatalogResources(ctx context.Context, in *ListCatalogResourcesRequest, opts ...grpc.CallOption) (*ListCatalogResourcesResponse, error) {
@@ -167,19 +93,11 @@ func (c *catalogServiceClient) DeleteCatalogResource(ctx context.Context, in *De
 // Every call fails with FAILED_PRECONDITION when the controller has no gateway
 // catalog URL.
 type CatalogServiceServer interface {
-	ListModels(context.Context, *ListModelsRequest) (*ListModelsResponse, error)
-	// ApplyModel creates the model or replaces the one with the same name.
-	ApplyModel(context.Context, *ApplyModelRequest) (*ApplyModelResponse, error)
-	DeleteModel(context.Context, *DeleteModelRequest) (*DeleteModelResponse, error)
-	ListMCPServers(context.Context, *ListMCPServersRequest) (*ListMCPServersResponse, error)
-	// ApplyMCPServer creates the entry or replaces it: servers of the entry
-	// that the request does not list are deleted.
-	ApplyMCPServer(context.Context, *ApplyMCPServerRequest) (*ApplyMCPServerResponse, error)
-	DeleteMCPServer(context.Context, *DeleteMCPServerRequest) (*DeleteMCPServerResponse, error)
-	// The other kinds of entry, such as a VirtualModel and the policies that apply to
-	// every model.
+	// ListCatalogResources lists the entries of one kind, or of every kind.
 	ListCatalogResources(context.Context, *ListCatalogResourcesRequest) (*ListCatalogResourcesResponse, error)
 	// ApplyCatalogResource creates the entry or replaces the one with the same name.
+	// An MCPServer is replaced as a whole: servers, settings and policies that the
+	// request leaves out are deleted.
 	ApplyCatalogResource(context.Context, *ApplyCatalogResourceRequest) (*ApplyCatalogResourceResponse, error)
 	DeleteCatalogResource(context.Context, *DeleteCatalogResourceRequest) (*DeleteCatalogResourceResponse, error)
 	mustEmbedUnimplementedCatalogServiceServer()
@@ -192,24 +110,6 @@ type CatalogServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedCatalogServiceServer struct{}
 
-func (UnimplementedCatalogServiceServer) ListModels(context.Context, *ListModelsRequest) (*ListModelsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListModels not implemented")
-}
-func (UnimplementedCatalogServiceServer) ApplyModel(context.Context, *ApplyModelRequest) (*ApplyModelResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ApplyModel not implemented")
-}
-func (UnimplementedCatalogServiceServer) DeleteModel(context.Context, *DeleteModelRequest) (*DeleteModelResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method DeleteModel not implemented")
-}
-func (UnimplementedCatalogServiceServer) ListMCPServers(context.Context, *ListMCPServersRequest) (*ListMCPServersResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListMCPServers not implemented")
-}
-func (UnimplementedCatalogServiceServer) ApplyMCPServer(context.Context, *ApplyMCPServerRequest) (*ApplyMCPServerResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ApplyMCPServer not implemented")
-}
-func (UnimplementedCatalogServiceServer) DeleteMCPServer(context.Context, *DeleteMCPServerRequest) (*DeleteMCPServerResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method DeleteMCPServer not implemented")
-}
 func (UnimplementedCatalogServiceServer) ListCatalogResources(context.Context, *ListCatalogResourcesRequest) (*ListCatalogResourcesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListCatalogResources not implemented")
 }
@@ -238,114 +138,6 @@ func RegisterCatalogServiceServer(s grpc.ServiceRegistrar, srv CatalogServiceSer
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&CatalogService_ServiceDesc, srv)
-}
-
-func _CatalogService_ListModels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListModelsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).ListModels(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_ListModels_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).ListModels(ctx, req.(*ListModelsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CatalogService_ApplyModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ApplyModelRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).ApplyModel(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_ApplyModel_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).ApplyModel(ctx, req.(*ApplyModelRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CatalogService_DeleteModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteModelRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).DeleteModel(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_DeleteModel_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).DeleteModel(ctx, req.(*DeleteModelRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CatalogService_ListMCPServers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListMCPServersRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).ListMCPServers(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_ListMCPServers_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).ListMCPServers(ctx, req.(*ListMCPServersRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CatalogService_ApplyMCPServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ApplyMCPServerRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).ApplyMCPServer(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_ApplyMCPServer_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).ApplyMCPServer(ctx, req.(*ApplyMCPServerRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CatalogService_DeleteMCPServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteMCPServerRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CatalogServiceServer).DeleteMCPServer(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CatalogService_DeleteMCPServer_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CatalogServiceServer).DeleteMCPServer(ctx, req.(*DeleteMCPServerRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _CatalogService_ListCatalogResources_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -409,30 +201,6 @@ var CatalogService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "kagent.api.v1.CatalogService",
 	HandlerType: (*CatalogServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "ListModels",
-			Handler:    _CatalogService_ListModels_Handler,
-		},
-		{
-			MethodName: "ApplyModel",
-			Handler:    _CatalogService_ApplyModel_Handler,
-		},
-		{
-			MethodName: "DeleteModel",
-			Handler:    _CatalogService_DeleteModel_Handler,
-		},
-		{
-			MethodName: "ListMCPServers",
-			Handler:    _CatalogService_ListMCPServers_Handler,
-		},
-		{
-			MethodName: "ApplyMCPServer",
-			Handler:    _CatalogService_ApplyMCPServer_Handler,
-		},
-		{
-			MethodName: "DeleteMCPServer",
-			Handler:    _CatalogService_DeleteMCPServer_Handler,
-		},
 		{
 			MethodName: "ListCatalogResources",
 			Handler:    _CatalogService_ListCatalogResources_Handler,

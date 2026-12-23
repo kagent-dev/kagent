@@ -1,6 +1,7 @@
 package gatewaycatalog
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,32 +64,77 @@ func TestMCPEntryEndpoints(t *testing.T) {
 	}
 }
 
-func TestModelsFromResources(t *testing.T) {
-	t.Run("Given llm.model resources out of order, when they are read as models, assert that each spec is the value without its name, in name order", func(t *testing.T) {
+func TestEntriesFromResources(t *testing.T) {
+	t.Run("Given llm.model resources out of order, when they are read as entries, assert that each spec is the value without its name, in name order", func(t *testing.T) {
 		value := map[string]any{"name": "gpt-5", "provider": "openAI", "params": map[string]any{"model": "gpt-5-2026"}}
 
-		models := Models([]Resource{
+		entries, err := Entries("Model", []Resource{
 			{ID: "gpt-5", Value: value, Source: "database", Revision: "3"},
 			{ID: "claude-*", Value: map[string]any{"name": "claude-*"}, Source: "file"},
 			{ID: "nameless", Value: map[string]any{"provider": "openAI"}},
 		})
 
-		require.Equal(t, []Model{
-			{Name: "claude-*", Spec: map[string]any{}, Source: "file"},
-			{Name: "gpt-5", Spec: map[string]any{"provider": "openAI", "params": map[string]any{"model": "gpt-5-2026"}}, Source: "database", Revision: "3"},
-		}, models)
-		require.Equal(t, "gpt-5", value["name"], "reading a model must not change the gateway's value")
+		require.NoError(t, err)
+		require.Equal(t, []Entry{
+			{Kind: "Model", Name: "claude-*", Spec: map[string]any{}, Source: "file"},
+			{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAI", "params": map[string]any{"model": "gpt-5-2026"}}, Source: "database", Revision: "3"},
+		}, entries)
+		require.Equal(t, "gpt-5", value["name"], "reading an entry must not change the gateway's value")
 	})
 
-	t.Run("Given a model, when its gateway value is built, assert that the value is the spec with the name and reads back as the same model", func(t *testing.T) {
-		model := Model{Name: "gpt-5", Spec: map[string]any{"provider": "openAI"}}
+	t.Run("Given a model, when its gateway value is built, assert that the value is the spec with the name and the spec is unchanged", func(t *testing.T) {
+		spec := map[string]any{"provider": "openAI"}
 
-		value := ModelValue(model)
+		_, value, err := EntryValue(Entry{Kind: "Model", Name: "gpt-5", Spec: spec})
 
+		require.NoError(t, err)
 		require.Equal(t, map[string]any{"name": "gpt-5", "provider": "openAI"}, value)
-		require.Equal(t, []Model{model}, Models([]Resource{{Value: value}}))
-		require.Equal(t, map[string]any{"provider": "openAI"}, model.Spec, "building a value must not change the spec")
+		require.Equal(t, map[string]any{"provider": "openAI"}, spec)
 	})
+}
+
+func TestParseMCPServer(t *testing.T) {
+	server := func(name string, spec any) map[string]any { return map[string]any{"name": name, "spec": spec} }
+	mcp := map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}
+
+	t.Run("Given a listed entry with settings and policies, when it is parsed and encoded, assert that only the source and revision are dropped", func(t *testing.T) {
+		listed := server("weather", mcp)
+		listed["source"], listed["revision"] = "database", "2"
+		settings, policies := map[string]any{}, map[string]any{"localRateLimit": []any{map[string]any{"maxTokens": 1.0}}}
+
+		parsed, err := ParseMCPServer(Entry{Kind: MCPServerKind, Name: "tools", Spec: map[string]any{"servers": []any{listed}, "settings": settings, "policies": policies}})
+		require.NoError(t, err)
+		require.Equal(t, MCPServer{Name: "tools", Servers: []MCPTarget{{Name: "weather", Spec: mcp}}, Settings: settings, Policies: policies}, parsed)
+
+		entry, err := parsed.Entry()
+		require.NoError(t, err)
+		require.Equal(t, Entry{Kind: MCPServerKind, Name: "tools", Spec: map[string]any{"servers": []any{server("weather", mcp)}, "settings": settings, "policies": policies}}, entry)
+	})
+
+	for _, scenario := range []struct {
+		name string
+		spec any
+		want string
+	}{
+		{"a list for a spec", []any{}, "invalid MCPServer spec"},
+		{"no servers", map[string]any{"settings": map[string]any{}}, "at least one server"},
+		{"a misspelled field", map[string]any{"server": []any{}}, `unknown field "server"`},
+		{"a misspelled field in a server", map[string]any{"servers": []any{map[string]any{"name": "weather", "spce": mcp}}}, `unknown field "spce"`},
+		{"a name in its spec", map[string]any{"name": "other", "servers": []any{server("weather", mcp)}}, `unknown field "name"`},
+		{"two servers of one name", map[string]any{"servers": []any{server("weather", mcp), server("weather", mcp)}}, `two servers are named "weather"`},
+		{"a server without a name", map[string]any{"servers": []any{server("", mcp)}}, "invalid server name"},
+		{"a server whose name holds a colon", map[string]any{"servers": []any{server("a:b", mcp)}}, `invalid server name "a:b"`},
+		{"a server whose name is too long", map[string]any{"servers": []any{server(strings.Repeat("a", 64), mcp)}}, "at most 63"},
+		{"a server without a spec", map[string]any{"servers": []any{map[string]any{"name": "weather"}}}, "has no spec"},
+		{"a server whose spec sets a name", map[string]any{"servers": []any{server("weather", map[string]any{"name": "other"})}}, "must not set name or endpoint"},
+		{"a server whose spec sets an endpoint", map[string]any{"servers": []any{server("weather", map[string]any{"endpoint": "/other/mcp"})}}, "must not set name or endpoint"},
+	} {
+		t.Run("Given an MCPServer with "+scenario.name+", when it is parsed, assert that the error says what is wrong", func(t *testing.T) {
+			_, err := ParseMCPServer(Entry{Kind: MCPServerKind, Name: "tools", Spec: scenario.spec})
+
+			require.ErrorContains(t, err, scenario.want)
+		})
+	}
 }
 
 func TestMCPServersFromResources(t *testing.T) {
@@ -128,7 +174,7 @@ func TestMCPServersFromResources(t *testing.T) {
 		selected := EntryTargets("tools", targets)
 
 		require.Equal(t, []Resource{targets[0], targets[2]}, selected)
-		require.Equal(t, "weather", TargetName(selected[0]))
+		require.Equal(t, "weather", ResourceName(selected[0]))
 		require.Empty(t, EntryTargets("tool", targets), "a name that is a prefix of an entry is another entry")
 	})
 

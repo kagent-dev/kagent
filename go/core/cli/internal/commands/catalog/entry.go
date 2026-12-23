@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 
@@ -21,14 +21,12 @@ import (
 )
 
 const (
-	kindModel       = "Model"
 	kindMCPServer   = "MCPServer"
 	kindModelAPIKey = "ModelAPIKey"
 )
 
-// kinds are every kind of entry, in listing order. The API has calls of their own
-// for Model and MCPServer; the rest are its CatalogResource kinds.
-var kinds = []string{kindModel, "VirtualModel", kindMCPServer, "ModelProvider", "ModelPolicy", kindModelAPIKey, "MCPServerPolicy", "ModelCatalog"}
+// kinds are every kind of entry, as the API's CatalogResource names them.
+var kinds = []string{"Model", "VirtualModel", kindMCPServer, "ModelProvider", "ModelPolicy", kindModelAPIKey, "MCPServerPolicy", "ModelCatalog"}
 
 // entry is a catalog entry as a file holds it and as a list prints it, so a listed
 // entry can be applied again.
@@ -86,7 +84,7 @@ func decodeEntries(data []byte) ([]entry, error) {
 	return entries, nil
 }
 
-// normalize resolves the kind and checks that the spec has its kind's shape.
+// normalize resolves the kind and checks that the entry can be sent.
 func (e *entry) normalize() error {
 	kind, err := parseKind(e.Kind)
 	if err != nil {
@@ -96,70 +94,25 @@ func (e *entry) normalize() error {
 	if len(e.Spec) == 0 {
 		return fmt.Errorf("%s %q has no spec", e.Kind, e.Name)
 	}
-	_, err = e.message()
+	_, err = e.resource()
 	return err
 }
 
-// message is the entry as the API takes it.
-func (e entry) message() (proto.Message, error) {
-	switch e.Kind {
-	case kindModel:
-		model := &apiv1.Model{}
-		return model, e.unmarshal(model, map[string]any{"name": e.Name, "spec": e.Spec})
-	case kindMCPServer:
-		// The API holds the parts of the spec beside the name.
-		var spec map[string]json.RawMessage
-		if err := json.Unmarshal(e.Spec, &spec); err != nil {
-			return nil, fmt.Errorf("%s %q: the spec must be an object", e.Kind, e.Name)
-		}
-		fields := map[string]any{"name": e.Name}
-		for key, value := range spec {
-			if key == "name" {
-				return nil, fmt.Errorf("%s %q: the spec must not set name", e.Kind, e.Name)
-			}
-			fields[key] = value
-		}
-		server := &apiv1.MCPServer{}
-		return server, e.unmarshal(server, fields)
-	default:
-		resource := &apiv1.CatalogResource{}
-		return resource, e.unmarshal(resource, map[string]any{"kind": e.Kind, "name": e.Name, "spec": e.Spec})
+// resource is the entry as the API takes it.
+func (e entry) resource() (*apiv1.CatalogResource, error) {
+	spec := &structpb.Value{}
+	if err := protojson.Unmarshal(e.Spec, spec); err != nil {
+		return nil, fmt.Errorf("%s %q: %w", e.Kind, e.Name, err)
 	}
+	return &apiv1.CatalogResource{Kind: e.Kind, Name: e.Name, Spec: spec}, nil
 }
 
-func (e entry) unmarshal(message proto.Message, fields map[string]any) error {
-	data, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	if err := protojson.Unmarshal(data, message); err != nil {
-		return fmt.Errorf("%s %q: %w", e.Kind, e.Name, err)
-	}
-	return nil
-}
-
-// newEntry is the entry for an API message, the reverse of entry.message.
-func newEntry(kind string, message proto.Message) (entry, error) {
-	data, err := protojson.Marshal(message)
+func newEntry(resource *apiv1.CatalogResource) (entry, error) {
+	spec, err := protojson.Marshal(resource.GetSpec())
 	if err != nil {
 		return entry{}, err
 	}
-	if kind != kindMCPServer {
-		e := entry{}
-		if err := json.Unmarshal(data, &e); err != nil {
-			return entry{}, err
-		}
-		e.Kind = kind
-		return e, nil
-	}
-	var spec map[string]json.RawMessage
-	if err := json.Unmarshal(data, &spec); err != nil {
-		return entry{}, err
-	}
-	delete(spec, "name")
-	e := entry{Kind: kind, Name: message.(*apiv1.MCPServer).GetName()}
-	e.Spec, err = json.Marshal(spec)
-	return e, err
+	return entry{Kind: resource.GetKind(), Name: resource.GetName(), Spec: spec, Source: resource.GetSource(), Revision: resource.GetRevision()}, nil
 }
 
 // sources are where the gateway keeps the entry. The servers of one MCPServer can
@@ -196,78 +149,30 @@ func (e entry) generatedKey() string {
 }
 
 func applyEntry(ctx context.Context, c *client.CatalogClient, e entry) (entry, error) {
-	message, err := e.message()
+	resource, err := e.resource()
 	if err != nil {
 		return entry{}, err
 	}
-	var applied proto.Message
-	switch message := message.(type) {
-	case *apiv1.Model:
-		response, err := c.ApplyModel(ctx, &apiv1.ApplyModelRequest{Model: message})
-		if err != nil {
-			return entry{}, err
-		}
-		applied = response.GetModel()
-	case *apiv1.MCPServer:
-		response, err := c.ApplyMCPServer(ctx, &apiv1.ApplyMCPServerRequest{McpServer: message})
-		if err != nil {
-			return entry{}, err
-		}
-		applied = response.GetMcpServer()
-	case *apiv1.CatalogResource:
-		response, err := c.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: message})
-		if err != nil {
-			return entry{}, err
-		}
-		applied = response.GetResource()
+	response, err := c.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: resource})
+	if err != nil {
+		return entry{}, err
 	}
-	return newEntry(e.Kind, applied)
+	return newEntry(response.GetResource())
 }
 
+// listEntries lists one kind, or every kind when it is empty.
 func listEntries(ctx context.Context, c *client.CatalogClient, kind string) ([]entry, error) {
-	switch kind {
-	case kindModel:
-		response, err := c.ListModels(ctx, &apiv1.ListModelsRequest{})
-		if err != nil {
-			return nil, err
-		}
-		return newEntries(kind, response.GetModels())
-	case kindMCPServer:
-		response, err := c.ListMCPServers(ctx, &apiv1.ListMCPServersRequest{})
-		if err != nil {
-			return nil, err
-		}
-		return newEntries(kind, response.GetMcpServers())
-	default:
-		response, err := c.ListCatalogResources(ctx, &apiv1.ListCatalogResourcesRequest{Kind: kind})
-		if err != nil {
-			return nil, err
-		}
-		return newEntries(kind, response.GetResources())
+	response, err := c.ListCatalogResources(ctx, &apiv1.ListCatalogResourcesRequest{Kind: kind})
+	if err != nil {
+		return nil, err
 	}
-}
-
-func newEntries[M proto.Message](kind string, messages []M) ([]entry, error) {
-	entries := make([]entry, 0, len(messages))
-	for _, message := range messages {
-		e, err := newEntry(kind, message)
+	entries := make([]entry, 0, len(response.GetResources()))
+	for _, resource := range response.GetResources() {
+		e, err := newEntry(resource)
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
 	}
 	return entries, nil
-}
-
-func deleteEntry(ctx context.Context, c *client.CatalogClient, kind, name string) error {
-	var err error
-	switch kind {
-	case kindModel:
-		_, err = c.DeleteModel(ctx, &apiv1.DeleteModelRequest{Name: name})
-	case kindMCPServer:
-		_, err = c.DeleteMCPServer(ctx, &apiv1.DeleteMCPServerRequest{Name: name})
-	default:
-		_, err = c.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: kind, Name: name})
-	}
-	return err
 }

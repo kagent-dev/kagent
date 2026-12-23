@@ -56,24 +56,21 @@ spec:
 
 		require.NoError(t, err)
 		require.Equal(t, "Model \"gpt-5\" applied\nMCPServer \"tools\" applied\nModelPolicy \"localRateLimit\" applied\n", out)
-		require.True(t, proto.Equal(&apiv1.Model{Name: "gpt-5", Spec: catalogStruct(t, map[string]any{
-			"provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"},
-		})}, server.appliedModel))
-		require.True(t, proto.Equal(&apiv1.MCPServer{
-			Name: "tools",
-			Servers: []*apiv1.MCPServerTarget{
-				{Name: "weather", Spec: catalogStruct(t, map[string]any{"mcp": map[string]any{"host": "http://weather.tools.svc/mcp"}})},
-				{Name: "notes", Spec: catalogStruct(t, map[string]any{
-					"mcp":      map[string]any{"host": "http://notes.tools.svc/mcp"},
-					"policies": map[string]any{"backendAuth": map[string]any{"key": map[string]any{"file": "/run/catalog-secrets/NOTES_KEY"}}},
-				})},
-			},
-			Settings: catalogStruct(t, map[string]any{"prefixMode": "always"}),
-			Policies: catalogStruct(t, map[string]any{"authorization": map[string]any{"rules": []any{"true"}}}),
-		}, server.appliedMCPServer))
-		spec, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
-		require.NoError(t, err)
-		require.True(t, proto.Equal(&apiv1.CatalogResource{Kind: "ModelPolicy", Name: "localRateLimit", Spec: spec}, server.appliedResource))
+		requireEntries(t, server.applied,
+			catalogEntry(t, "Model", "gpt-5", map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"}}),
+			catalogEntry(t, "MCPServer", "tools", map[string]any{
+				"servers": []any{
+					map[string]any{"name": "weather", "spec": map[string]any{"mcp": map[string]any{"host": "http://weather.tools.svc/mcp"}}},
+					map[string]any{"name": "notes", "spec": map[string]any{
+						"mcp":      map[string]any{"host": "http://notes.tools.svc/mcp"},
+						"policies": map[string]any{"backendAuth": map[string]any{"key": map[string]any{"file": "/run/catalog-secrets/NOTES_KEY"}}},
+					}},
+				},
+				"settings": map[string]any{"prefixMode": "always"},
+				"policies": map[string]any{"authorization": map[string]any{"rules": []any{"true"}}},
+			}),
+			catalogEntry(t, "ModelPolicy", "localRateLimit", []any{map[string]any{"maxTokens": 1}}),
+		)
 	})
 
 	t.Run("Given a model in JSON on standard input, when it is applied with JSON output, assert that the applied entry is printed as JSON", func(t *testing.T) {
@@ -87,7 +84,7 @@ spec:
 
 	t.Run("Given a server that generates a key, when a key is applied without one, assert that its name and the key are printed", func(t *testing.T) {
 		server, endpoint := newCatalogTestServer(t)
-		server.storedResource = &apiv1.CatalogResource{Kind: "ModelAPIKey", Name: "key-1", Spec: structpb.NewStructValue(catalogStruct(t, map[string]any{"key": "generated"}))}
+		server.stored = catalogEntry(t, "ModelAPIKey", "key-1", map[string]any{"key": "generated"})
 
 		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"kind":"ModelAPIKey","spec":{"metadata":{"team":"a"}}}`), "catalog", "apply", "-f", "-")
 
@@ -98,8 +95,6 @@ spec:
 	const validModel = "kind: Model\nname: gpt-5\nspec: {provider: openAI}\n---\n"
 	for _, scenario := range []struct{ name, second, want string }{
 		{"a misspelled key", "kind: Model\nname: b\nspce: {}\n", `unknown field "spce"`},
-		{"a misspelled key in an MCP server's spec", "kind: MCPServer\nname: b\nspec: {server: []}\n", `unknown field "server"`},
-		{"an MCP server whose spec sets a name", "kind: MCPServer\nname: b\nspec: {name: c}\n", "must not set name"},
 		{"an unknown kind", "kind: llm.model\nname: b\nspec: {}\n", `unknown catalog kind "llm.model"`},
 		{"no spec", "kind: Model\nname: b\n", "has no spec"},
 	} {
@@ -111,12 +106,13 @@ spec:
 
 			require.ErrorContains(t, err, "decode entry 2")
 			require.ErrorContains(t, err, scenario.want)
-			require.Nil(t, server.appliedModel)
+			require.Empty(t, server.applied)
 		})
 	}
 
 	t.Run("Given a server that refuses the second of two entries, when they are applied, assert that the first is reported and the gateway's text reaches the user", func(t *testing.T) {
 		server, endpoint := newCatalogTestServer(t)
+		server.refuse = "Model"
 		server.applyErr = status.Error(codes.InvalidArgument, `unknown provider "openAi"`)
 		file := writeEntryFile(t, "catalog.yaml", "kind: MCPServer\nname: tools\nspec: {servers: [{name: a, spec: {}}]}\n---\nkind: Model\nname: gpt-5\nspec: {provider: openAi}\n")
 
@@ -147,11 +143,17 @@ spec:
 func TestCatalogList(t *testing.T) {
 	setup := func(t *testing.T) (*catalogTestServer, string) {
 		server, endpoint := newCatalogTestServer(t)
-		server.models = []*apiv1.Model{{Name: "gpt-5", Spec: catalogStruct(t, map[string]any{"provider": "openAI"}), Source: "database", Revision: "7"}}
-		server.mcpServers = []*apiv1.MCPServer{{Name: "tools", Settings: catalogStruct(t, map[string]any{"prefixMode": "always"}), Servers: []*apiv1.MCPServerTarget{
-			{Name: "notes", Spec: catalogStruct(t, map[string]any{}), Source: "database"}, {Name: "weather", Spec: catalogStruct(t, map[string]any{}), Source: "file"},
-		}}}
-		server.storedResource = &apiv1.CatalogResource{Kind: "VirtualModel", Name: "smart", Spec: structpb.NewStructValue(catalogStruct(t, map[string]any{"routing": "x"})), Source: "database", Revision: "2"}
+		model := catalogEntry(t, "Model", "gpt-5", map[string]any{"provider": "openAI"})
+		model.Source, model.Revision = "database", "7"
+		virtual := catalogEntry(t, "VirtualModel", "smart", map[string]any{"routing": "x"})
+		virtual.Source, virtual.Revision = "database", "2"
+		server.entries = []*apiv1.CatalogResource{model, virtual, catalogEntry(t, "MCPServer", "tools", map[string]any{
+			"servers": []any{
+				map[string]any{"name": "notes", "spec": map[string]any{}, "source": "database", "revision": "3"},
+				map[string]any{"name": "weather", "spec": map[string]any{}, "source": "file"},
+			},
+			"settings": map[string]any{"prefixMode": "always"},
+		})}
 		return server, endpoint
 	}
 
@@ -185,7 +187,7 @@ func TestCatalogList(t *testing.T) {
 		_, err = runCatalogCLI(t, endpoint, strings.NewReader(listed), "catalog", "apply", "-f", "-")
 
 		require.NoError(t, err)
-		require.True(t, proto.Equal(server.mcpServers[0], server.appliedMCPServer))
+		requireEntries(t, server.applied, server.entries[2])
 	})
 
 	t.Run("Given a kind the catalog does not have, when it is listed, assert that the command names the kinds", func(t *testing.T) {
@@ -213,14 +215,14 @@ func TestCatalogDelete(t *testing.T) {
 
 type catalogTestServer struct {
 	apiv1.UnimplementedCatalogServiceServer
-	models           []*apiv1.Model
-	mcpServers       []*apiv1.MCPServer
-	appliedModel     *apiv1.Model
-	appliedMCPServer *apiv1.MCPServer
-	deleted          []string
-	applyErr         error
-	storedResource   *apiv1.CatalogResource
-	appliedResource  *apiv1.CatalogResource
+	entries []*apiv1.CatalogResource
+	applied []*apiv1.CatalogResource
+	deleted []string
+	// stored is what an apply returns, or nil for the applied entry itself.
+	stored *apiv1.CatalogResource
+	// refuse is the kind that an apply fails for, with applyErr.
+	refuse   string
+	applyErr error
 }
 
 func newCatalogTestServer(t *testing.T) (*catalogTestServer, string) {
@@ -257,11 +259,19 @@ func writeEntryFile(t *testing.T, name, content string) string {
 	return path
 }
 
-func catalogStruct(t *testing.T, value map[string]any) *structpb.Struct {
+func catalogEntry(t *testing.T, kind, name string, spec any) *apiv1.CatalogResource {
 	t.Helper()
-	result, err := structpb.NewStruct(value)
+	value, err := structpb.NewValue(spec)
 	require.NoError(t, err)
-	return result
+	return &apiv1.CatalogResource{Kind: kind, Name: name, Spec: value}
+}
+
+func requireEntries(t *testing.T, got []*apiv1.CatalogResource, want ...*apiv1.CatalogResource) {
+	t.Helper()
+	require.Len(t, got, len(want))
+	for i := range want {
+		require.True(t, proto.Equal(want[i], got[i]), "entry %d: want %v, got %v", i, want[i], got[i])
+	}
 }
 
 func tableRows(output string) [][]string {
@@ -272,52 +282,25 @@ func tableRows(output string) [][]string {
 	return rows
 }
 
-func (s *catalogTestServer) ListModels(context.Context, *apiv1.ListModelsRequest) (*apiv1.ListModelsResponse, error) {
-	return &apiv1.ListModelsResponse{Models: s.models}, nil
-}
-
-func (s *catalogTestServer) ApplyModel(_ context.Context, request *apiv1.ApplyModelRequest) (*apiv1.ApplyModelResponse, error) {
-	if s.applyErr != nil {
-		return nil, s.applyErr
-	}
-	s.appliedModel = request.GetModel()
-	return &apiv1.ApplyModelResponse{Model: request.GetModel()}, nil
-}
-
-func (s *catalogTestServer) DeleteModel(_ context.Context, request *apiv1.DeleteModelRequest) (*apiv1.DeleteModelResponse, error) {
-	s.deleted = append(s.deleted, "Model/"+request.GetName())
-	return &apiv1.DeleteModelResponse{}, nil
-}
-
-func (s *catalogTestServer) ListMCPServers(context.Context, *apiv1.ListMCPServersRequest) (*apiv1.ListMCPServersResponse, error) {
-	return &apiv1.ListMCPServersResponse{McpServers: s.mcpServers}, nil
-}
-
-func (s *catalogTestServer) ApplyMCPServer(_ context.Context, request *apiv1.ApplyMCPServerRequest) (*apiv1.ApplyMCPServerResponse, error) {
-	s.appliedMCPServer = request.GetMcpServer()
-	return &apiv1.ApplyMCPServerResponse{McpServer: request.GetMcpServer()}, nil
-}
-
-func (s *catalogTestServer) DeleteMCPServer(_ context.Context, request *apiv1.DeleteMCPServerRequest) (*apiv1.DeleteMCPServerResponse, error) {
-	s.deleted = append(s.deleted, "MCPServer/"+request.GetName())
-	return &apiv1.DeleteMCPServerResponse{}, nil
-}
-
 func (s *catalogTestServer) ListCatalogResources(_ context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
 	response := &apiv1.ListCatalogResourcesResponse{}
-	if s.storedResource != nil && s.storedResource.GetKind() == request.GetKind() {
-		response.Resources = append(response.Resources, s.storedResource)
+	for _, entry := range s.entries {
+		if request.GetKind() == "" || request.GetKind() == entry.GetKind() {
+			response.Resources = append(response.Resources, entry)
+		}
 	}
 	return response, nil
 }
 
 func (s *catalogTestServer) ApplyCatalogResource(_ context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
-	s.appliedResource = request.GetResource()
-	stored := s.storedResource
-	if stored == nil {
-		stored = request.GetResource()
+	if s.applyErr != nil && request.GetResource().GetKind() == s.refuse {
+		return nil, s.applyErr
 	}
-	return &apiv1.ApplyCatalogResourceResponse{Resource: stored}, nil
+	s.applied = append(s.applied, request.GetResource())
+	if s.stored != nil {
+		return &apiv1.ApplyCatalogResourceResponse{Resource: s.stored}, nil
+	}
+	return &apiv1.ApplyCatalogResourceResponse{Resource: request.GetResource()}, nil
 }
 
 func (s *catalogTestServer) DeleteCatalogResource(_ context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {

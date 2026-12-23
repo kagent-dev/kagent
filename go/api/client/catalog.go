@@ -21,60 +21,6 @@ func (c *CatalogClient) call(ctx context.Context) (apiv1.CatalogServiceClient, c
 	return apiv1.NewCatalogServiceClient(conn), ctx, cancel, nil
 }
 
-func (c *CatalogClient) ListModels(ctx context.Context, request *apiv1.ListModelsRequest) (*apiv1.ListModelsResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.ListModels(ctx, request)
-}
-
-func (c *CatalogClient) ApplyModel(ctx context.Context, request *apiv1.ApplyModelRequest) (*apiv1.ApplyModelResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.ApplyModel(ctx, request)
-}
-
-func (c *CatalogClient) DeleteModel(ctx context.Context, request *apiv1.DeleteModelRequest) (*apiv1.DeleteModelResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.DeleteModel(ctx, request)
-}
-
-func (c *CatalogClient) ListMCPServers(ctx context.Context, request *apiv1.ListMCPServersRequest) (*apiv1.ListMCPServersResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.ListMCPServers(ctx, request)
-}
-
-func (c *CatalogClient) ApplyMCPServer(ctx context.Context, request *apiv1.ApplyMCPServerRequest) (*apiv1.ApplyMCPServerResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.ApplyMCPServer(ctx, request)
-}
-
-func (c *CatalogClient) DeleteMCPServer(ctx context.Context, request *apiv1.DeleteMCPServerRequest) (*apiv1.DeleteMCPServerResponse, error) {
-	service, ctx, cancel, err := c.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	return service.DeleteMCPServer(ctx, request)
-}
-
 func (c *CatalogClient) ListCatalogResources(ctx context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
 	service, ctx, cancel, err := c.call(ctx)
 	if err != nil {
