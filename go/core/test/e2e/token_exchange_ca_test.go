@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const (
@@ -69,7 +70,7 @@ func prepareTokenExchangeCA(ctx context.Context) (*tokenExchangeCA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load Kubernetes config: %w", err)
 	}
-	kube, err := ctrlclient.New(cfg, ctrlclient.Options{Scheme: suiteKubeScheme})
+	kube, err := ctrlclient.New(cfg, ctrlclient.Options{Scheme: e2efixture.Scheme})
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}

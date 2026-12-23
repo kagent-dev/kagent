@@ -24,6 +24,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // This checks that the exchange reaches the gateway and that a request whose
@@ -32,7 +33,7 @@ import (
 func TestEgressPolicyTokenExchangeFailsClosed(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	exchanged, exchangedRequests := startEgressDestination(t)
 	open, openRequests := startEgressDestination(t)
 	// The destination serves plain HTTP, so the gateway's TLS handshake with
@@ -80,10 +81,10 @@ func TestEgressPolicyTokenExchangeFailsClosed(t *testing.T) {
 func TestEgressPolicyTokenExchange(t *testing.T) {
 	t.Parallel()
 	f := newSandboxFixture(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	endpoint := startTokenExchangeEndpoint(t, "exchanged-e2e-token")
 	recorder := startModelRecorder(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "received") }), nil)
-	origin := reachableServerURL(t, recorder.URL, "")
+	origin := e2efixture.ReachableServerURL(t, recorder.URL, "")
 	policy := &v1alpha3.EgressPolicy{ObjectMeta: metav1.ObjectMeta{GenerateName: "token-exchange-", Namespace: f.template.Namespace}, Spec: v1alpha3.EgressPolicySpec{Destinations: []v1alpha3.EgressDestination{
 		{Origin: origin, Authentication: &v1alpha3.EgressRule{Header: "Authorization", Prefix: new("Bearer "), TokenExchange: &v1alpha3.TokenExchange{
 			TokenURL:             endpoint.tokenURL,
@@ -103,7 +104,7 @@ func TestEgressPolicyTokenExchange(t *testing.T) {
 	template.Spec.EgressPolicyRefs = []v1alpha3.EgressPolicyReference{{Name: policy.Name}}
 	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(base)))
 	instance := f.create(t, 5*time.Minute)
-	actor, err := findSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
+	actor, err := e2efixture.FindSubstrateActor(f.ctx, f.system, f.template.Namespace, substrate.ActorName(instance.Id))
 	require.NoError(t, err)
 
 	// The gateway picks up a new actor's policy shortly after the actor starts,
@@ -128,7 +129,7 @@ func TestEgressPolicyTokenExchange(t *testing.T) {
 		for _, form := range exchanges {
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", form.Get("grant_type"))
 			require.Equal(t, "urn:ietf:params:oauth:token-type:jwt", form.Get("subject_token_type"))
-			assertInjectedActorJWT(t, form.Get("subject_token"), "token-exchange-e2e", actor.GetMetadata().GetUid())
+			e2efixture.AssertInjectedActorJWT(t, form.Get("subject_token"), "token-exchange-e2e", actor.GetMetadata().GetUid())
 			require.Equal(t, []string{"exchanged-e2e"}, form["audience"])
 			require.Equal(t, []string{"https://resource.example/api"}, form["resource"])
 			require.Equal(t, []string{"read", "write"}, strings.Fields(form.Get("scope")))
@@ -145,10 +146,10 @@ func TestModelTokenExchange(t *testing.T) {
 	t.Parallel()
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		endpoint := startTokenExchangeEndpoint(t, "exchanged-model-token")
 		recorder := startModelRecorder(t, mockLLMProxy(t, startMockLLMServer(t, interactionMocks, "mocks/invoke_agent.json")), nil)
-		model := harness.createModel(t, kube, reachableModelURL(t, recorder.URL), nil)
+		model := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, recorder.URL), nil)
 		base := model.DeepCopy()
 		model.Spec.APIKeySecret, model.Spec.APIKeySecretKey = "", ""
 		model.Spec.TokenExchange = &v1alpha3.TokenExchange{
@@ -191,7 +192,7 @@ func TestMCPTokenExchange(t *testing.T) {
 	forEachHarness(t, func(t *testing.T, harness testHarness) {
 		target := interactionTarget(t)
 		endpoint := startTokenExchangeEndpoint(t, "exchanged-mcp-token")
-		mcpURL, server := startMCPMock(t)
+		mcpURL, server := e2efixture.StartMCPMock(t)
 		template, _ := createMCPReferenceTemplate(t, harness, &v1alpha3.RemoteMCPServer{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "token-exchange-mcp-", Namespace: "kagent"},
 			Spec: v1alpha3.RemoteMCPServerSpec{
@@ -210,7 +211,7 @@ func TestMCPTokenExchange(t *testing.T) {
 		_, _, task := fixture.send(t, "Add 3 and 5 using the configured MCP server.")
 
 		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-		require.Contains(t, taskText(task), "result is 8")
+		require.Contains(t, e2efixture.TaskText(task), "result is 8")
 		toolCalls := 0
 		for _, request := range server.Requests() {
 			if bytes.Contains(request.Body, []byte(`"method":"tools/call"`)) {
@@ -254,12 +255,12 @@ type tokenExchangeEndpoint struct {
 // JWT for audience.
 func (e tokenExchangeEndpoint) assertSubject(t *testing.T, fixture *interactionFixture, audience string) {
 	t.Helper()
-	actor, err := findSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
+	actor, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, "kagent", substrate.ActorName(fixture.sessionID))
 	require.NoError(t, err)
 	exchanges := e.requests()
 	require.NotEmpty(t, exchanges, "the gateway must exchange a token")
 	for _, form := range exchanges {
-		assertInjectedActorJWT(t, form.Get("subject_token"), audience, actor.GetMetadata().GetUid())
+		e2efixture.AssertInjectedActorJWT(t, form.Get("subject_token"), audience, actor.GetMetadata().GetUid())
 	}
 }
 
@@ -290,7 +291,7 @@ func startTokenExchangeEndpoint(t *testing.T, accessToken string) tokenExchangeE
 	server.Listener = listener
 	// The certificate names the host the gateway dials, which is known only
 	// once the listener has a port.
-	tokenURL, err := url.Parse(reachableServerURL(t, "http://"+listener.Addr().String(), "/token"))
+	tokenURL, err := url.Parse(e2efixture.ReachableServerURL(t, "http://"+listener.Addr().String(), "/token"))
 	require.NoError(t, err)
 	tokenURL.Scheme = "https"
 	certificate, err := suiteTokenExchangeCA.serverCertificate(tokenURL.Hostname())
