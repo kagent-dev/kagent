@@ -2,6 +2,7 @@ package substrate
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -185,7 +186,7 @@ type upgradeFixture struct {
 func newUpgradeFixture(t *testing.T, template string, state ateapipb.ActorState) *upgradeFixture {
 	t.Helper()
 	binding := func(name string) ActorBinding {
-		return ActorBinding{Revision: name + "-revision", Atespace: "team-a", Name: "actor", TemplateAtespace: "team-a", TemplateName: name}
+		return ActorBinding{InstanceID: "session", Revision: name + "-revision", Atespace: "team-a", Name: "actor", TemplateAtespace: "team-a", TemplateName: name}
 	}
 	actors := &upgradeActors{actor: &ateapipb.Actor{
 		Metadata:      &ateapipb.ResourceMetadata{Atespace: "team-a", Name: "actor", Uid: "actor-uid"},
@@ -255,7 +256,10 @@ func (a *upgradeActors) GetActor(ctx context.Context, _, _ string) (*ateapipb.Ac
 	return proto.CloneOf(a.actor), nil
 }
 
-func (a *upgradeActors) EnsureActorEgressPolicy(ctx context.Context, _, _, revision string) error {
+func (a *upgradeActors) EnsureActorEgressPolicy(ctx context.Context, _, _, instanceID, revision string) error {
+	if instanceID != "session" {
+		return fmt.Errorf("policy applied to instance %q", instanceID)
+	}
 	return a.record(ctx, "policy:"+revision)
 }
 
