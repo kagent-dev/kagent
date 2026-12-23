@@ -105,23 +105,23 @@ func TestCatalogResourcesOverGRPC(t *testing.T) {
 		client := newCatalogGRPCClient(t, gateway.service(t))
 		value, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
 		require.NoError(t, err)
-		stored := &apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value, Source: "database", Revision: "1"}
+		stored := &apiv1.CatalogResource{Kind: "ModelPolicy", Name: "localRateLimit", Spec: value, Source: "database", Revision: "1"}
 
-		applied, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value}})
+		applied, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "ModelPolicy", Name: "localRateLimit", Spec: value}})
 		require.NoError(t, err)
 		require.True(t, proto.Equal(stored, applied.GetResource()))
 
 		all, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{})
 		require.NoError(t, err)
 		require.Len(t, all.GetResources(), 2)
-		require.Equal(t, "smart", all.GetResources()[0].GetId())
+		require.Equal(t, "smart", all.GetResources()[0].GetName())
 		require.True(t, proto.Equal(stored, all.GetResources()[1]))
 
-		one, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "llm.virtualModel"})
+		one, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "VirtualModel"})
 		require.NoError(t, err)
 		require.Len(t, one.GetResources(), 1)
 
-		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "llm.policy", Id: "localRateLimit"})
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "ModelPolicy", Name: "localRateLimit"})
 		require.NoError(t, err)
 		require.Empty(t, gateway.ids("llm.policy"))
 	})
@@ -170,9 +170,8 @@ func TestCatalogRequestValidation(t *testing.T) {
 	target := func(name string, value map[string]any) *apiv1.MCPServerTarget {
 		return &apiv1.MCPServerTarget{Name: name, Spec: spec(value)}
 	}
-	applyResource := func(kind, id string) *apiv1.ApplyCatalogResourceRequest {
-		value := structpb.NewStructValue(spec(map[string]any{"name": "smart"}))
-		return &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: kind, Id: id, Value: value}}
+	applyResource := func(kind, name string) *apiv1.ApplyCatalogResourceRequest {
+		return &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: kind, Name: name, Spec: structpb.NewStructValue(spec(map[string]any{"a": "b"}))}}
 	}
 	for _, scenario := range []struct {
 		name    string
@@ -200,20 +199,22 @@ func TestCatalogRequestValidation(t *testing.T) {
 		{"an MCP server whose server spec sets a name", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{"name": "other"})}}}, false},
 		{"an MCP server delete by name", &apiv1.DeleteMCPServerRequest{Name: "tools"}, true},
 		{"an MCP server delete whose name is a path", &apiv1.DeleteMCPServerRequest{Name: "tools/mcp"}, false},
-		{"a policy with an id", applyResource("llm.policy", "authorization"), true},
-		{"a policy without an id", applyResource("llm.policy", ""), false},
-		{"a policy of one MCP entry as a catalog resource", applyResource("mcp.policy", "/tools/mcp:authorization"), false},
-		{"a virtual model without an id", applyResource("llm.virtualModel", ""), true},
-		{"a virtual model with an id", applyResource("llm.virtualModel", "smart"), false},
-		{"a key without an id", applyResource("llm.apiKey", ""), true},
-		{"a kind that configures the gateway's routes", applyResource("traffic.route", ""), false},
-		{"a kind that has its own command", applyResource("llm.model", ""), false},
-		{"a catalog resource without a value", &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "llm.provider"}}, false},
+		{"a policy with a name", applyResource("ModelPolicy", "authorization"), true},
+		{"a policy without a name", applyResource("ModelPolicy", ""), false},
+		{"a policy of one MCP server as an entry of its own", applyResource("MCPServerPolicy", "/tools/mcp:authorization"), false},
+		{"a virtual model with a name", applyResource("VirtualModel", "smart"), true},
+		{"a virtual model without a name", applyResource("VirtualModel", ""), false},
+		{"a key without a name", applyResource("ModelAPIKey", ""), true},
+		{"the model catalog without a name", applyResource("ModelCatalog", ""), true},
+		{"a second model catalog", applyResource("ModelCatalog", "other"), false},
+		{"a gateway kind", applyResource("traffic.route", "x"), false},
+		{"a model as another kind of entry", applyResource("Model", "gpt-5"), false},
+		{"an entry without a spec", &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "ModelProvider", Name: "openai"}}, false},
 		{"a list of every kind", &apiv1.ListCatalogResourcesRequest{}, true},
 		{"a list of an unknown kind", &apiv1.ListCatalogResourcesRequest{Kind: "ui.policy"}, false},
-		{"a catalog resource delete by id", &apiv1.DeleteCatalogResourceRequest{Kind: "llm.virtualModel", Id: "smart"}, true},
-		{"a catalog resource delete without an id", &apiv1.DeleteCatalogResourceRequest{Kind: "llm.virtualModel"}, false},
-		{"a catalog resource delete of one MCP entry's policy", &apiv1.DeleteCatalogResourceRequest{Kind: "mcp.policy", Id: "/tools/mcp:authorization"}, false},
+		{"a delete by kind and name", &apiv1.DeleteCatalogResourceRequest{Kind: "VirtualModel", Name: "smart"}, true},
+		{"a delete without a name", &apiv1.DeleteCatalogResourceRequest{Kind: "VirtualModel"}, false},
+		{"a delete of one MCP server's policy", &apiv1.DeleteCatalogResourceRequest{Kind: "MCPServerPolicy", Name: "/tools/mcp:authorization"}, false},
 	} {
 		t.Run("Given a gateway, when a caller sends "+strings.ReplaceAll(scenario.name, "/", " over ")+", assert that only a valid request reaches the gateway", func(t *testing.T) {
 			gateway := newRESTGateway(t)
@@ -346,6 +347,8 @@ func restResourceID(kind string, value map[string]any) string {
 		return endpoint + ":" + name
 	case "mcp.settings":
 		return endpoint
+	case "llm.apiKey", "modelCatalog":
+		return "default"
 	}
 	return name
 }

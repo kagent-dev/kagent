@@ -50,10 +50,10 @@ type CatalogServiceClient interface {
 	// that the request does not list are deleted.
 	ApplyMCPServer(ctx context.Context, in *ApplyMCPServerRequest, opts ...grpc.CallOption) (*ApplyMCPServerResponse, error)
 	DeleteMCPServer(ctx context.Context, in *DeleteMCPServerRequest, opts ...grpc.CallOption) (*DeleteMCPServerResponse, error)
-	// The remaining kinds of the gateway's model and MCP configuration, such as
-	// virtual models and the policies that apply to every model.
+	// The other kinds of entry, such as a VirtualModel and the policies that apply to
+	// every model.
 	ListCatalogResources(ctx context.Context, in *ListCatalogResourcesRequest, opts ...grpc.CallOption) (*ListCatalogResourcesResponse, error)
-	// ApplyCatalogResource creates the resource or replaces the one with the same id.
+	// ApplyCatalogResource creates the entry or replaces the one with the same name.
 	ApplyCatalogResource(ctx context.Context, in *ApplyCatalogResourceRequest, opts ...grpc.CallOption) (*ApplyCatalogResourceResponse, error)
 	DeleteCatalogResource(ctx context.Context, in *DeleteCatalogResourceRequest, opts ...grpc.CallOption) (*DeleteCatalogResourceResponse, error)
 }
@@ -176,10 +176,10 @@ type CatalogServiceServer interface {
 	// that the request does not list are deleted.
 	ApplyMCPServer(context.Context, *ApplyMCPServerRequest) (*ApplyMCPServerResponse, error)
 	DeleteMCPServer(context.Context, *DeleteMCPServerRequest) (*DeleteMCPServerResponse, error)
-	// The remaining kinds of the gateway's model and MCP configuration, such as
-	// virtual models and the policies that apply to every model.
+	// The other kinds of entry, such as a VirtualModel and the policies that apply to
+	// every model.
 	ListCatalogResources(context.Context, *ListCatalogResourcesRequest) (*ListCatalogResourcesResponse, error)
-	// ApplyCatalogResource creates the resource or replaces the one with the same id.
+	// ApplyCatalogResource creates the entry or replaces the one with the same name.
 	ApplyCatalogResource(context.Context, *ApplyCatalogResourceRequest) (*ApplyCatalogResourceResponse, error)
 	DeleteCatalogResource(context.Context, *DeleteCatalogResourceRequest) (*DeleteCatalogResourceResponse, error)
 	mustEmbedUnimplementedCatalogServiceServer()

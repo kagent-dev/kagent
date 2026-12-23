@@ -243,20 +243,20 @@ func (x *MCPServer) GetPolicies() *structpb.Struct {
 	return nil
 }
 
-// CatalogResource is one resource of the gateway's model and MCP configuration
-// that is neither a model nor part of an MCP entry.
+// CatalogResource is one entry of the gateway's model and MCP configuration that
+// is neither a Model nor an MCPServer.
 type CatalogResource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The gateway's name for the kind.
-	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// What the resource is addressed by. For a policy, its name. For a key, the id
-	// the gateway gave it, or empty to create a key. In a response it is always set.
-	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// The gateway's own configuration for the resource. A policy may be a list.
-	Value *structpb.Value `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Output only. Where the gateway keeps the resource: "file" or "database".
+	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The name of the entry. A policy's name says what the policy does, such as
+	// authorization. The gateway names a new ModelAPIKey. In a response it is always set.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The gateway's own configuration for the entry, without the name. A policy may
+	// be a list; any other kind is an object.
+	Spec *structpb.Value `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
+	// Output only. Where the gateway keeps the entry: "file" or "database".
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	// Output only. The gateway's revision of the resource, when it reports one.
+	// Output only. The gateway's revision of the entry, when it reports one.
 	Revision      string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -299,16 +299,16 @@ func (x *CatalogResource) GetKind() string {
 	return ""
 }
 
-func (x *CatalogResource) GetId() string {
+func (x *CatalogResource) GetName() string {
 	if x != nil {
-		return x.Id
+		return x.Name
 	}
 	return ""
 }
 
-func (x *CatalogResource) GetValue() *structpb.Value {
+func (x *CatalogResource) GetSpec() *structpb.Value {
 	if x != nil {
-		return x.Value
+		return x.Spec
 	}
 	return nil
 }
@@ -961,7 +961,7 @@ func (x *ApplyCatalogResourceRequest) GetResource() *CatalogResource {
 type ApplyCatalogResourceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The resource as the gateway stored it. When the gateway generated a key, its
-	// value carries the secret here and in no later response.
+	// spec carries the secret here and in no later response.
 	Resource      *CatalogResource `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1007,7 +1007,7 @@ func (x *ApplyCatalogResourceResponse) GetResource() *CatalogResource {
 type DeleteCatalogResourceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1049,9 +1049,9 @@ func (x *DeleteCatalogResourceRequest) GetKind() string {
 	return ""
 }
 
-func (x *DeleteCatalogResourceRequest) GetId() string {
+func (x *DeleteCatalogResourceRequest) GetName() string {
 	if x != nil {
-		return x.Id
+		return x.Name
 	}
 	return ""
 }
@@ -1114,19 +1114,16 @@ const file_kagent_api_v1_catalog_proto_rawDesc = "" +
 	"\aservers\x18\x02 \x03(\v2\x1e.kagent.api.v1.MCPServerTargetB\b\xbaH\x05\x92\x01\x02\b\x01R\aservers\x123\n" +
 	"\bsettings\x18\x03 \x01(\v2\x17.google.protobuf.StructR\bsettings\x123\n" +
 	"\bpolicies\x18\x04 \x01(\v2\x17.google.protobuf.StructR\bpolicies:x\xbaHu\x1as\n" +
-	"\x1emcp_server.unique_server_names\x12!servers must have different names\x1a.this.servers.map(server, server.name).unique()\"\xf7\x05\n" +
-	"\x0fCatalogResource\x12k\n" +
-	"\x04kind\x18\x01 \x01(\tBW\xbaHTrRR\fllm.providerR\x10llm.virtualModelR\n" +
-	"llm.policyR\n" +
-	"llm.apiKeyR\n" +
-	"mcp.policyR\fmodelCatalogR\x04kind\x12\x18\n" +
-	"\x02id\x18\x02 \x01(\tB\b\xbaH\x05r\x03\x18\xfd\x01R\x02id\x124\n" +
-	"\x05value\x18\x03 \x01(\v2\x16.google.protobuf.ValueB\x06\xbaH\x03\xc8\x01\x01R\x05value\x12\x16\n" +
+	"\x1emcp_server.unique_server_names\x12!servers must have different names\x1a.this.servers.map(server, server.name).unique()\"\xe8\x05\n" +
+	"\x0fCatalogResource\x12o\n" +
+	"\x04kind\x18\x01 \x01(\tB[\xbaHXrVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1c\n" +
+	"\x04name\x18\x02 \x01(\tB\b\xbaH\x05r\x03\x18\xfd\x01R\x04name\x122\n" +
+	"\x04spec\x18\x03 \x01(\v2\x16.google.protobuf.ValueB\x06\xbaH\x03\xc8\x01\x01R\x04spec\x12\x16\n" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\tR\brevision:\xf2\x03\xbaH\xee\x03\x1a\x9e\x01\n" +
-	"\x1acatalog_resource.policy_id\x12Aa policy requires an id, the policy's name, such as authorization\x1a=!(this.kind in ['llm.policy', 'mcp.policy']) || this.id != ''\x1a\xb5\x01\n" +
-	"\x1bcatalog_resource.derived_id\x12Lid is only for policies and keys; the gateway takes other ids from the value\x1aHthis.kind in ['llm.policy', 'mcp.policy', 'llm.apiKey'] || this.id == ''\x1a\x92\x01\n" +
-	"\x1dcatalog_resource.entry_policy\x12:a policy of one MCP entry belongs in that entry's policies\x1a5this.kind != 'mcp.policy' || !this.id.startsWith('/')\"\x13\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision:\xdd\x03\xbaH\xd9\x03\x1a\xa1\x01\n" +
+	"\x15catalog_resource.name\x12Gname is required, except for a new ModelAPIKey and the one ModelCatalog\x1a?this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''\x1a\x8c\x01\n" +
+	"#catalog_resource.model_catalog_name\x12(there is one ModelCatalog, named default\x1a;this.kind != 'ModelCatalog' || this.name in ['', 'default']\x1a\xa3\x01\n" +
+	"\"catalog_resource.one_server_policy\x12?a policy of one MCP server belongs in that MCPServer's policies\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\x13\n" +
 	"\x11ListModelsRequest\"B\n" +
 	"\x12ListModelsResponse\x12,\n" +
 	"\x06models\x18\x01 \x03(\v2\x14.kagent.api.v1.ModelR\x06models\"G\n" +
@@ -1149,26 +1146,20 @@ const file_kagent_api_v1_catalog_proto_rawDesc = "" +
 	"mcp_server\x18\x01 \x01(\v2\x18.kagent.api.v1.MCPServerR\tmcpServer\"c\n" +
 	"\x16DeleteMCPServerRequest\x12I\n" +
 	"\x04name\x18\x01 \x01(\tB5\xbaH2r0\x10\x01\x18?2*^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$R\x04name\"\x19\n" +
-	"\x17DeleteMCPServerResponse\"\x8d\x01\n" +
-	"\x1bListCatalogResourcesRequest\x12n\n" +
-	"\x04kind\x18\x01 \x01(\tBZ\xbaHW\xd8\x01\x01rRR\fllm.providerR\x10llm.virtualModelR\n" +
-	"llm.policyR\n" +
-	"llm.apiKeyR\n" +
-	"mcp.policyR\fmodelCatalogR\x04kind\"\\\n" +
+	"\x17DeleteMCPServerResponse\"\x91\x01\n" +
+	"\x1bListCatalogResourcesRequest\x12r\n" +
+	"\x04kind\x18\x01 \x01(\tB^\xbaH[\xd8\x01\x01rVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\"\\\n" +
 	"\x1cListCatalogResourcesResponse\x12<\n" +
 	"\tresources\x18\x01 \x03(\v2\x1e.kagent.api.v1.CatalogResourceR\tresources\"a\n" +
 	"\x1bApplyCatalogResourceRequest\x12B\n" +
 	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceB\x06\xbaH\x03\xc8\x01\x01R\bresource\"Z\n" +
 	"\x1cApplyCatalogResourceResponse\x12:\n" +
-	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xd5\x02\n" +
-	"\x1cDeleteCatalogResourceRequest\x12k\n" +
-	"\x04kind\x18\x01 \x01(\tBW\xbaHTrRR\fllm.providerR\x10llm.virtualModelR\n" +
-	"llm.policyR\n" +
-	"llm.apiKeyR\n" +
-	"mcp.policyR\fmodelCatalogR\x04kind\x12\x1a\n" +
-	"\x02id\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x02id:\xab\x01\xbaH\xa7\x01\x1a\xa4\x01\n" +
-	"$delete_catalog_resource.entry_policy\x12Ea policy of one MCP entry is deleted by applying the entry without it\x1a5this.kind != 'mcp.policy' || !this.id.startsWith('/')\"\x1f\n" +
+	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xee\x02\n" +
+	"\x1cDeleteCatalogResourceRequest\x12o\n" +
+	"\x04kind\x18\x01 \x01(\tB[\xbaHXrVR\rModelProviderR\fVirtualModelR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1e\n" +
+	"\x04name\x18\x02 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x04name:\xbc\x01\xbaH\xb8\x01\x1a\xb5\x01\n" +
+	")delete_catalog_resource.one_server_policy\x12Ja policy of one MCP server is deleted by applying the MCPServer without it\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\x1f\n" +
 	"\x1dDeleteCatalogResourceResponse2\x82\a\n" +
 	"\x0eCatalogService\x12Q\n" +
 	"\n" +
@@ -1228,7 +1219,7 @@ var file_kagent_api_v1_catalog_proto_depIdxs = []int32{
 	1,  // 2: kagent.api.v1.MCPServer.servers:type_name -> kagent.api.v1.MCPServerTarget
 	22, // 3: kagent.api.v1.MCPServer.settings:type_name -> google.protobuf.Struct
 	22, // 4: kagent.api.v1.MCPServer.policies:type_name -> google.protobuf.Struct
-	23, // 5: kagent.api.v1.CatalogResource.value:type_name -> google.protobuf.Value
+	23, // 5: kagent.api.v1.CatalogResource.spec:type_name -> google.protobuf.Value
 	0,  // 6: kagent.api.v1.ListModelsResponse.models:type_name -> kagent.api.v1.Model
 	0,  // 7: kagent.api.v1.ApplyModelRequest.model:type_name -> kagent.api.v1.Model
 	0,  // 8: kagent.api.v1.ApplyModelResponse.model:type_name -> kagent.api.v1.Model

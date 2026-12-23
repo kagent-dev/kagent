@@ -23,10 +23,10 @@ service CatalogService {
   // that the request does not list are deleted.
   rpc ApplyMCPServer(ApplyMCPServerRequest) returns (ApplyMCPServerResponse);
   rpc DeleteMCPServer(DeleteMCPServerRequest) returns (DeleteMCPServerResponse);
-  // The remaining kinds of the gateway's model and MCP configuration, such as
-  // virtual models and the policies that apply to every model.
+  // The other kinds of entry, such as a VirtualModel and the policies that apply to
+  // every model.
   rpc ListCatalogResources(ListCatalogResourcesRequest) returns (ListCatalogResourcesResponse);
-  // ApplyCatalogResource creates the resource or replaces the one with the same id.
+  // ApplyCatalogResource creates the entry or replaces the one with the same name.
   rpc ApplyCatalogResource(ApplyCatalogResourceRequest) returns (ApplyCatalogResourceResponse);
   rpc DeleteCatalogResource(DeleteCatalogResourceRequest) returns (DeleteCatalogResourceResponse);
 }
@@ -95,36 +95,36 @@ message MCPServer {
   google.protobuf.Struct policies = 4;
 }
 
-// CatalogResource is one resource of the gateway's model and MCP configuration
-// that is neither a model nor part of an MCP entry.
+// CatalogResource is one entry of the gateway's model and MCP configuration that
+// is neither a Model nor an MCPServer.
 message CatalogResource {
   option (buf.validate.message).cel = {
-    id: "catalog_resource.policy_id"
-    message: "a policy requires an id, the policy's name, such as authorization"
-    expression: "!(this.kind in ['llm.policy', 'mcp.policy']) || this.id != ''"
+    id: "catalog_resource.name"
+    message: "name is required, except for a new ModelAPIKey and the one ModelCatalog"
+    expression: "this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''"
   };
   option (buf.validate.message).cel = {
-    id: "catalog_resource.derived_id"
-    message: "id is only for policies and keys; the gateway takes other ids from the value"
-    expression: "this.kind in ['llm.policy', 'mcp.policy', 'llm.apiKey'] || this.id == ''"
+    id: "catalog_resource.model_catalog_name"
+    message: "there is one ModelCatalog, named default"
+    expression: "this.kind != 'ModelCatalog' || this.name in ['', 'default']"
   };
   option (buf.validate.message).cel = {
-    id: "catalog_resource.entry_policy"
-    message: "a policy of one MCP entry belongs in that entry's policies"
-    expression: "this.kind != 'mcp.policy' || !this.id.startsWith('/')"
+    id: "catalog_resource.one_server_policy"
+    message: "a policy of one MCP server belongs in that MCPServer's policies"
+    expression: "this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')"
   };
-  // The gateway's name for the kind.
   string kind = 1 [(buf.validate.field).string = {
-    in: ["llm.provider", "llm.virtualModel", "llm.policy", "llm.apiKey", "mcp.policy", "modelCatalog"]
+    in: ["ModelProvider", "VirtualModel", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
   }];
-  // What the resource is addressed by. For a policy, its name. For a key, the id
-  // the gateway gave it, or empty to create a key. In a response it is always set.
-  string id = 2 [(buf.validate.field).string.max_len = 253];
-  // The gateway's own configuration for the resource. A policy may be a list.
-  google.protobuf.Value value = 3 [(buf.validate.field).required = true];
-  // Output only. Where the gateway keeps the resource: "file" or "database".
+  // The name of the entry. A policy's name says what the policy does, such as
+  // authorization. The gateway names a new ModelAPIKey. In a response it is always set.
+  string name = 2 [(buf.validate.field).string.max_len = 253];
+  // The gateway's own configuration for the entry, without the name. A policy may
+  // be a list; any other kind is an object.
+  google.protobuf.Value spec = 3 [(buf.validate.field).required = true];
+  // Output only. Where the gateway keeps the entry: "file" or "database".
   string source = 4;
-  // Output only. The gateway's revision of the resource, when it reports one.
+  // Output only. The gateway's revision of the entry, when it reports one.
   string revision = 5;
 }
 
@@ -183,7 +183,7 @@ message ListCatalogResourcesRequest {
   string kind = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string = {
-      in: ["llm.provider", "llm.virtualModel", "llm.policy", "llm.apiKey", "mcp.policy", "modelCatalog"]
+      in: ["ModelProvider", "VirtualModel", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
     }
   ];
 }
@@ -198,20 +198,20 @@ message ApplyCatalogResourceRequest {
 
 message ApplyCatalogResourceResponse {
   // The resource as the gateway stored it. When the gateway generated a key, its
-  // value carries the secret here and in no later response.
+  // spec carries the secret here and in no later response.
   CatalogResource resource = 1;
 }
 
 message DeleteCatalogResourceRequest {
   option (buf.validate.message).cel = {
-    id: "delete_catalog_resource.entry_policy"
-    message: "a policy of one MCP entry is deleted by applying the entry without it"
-    expression: "this.kind != 'mcp.policy' || !this.id.startsWith('/')"
+    id: "delete_catalog_resource.one_server_policy"
+    message: "a policy of one MCP server is deleted by applying the MCPServer without it"
+    expression: "this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')"
   };
   string kind = 1 [(buf.validate.field).string = {
-    in: ["llm.provider", "llm.virtualModel", "llm.policy", "llm.apiKey", "mcp.policy", "modelCatalog"]
+    in: ["ModelProvider", "VirtualModel", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
   }];
-  string id = 2 [(buf.validate.field).string = {
+  string name = 2 [(buf.validate.field).string = {
     min_len: 1
     max_len: 253
   }];

@@ -22,87 +22,43 @@ import (
 	"github.com/kagent-dev/kagent/go/core/cli"
 )
 
-func TestModelCommands(t *testing.T) {
-	t.Run("Given a model file in YAML, when it is applied, assert that the server receives the name and the gateway's spec unchanged", func(t *testing.T) {
+func TestCatalogApply(t *testing.T) {
+	t.Run("Given a YAML file with a model, an MCP server and a policy that is a list, when it is applied, assert that the server receives each with the gateway's configuration unchanged", func(t *testing.T) {
 		server, endpoint := newCatalogTestServer(t)
-		file := writeEntryFile(t, "model.yaml", "name: gpt-5\nspec:\n  provider: openAI\n  params:\n    baseUrl: http://host/v1\n    apiKey: $OPENAI_API_KEY\n")
+		file := writeEntryFile(t, "catalog.yaml", `# shared entries
+---
+kind: Model
+name: gpt-5
+spec:
+  provider: openAI
+  params: {baseUrl: http://host/v1, apiKey: $OPENAI_API_KEY}
+---
+kind: MCPServer
+name: tools
+spec:
+  servers:
+    - name: weather
+      spec: {mcp: {host: http://weather.tools.svc/mcp}}
+    - name: notes
+      spec:
+        mcp: {host: http://notes.tools.svc/mcp}
+        policies: {backendAuth: {key: {file: /run/catalog-secrets/NOTES_KEY}}}
+  settings: {prefixMode: always}
+  policies: {authorization: {rules: ["true"]}}
+---
+kind: ModelPolicy
+name: localRateLimit
+spec:
+  - maxTokens: 1
+`)
 
-		out, err := runCatalogCLI(t, endpoint, nil, "model", "apply", "-f", file)
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply", "-f", file)
 
 		require.NoError(t, err)
-		require.Equal(t, "model \"gpt-5\" applied\n", out)
+		require.Equal(t, "Model \"gpt-5\" applied\nMCPServer \"tools\" applied\nModelPolicy \"localRateLimit\" applied\n", out)
 		require.True(t, proto.Equal(&apiv1.Model{Name: "gpt-5", Spec: catalogStruct(t, map[string]any{
 			"provider": "openAI", "params": map[string]any{"baseUrl": "http://host/v1", "apiKey": "$OPENAI_API_KEY"},
 		})}, server.appliedModel))
-	})
-
-	t.Run("Given a model in JSON on standard input, when it is applied with JSON output, assert that the applied model is printed as JSON", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-
-		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"name":"claude-*","spec":{"provider":"anthropic"}}`), "-o", "json", "model", "apply", "-f", "-")
-
-		require.NoError(t, err)
-		require.JSONEq(t, `{"name":"claude-*","spec":{"provider":"anthropic"}}`, out)
-		require.Equal(t, "claude-*", server.appliedModel.GetName())
-	})
-
-	t.Run("Given a model file with a misspelled key, when it is applied, assert that the command fails before the server is called", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		file := writeEntryFile(t, "model.yaml", "name: gpt-5\nspce:\n  provider: openAI\n")
-
-		_, err := runCatalogCLI(t, endpoint, nil, "model", "apply", "-f", file)
-
-		require.ErrorContains(t, err, "decode entry")
-		require.Nil(t, server.appliedModel)
-	})
-
-	t.Run("Given a server with two models, when they are listed, assert that the table names each with its source and revision", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		server.models = []*apiv1.Model{
-			{Name: "claude-*", Spec: catalogStruct(t, map[string]any{"provider": "anthropic"}), Source: "file"},
-			{Name: "gpt-5", Spec: catalogStruct(t, map[string]any{"provider": "openAI"}), Source: "database", Revision: "7"},
-		}
-
-		out, err := runCatalogCLI(t, endpoint, nil, "model", "list")
-
-		require.NoError(t, err)
-		require.Equal(t, [][]string{{"NAME", "SOURCE", "REVISION"}, {"claude-*", "file"}, {"gpt-5", "database", "7"}}, tableRows(out))
-
-		out, err = runCatalogCLI(t, endpoint, nil, "-o", "json", "model", "list")
-		require.NoError(t, err)
-		require.JSONEq(t, `{"models":[{"name":"claude-*","spec":{"provider":"anthropic"},"source":"file"},{"name":"gpt-5","spec":{"provider":"openAI"},"source":"database","revision":"7"}]}`, out)
-	})
-
-	t.Run("Given a server, when a model is deleted by name, assert that the server receives that name", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-
-		out, err := runCatalogCLI(t, endpoint, nil, "model", "delete", "gpt-5")
-
-		require.NoError(t, err)
-		require.Equal(t, "model \"gpt-5\" deleted\n", out)
-		require.Equal(t, []string{"gpt-5"}, server.deletedModels)
-	})
-
-	t.Run("Given a server whose gateway refuses the model, when it is applied, assert that the gateway's text reaches the user", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		server.applyErr = status.Error(codes.InvalidArgument, `Failed to apply catalog model "gpt-5": unknown provider "openAi"`)
-		file := writeEntryFile(t, "model.yaml", "name: gpt-5\nspec: {provider: openAi}\n")
-
-		_, err := runCatalogCLI(t, endpoint, nil, "model", "apply", "-f", file)
-
-		require.ErrorContains(t, err, `unknown provider "openAi"`)
-	})
-}
-
-func TestMCPServerCommands(t *testing.T) {
-	t.Run("Given an MCP server file in YAML, when it is applied, assert that the server receives the entry, its servers and its settings", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		file := writeEntryFile(t, "tools.yaml", "name: tools\nservers:\n  - name: weather\n    spec:\n      mcp:\n        host: http://weather.tools.svc/mcp\n  - name: notes\n    spec:\n      mcp: {host: http://notes.tools.svc/mcp}\n      policies: {backendAuth: {key: {file: /run/catalog-secrets/NOTES_KEY}}}\nsettings:\n  prefixMode: always\npolicies:\n  authorization: {rules: [\"true\"]}\n")
-
-		out, err := runCatalogCLI(t, endpoint, nil, "mcpserver", "apply", "-f", file)
-
-		require.NoError(t, err)
-		require.Equal(t, "mcpserver \"tools\" applied\n", out)
 		require.True(t, proto.Equal(&apiv1.MCPServer{
 			Name: "tools",
 			Servers: []*apiv1.MCPServerTarget{
@@ -115,99 +71,156 @@ func TestMCPServerCommands(t *testing.T) {
 			Settings: catalogStruct(t, map[string]any{"prefixMode": "always"}),
 			Policies: catalogStruct(t, map[string]any{"authorization": map[string]any{"rules": []any{"true"}}}),
 		}, server.appliedMCPServer))
-	})
-
-	t.Run("Given a server with two entries, when they are listed, assert that the table names each entry with its servers", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		server.mcpServers = []*apiv1.MCPServer{
-			{Name: "github", Servers: []*apiv1.MCPServerTarget{{Name: "github", Source: "file"}}},
-			{Name: "tools", Servers: []*apiv1.MCPServerTarget{{Name: "notes", Source: "database"}, {Name: "weather", Source: "database"}}},
-		}
-
-		out, err := runCatalogCLI(t, endpoint, nil, "mcpserver", "list")
-
+		spec, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
 		require.NoError(t, err)
-		require.Equal(t, [][]string{{"NAME", "SERVERS", "SOURCE"}, {"github", "github", "file"}, {"tools", "notes,weather", "database"}}, tableRows(out))
+		require.True(t, proto.Equal(&apiv1.CatalogResource{Kind: "ModelPolicy", Name: "localRateLimit", Spec: spec}, server.appliedResource))
 	})
 
-	t.Run("Given a server, when an MCP server is deleted by name with JSON output, assert that the server receives that name", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-
-		out, err := runCatalogCLI(t, endpoint, nil, "-o", "json", "mcpserver", "delete", "tools")
-
-		require.NoError(t, err)
-		require.JSONEq(t, `{"name":"tools","status":"deleted"}`, out)
-		require.Equal(t, []string{"tools"}, server.deletedMCPServers)
-	})
-
-	t.Run("Given no file flag, when an MCP server is applied, assert that the command asks for the file", func(t *testing.T) {
+	t.Run("Given a model in JSON on standard input, when it is applied with JSON output, assert that the applied entry is printed as JSON", func(t *testing.T) {
 		_, endpoint := newCatalogTestServer(t)
 
-		_, err := runCatalogCLI(t, endpoint, nil, "mcpserver", "apply")
+		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"kind":"Model","name":"claude-*","spec":{"provider":"anthropic"}}`), "-o", "json", "catalog", "apply", "-f", "-")
+
+		require.NoError(t, err)
+		require.JSONEq(t, `[{"kind":"Model","name":"claude-*","spec":{"provider":"anthropic"}}]`, out)
+	})
+
+	t.Run("Given a server that generates a key, when a key is applied without one, assert that its name and the key are printed", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+		server.storedResource = &apiv1.CatalogResource{Kind: "ModelAPIKey", Name: "key-1", Spec: structpb.NewStructValue(catalogStruct(t, map[string]any{"key": "generated"}))}
+
+		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"kind":"ModelAPIKey","spec":{"metadata":{"team":"a"}}}`), "catalog", "apply", "-f", "-")
+
+		require.NoError(t, err)
+		require.Equal(t, "ModelAPIKey \"key-1\" applied\nkey: generated\n", out)
+	})
+
+	const validModel = "kind: Model\nname: gpt-5\nspec: {provider: openAI}\n---\n"
+	for _, scenario := range []struct{ name, second, want string }{
+		{"a misspelled key", "kind: Model\nname: b\nspce: {}\n", `unknown field "spce"`},
+		{"a misspelled key in an MCP server's spec", "kind: MCPServer\nname: b\nspec: {server: []}\n", `unknown field "server"`},
+		{"an MCP server whose spec sets a name", "kind: MCPServer\nname: b\nspec: {name: c}\n", "must not set name"},
+		{"an unknown kind", "kind: llm.model\nname: b\nspec: {}\n", `unknown catalog kind "llm.model"`},
+		{"no spec", "kind: Model\nname: b\n", "has no spec"},
+	} {
+		t.Run("Given a file whose second entry has "+scenario.name+", when it is applied, assert that the command names the entry and applies neither", func(t *testing.T) {
+			server, endpoint := newCatalogTestServer(t)
+			file := writeEntryFile(t, "catalog.yaml", validModel+scenario.second)
+
+			_, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply", "-f", file)
+
+			require.ErrorContains(t, err, "decode entry 2")
+			require.ErrorContains(t, err, scenario.want)
+			require.Nil(t, server.appliedModel)
+		})
+	}
+
+	t.Run("Given a server that refuses the second of two entries, when they are applied, assert that the first is reported and the gateway's text reaches the user", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+		server.applyErr = status.Error(codes.InvalidArgument, `unknown provider "openAi"`)
+		file := writeEntryFile(t, "catalog.yaml", "kind: MCPServer\nname: tools\nspec: {servers: [{name: a, spec: {}}]}\n---\nkind: Model\nname: gpt-5\nspec: {provider: openAi}\n")
+
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply", "-f", file)
+
+		require.ErrorContains(t, err, `apply catalog Model "gpt-5"`)
+		require.ErrorContains(t, err, `unknown provider "openAi"`)
+		require.Contains(t, out, "MCPServer \"tools\" applied\n")
+	})
+
+	t.Run("Given a file with only comments, when it is applied, assert that the command says it holds no entry", func(t *testing.T) {
+		_, endpoint := newCatalogTestServer(t)
+
+		_, err := runCatalogCLI(t, endpoint, strings.NewReader("# nothing\n---\n"), "catalog", "apply", "-f", "-")
+
+		require.ErrorContains(t, err, "no catalog entry")
+	})
+
+	t.Run("Given no file flag, when entries are applied, assert that the command asks for the file", func(t *testing.T) {
+		_, endpoint := newCatalogTestServer(t)
+
+		_, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply")
 
 		require.ErrorContains(t, err, `required flag(s) "file" not set`)
 	})
 }
 
-func TestCatalogCommands(t *testing.T) {
-	t.Run("Given a policy file whose value is a list, when it is applied, assert that the server receives the kind, the id and the list", func(t *testing.T) {
+func TestCatalogList(t *testing.T) {
+	setup := func(t *testing.T) (*catalogTestServer, string) {
 		server, endpoint := newCatalogTestServer(t)
-		file := writeEntryFile(t, "policy.yaml", "kind: llm.policy\nid: localRateLimit\nvalue:\n  - maxTokens: 1\n")
+		server.models = []*apiv1.Model{{Name: "gpt-5", Spec: catalogStruct(t, map[string]any{"provider": "openAI"}), Source: "database", Revision: "7"}}
+		server.mcpServers = []*apiv1.MCPServer{{Name: "tools", Settings: catalogStruct(t, map[string]any{"prefixMode": "always"}), Servers: []*apiv1.MCPServerTarget{
+			{Name: "notes", Spec: catalogStruct(t, map[string]any{}), Source: "database"}, {Name: "weather", Spec: catalogStruct(t, map[string]any{}), Source: "file"},
+		}}}
+		server.storedResource = &apiv1.CatalogResource{Kind: "VirtualModel", Name: "smart", Spec: structpb.NewStructValue(catalogStruct(t, map[string]any{"routing": "x"})), Source: "database", Revision: "2"}
+		return server, endpoint
+	}
 
-		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply", "-f", file)
+	t.Run("Given a server with entries of three kinds, when every kind is listed, assert that one table names them all", func(t *testing.T) {
+		_, endpoint := setup(t)
+
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "list")
 
 		require.NoError(t, err)
-		require.Equal(t, "llm.policy \"localRateLimit\" applied\n", out)
-		value, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
-		require.NoError(t, err)
-		require.True(t, proto.Equal(&apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value}, server.appliedResource))
+		require.Equal(t, [][]string{
+			{"KIND", "NAME", "SOURCE", "REVISION"}, {"Model", "gpt-5", "database", "7"},
+			{"VirtualModel", "smart", "database", "2"}, {"MCPServer", "tools", "database,file"},
+		}, tableRows(out))
 	})
 
-	t.Run("Given a server that generates a key, when a key is applied without one, assert that the id and the key are printed", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		server.storedResource = &apiv1.CatalogResource{Kind: "llm.apiKey", Id: "key-1", Value: structpb.NewStructValue(catalogStruct(t, map[string]any{"key": "generated"}))}
+	t.Run("Given a server with entries of three kinds, when one kind is listed in lower case, assert that only its entries are printed", func(t *testing.T) {
+		_, endpoint := setup(t)
 
-		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"kind":"llm.apiKey","value":{"metadata":{"team":"a"}}}`), "catalog", "apply", "-f", "-")
-
-		require.NoError(t, err)
-		require.Equal(t, "llm.apiKey \"key-1\" applied\nkey: generated\n", out)
-	})
-
-	t.Run("Given a server with a virtual model, when that kind is listed, assert that the server receives the kind and the table names the resource", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
-		server.storedResource = &apiv1.CatalogResource{Kind: "llm.virtualModel", Id: "smart", Source: "database", Revision: "2"}
-
-		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "list", "llm.virtualModel")
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "list", "virtualmodel")
 
 		require.NoError(t, err)
-		require.Equal(t, "llm.virtualModel", server.listedKind)
-		require.Equal(t, [][]string{{"KIND", "ID", "SOURCE", "REVISION"}, {"llm.virtualModel", "smart", "database", "2"}}, tableRows(out))
+		require.Equal(t, [][]string{{"KIND", "NAME", "SOURCE", "REVISION"}, {"VirtualModel", "smart", "database", "2"}}, tableRows(out))
 	})
 
-	t.Run("Given a server, when a resource is deleted by kind and id, assert that the server receives both", func(t *testing.T) {
-		server, endpoint := newCatalogTestServer(t)
+	t.Run("Given a listed MCP server, when its JSON is applied again, assert that the server receives the same servers and settings", func(t *testing.T) {
+		server, endpoint := setup(t)
+		out, err := runCatalogCLI(t, endpoint, nil, "-o", "json", "catalog", "list", "MCPServer")
+		require.NoError(t, err)
+		listed := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(out), "["), "]")
 
-		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "delete", "llm.virtualModel", "smart")
+		_, err = runCatalogCLI(t, endpoint, strings.NewReader(listed), "catalog", "apply", "-f", "-")
 
 		require.NoError(t, err)
-		require.Equal(t, "llm.virtualModel \"smart\" deleted\n", out)
-		require.Equal(t, []string{"llm.virtualModel/smart"}, server.deletedResources)
+		require.True(t, proto.Equal(server.mcpServers[0], server.appliedMCPServer))
 	})
+
+	t.Run("Given a kind the catalog does not have, when it is listed, assert that the command names the kinds", func(t *testing.T) {
+		_, endpoint := setup(t)
+
+		_, err := runCatalogCLI(t, endpoint, nil, "catalog", "list", "Route")
+
+		require.ErrorContains(t, err, "the kinds are Model, VirtualModel, MCPServer")
+	})
+}
+
+func TestCatalogDelete(t *testing.T) {
+	for _, kind := range []string{"Model", "MCPServer", "VirtualModel"} {
+		t.Run("Given a server, when a "+kind+" is deleted by kind and name, assert that the server receives both", func(t *testing.T) {
+			server, endpoint := newCatalogTestServer(t)
+
+			out, err := runCatalogCLI(t, endpoint, nil, "catalog", "delete", kind, "a")
+
+			require.NoError(t, err)
+			require.Equal(t, kind+" \"a\" deleted\n", out)
+			require.Equal(t, []string{kind + "/a"}, server.deleted)
+		})
+	}
 }
 
 type catalogTestServer struct {
 	apiv1.UnimplementedCatalogServiceServer
-	models            []*apiv1.Model
-	mcpServers        []*apiv1.MCPServer
-	appliedModel      *apiv1.Model
-	appliedMCPServer  *apiv1.MCPServer
-	deletedModels     []string
-	deletedMCPServers []string
-	applyErr          error
-	storedResource    *apiv1.CatalogResource
-	appliedResource   *apiv1.CatalogResource
-	listedKind        string
-	deletedResources  []string
+	models           []*apiv1.Model
+	mcpServers       []*apiv1.MCPServer
+	appliedModel     *apiv1.Model
+	appliedMCPServer *apiv1.MCPServer
+	deleted          []string
+	applyErr         error
+	storedResource   *apiv1.CatalogResource
+	appliedResource  *apiv1.CatalogResource
 }
 
 func newCatalogTestServer(t *testing.T) (*catalogTestServer, string) {
@@ -272,7 +285,7 @@ func (s *catalogTestServer) ApplyModel(_ context.Context, request *apiv1.ApplyMo
 }
 
 func (s *catalogTestServer) DeleteModel(_ context.Context, request *apiv1.DeleteModelRequest) (*apiv1.DeleteModelResponse, error) {
-	s.deletedModels = append(s.deletedModels, request.GetName())
+	s.deleted = append(s.deleted, "Model/"+request.GetName())
 	return &apiv1.DeleteModelResponse{}, nil
 }
 
@@ -286,13 +299,16 @@ func (s *catalogTestServer) ApplyMCPServer(_ context.Context, request *apiv1.App
 }
 
 func (s *catalogTestServer) DeleteMCPServer(_ context.Context, request *apiv1.DeleteMCPServerRequest) (*apiv1.DeleteMCPServerResponse, error) {
-	s.deletedMCPServers = append(s.deletedMCPServers, request.GetName())
+	s.deleted = append(s.deleted, "MCPServer/"+request.GetName())
 	return &apiv1.DeleteMCPServerResponse{}, nil
 }
 
 func (s *catalogTestServer) ListCatalogResources(_ context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
-	s.listedKind = request.GetKind()
-	return &apiv1.ListCatalogResourcesResponse{Resources: []*apiv1.CatalogResource{s.storedResource}}, nil
+	response := &apiv1.ListCatalogResourcesResponse{}
+	if s.storedResource != nil && s.storedResource.GetKind() == request.GetKind() {
+		response.Resources = append(response.Resources, s.storedResource)
+	}
+	return response, nil
 }
 
 func (s *catalogTestServer) ApplyCatalogResource(_ context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
@@ -305,6 +321,6 @@ func (s *catalogTestServer) ApplyCatalogResource(_ context.Context, request *api
 }
 
 func (s *catalogTestServer) DeleteCatalogResource(_ context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
-	s.deletedResources = append(s.deletedResources, request.GetKind()+"/"+request.GetId())
+	s.deleted = append(s.deleted, request.GetKind()+"/"+request.GetName())
 	return &apiv1.DeleteCatalogResourceResponse{}, nil
 }

@@ -2,6 +2,7 @@ package gatewaycatalog
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -42,16 +43,116 @@ type MCPServer struct {
 	Policies map[string]any
 }
 
-// ResourceKinds are the kinds a caller manages as they are, in listing order. They
-// leave out the kinds behind a Model or an MCPServer, and those that configure
-// the gateway's listeners, routes and own API: every sandbox's egress runs through
-// them. llm.settings holds nothing but that listener configuration.
-var ResourceKinds = []string{KindProvider, KindVirtualModel, KindModelPolicy, KindAPIKey, KindMCPPolicy, KindModelCatalog}
+// Entry is one entry of the catalog that is neither a Model nor an MCPServer.
+type Entry struct {
+	Kind string
+	Name string
+	// Spec is the gateway's own configuration without the entry's name.
+	Spec     any
+	Source   string
+	Revision string
+}
 
-// IsEntryPolicy reports whether the resource is the policy of one MCP endpoint,
-// rather than one that applies to every endpoint.
-func IsEntryPolicy(resource Resource) bool {
-	return resource.Kind == KindMCPPolicy && strings.HasPrefix(resource.ID, "/")
+// entryKind maps a catalog kind to the gateway's.
+type entryKind struct {
+	kind    string
+	gateway string
+	// named is true when the gateway keeps the name in the value, rather than
+	// taking it as the resource's id.
+	named bool
+}
+
+// entryKinds leave out the gateway kinds behind a Model or an MCPServer, and those
+// that configure the gateway's listeners, routes and own API: every sandbox's egress
+// runs through them. llm.settings holds nothing but that listener configuration.
+var entryKinds = []entryKind{
+	{kind: "ModelProvider", gateway: KindProvider, named: true},
+	{kind: "VirtualModel", gateway: KindVirtualModel, named: true},
+	{kind: "ModelPolicy", gateway: KindModelPolicy},
+	{kind: "ModelAPIKey", gateway: KindAPIKey},
+	{kind: "MCPServerPolicy", gateway: KindMCPPolicy},
+	{kind: "ModelCatalog", gateway: KindModelCatalog},
+}
+
+// EntryKinds are the kinds of Entry, in listing order.
+func EntryKinds() []string {
+	kinds := make([]string, 0, len(entryKinds))
+	for _, kind := range entryKinds {
+		kinds = append(kinds, kind.kind)
+	}
+	return kinds
+}
+
+func lookupEntryKind(kind string) (entryKind, error) {
+	for _, candidate := range entryKinds {
+		if candidate.kind == kind {
+			return candidate, nil
+		}
+	}
+	return entryKind{}, fmt.Errorf("unknown catalog kind %q", kind)
+}
+
+// GatewayKind is the gateway's kind for a kind of Entry.
+func GatewayKind(kind string) (string, error) {
+	found, err := lookupEntryKind(kind)
+	return found.gateway, err
+}
+
+// EntryValue returns the value the gateway stores for the entry, and the id to
+// store it under. The id is empty when the gateway decides it.
+func EntryValue(entry Entry) (id string, value any, err error) {
+	kind, err := lookupEntryKind(entry.Kind)
+	if err != nil {
+		return "", nil, err
+	}
+	if kind.gateway == KindModelPolicy || kind.gateway == KindMCPPolicy {
+		return entry.Name, entry.Spec, nil
+	}
+	spec, ok := entry.Spec.(map[string]any)
+	if !ok {
+		return "", nil, fmt.Errorf("the spec of a %s must be an object", entry.Kind)
+	}
+	switch {
+	case kind.named:
+		if _, found := spec[nameKey]; found {
+			return "", nil, fmt.Errorf("the spec of a %s must not set name; it takes its name from the entry", entry.Kind)
+		}
+		return "", withName(spec, entry.Name), nil
+	case kind.gateway == KindModelCatalog:
+		// The gateway has one and names it itself.
+		return "", spec, nil
+	}
+	return entry.Name, spec, nil
+}
+
+// Entries reads entries of one kind from the gateway's resources. The policies of
+// single MCP servers are left out: they are part of their MCPServer.
+func Entries(kind string, resources []Resource) ([]Entry, error) {
+	found, err := lookupEntryKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(resources))
+	for _, resource := range resources {
+		if found.gateway == KindMCPPolicy && strings.HasPrefix(resource.ID, "/") {
+			continue
+		}
+		entry := Entry{Kind: kind, Name: resource.ID, Spec: resource.Value, Source: resource.Source, Revision: resource.Revision}
+		if found.named {
+			entry.Name, entry.Spec = resource.field(nameKey), without(resource.Value, nameKey)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func withName(spec map[string]any, name string) map[string]any {
+	value := maps.Clone(spec)
+	if value == nil {
+		value = map[string]any{}
+	}
+	value[nameKey] = name
+	return value
 }
 
 // PolicyID is the gateway's id of an MCP entry's policy.
@@ -110,12 +211,7 @@ func EntryForEndpoint(endpoint string) (string, bool) {
 
 // ModelValue is the llm.model value the gateway stores for the model.
 func ModelValue(model Model) map[string]any {
-	value := maps.Clone(model.Spec)
-	if value == nil {
-		value = map[string]any{}
-	}
-	value[nameKey] = model.Name
-	return value
+	return withName(model.Spec, model.Name)
 }
 
 // Models reads the catalog's models from llm.model resources, in name order.
@@ -138,11 +234,7 @@ func Models(resources []Resource) []Model {
 
 // TargetValue is the mcp.target value the gateway stores for a target of the entry.
 func TargetValue(entry string, target MCPTarget) map[string]any {
-	value := maps.Clone(target.Spec)
-	if value == nil {
-		value = map[string]any{}
-	}
-	value[nameKey] = target.Name
+	value := withName(target.Spec, target.Name)
 	value[endpointKey] = EndpointForEntry(entry)
 	return value
 }

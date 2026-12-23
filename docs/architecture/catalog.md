@@ -50,19 +50,21 @@ the gateway's configuration says otherwise. An authorization rule limits an
 entry, and can read the calling sandbox's identity from its certificate:
 
 ```yaml
+kind: MCPServer
 name: tools
-servers:
-  - name: weather
-    spec: {mcp: {host: http://weather.tools.svc/mcp}}
-policies:
-  authorization:
-    rules:
-      - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
+spec:
+  servers:
+    - name: weather
+      spec: {mcp: {host: http://weather.tools.svc/mcp}}
+  policies:
+    authorization:
+      rules:
+        - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
 ```
 
 The identity is `worker-for-actor/<namespace>/<actor>`, with the Agent's
-namespace. A model takes the same rule in `spec.authorization`. An `llm.policy`
-or `mcp.policy` authorization applies to every entry, on top of the entry's own.
+namespace. A Model takes the same rule in `spec.authorization`. A ModelPolicy or
+MCPServerPolicy named `authorization` applies to every entry, on top of the entry's own.
 
 These rules limit which sandboxes call an entry. They do not limit who edits the
 catalog: that is the authorization of kagent's own API, and names are shared by
@@ -70,31 +72,28 @@ every namespace.
 
 ## The catalog API
 
-`kagent model`, `kagent mcpserver` and `kagent catalog` call the `CatalogService` gRPC API,
+`kagent catalog apply`, `list` and `delete` call the `CatalogService` gRPC API,
 which passes each command through to the gateway's configuration API
 (`/api/config/resources`). kagent stores nothing: the gateway owns the catalog
 and keeps it in PostgreSQL.
 
-| Command | Gateway resources |
-| --- | --- |
-| `kagent model apply`, `list`, `delete` | One `llm.model` per model |
-| `kagent mcpserver apply`, `list`, `delete` | One `mcp.target` per server behind the entry, all at the entry's endpoint, plus an optional `mcp.settings` and one `mcp.policy` per policy |
-| `kagent catalog apply`, `list`, `delete` | One resource of another kind, listed below |
+Every entry has a `kind`, a `name` and a `spec`, and the `spec` is the gateway's
+own configuration. One file can hold several, applied in order:
 
-An MCP entry may hold several servers. The gateway serves their tools together
-at the entry's endpoint, each prefixed with its server's name.
+| Kind | Holds | Gateway resources |
+| --- | --- | --- |
+| `Model` | A model | `llm.model` |
+| `VirtualModel` | A model that routes to other models. An Agent names it with `kind: Model` | `llm.virtualModel` |
+| `MCPServer` | One or more MCP servers at one address, with their settings and policies | One `mcp.target` per server, an optional `mcp.settings`, and one `mcp.policy` per policy |
+| `ModelProvider` | A provider that models refer to by name | `llm.provider` |
+| `ModelPolicy` | A policy for every model, named for what it does | `llm.policy` |
+| `ModelAPIKey` | A key for callers of the models. It needs the ModelPolicy named `apiKey`. A sandbox sends only a placeholder, so a policy that requires a key refuses every sandbox | `llm.apiKey` |
+| `MCPServerPolicy` | A policy for every MCP server | `mcp.policy` |
+| `ModelCatalog` | Model prices and limits. There is one, named `default` | `modelCatalog` |
 
-`kagent catalog` covers the rest of the gateway's model and MCP configuration, in
-the gateway's own format:
-
-| Kind | Holds |
-| --- | --- |
-| `llm.provider` | A provider that models refer to by name |
-| `llm.virtualModel` | A model that routes to other models. An Agent names it with `kind: Model` |
-| `llm.policy` | A policy for every model |
-| `llm.apiKey` | A key for callers of the models. It needs the `llm.policy` named `apiKey`. A sandbox sends only a placeholder, so a policy that requires a key refuses every sandbox |
-| `mcp.policy` | A policy for every MCP entry |
-| `modelCatalog` | Model prices and limits |
+The gateway serves the tools of an MCPServer's servers together, each prefixed
+with its server's name. `Model` and `MCPServer` have typed calls in the API; the
+other kinds share the `CatalogResource` calls.
 
 The gateway's listeners, routes and own API (`traffic.*`, `frontend.policy`,
 `ui.*`, `identity.apiKey`, `llm.settings`) are not exposed. All sandbox egress

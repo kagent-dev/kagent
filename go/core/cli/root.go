@@ -109,9 +109,7 @@ func Root(opts ...Option) *cobra.Command {
 		commands.NewVersionCmd(),
 		commands.NewDashboardCmd(),
 		sandboxcli.NewCmd(),
-		catalogcli.NewModelCmd(),
-		catalogcli.NewMCPServerCmd(),
-		catalogcli.NewCatalogCmd(),
+		catalogcli.NewCmd(),
 		dbcli.NewDBCmd(o.extraMigrations),
 	)
 	return rootCmd

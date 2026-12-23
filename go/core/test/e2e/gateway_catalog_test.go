@@ -30,7 +30,7 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 			name := "e2e-" + uuid.NewString()[:8]
 			mcpURL, mcpServer := e2efixture.StartMCPMock(t)
 			modelURL, _, _ := e2efixture.StartMCPModelMock(t, harness.runtime(), name, false)
-			applyCatalogEntry(t, target, "mcpserver", name, map[string]any{
+			applyCatalogEntry(t, target, "MCPServer", name, map[string]any{
 				"servers": []any{map[string]any{"name": "calculator", "spec": map[string]any{"mcp": map[string]any{"host": mcpURL}}}},
 			})
 			provider, modelName := "openAI", name
@@ -41,8 +41,8 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 				// matches the format of this model.
 				modelName = "claude-sonnet-4-5-" + name
 			}
-			applyCatalogEntry(t, target, "model", modelName, map[string]any{
-				"spec": map[string]any{"provider": provider, "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"}},
+			applyCatalogEntry(t, target, "Model", modelName, map[string]any{
+				"provider": provider, "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"},
 			})
 			template := gatewayCatalogTemplate(harness, modelName, name)
 			createAndWaitInteractionTemplate(t, harness, e2efixture.KubeClient(t), template)
@@ -73,25 +73,20 @@ func TestGatewayCatalogPolicies(t *testing.T) {
 		modelURL, _, _ := e2efixture.StartMCPModelMock(t, harness.runtime(), name, false)
 		admit := func(namespace string) map[string]any {
 			return map[string]any{
-				"name":    name,
 				"servers": []any{map[string]any{"name": "calculator", "spec": map[string]any{"mcp": map[string]any{"host": mcpURL}}}},
 				"policies": map[string]any{"authorization": map[string]any{"rules": []any{
 					`source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/` + namespace + `/")`,
 				}}},
 			}
 		}
-		applyCatalogEntry(t, target, "mcpserver", name, admit("another-namespace"))
-		applyCatalogEntry(t, target, "model", name, map[string]any{
-			"spec": map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"}},
+		applyCatalogEntry(t, target, "MCPServer", name, admit("another-namespace"))
+		applyCatalogEntry(t, target, "Model", name, map[string]any{
+			"provider": "openAI", "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"},
 		})
 		virtualModel := name + "-virtual"
-		applyCatalogFile(t, target, "catalog", map[string]any{"kind": "llm.virtualModel", "value": map[string]any{
-			"name": virtualModel, "routing": map[string]any{"weighted": map[string]any{"targets": []any{map[string]any{"model": name, "weight": 1}}}},
-		}})
-		// Registered after the model's own cleanup, so it runs first: the gateway
-		// refuses to delete a model that a virtual model routes to.
-		t.Cleanup(func() {
-			runCatalogCLI(t, context.Background(), target, "catalog", "delete", "llm.virtualModel", virtualModel)
+		// Applied after the model, so its cleanup runs first: it routes to the model.
+		applyCatalogEntry(t, target, "VirtualModel", virtualModel, map[string]any{
+			"routing": map[string]any{"weighted": map[string]any{"targets": []any{map[string]any{"model": name, "weight": 1}}}},
 		})
 		template := gatewayCatalogTemplate(harness, virtualModel, name)
 		createAndWaitInteractionTemplate(t, harness, e2efixture.KubeClient(t), template)
@@ -101,7 +96,7 @@ func TestGatewayCatalogPolicies(t *testing.T) {
 		require.NotContains(t, e2efixture.TaskText(refused), e2efixture.MCPResult)
 		require.Empty(t, mcpServer.Requests(), "the gateway must refuse a sandbox of another namespace")
 
-		applyCatalogFile(t, target, "mcpserver", admit("kagent"))
+		applyCatalogFile(t, target, "MCPServer", name, admit("kagent"))
 		_, _, admitted := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, e2efixture.MCPPrompt)
 
 		require.Equal(t, a2atype.TaskStateCompleted, admitted.Status.State, e2efixture.TaskText(admitted))
@@ -126,24 +121,23 @@ func gatewayCatalogTemplate(harness testHarness, model, mcpServer string) *v1alp
 	}
 }
 
-// applyCatalogEntry writes a model or MCP server with the CLI and deletes it after the test.
-func applyCatalogEntry(t *testing.T, target, command, name string, entry map[string]any) {
+// applyCatalogEntry writes an entry with the CLI and deletes it after the test.
+func applyCatalogEntry(t *testing.T, target, kind, name string, spec map[string]any) {
 	t.Helper()
-	entry["name"] = name
-	applyCatalogFile(t, target, command, entry)
-	t.Cleanup(func() { runCatalogCLI(t, context.Background(), target, command, "delete", name) })
+	applyCatalogFile(t, target, kind, name, spec)
+	t.Cleanup(func() { runCatalogCLI(t, context.Background(), target, "delete", kind, name) })
 }
 
-func applyCatalogFile(t *testing.T, target, command string, entry map[string]any) {
+func applyCatalogFile(t *testing.T, target, kind, name string, spec map[string]any) {
 	t.Helper()
-	data, err := json.Marshal(entry)
+	data, err := json.Marshal(map[string]any{"kind": kind, "name": name, "spec": spec})
 	require.NoError(t, err)
-	file := filepath.Join(t.TempDir(), command+".json")
+	file := filepath.Join(t.TempDir(), "entry.json")
 	require.NoError(t, os.WriteFile(file, data, 0o600))
-	runCatalogCLI(t, t.Context(), target, command, "apply", "-f", file)
+	runCatalogCLI(t, t.Context(), target, "apply", "-f", file)
 }
 
 func runCatalogCLI(t *testing.T, ctx context.Context, target string, args ...string) {
 	t.Helper()
-	runKagentCLI(t, ctx, kagentCLI(t), append([]string{"--api-url", "http://" + target, "--user-id", "e2e"}, args...)...)
+	runKagentCLI(t, ctx, kagentCLI(t), append([]string{"--api-url", "http://" + target, "--user-id", "e2e", "catalog"}, args...)...)
 }

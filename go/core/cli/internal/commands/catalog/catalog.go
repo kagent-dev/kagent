@@ -8,266 +8,157 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
-	"sigs.k8s.io/yaml"
 
 	"github.com/kagent-dev/kagent/go/api/client"
-	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/cli/internal/connection"
 	clioutput "github.com/kagent-dev/kagent/go/core/cli/internal/output"
 )
 
-// NewModelCmd constructs the commands for the gateway's models.
-func NewModelCmd() *cobra.Command {
+// NewCmd constructs the commands for the gateway's catalog.
+func NewCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "model", Short: "Manage the models of the egress gateway's catalog",
-		Long: "Manage the models that the egress gateway serves to agents. The gateway owns the catalog; an Agent names a model with modelConfig {kind: Model, name: NAME}.",
-	}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use: "list", Short: "List the gateway's models", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					response, err := c.ListModels(ctx, &apiv1.ListModelsRequest{})
-					if err != nil {
-						return err
-					}
-					if format == clioutput.FormatJSON {
-						return clioutput.WriteProto(cmd.OutOrStdout(), response)
-					}
-					return writeModelsTable(cmd.OutOrStdout(), response.GetModels())
-				})
-			},
-		},
-		newApplyCmd("Create or replace a catalog model from a YAML or JSON file", `The file names the model and carries the gateway's own configuration for it:
+		Use: "catalog", Short: "Manage the models and MCP servers that the egress gateway serves",
+		Long: `Manage the catalog of models and MCP servers that the egress gateway serves to
+agents. The gateway owns the catalog. An Agent names a Model, a VirtualModel or an
+MCPServer; the other kinds configure how those are served:
 
+  Model            A model
+  VirtualModel     A model that routes to other models; an Agent names it with kind Model
+  MCPServer        One or more MCP servers behind one address
+  ModelProvider    A provider that models refer to by name
+  ModelPolicy      A policy for every model, such as authorization
+  ModelAPIKey      A key for callers of the models; requires the ModelPolicy apiKey
+  MCPServerPolicy  A policy for every MCP server
+  ModelCatalog     Model prices and limits`,
+	}
+	cmd.AddCommand(newApplyCmd(), newListCmd(), newDeleteCmd())
+	return cmd
+}
+
+func newApplyCmd() *cobra.Command {
+	var file string
+	cmd := &cobra.Command{
+		Use: "apply -f FILE", Short: "Create or replace catalog entries from a YAML or JSON file", Args: cobra.NoArgs,
+		Long: `Create or replace catalog entries. Each has a kind, a name, and a spec with the
+gateway's own configuration. A YAML file can hold several, separated by "---".
+They are applied in order, so put an entry after those it refers to:
+
+  kind: Model
   name: gpt-5
   spec:
     provider: openAI
     params:
       baseUrl: https://api.openai.com/v1
       apiKey: $OPENAI_API_KEY
-
-The gateway reads an apiKey that starts with "$" from its own environment.`,
-			func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error {
-				model := &apiv1.Model{}
-				if err := decodeEntry(data, model); err != nil {
-					return err
-				}
-				response, err := c.ApplyModel(ctx, &apiv1.ApplyModelRequest{Model: model})
-				if err != nil {
-					return fmt.Errorf("apply catalog model %q: %w", model.GetName(), err)
-				}
-				if format == clioutput.FormatJSON {
-					return clioutput.WriteProto(cmd.OutOrStdout(), response.GetModel())
-				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "model %q applied\n", response.GetModel().GetName())
-				return err
-			}),
-		&cobra.Command{
-			Use: "delete NAME", Short: "Delete a catalog model", Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					if _, err := c.DeleteModel(ctx, &apiv1.DeleteModelRequest{Name: args[0]}); err != nil {
-						return fmt.Errorf("delete catalog model %q: %w", args[0], err)
-					}
-					return writeDeleted(cmd.OutOrStdout(), format, "model", args[0])
-				})
-			},
-		},
-	)
-	return cmd
-}
-
-// NewMCPServerCmd constructs the commands for the gateway's MCP servers.
-func NewMCPServerCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "mcpserver", Short: "Manage the MCP servers of the egress gateway's catalog",
-		Long: "Manage the MCP servers that the egress gateway serves to agents. The gateway owns the catalog; an Agent names an entry with an MCP tool server {kind: MCPServer, name: NAME}.",
-	}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use: "list", Short: "List the gateway's MCP servers", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					response, err := c.ListMCPServers(ctx, &apiv1.ListMCPServersRequest{})
-					if err != nil {
-						return err
-					}
-					if format == clioutput.FormatJSON {
-						return clioutput.WriteProto(cmd.OutOrStdout(), response)
-					}
-					return writeMCPServersTable(cmd.OutOrStdout(), response.GetMcpServers())
-				})
-			},
-		},
-		newApplyCmd("Create or replace a catalog MCP server from a YAML or JSON file", `The file names the entry and carries the gateway's own configuration for each
-server behind it. Servers of the entry that the file does not list are deleted:
-
+  ---
+  kind: MCPServer
   name: tools
-  servers:
-    - name: weather
-      spec:
-        mcp:
-          host: http://weather.tools.svc/mcp
-  settings:
-    prefixMode: always
-  policies:
-    authorization:
-      rules:
-        - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
+  spec:
+    servers:
+      - name: weather
+        spec:
+          mcp:
+            host: http://weather.tools.svc/mcp
+    settings:
+      prefixMode: always
+    policies:
+      authorization:
+        rules:
+          - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
 
-The policies apply to every server of the entry. This one admits only agents in
-the namespace team-a. Settings and policies that the file leaves out are deleted.`,
-			func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error {
-				server := &apiv1.MCPServer{}
-				if err := decodeEntry(data, server); err != nil {
-					return err
-				}
-				response, err := c.ApplyMCPServer(ctx, &apiv1.ApplyMCPServerRequest{McpServer: server})
-				if err != nil {
-					return fmt.Errorf("apply catalog MCP server %q: %w", server.GetName(), err)
-				}
-				if format == clioutput.FormatJSON {
-					return clioutput.WriteProto(cmd.OutOrStdout(), response.GetMcpServer())
-				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "mcpserver %q applied\n", response.GetMcpServer().GetName())
-				return err
-			}),
-		&cobra.Command{
-			Use: "delete NAME", Short: "Delete a catalog MCP server and every server behind it", Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					if _, err := c.DeleteMCPServer(ctx, &apiv1.DeleteMCPServerRequest{Name: args[0]}); err != nil {
-						return fmt.Errorf("delete catalog MCP server %q: %w", args[0], err)
-					}
-					return writeDeleted(cmd.OutOrStdout(), format, "mcpserver", args[0])
-				})
-			},
-		},
-	)
-	return cmd
-}
+The gateway reads an apiKey that starts with "$" from its own environment.
 
-// NewCatalogCmd constructs the commands for the rest of the gateway's model and
-// MCP configuration.
-func NewCatalogCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "catalog", Short: "Manage the shared configuration of the egress gateway's catalog",
-		Long: `Manage the gateway's configuration that models and MCP servers share:
+An MCPServer's policies apply to every server behind it; this one admits only agents
+in the namespace team-a. Servers, settings and policies that the file leaves out
+are deleted.
 
-  llm.provider      A provider that models refer to by name
-  llm.virtualModel  A model that routes to other models; an Agent names it like a model
-  llm.policy        A policy for every model, such as authorization
-  llm.apiKey        A key for callers of the models; requires the llm.policy apiKey
-  mcp.policy        A policy for every MCP server
-  modelCatalog      Model prices and limits
-
-Use "kagent model" and "kagent mcpserver" for the models and MCP servers themselves.`,
-	}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use: "list [KIND]", Short: "List the resources of one kind, or of every kind", Args: cobra.MaximumNArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				request := &apiv1.ListCatalogResourcesRequest{}
-				if len(args) == 1 {
-					request.Kind = args[0]
-				}
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					response, err := c.ListCatalogResources(ctx, request)
-					if err != nil {
-						return err
-					}
-					if format == clioutput.FormatJSON {
-						return clioutput.WriteProto(cmd.OutOrStdout(), response)
-					}
-					return writeResourcesTable(cmd.OutOrStdout(), response.GetResources())
-				})
-			},
-		},
-		newApplyCmd("Create or replace a catalog resource from a YAML or JSON file", `The file names the kind and carries the gateway's own configuration:
-
-  kind: llm.virtualModel
-  value:
-    name: smart
-    routing:
-      weighted:
-        targets:
-          - model: gpt-5
-            weight: 1
-
-A policy also needs an id, the policy's name:
-
-  kind: llm.policy
-  id: authorization
-  value:
-    rules:
-      - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
-
-An llm.apiKey without an id creates a key. When the value has no key, the gateway
-generates one and it is printed once; it cannot be read again.`,
-			func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error {
-				resource := &apiv1.CatalogResource{}
-				if err := decodeEntry(data, resource); err != nil {
-					return err
-				}
-				response, err := c.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: resource})
-				if err != nil {
-					return fmt.Errorf("apply catalog resource: %w", err)
-				}
-				applied := response.GetResource()
-				if format == clioutput.FormatJSON {
-					return clioutput.WriteProto(cmd.OutOrStdout(), applied)
-				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %q applied\n", applied.GetKind(), applied.GetId()); err != nil {
-					return err
-				}
-				if key := applied.GetValue().GetStructValue().GetFields()["key"].GetStringValue(); applied.GetKind() == "llm.apiKey" && key != "" {
-					_, err = fmt.Fprintf(cmd.OutOrStdout(), "key: %s\n", key)
-				}
-				return err
-			}),
-		&cobra.Command{
-			Use: "delete KIND ID", Short: "Delete a catalog resource by the id it is listed with", Args: cobra.ExactArgs(2),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-					if _, err := c.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: args[0], Id: args[1]}); err != nil {
-						return fmt.Errorf("delete catalog resource %s/%s: %w", args[0], args[1], err)
-					}
-					return writeDeleted(cmd.OutOrStdout(), format, args[0], args[1])
-				})
-			},
-		},
-	)
-	return cmd
-}
-
-type applyFunc func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error
-
-func newApplyCmd(short, long string, apply applyFunc) *cobra.Command {
-	var file string
-	cmd := &cobra.Command{
-		Use: "apply -f FILE", Short: short, Long: long, Args: cobra.NoArgs,
+A policy's name says what it does, such as authorization. A ModelAPIKey without a
+name creates a key. When its spec has no key, the gateway generates one and it is
+printed once; it cannot be read again.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Read the entry before connecting, so a bad file fails without a server.
-			data, err := readEntry(file, cmd.InOrStdin())
+			// Read every entry before connecting, so a bad file changes nothing.
+			data, err := readFile(file, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			entries, err := decodeEntries(data)
 			if err != nil {
 				return err
 			}
 			return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
-				return apply(ctx, cmd, c, format, data)
+				applied := make([]entry, 0, len(entries))
+				for _, e := range entries {
+					stored, err := applyEntry(ctx, c, e)
+					if err != nil {
+						// What was applied before the failure stays, so report it.
+						return errors.Join(writeApplied(cmd.OutOrStdout(), format, applied), fmt.Errorf("apply catalog %s %q: %w", e.Kind, e.Name, err))
+					}
+					applied = append(applied, stored)
+				}
+				return writeApplied(cmd.OutOrStdout(), format, applied)
 			})
 		},
 	}
-	cmd.Flags().StringVarP(&file, "file", "f", "", "YAML or JSON file with the entry; - reads standard input")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "YAML or JSON file with the entries; - reads standard input")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
+}
+
+func newListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "list [KIND]", Short: "List the entries of one kind, or of every kind", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			listed := kinds
+			if len(args) == 1 {
+				kind, err := parseKind(args[0])
+				if err != nil {
+					return err
+				}
+				listed = []string{kind}
+			}
+			return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
+				entries := []entry{}
+				for _, kind := range listed {
+					found, err := listEntries(ctx, c, kind)
+					if err != nil {
+						return fmt.Errorf("list catalog %s: %w", kind, err)
+					}
+					entries = append(entries, found...)
+				}
+				if format == clioutput.FormatJSON {
+					return clioutput.WriteJSON(cmd.OutOrStdout(), entries)
+				}
+				return writeTable(cmd.OutOrStdout(), entries)
+			})
+		},
+	}
+}
+
+func newDeleteCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "delete KIND NAME", Short: "Delete a catalog entry", Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			kind, err := parseKind(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
+				if err := deleteEntry(ctx, c, kind, name); err != nil {
+					return fmt.Errorf("delete catalog %s %q: %w", kind, name, err)
+				}
+				if format == clioutput.FormatJSON {
+					return clioutput.WriteJSON(cmd.OutOrStdout(), map[string]string{"kind": kind, "name": name, "status": "deleted"})
+				}
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %q deleted\n", kind, name)
+				return err
+			})
+		},
+	}
 }
 
 func withClient(cmd *cobra.Command, run func(context.Context, *client.CatalogClient, clioutput.Format) error) (err error) {
@@ -297,82 +188,45 @@ func withClient(cmd *cobra.Command, run func(context.Context, *client.CatalogCli
 	return run(ctx, session.API.Catalog, format)
 }
 
-func readEntry(file string, stdin io.Reader) ([]byte, error) {
+func readFile(file string, stdin io.Reader) ([]byte, error) {
 	if file == "-" {
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, fmt.Errorf("read entry from standard input: %w", err)
+			return nil, fmt.Errorf("read entries from standard input: %w", err)
 		}
 		return data, nil
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, fmt.Errorf("read entry file: %w", err)
+		return nil, fmt.Errorf("read entries file: %w", err)
 	}
 	return data, nil
 }
 
-// decodeEntry reads a YAML or JSON entry. Unknown fields are errors, so a
-// misspelled key is not silently dropped.
-func decodeEntry(data []byte, entry proto.Message) error {
-	encoded, err := yaml.YAMLToJSONStrict(data)
-	if err != nil {
-		return fmt.Errorf("decode entry: %w", err)
+func writeApplied(out io.Writer, format clioutput.Format, entries []entry) error {
+	if format == clioutput.FormatJSON {
+		return clioutput.WriteJSON(out, entries)
 	}
-	if err := protojson.Unmarshal(encoded, entry); err != nil {
-		return fmt.Errorf("decode entry: %w", err)
+	for _, e := range entries {
+		if _, err := fmt.Fprintf(out, "%s %q applied\n", e.Kind, e.Name); err != nil {
+			return err
+		}
+		if key := e.generatedKey(); key != "" {
+			if _, err := fmt.Fprintf(out, "key: %s\n", key); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
-func writeDeleted(out io.Writer, format clioutput.Format, kind, name string) error {
-	if format == clioutput.FormatJSON {
-		return clioutput.WriteJSON(out, map[string]string{"name": name, "status": "deleted"})
-	}
-	_, err := fmt.Fprintf(out, "%s %q deleted\n", kind, name)
-	return err
-}
-
-func writeModelsTable(out io.Writer, models []*apiv1.Model) error {
+func writeTable(out io.Writer, entries []entry) error {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "NAME\tSOURCE\tREVISION"); err != nil {
+	if _, err := fmt.Fprintln(w, "KIND\tNAME\tSOURCE\tREVISION"); err != nil {
 		return err
 	}
-	for _, model := range models {
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", model.GetName(), model.GetSource(), model.GetRevision()); err != nil {
-			return err
-		}
-	}
-	return w.Flush()
-}
-
-func writeResourcesTable(out io.Writer, resources []*apiv1.CatalogResource) error {
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "KIND\tID\tSOURCE\tREVISION"); err != nil {
-		return err
-	}
-	for _, resource := range resources {
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", resource.GetKind(), resource.GetId(), resource.GetSource(), resource.GetRevision()); err != nil {
-			return err
-		}
-	}
-	return w.Flush()
-}
-
-func writeMCPServersTable(out io.Writer, servers []*apiv1.MCPServer) error {
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "NAME\tSERVERS\tSOURCE"); err != nil {
-		return err
-	}
-	for _, server := range servers {
-		var names, sources []string
-		for _, target := range server.GetServers() {
-			names = append(names, target.GetName())
-			if source := target.GetSource(); source != "" && !slices.Contains(sources, source) {
-				sources = append(sources, source)
-			}
-		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", server.GetName(), strings.Join(names, ","), strings.Join(sources, ",")); err != nil {
+	for _, e := range entries {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Kind, e.Name, strings.Join(e.sources(), ","), e.Revision); err != nil {
 			return err
 		}
 	}

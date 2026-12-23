@@ -194,40 +194,67 @@ func TestListMCPServersGroupsTargetsIntoEntries(t *testing.T) {
 	})
 }
 
-func TestCatalogResourcesPassThroughToTheGateway(t *testing.T) {
-	t.Run("Given resources of several kinds, when every kind is listed, assert that models and single entries' policies are left out", func(t *testing.T) {
+func TestEntriesPassThroughToTheGateway(t *testing.T) {
+	t.Run("Given resources of several kinds, when every kind is listed, assert that each is named by its catalog kind and models and single servers' policies are left out", func(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
-		fixture.gateway.store(catalog.KindVirtualModel, "database", map[string]any{"name": "smart"})
+		fixture.gateway.store(catalog.KindVirtualModel, "database", map[string]any{"name": "smart", "routing": "x"})
 		fixture.gateway.storeID(catalog.KindModelPolicy, "localRateLimit", "file", []any{map[string]any{"maxTokens": 1.0}})
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "authorization", "database", map[string]any{})
 		fixture.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:authorization", "database", map[string]any{})
 
-		resources, err := fixture.service.ListResources(fixture.ctx, "")
+		entries, err := fixture.service.ListEntries(fixture.ctx, "")
 
 		require.NoError(t, err)
-		require.Equal(t, []catalog.Resource{
-			{Kind: catalog.KindVirtualModel, ID: "smart", Value: map[string]any{"name": "smart"}, Source: "database", Revision: "1"},
-			{Kind: catalog.KindModelPolicy, ID: "localRateLimit", Value: []any{map[string]any{"maxTokens": 1.0}}, Source: "file", Revision: "1"},
-			{Kind: catalog.KindMCPPolicy, ID: "authorization", Value: map[string]any{}, Source: "database", Revision: "1"},
-		}, resources)
+		require.Equal(t, []catalog.Entry{
+			{Kind: "VirtualModel", Name: "smart", Spec: map[string]any{"routing": "x"}, Source: "database", Revision: "1"},
+			{Kind: "ModelPolicy", Name: "localRateLimit", Spec: []any{map[string]any{"maxTokens": 1.0}}, Source: "file", Revision: "1"},
+			{Kind: "MCPServerPolicy", Name: "authorization", Spec: map[string]any{}, Source: "database", Revision: "1"},
+		}, entries)
 	})
 
-	for _, scenario := range []struct{ name, kind, id, wantID string }{
-		{"a policy with its name", catalog.KindModelPolicy, "authorization", "authorization"},
-		{"a virtual model without an id", catalog.KindVirtualModel, "", "smart"},
-		{"a key without an id", catalog.KindAPIKey, "", "generated-id"},
-		{"a key with its id", catalog.KindAPIKey, "key-1", "key-1"},
+	spec := map[string]any{"a": "b"}
+	for _, scenario := range []struct {
+		name        string
+		entry       catalog.Entry
+		gatewayKind string
+		wantID      string
+		wantValue   map[string]any
+	}{
+		{"a policy", catalog.Entry{Kind: "ModelPolicy", Name: "authorization", Spec: spec}, catalog.KindModelPolicy, "authorization", spec},
+		{"a policy for every MCP server", catalog.Entry{Kind: "MCPServerPolicy", Name: "authorization", Spec: spec}, catalog.KindMCPPolicy, "authorization", spec},
+		{"a virtual model", catalog.Entry{Kind: "VirtualModel", Name: "smart", Spec: spec}, catalog.KindVirtualModel, "smart", map[string]any{"name": "smart", "a": "b"}},
+		{"a provider", catalog.Entry{Kind: "ModelProvider", Name: "openai", Spec: spec}, catalog.KindProvider, "openai", map[string]any{"name": "openai", "a": "b"}},
+		{"a new key", catalog.Entry{Kind: "ModelAPIKey", Spec: spec}, catalog.KindAPIKey, "generated-id", spec},
+		{"an existing key", catalog.Entry{Kind: "ModelAPIKey", Name: "key-1", Spec: spec}, catalog.KindAPIKey, "key-1", spec},
+		{"the model catalog", catalog.Entry{Kind: "ModelCatalog", Name: "default", Spec: spec}, catalog.KindModelCatalog, "default", spec},
 	} {
-		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that it is stored and returned under the id the gateway uses", func(t *testing.T) {
+		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that the gateway stores it in its own form and the caller gets the entry back", func(t *testing.T) {
 			fixture := newFixture(t)
-			value := map[string]any{"name": "smart"}
 
-			stored, err := fixture.service.ApplyResource(fixture.ctx, scenario.kind, scenario.id, value)
+			stored, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry)
 
 			require.NoError(t, err)
-			require.Equal(t, scenario.wantID, stored.ID)
-			require.Equal(t, map[string]map[string]any{scenario.wantID: value}, fixture.gateway.values(scenario.kind))
+			require.Equal(t, map[string]map[string]any{scenario.wantID: scenario.wantValue}, fixture.gateway.values(scenario.gatewayKind))
+			require.Equal(t, &catalog.Entry{Kind: scenario.entry.Kind, Name: scenario.wantID, Spec: spec, Source: "database", Revision: "1"}, stored)
+		})
+	}
+
+	for _, scenario := range []struct {
+		name  string
+		entry catalog.Entry
+	}{
+		{"a virtual model whose spec sets a name", catalog.Entry{Kind: "VirtualModel", Name: "smart", Spec: map[string]any{"name": "other"}}},
+		{"a provider whose spec is a list", catalog.Entry{Kind: "ModelProvider", Name: "openai", Spec: []any{}}},
+		{"a gateway kind", catalog.Entry{Kind: "traffic.route", Name: "x", Spec: spec}},
+	} {
+		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that it is refused before the gateway is called", func(t *testing.T) {
+			fixture := newFixture(t)
+
+			_, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry)
+
+			require.Equal(t, serviceerrors.CodeInvalidArgument, serviceerrors.CodeOf(err))
+			require.Empty(t, fixture.gateway.calls)
 		})
 	}
 }
@@ -284,16 +311,16 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			return s.ApplyMCPServer(ctx, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{{Name: "weather"}}})
 		}},
 		{"an MCP server is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error { return s.DeleteMCPServer(ctx, "tools") }},
-		{"catalog resources are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ListResources(ctx, "")
+		{"other entries are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ListEntries(ctx, "")
 			return err
 		}},
-		{"a catalog resource is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ApplyResource(ctx, catalog.KindProvider, "", map[string]any{"name": "openai"})
+		{"another entry is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "ModelProvider", Name: "openai", Spec: map[string]any{}})
 			return err
 		}},
-		{"a catalog resource is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.DeleteResource(ctx, catalog.KindModelPolicy, "authorization")
+		{"another entry is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			return s.DeleteEntry(ctx, "ModelPolicy", "authorization")
 		}},
 	}
 	for _, operation := range operations {
@@ -387,6 +414,8 @@ func resourceID(kind string, value map[string]any) string {
 		return endpoint
 	case catalog.KindAPIKey:
 		return "generated-id"
+	case catalog.KindModelCatalog:
+		return "default"
 	}
 	return name
 }

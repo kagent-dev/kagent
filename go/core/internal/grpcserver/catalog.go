@@ -103,13 +103,13 @@ func (s *catalogServer) DeleteMCPServer(ctx context.Context, request *apiv1.Dele
 }
 
 func (s *catalogServer) ListCatalogResources(ctx context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
-	resources, err := s.service.ListResources(ctx, request.GetKind())
+	entries, err := s.service.ListEntries(ctx, request.GetKind())
 	if err != nil {
 		return nil, err
 	}
-	response := &apiv1.ListCatalogResourcesResponse{Resources: make([]*apiv1.CatalogResource, 0, len(resources))}
-	for _, resource := range resources {
-		encoded, err := catalogResource(resource)
+	response := &apiv1.ListCatalogResourcesResponse{Resources: make([]*apiv1.CatalogResource, 0, len(entries))}
+	for _, entry := range entries {
+		encoded, err := catalogResource(entry)
 		if err != nil {
 			return nil, err
 		}
@@ -120,7 +120,7 @@ func (s *catalogServer) ListCatalogResources(ctx context.Context, request *apiv1
 
 func (s *catalogServer) ApplyCatalogResource(ctx context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
 	resource := request.GetResource()
-	stored, err := s.service.ApplyResource(ctx, resource.GetKind(), resource.GetId(), resource.GetValue().AsInterface())
+	stored, err := s.service.ApplyEntry(ctx, gatewaycatalog.Entry{Kind: resource.GetKind(), Name: resource.GetName(), Spec: resource.GetSpec().AsInterface()})
 	if err != nil {
 		return nil, err
 	}
@@ -132,18 +132,18 @@ func (s *catalogServer) ApplyCatalogResource(ctx context.Context, request *apiv1
 }
 
 func (s *catalogServer) DeleteCatalogResource(ctx context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
-	if err := s.service.DeleteResource(ctx, request.GetKind(), request.GetId()); err != nil {
+	if err := s.service.DeleteEntry(ctx, request.GetKind(), request.GetName()); err != nil {
 		return nil, err
 	}
 	return &apiv1.DeleteCatalogResourceResponse{}, nil
 }
 
-func catalogResource(resource gatewaycatalog.Resource) (*apiv1.CatalogResource, error) {
-	value, err := structpb.NewValue(resource.Value)
+func catalogResource(entry gatewaycatalog.Entry) (*apiv1.CatalogResource, error) {
+	spec, err := structpb.NewValue(entry.Spec)
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to encode catalog resource", err)
 	}
-	return &apiv1.CatalogResource{Kind: resource.Kind, Id: resource.ID, Value: value, Source: resource.Source, Revision: resource.Revision}, nil
+	return &apiv1.CatalogResource{Kind: entry.Kind, Name: entry.Name, Spec: spec, Source: entry.Source, Revision: entry.Revision}, nil
 }
 
 // gatewaySpec encodes the gateway's own configuration, which kagent passes through.

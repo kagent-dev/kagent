@@ -15,14 +15,11 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
-// Resource types of the catalog in authorization decisions. The catalog is not
-// namespaced.
+// Resource types of the catalog in authorization decisions: the entry's kind. The
+// catalog is not namespaced.
 const (
 	modelResource     = "Model"
 	mcpServerResource = "MCPServer"
-	// catalogResource names every other kind. A decision's resource name is
-	// "<kind>/<id>", or the kind alone when the gateway has yet to assign the id.
-	catalogResource = "CatalogResource"
 )
 
 // Gateway is the gateway's configuration API.
@@ -204,64 +201,75 @@ func (s *Service) DeleteMCPServer(ctx context.Context, name string) error {
 	return nil
 }
 
-// ListResources lists the resources of one kind, or of every kind when it is empty.
-// The policies of single MCP entries are left out: ListMCPServers returns them.
-func (s *Service) ListResources(ctx context.Context, kind string) ([]catalog.Resource, error) {
-	gateway, err := s.authorized(ctx, auth.VerbList, auth.Resource{Type: catalogResource, Name: kind})
-	if err != nil {
-		return nil, err
-	}
-	kinds := catalog.ResourceKinds
+// ListEntries lists the entries of one kind, or of every kind but Model and
+// MCPServer when it is empty.
+func (s *Service) ListEntries(ctx context.Context, kind string) ([]catalog.Entry, error) {
+	kinds := catalog.EntryKinds()
 	if kind != "" {
 		kinds = []string{kind}
 	}
-	var result []catalog.Resource
+	var result []catalog.Entry
 	for _, kind := range kinds {
-		resources, err := gateway.List(ctx, kind)
+		gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbList, kind, "")
 		if err != nil {
-			return nil, gatewayError(fmt.Sprintf("list catalog %s resources", kind), err)
+			return nil, err
 		}
-		result = append(result, slices.DeleteFunc(resources, catalog.IsEntryPolicy)...)
+		resources, err := gateway.List(ctx, gatewayKind)
+		if err != nil {
+			return nil, gatewayError("list catalog "+kind, err)
+		}
+		entries, err := catalog.Entries(kind, resources)
+		if err != nil {
+			return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
+		}
+		result = append(result, entries...)
 	}
 	return result, nil
 }
 
-// ApplyResource creates the resource or replaces the one with its id, and returns
-// it as the gateway stored it. Without an id the gateway takes the id from the
-// value, or generates one for a key.
-func (s *Service) ApplyResource(ctx context.Context, kind, id string, value any) (*catalog.Resource, error) {
-	gateway, err := s.authorized(ctx, auth.VerbUpdate, auth.Resource{Type: catalogResource, Name: resourceName(kind, id)})
+// ApplyEntry creates the entry or replaces the one with its name, and returns it as
+// the gateway stored it. The gateway names a new ModelAPIKey.
+func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog.Entry, error) {
+	gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbUpdate, entry.Kind, entry.Name)
 	if err != nil {
 		return nil, err
 	}
+	id, value, err := catalog.EntryValue(entry)
+	if err != nil {
+		return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
+	}
 	var stored []catalog.Resource
 	if id == "" {
-		stored, err = gateway.Put(ctx, kind, []any{value})
+		stored, err = gateway.Put(ctx, gatewayKind, []any{value})
 	} else {
-		stored, err = gateway.PutID(ctx, kind, id, value)
+		stored, err = gateway.PutID(ctx, gatewayKind, id, value)
 	}
 	if err != nil {
-		return nil, gatewayError("apply catalog resource "+resourceName(kind, id), err)
+		return nil, gatewayError(fmt.Sprintf("apply catalog %s %q", entry.Kind, entry.Name), err)
 	}
-	if len(stored) != 1 {
-		return nil, serviceerrors.NewInternal("Failed to apply catalog resource", fmt.Errorf("the gateway returned %d resources for one %s", len(stored), kind))
+	entries, err := catalog.Entries(entry.Kind, stored)
+	if err != nil || len(entries) != 1 {
+		return nil, serviceerrors.NewInternal("Failed to read the applied catalog entry", errors.Join(err, fmt.Errorf("the gateway returned %d entries for one %s", len(entries), entry.Kind)))
 	}
-	return &stored[0], nil
+	return &entries[0], nil
 }
 
-func (s *Service) DeleteResource(ctx context.Context, kind, id string) error {
-	gateway, err := s.authorized(ctx, auth.VerbDelete, auth.Resource{Type: catalogResource, Name: resourceName(kind, id)})
+func (s *Service) DeleteEntry(ctx context.Context, kind, name string) error {
+	gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbDelete, kind, name)
 	if err != nil {
 		return err
 	}
-	return gatewayError("delete catalog resource "+resourceName(kind, id), gateway.Delete(ctx, kind, id))
+	// The gateway's id of every kind of entry is its name.
+	return gatewayError(fmt.Sprintf("delete catalog %s %q", kind, name), gateway.Delete(ctx, gatewayKind, name))
 }
 
-func resourceName(kind, id string) string {
-	if id == "" {
-		return kind
+func (s *Service) authorizedEntry(ctx context.Context, verb auth.Verb, kind, name string) (Gateway, string, error) {
+	gatewayKind, err := catalog.GatewayKind(kind)
+	if err != nil {
+		return nil, "", serviceerrors.NewInvalidArgument(err.Error(), err)
 	}
-	return kind + "/" + id
+	gateway, err := s.authorized(ctx, verb, auth.Resource{Type: kind, Name: name})
+	return gateway, gatewayKind, err
 }
 
 // deleteSettings deletes the entry's settings and reports whether it had any.
