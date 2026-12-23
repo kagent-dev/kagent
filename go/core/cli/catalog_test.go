@@ -97,7 +97,7 @@ func TestModelCommands(t *testing.T) {
 func TestMCPServerCommands(t *testing.T) {
 	t.Run("Given an MCP server file in YAML, when it is applied, assert that the server receives the entry, its servers and its settings", func(t *testing.T) {
 		server, endpoint := newCatalogTestServer(t)
-		file := writeEntryFile(t, "tools.yaml", "name: tools\nservers:\n  - name: weather\n    spec:\n      mcp:\n        host: http://weather.tools.svc/mcp\n  - name: notes\n    spec:\n      mcp: {host: http://notes.tools.svc/mcp}\n      policies: {backendAuth: {key: {file: /run/catalog-secrets/NOTES_KEY}}}\nsettings:\n  prefixMode: always\n")
+		file := writeEntryFile(t, "tools.yaml", "name: tools\nservers:\n  - name: weather\n    spec:\n      mcp:\n        host: http://weather.tools.svc/mcp\n  - name: notes\n    spec:\n      mcp: {host: http://notes.tools.svc/mcp}\n      policies: {backendAuth: {key: {file: /run/catalog-secrets/NOTES_KEY}}}\nsettings:\n  prefixMode: always\npolicies:\n  authorization: {rules: [\"true\"]}\n")
 
 		out, err := runCatalogCLI(t, endpoint, nil, "mcpserver", "apply", "-f", file)
 
@@ -113,6 +113,7 @@ func TestMCPServerCommands(t *testing.T) {
 				})},
 			},
 			Settings: catalogStruct(t, map[string]any{"prefixMode": "always"}),
+			Policies: catalogStruct(t, map[string]any{"authorization": map[string]any{"rules": []any{"true"}}}),
 		}, server.appliedMCPServer))
 	})
 
@@ -148,6 +149,52 @@ func TestMCPServerCommands(t *testing.T) {
 	})
 }
 
+func TestCatalogCommands(t *testing.T) {
+	t.Run("Given a policy file whose value is a list, when it is applied, assert that the server receives the kind, the id and the list", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+		file := writeEntryFile(t, "policy.yaml", "kind: llm.policy\nid: localRateLimit\nvalue:\n  - maxTokens: 1\n")
+
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "apply", "-f", file)
+
+		require.NoError(t, err)
+		require.Equal(t, "llm.policy \"localRateLimit\" applied\n", out)
+		value, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
+		require.NoError(t, err)
+		require.True(t, proto.Equal(&apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value}, server.appliedResource))
+	})
+
+	t.Run("Given a server that generates a key, when a key is applied without one, assert that the id and the key are printed", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+		server.storedResource = &apiv1.CatalogResource{Kind: "llm.apiKey", Id: "key-1", Value: structpb.NewStructValue(catalogStruct(t, map[string]any{"key": "generated"}))}
+
+		out, err := runCatalogCLI(t, endpoint, strings.NewReader(`{"kind":"llm.apiKey","value":{"metadata":{"team":"a"}}}`), "catalog", "apply", "-f", "-")
+
+		require.NoError(t, err)
+		require.Equal(t, "llm.apiKey \"key-1\" applied\nkey: generated\n", out)
+	})
+
+	t.Run("Given a server with a virtual model, when that kind is listed, assert that the server receives the kind and the table names the resource", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+		server.storedResource = &apiv1.CatalogResource{Kind: "llm.virtualModel", Id: "smart", Source: "database", Revision: "2"}
+
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "list", "llm.virtualModel")
+
+		require.NoError(t, err)
+		require.Equal(t, "llm.virtualModel", server.listedKind)
+		require.Equal(t, [][]string{{"KIND", "ID", "SOURCE", "REVISION"}, {"llm.virtualModel", "smart", "database", "2"}}, tableRows(out))
+	})
+
+	t.Run("Given a server, when a resource is deleted by kind and id, assert that the server receives both", func(t *testing.T) {
+		server, endpoint := newCatalogTestServer(t)
+
+		out, err := runCatalogCLI(t, endpoint, nil, "catalog", "delete", "llm.virtualModel", "smart")
+
+		require.NoError(t, err)
+		require.Equal(t, "llm.virtualModel \"smart\" deleted\n", out)
+		require.Equal(t, []string{"llm.virtualModel/smart"}, server.deletedResources)
+	})
+}
+
 type catalogTestServer struct {
 	apiv1.UnimplementedCatalogServiceServer
 	models            []*apiv1.Model
@@ -157,6 +204,10 @@ type catalogTestServer struct {
 	deletedModels     []string
 	deletedMCPServers []string
 	applyErr          error
+	storedResource    *apiv1.CatalogResource
+	appliedResource   *apiv1.CatalogResource
+	listedKind        string
+	deletedResources  []string
 }
 
 func newCatalogTestServer(t *testing.T) (*catalogTestServer, string) {
@@ -237,4 +288,23 @@ func (s *catalogTestServer) ApplyMCPServer(_ context.Context, request *apiv1.App
 func (s *catalogTestServer) DeleteMCPServer(_ context.Context, request *apiv1.DeleteMCPServerRequest) (*apiv1.DeleteMCPServerResponse, error) {
 	s.deletedMCPServers = append(s.deletedMCPServers, request.GetName())
 	return &apiv1.DeleteMCPServerResponse{}, nil
+}
+
+func (s *catalogTestServer) ListCatalogResources(_ context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
+	s.listedKind = request.GetKind()
+	return &apiv1.ListCatalogResourcesResponse{Resources: []*apiv1.CatalogResource{s.storedResource}}, nil
+}
+
+func (s *catalogTestServer) ApplyCatalogResource(_ context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
+	s.appliedResource = request.GetResource()
+	stored := s.storedResource
+	if stored == nil {
+		stored = request.GetResource()
+	}
+	return &apiv1.ApplyCatalogResourceResponse{Resource: stored}, nil
+}
+
+func (s *catalogTestServer) DeleteCatalogResource(_ context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
+	s.deletedResources = append(s.deletedResources, request.GetKind()+"/"+request.GetId())
+	return &apiv1.DeleteCatalogResourceResponse{}, nil
 }

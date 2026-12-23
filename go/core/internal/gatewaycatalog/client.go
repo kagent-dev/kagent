@@ -23,9 +23,15 @@ import (
 
 // Resource kinds of the gateway's configuration API.
 const (
-	KindModel       = "llm.model"
-	KindMCPTarget   = "mcp.target"
-	KindMCPSettings = "mcp.settings"
+	KindModel        = "llm.model"
+	KindProvider     = "llm.provider"
+	KindVirtualModel = "llm.virtualModel"
+	KindModelPolicy  = "llm.policy"
+	KindAPIKey       = "llm.apiKey"
+	KindMCPTarget    = "mcp.target"
+	KindMCPSettings  = "mcp.settings"
+	KindMCPPolicy    = "mcp.policy"
+	KindModelCatalog = "modelCatalog"
 )
 
 const (
@@ -41,8 +47,9 @@ type Resource struct {
 	Kind string
 	// ID addresses the resource in a delete. The gateway derives it from the value.
 	ID string
-	// Value is the gateway's own configuration for the resource.
-	Value map[string]any
+	// Value is the gateway's own configuration for the resource. It is an object,
+	// except that a policy may be a list or null.
+	Value any
 	// Source is "file" or "database". Only database resources can be changed.
 	Source string
 	// Revision is the gateway's revision of the resource, or empty.
@@ -58,6 +65,13 @@ type Error struct {
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("gateway responded %d: %s", e.StatusCode, e.Message)
+}
+
+// field returns a string field of the resource's value, or "".
+func (r Resource) field(key string) string {
+	value, _ := r.Value.(map[string]any)
+	text, _ := value[key].(string)
+	return text
 }
 
 // StatusCode returns the HTTP status of a gateway refusal, or 0 when err is not one,
@@ -112,16 +126,40 @@ func (c *Client) List(ctx context.Context, kind string) ([]Resource, error) {
 
 // Put creates each value as a resource of the kind, or replaces the resource with
 // the same id. The gateway takes the id from the value, and leaves the kind's
-// other resources as they are.
-func (c *Client) Put(ctx context.Context, kind string, values []map[string]any) error {
-	body, err := encodeValues(values)
+// other resources as they are. A key is always created, under an id the gateway
+// generates. Put returns the resources as the gateway stored them.
+func (c *Client) Put(ctx context.Context, kind string, values []any) ([]Resource, error) {
+	list := wireValueList{Resources: make([]wireValue, 0, len(values))}
+	for _, value := range values {
+		list.Resources = append(list.Resources, wireValue{Value: value})
+	}
+	return c.put(ctx, kind, "", list)
+}
+
+// PutID replaces the resource with the id. It also creates a policy, whose id the
+// gateway cannot take from the value; any other kind must exist.
+func (c *Client) PutID(ctx context.Context, kind, id string, value any) ([]Resource, error) {
+	if id == "" {
+		// Without an id the request would address the kind's whole collection.
+		return nil, fmt.Errorf("failed to apply gateway %s resource: the resource has no id", kind)
+	}
+	return c.put(ctx, kind, id, wireValue{Value: value})
+}
+
+func (c *Client) put(ctx context.Context, kind, id string, request any) ([]Resource, error) {
+	body, err := json.Marshal(request)
 	if err != nil {
-		return fmt.Errorf("failed to encode gateway %s resources: %w", kind, err)
+		return nil, fmt.Errorf("failed to encode gateway %s resources: %w", kind, err)
 	}
-	if _, err := c.do(ctx, http.MethodPut, c.resourceURL(kind, ""), body); err != nil {
-		return fmt.Errorf("failed to apply gateway %s resources: %w", kind, err)
+	response, err := c.do(ctx, http.MethodPut, c.resourceURL(kind, id), body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to apply gateway %s resources: %w", kind, err)
 	}
-	return nil
+	resources, err := decodeResources(response)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode applied gateway %s resources: %w", kind, err)
+	}
+	return resources, nil
 }
 
 // Delete removes one resource by the id the gateway listed it with.
@@ -217,11 +255,11 @@ func errorFromResponse(response *http.Response) *Error {
 // wireResource is a resource as the gateway lists it. Fields that kagent does not
 // use, such as uid and the timestamps, are not decoded.
 type wireResource struct {
-	Kind     string         `json:"kind"`
-	ID       string         `json:"id"`
-	Value    map[string]any `json:"value"`
-	Source   string         `json:"source"`
-	Revision *int64         `json:"revision"`
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Value    any    `json:"value"`
+	Source   string `json:"source"`
+	Revision *int64 `json:"revision"`
 }
 
 type wireResourceList struct {
@@ -253,17 +291,9 @@ func revisionText(revision *int64) string {
 }
 
 type wireValue struct {
-	Value map[string]any `json:"value"`
+	Value any `json:"value"`
 }
 
 type wireValueList struct {
 	Resources []wireValue `json:"resources"`
-}
-
-func encodeValues(values []map[string]any) ([]byte, error) {
-	list := wireValueList{Resources: make([]wireValue, 0, len(values))}
-	for _, value := range values {
-		list.Resources = append(list.Resources, wireValue{Value: value})
-	}
-	return json.Marshal(list)
 }

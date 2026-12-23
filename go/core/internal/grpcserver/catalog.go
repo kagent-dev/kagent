@@ -67,6 +67,11 @@ func (s *catalogServer) ListMCPServers(ctx context.Context, _ *apiv1.ListMCPServ
 				return nil, err
 			}
 		}
+		if server.Policies != nil {
+			if entry.Policies, err = gatewaySpec(server.Policies); err != nil {
+				return nil, err
+			}
+		}
 		response.McpServers = append(response.McpServers, entry)
 	}
 	return response, nil
@@ -74,8 +79,8 @@ func (s *catalogServer) ListMCPServers(ctx context.Context, _ *apiv1.ListMCPServ
 
 func (s *catalogServer) ApplyMCPServer(ctx context.Context, request *apiv1.ApplyMCPServerRequest) (*apiv1.ApplyMCPServerResponse, error) {
 	entry := request.GetMcpServer()
-	server := gatewaycatalog.MCPServer{Name: entry.GetName(), Servers: make([]gatewaycatalog.MCPTarget, 0, len(entry.GetServers()))}
-	applied := &apiv1.MCPServer{Name: entry.GetName(), Settings: entry.GetSettings()}
+	server := gatewaycatalog.MCPServer{Name: entry.GetName(), Servers: make([]gatewaycatalog.MCPTarget, 0, len(entry.GetServers())), Policies: entry.GetPolicies().AsMap()}
+	applied := &apiv1.MCPServer{Name: entry.GetName(), Settings: entry.GetSettings(), Policies: entry.GetPolicies()}
 	for _, target := range entry.GetServers() {
 		server.Servers = append(server.Servers, gatewaycatalog.MCPTarget{Name: target.GetName(), Spec: target.GetSpec().AsMap()})
 		applied.Servers = append(applied.Servers, &apiv1.MCPServerTarget{Name: target.GetName(), Spec: target.GetSpec()})
@@ -95,6 +100,50 @@ func (s *catalogServer) DeleteMCPServer(ctx context.Context, request *apiv1.Dele
 		return nil, err
 	}
 	return &apiv1.DeleteMCPServerResponse{}, nil
+}
+
+func (s *catalogServer) ListCatalogResources(ctx context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
+	resources, err := s.service.ListResources(ctx, request.GetKind())
+	if err != nil {
+		return nil, err
+	}
+	response := &apiv1.ListCatalogResourcesResponse{Resources: make([]*apiv1.CatalogResource, 0, len(resources))}
+	for _, resource := range resources {
+		encoded, err := catalogResource(resource)
+		if err != nil {
+			return nil, err
+		}
+		response.Resources = append(response.Resources, encoded)
+	}
+	return response, nil
+}
+
+func (s *catalogServer) ApplyCatalogResource(ctx context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
+	resource := request.GetResource()
+	stored, err := s.service.ApplyResource(ctx, resource.GetKind(), resource.GetId(), resource.GetValue().AsInterface())
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := catalogResource(*stored)
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.ApplyCatalogResourceResponse{Resource: encoded}, nil
+}
+
+func (s *catalogServer) DeleteCatalogResource(ctx context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
+	if err := s.service.DeleteResource(ctx, request.GetKind(), request.GetId()); err != nil {
+		return nil, err
+	}
+	return &apiv1.DeleteCatalogResourceResponse{}, nil
+}
+
+func catalogResource(resource gatewaycatalog.Resource) (*apiv1.CatalogResource, error) {
+	value, err := structpb.NewValue(resource.Value)
+	if err != nil {
+		return nil, serviceerrors.NewInternal("Failed to encode catalog resource", err)
+	}
+	return &apiv1.CatalogResource{Kind: resource.Kind, Id: resource.ID, Value: value, Source: resource.Source, Revision: resource.Revision}, nil
 }
 
 // gatewaySpec encodes the gateway's own configuration, which kagent passes through.

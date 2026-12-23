@@ -117,7 +117,14 @@ server behind it. Servers of the entry that the file does not list are deleted:
         mcp:
           host: http://weather.tools.svc/mcp
   settings:
-    prefixMode: always`,
+    prefixMode: always
+  policies:
+    authorization:
+      rules:
+        - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
+
+The policies apply to every server of the entry. This one admits only agents in
+the namespace team-a. Settings and policies that the file leaves out are deleted.`,
 			func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error {
 				server := &apiv1.MCPServer{}
 				if err := decodeEntry(data, server); err != nil {
@@ -141,6 +148,99 @@ server behind it. Servers of the entry that the file does not list are deleted:
 						return fmt.Errorf("delete catalog MCP server %q: %w", args[0], err)
 					}
 					return writeDeleted(cmd.OutOrStdout(), format, "mcpserver", args[0])
+				})
+			},
+		},
+	)
+	return cmd
+}
+
+// NewCatalogCmd constructs the commands for the rest of the gateway's model and
+// MCP configuration.
+func NewCatalogCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "catalog", Short: "Manage the shared configuration of the egress gateway's catalog",
+		Long: `Manage the gateway's configuration that models and MCP servers share:
+
+  llm.provider      A provider that models refer to by name
+  llm.virtualModel  A model that routes to other models; an Agent names it like a model
+  llm.policy        A policy for every model, such as authorization
+  llm.apiKey        A key for callers of the models; requires the llm.policy apiKey
+  mcp.policy        A policy for every MCP server
+  modelCatalog      Model prices and limits
+
+Use "kagent model" and "kagent mcpserver" for the models and MCP servers themselves.`,
+	}
+	cmd.AddCommand(
+		&cobra.Command{
+			Use: "list [KIND]", Short: "List the resources of one kind, or of every kind", Args: cobra.MaximumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				request := &apiv1.ListCatalogResourcesRequest{}
+				if len(args) == 1 {
+					request.Kind = args[0]
+				}
+				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
+					response, err := c.ListCatalogResources(ctx, request)
+					if err != nil {
+						return err
+					}
+					if format == clioutput.FormatJSON {
+						return clioutput.WriteProto(cmd.OutOrStdout(), response)
+					}
+					return writeResourcesTable(cmd.OutOrStdout(), response.GetResources())
+				})
+			},
+		},
+		newApplyCmd("Create or replace a catalog resource from a YAML or JSON file", `The file names the kind and carries the gateway's own configuration:
+
+  kind: llm.virtualModel
+  value:
+    name: smart
+    routing:
+      weighted:
+        targets:
+          - model: gpt-5
+            weight: 1
+
+A policy also needs an id, the policy's name:
+
+  kind: llm.policy
+  id: authorization
+  value:
+    rules:
+      - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
+
+An llm.apiKey without an id creates a key. When the value has no key, the gateway
+generates one and it is printed once; it cannot be read again.`,
+			func(ctx context.Context, cmd *cobra.Command, c *client.CatalogClient, format clioutput.Format, data []byte) error {
+				resource := &apiv1.CatalogResource{}
+				if err := decodeEntry(data, resource); err != nil {
+					return err
+				}
+				response, err := c.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: resource})
+				if err != nil {
+					return fmt.Errorf("apply catalog resource: %w", err)
+				}
+				applied := response.GetResource()
+				if format == clioutput.FormatJSON {
+					return clioutput.WriteProto(cmd.OutOrStdout(), applied)
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %q applied\n", applied.GetKind(), applied.GetId()); err != nil {
+					return err
+				}
+				if key := applied.GetValue().GetStructValue().GetFields()["key"].GetStringValue(); applied.GetKind() == "llm.apiKey" && key != "" {
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "key: %s\n", key)
+				}
+				return err
+			}),
+		&cobra.Command{
+			Use: "delete KIND ID", Short: "Delete a catalog resource by the id it is listed with", Args: cobra.ExactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return withClient(cmd, func(ctx context.Context, c *client.CatalogClient, format clioutput.Format) error {
+					if _, err := c.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: args[0], Id: args[1]}); err != nil {
+						return fmt.Errorf("delete catalog resource %s/%s: %w", args[0], args[1], err)
+					}
+					return writeDeleted(cmd.OutOrStdout(), format, args[0], args[1])
 				})
 			},
 		},
@@ -240,6 +340,19 @@ func writeModelsTable(out io.Writer, models []*apiv1.Model) error {
 	}
 	for _, model := range models {
 		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", model.GetName(), model.GetSource(), model.GetRevision()); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
+func writeResourcesTable(out io.Writer, resources []*apiv1.CatalogResource) error {
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(w, "KIND\tID\tSOURCE\tREVISION"); err != nil {
+		return err
+	}
+	for _, resource := range resources {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", resource.GetKind(), resource.GetId(), resource.GetSource(), resource.GetRevision()); err != nil {
 			return err
 		}
 	}

@@ -102,13 +102,22 @@ func TestMCPServersFromResources(t *testing.T) {
 		{ID: "/tools/mcp", Value: map[string]any{"endpoint": "/tools/mcp", "prefixMode": "always"}},
 		{ID: "/unused/mcp", Value: map[string]any{"endpoint": "/unused/mcp", "failureMode": "failOpen"}},
 	}
+	policies := []Resource{
+		{Kind: KindMCPPolicy, ID: "/tools/mcp:authorization", Value: map[string]any{"rules": []any{"true"}}},
+		{Kind: KindMCPPolicy, ID: "/tools/mcp:localRateLimit", Value: []any{map[string]any{"maxTokens": 1.0}}},
+		{Kind: KindMCPPolicy, ID: "/unused/mcp:authorization", Value: map[string]any{}},
+		{Kind: KindMCPPolicy, ID: "authorization", Value: map[string]any{"rules": []any{"false"}}},
+	}
 
-	t.Run("Given targets at two entries and at a path that is no entry's, when they are grouped, assert that each entry holds its own targets and settings", func(t *testing.T) {
-		servers := MCPServers(targets, settings)
+	t.Run("Given targets at two entries and at a path that is no entry's, when they are grouped, assert that each entry holds its own targets, settings and policies", func(t *testing.T) {
+		servers := MCPServers(targets, settings, policies)
 
 		require.Equal(t, []MCPServer{
 			{Name: "github", Servers: []MCPTarget{{Name: "github", Spec: map[string]any{}, Source: "file"}}},
-			{Name: "tools", Settings: map[string]any{"prefixMode": "always"}, Servers: []MCPTarget{
+			{Name: "tools", Settings: map[string]any{"prefixMode": "always"}, Policies: map[string]any{
+				"authorization":  map[string]any{"rules": []any{"true"}},
+				"localRateLimit": []any{map[string]any{"maxTokens": 1.0}},
+			}, Servers: []MCPTarget{
 				{Name: "notes", Spec: map[string]any{}, Source: "database"},
 				{Name: "weather", Spec: map[string]any{"mcp": map[string]any{"host": "http://weather/mcp"}}, Source: "database", Revision: "2"},
 			}},
@@ -132,6 +141,6 @@ func TestMCPServersFromResources(t *testing.T) {
 		require.Equal(t, map[string]any{"name": "weather", "endpoint": "/tools/mcp", "mcp": map[string]any{"host": "http://weather/mcp"}}, targetValue)
 		require.Equal(t, map[string]any{"endpoint": "/tools/mcp", "prefixMode": "always", "failureMode": "failOpen"}, settingsValue)
 		require.Equal(t, []MCPServer{{Name: "tools", Servers: []MCPTarget{target}, Settings: map[string]any{"prefixMode": "always", "failureMode": "failOpen"}}},
-			MCPServers([]Resource{{Value: targetValue}}, []Resource{{Value: settingsValue}}))
+			MCPServers([]Resource{{Value: targetValue}}, []Resource{{Value: settingsValue}}, nil))
 	})
 }

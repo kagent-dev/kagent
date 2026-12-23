@@ -23,7 +23,8 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
 
 `TestGatewayCatalogInteraction` adds a model and an MCP server to the egress
 gateway's catalog through the CLI, runs an Agent that names both in each harness,
-and removes them. It needs an install with the catalog enabled, which is what
+and removes them. `TestGatewayCatalogPolicies` limits an MCP server to one namespace
+and calls it through a virtual model. Both need an install with the catalog enabled, which is what
 `kagent install` does.
 
 `TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into

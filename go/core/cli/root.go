@@ -111,6 +111,7 @@ func Root(opts ...Option) *cobra.Command {
 		sandboxcli.NewCmd(),
 		catalogcli.NewModelCmd(),
 		catalogcli.NewMCPServerCmd(),
+		catalogcli.NewCatalogCmd(),
 		dbcli.NewDBCmd(o.extraMigrations),
 	)
 	return rootCmd

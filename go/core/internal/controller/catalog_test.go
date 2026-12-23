@@ -97,11 +97,12 @@ func TestCatalogPoller(t *testing.T) {
 		{ID: "/github/mcp:github", Value: map[string]any{"name": "github", "endpoint": "/github/mcp"}},
 		{ID: "/mcp:legacy", Value: map[string]any{"name": "legacy", "endpoint": "/mcp"}},
 	}
-	want := CatalogSnapshot{Models: []string{"claude-catalog", "gpt-*"}, MCPServers: []string{"github", "tools"}}
+	virtualModels := []gatewaycatalog.Resource{{ID: "smart", Value: map[string]any{"name": "smart"}, Source: "database"}}
+	want := CatalogSnapshot{Models: []string{"claude-catalog", "gpt-*", "smart"}, MCPServers: []string{"github", "tools"}}
 
-	t.Run("Given a gateway with models and MCP targets, when the catalog is polled, assert that the snapshot holds the model names and one name per MCP entry", func(t *testing.T) {
+	t.Run("Given a gateway with models, a virtual model and MCP targets, when the catalog is polled, assert that the snapshot holds the names of both kinds of model and one name per MCP entry", func(t *testing.T) {
 		fixture := newCatalogPollerFixture(t)
-		fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindMCPTarget: targets}
+		fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindVirtualModel: virtualModels, gatewaycatalog.KindMCPTarget: targets}
 
 		fixture.poller.poll(t.Context())
 
@@ -117,10 +118,10 @@ func TestCatalogPoller(t *testing.T) {
 		require.Empty(t, fixture.snapshots.List())
 	})
 
-	for _, failing := range []string{gatewaycatalog.KindModel, gatewaycatalog.KindMCPTarget} {
+	for _, failing := range []string{gatewaycatalog.KindModel, gatewaycatalog.KindVirtualModel, gatewaycatalog.KindMCPTarget} {
 		t.Run("Given a snapshot from an earlier poll, when listing "+failing+" fails on the next poll, assert that the last snapshot is kept whole", func(t *testing.T) {
 			fixture := newCatalogPollerFixture(t)
-			fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindMCPTarget: targets}
+			fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindVirtualModel: virtualModels, gatewaycatalog.KindMCPTarget: targets}
 			fixture.poller.poll(t.Context())
 			require.Equal(t, []CatalogSnapshot{want}, fixture.snapshots.List())
 			// The half that still answers is now empty; a partial read must not publish it.
@@ -135,7 +136,7 @@ func TestCatalogPoller(t *testing.T) {
 
 	t.Run("Given a snapshot from an earlier poll, when the gateway's catalog is emptied and polled again, assert that the snapshot is replaced by an empty one", func(t *testing.T) {
 		fixture := newCatalogPollerFixture(t)
-		fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindMCPTarget: targets}
+		fixture.gateway.resources = map[string][]gatewaycatalog.Resource{gatewaycatalog.KindModel: models, gatewaycatalog.KindVirtualModel: virtualModels, gatewaycatalog.KindMCPTarget: targets}
 		fixture.poller.poll(t.Context())
 		fixture.gateway.resources = nil
 

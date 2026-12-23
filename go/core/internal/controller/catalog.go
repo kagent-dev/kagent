@@ -25,7 +25,7 @@ const (
 // last read. There is at most one, and none until the first successful read:
 // without a snapshot nothing is known to be missing.
 type CatalogSnapshot struct {
-	// Models are the catalog's model names, which may be patterns. Sorted.
+	// Models are the catalog's model and virtual model names, which may be patterns. Sorted.
 	Models []string
 	// MCPServers are the catalog's MCP entry names. Sorted.
 	MCPServers []string
@@ -33,12 +33,13 @@ type CatalogSnapshot struct {
 
 func (CatalogSnapshot) ResourceName() string { return catalogSnapshotName }
 
-func newCatalogSnapshot(models, targets []gatewaycatalog.Resource) CatalogSnapshot {
+func newCatalogSnapshot(models, virtualModels, targets []gatewaycatalog.Resource) CatalogSnapshot {
 	var snapshot CatalogSnapshot
-	for _, model := range gatewaycatalog.Models(models) {
+	// An Agent names a virtual model like any other.
+	for _, model := range gatewaycatalog.Models(slices.Concat(models, virtualModels)) {
 		snapshot.Models = append(snapshot.Models, model.Name)
 	}
-	for _, server := range gatewaycatalog.MCPServers(targets, nil) {
+	for _, server := range gatewaycatalog.MCPServers(targets, nil, nil) {
 		snapshot.MCPServers = append(snapshot.MCPServers, server.Name)
 	}
 	snapshot.Models = slices.Compact(snapshot.Models)
@@ -129,9 +130,13 @@ func (p *CatalogPoller) read(ctx context.Context) (CatalogSnapshot, error) {
 	if err != nil {
 		return CatalogSnapshot{}, err
 	}
+	virtualModels, err := p.gateway.List(ctx, gatewaycatalog.KindVirtualModel)
+	if err != nil {
+		return CatalogSnapshot{}, err
+	}
 	targets, err := p.gateway.List(ctx, gatewaycatalog.KindMCPTarget)
 	if err != nil {
 		return CatalogSnapshot{}, err
 	}
-	return newCatalogSnapshot(models, targets), nil
+	return newCatalogSnapshot(models, virtualModels, targets), nil
 }

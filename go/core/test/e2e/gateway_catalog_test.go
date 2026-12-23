@@ -44,17 +44,7 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 			applyCatalogEntry(t, target, "model", modelName, map[string]any{
 				"spec": map[string]any{"provider": provider, "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"}},
 			})
-			template := &v1alpha3.AgentTemplate{
-				ObjectMeta: metav1.ObjectMeta{GenerateName: "gateway-catalog-", Namespace: "kagent", Labels: harness.labels()},
-				Spec: v1alpha3.AgentTemplateSpec{
-					ModelConfig:  &v1alpha3.ModelConfigReference{Kind: new(v1alpha3.ModelGroupKind.Kind), Name: modelName},
-					Description:  "Gateway catalog E2E fixture",
-					SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
-					Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
-						Server: v1alpha3.MCPServerReference{Kind: new(v1alpha3.MCPServerGroupKind.Kind), Name: name},
-					}}},
-				},
-			}
+			template := gatewayCatalogTemplate(harness, modelName, name)
 			createAndWaitInteractionTemplate(t, harness, e2efixture.KubeClient(t), template)
 
 			_, _, task := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, e2efixture.MCPPrompt)
@@ -70,18 +60,90 @@ func TestGatewayCatalogInteraction(t *testing.T) {
 	})
 }
 
-// applyCatalogEntry writes an entry with the CLI and deletes it after the test.
-func applyCatalogEntry(t *testing.T, target, kind, name string, entry map[string]any) {
-	t.Helper()
-	binary := kagentCLI(t)
-	run := func(ctx context.Context, args ...string) {
-		runKagentCLI(t, ctx, binary, append([]string{"--api-url", "http://" + target, "--user-id", "e2e", kind}, args...)...)
+// TestGatewayCatalogPolicies covers catalog configuration beyond a model and an
+// upstream server: a virtual model an Agent names, and an MCP entry's policy that
+// admits sandboxes by namespace.
+func TestGatewayCatalogPolicies(t *testing.T) {
+	t.Parallel()
+	t.Run("Given an Agent that names a virtual model and an MCP server limited to another namespace, when it is sent a message before and after its own namespace is admitted, assert that only the second reaches the server", func(t *testing.T) {
+		target := interactionTarget(t)
+		harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
+		name := "e2e-" + uuid.NewString()[:8]
+		mcpURL, mcpServer := e2efixture.StartMCPMock(t)
+		modelURL, _, _ := e2efixture.StartMCPModelMock(t, harness.runtime(), name, false)
+		admit := func(namespace string) map[string]any {
+			return map[string]any{
+				"name":    name,
+				"servers": []any{map[string]any{"name": "calculator", "spec": map[string]any{"mcp": map[string]any{"host": mcpURL}}}},
+				"policies": map[string]any{"authorization": map[string]any{"rules": []any{
+					`source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/` + namespace + `/")`,
+				}}},
+			}
+		}
+		applyCatalogEntry(t, target, "mcpserver", name, admit("another-namespace"))
+		applyCatalogEntry(t, target, "model", name, map[string]any{
+			"spec": map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": modelURL, "apiKey": "e2e"}},
+		})
+		virtualModel := name + "-virtual"
+		applyCatalogFile(t, target, "catalog", map[string]any{"kind": "llm.virtualModel", "value": map[string]any{
+			"name": virtualModel, "routing": map[string]any{"weighted": map[string]any{"targets": []any{map[string]any{"model": name, "weight": 1}}}},
+		}})
+		// Registered after the model's own cleanup, so it runs first: the gateway
+		// refuses to delete a model that a virtual model routes to.
+		t.Cleanup(func() {
+			runCatalogCLI(t, context.Background(), target, "catalog", "delete", "llm.virtualModel", virtualModel)
+		})
+		template := gatewayCatalogTemplate(harness, virtualModel, name)
+		createAndWaitInteractionTemplate(t, harness, e2efixture.KubeClient(t), template)
+
+		_, _, refused := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, e2efixture.MCPPrompt)
+
+		require.NotContains(t, e2efixture.TaskText(refused), e2efixture.MCPResult)
+		require.Empty(t, mcpServer.Requests(), "the gateway must refuse a sandbox of another namespace")
+
+		applyCatalogFile(t, target, "mcpserver", admit("kagent"))
+		_, _, admitted := newInteractionFixtureForTemplate(t, harness, target, template.Name).send(t, e2efixture.MCPPrompt)
+
+		require.Equal(t, a2atype.TaskStateCompleted, admitted.Status.State, e2efixture.TaskText(admitted))
+		require.Contains(t, e2efixture.TaskText(admitted), e2efixture.MCPResult)
+		require.NotEmpty(t, mcpServer.Requests())
+	})
+}
+
+// gatewayCatalogTemplate describes an Agent that names a catalog model and a
+// catalog MCP server.
+func gatewayCatalogTemplate(harness testHarness, model, mcpServer string) *v1alpha3.AgentTemplate {
+	return &v1alpha3.AgentTemplate{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "gateway-catalog-", Namespace: "kagent", Labels: harness.labels()},
+		Spec: v1alpha3.AgentTemplateSpec{
+			ModelConfig:  &v1alpha3.ModelConfigReference{Kind: new(v1alpha3.ModelGroupKind.Kind), Name: model},
+			Description:  "Gateway catalog E2E fixture",
+			SystemPrompt: "Use the configured MCP tool. Do not calculate the answer yourself.",
+			Tools: []v1alpha3.ToolBinding{{MCP: &v1alpha3.MCPToolBinding{
+				Server: v1alpha3.MCPServerReference{Kind: new(v1alpha3.MCPServerGroupKind.Kind), Name: mcpServer},
+			}}},
+		},
 	}
+}
+
+// applyCatalogEntry writes a model or MCP server with the CLI and deletes it after the test.
+func applyCatalogEntry(t *testing.T, target, command, name string, entry map[string]any) {
+	t.Helper()
 	entry["name"] = name
+	applyCatalogFile(t, target, command, entry)
+	t.Cleanup(func() { runCatalogCLI(t, context.Background(), target, command, "delete", name) })
+}
+
+func applyCatalogFile(t *testing.T, target, command string, entry map[string]any) {
+	t.Helper()
 	data, err := json.Marshal(entry)
 	require.NoError(t, err)
-	file := filepath.Join(t.TempDir(), kind+".json")
+	file := filepath.Join(t.TempDir(), command+".json")
 	require.NoError(t, os.WriteFile(file, data, 0o600))
-	run(t.Context(), "apply", "-f", file)
-	t.Cleanup(func() { run(context.Background(), "delete", name) })
+	runCatalogCLI(t, t.Context(), target, command, "apply", "-f", file)
+}
+
+func runCatalogCLI(t *testing.T, ctx context.Context, target string, args ...string) {
+	t.Helper()
+	runKagentCLI(t, ctx, kagentCLI(t), append([]string{"--api-url", "http://" + target, "--user-id", "e2e"}, args...)...)
 }

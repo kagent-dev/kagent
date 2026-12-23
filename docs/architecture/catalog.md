@@ -41,13 +41,36 @@ only that. The Go and Python runtimes apply the same rule.
 The compiled addresses become the sandbox's egress destinations, like any other
 model or MCP URL. Substrate's DNS relay answers `llm.internal` and
 `mcp.internal` only for a sandbox whose egress policy allows the host, and the
-egress gateway serves the request itself with the catalog's credentials. A
-sandbox allowed `llm.internal` can call every catalog model; per-entry access is
-not part of this design.
+egress gateway serves the request itself with the catalog's credentials.
+
+## Limiting who can use an entry
+
+A sandbox allowed `llm.internal` or `mcp.internal` can call every entry unless
+the gateway's configuration says otherwise. An authorization rule limits an
+entry, and can read the calling sandbox's identity from its certificate:
+
+```yaml
+name: tools
+servers:
+  - name: weather
+    spec: {mcp: {host: http://weather.tools.svc/mcp}}
+policies:
+  authorization:
+    rules:
+      - source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")
+```
+
+The identity is `worker-for-actor/<namespace>/<actor>`, with the Agent's
+namespace. A model takes the same rule in `spec.authorization`. An `llm.policy`
+or `mcp.policy` authorization applies to every entry, on top of the entry's own.
+
+These rules limit which sandboxes call an entry. They do not limit who edits the
+catalog: that is the authorization of kagent's own API, and names are shared by
+every namespace.
 
 ## The catalog API
 
-`kagent model` and `kagent mcpserver` call the `CatalogService` gRPC API,
+`kagent model`, `kagent mcpserver` and `kagent catalog` call the `CatalogService` gRPC API,
 which passes each command through to the gateway's configuration API
 (`/api/config/resources`). kagent stores nothing: the gateway owns the catalog
 and keeps it in PostgreSQL.
@@ -55,10 +78,27 @@ and keeps it in PostgreSQL.
 | Command | Gateway resources |
 | --- | --- |
 | `kagent model apply`, `list`, `delete` | One `llm.model` per model |
-| `kagent mcpserver apply`, `list`, `delete` | One `mcp.target` per server behind the entry, all at the entry's endpoint, plus an optional `mcp.settings` |
+| `kagent mcpserver apply`, `list`, `delete` | One `mcp.target` per server behind the entry, all at the entry's endpoint, plus an optional `mcp.settings` and one `mcp.policy` per policy |
+| `kagent catalog apply`, `list`, `delete` | One resource of another kind, listed below |
 
 An MCP entry may hold several servers. The gateway serves their tools together
 at the entry's endpoint, each prefixed with its server's name.
+
+`kagent catalog` covers the rest of the gateway's model and MCP configuration, in
+the gateway's own format:
+
+| Kind | Holds |
+| --- | --- |
+| `llm.provider` | A provider that models refer to by name |
+| `llm.virtualModel` | A model that routes to other models. An Agent names it with `kind: Model` |
+| `llm.policy` | A policy for every model |
+| `llm.apiKey` | A key for callers of the models. It needs the `llm.policy` named `apiKey`. A sandbox sends only a placeholder, so a policy that requires a key refuses every sandbox |
+| `mcp.policy` | A policy for every MCP entry |
+| `modelCatalog` | Model prices and limits |
+
+The gateway's listeners, routes and own API (`traffic.*`, `frontend.policy`,
+`ui.*`, `identity.apiKey`, `llm.settings`) are not exposed. All sandbox egress
+runs through them, and the Substrate chart configures them.
 
 Entries the gateway reads from its own config file are listed with source
 `file` and cannot be changed through the API.
@@ -102,7 +142,9 @@ catalog (`agentgateway_user` and the `agentgateway` schema).
 A refused gateway call keeps the gateway's own error text. An unreachable
 gateway fails the command as unavailable. Applying an MCP entry takes several
 gateway calls with no transaction across them: a failure can leave the entry
-part-way, and applying the same entry again completes it. A failed poll keeps
+part-way, and applying the same entry again completes it. The entry's policies
+are written before its servers and removed after them, so a server is never
+served without the rules that limit it. A failed poll keeps
 the last snapshot, since an unreachable gateway says nothing about what its
 catalog holds.
 

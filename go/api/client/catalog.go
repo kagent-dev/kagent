@@ -74,3 +74,30 @@ func (c *CatalogClient) DeleteMCPServer(ctx context.Context, request *apiv1.Dele
 	defer cancel()
 	return service.DeleteMCPServer(ctx, request)
 }
+
+func (c *CatalogClient) ListCatalogResources(ctx context.Context, request *apiv1.ListCatalogResourcesRequest) (*apiv1.ListCatalogResourcesResponse, error) {
+	service, ctx, cancel, err := c.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	return service.ListCatalogResources(ctx, request)
+}
+
+func (c *CatalogClient) ApplyCatalogResource(ctx context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
+	service, ctx, cancel, err := c.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	return service.ApplyCatalogResource(ctx, request)
+}
+
+func (c *CatalogClient) DeleteCatalogResource(ctx context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
+	service, ctx, cancel, err := c.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	return service.DeleteCatalogResource(ctx, request)
+}

@@ -60,7 +60,7 @@ func TestCatalogModelsOverGRPC(t *testing.T) {
 }
 
 func TestCatalogMCPServersOverGRPC(t *testing.T) {
-	t.Run("Given a gateway with an entry of two servers, when the entry is applied with one of them and settings, then listed and deleted over gRPC, assert that the gateway holds what each call says", func(t *testing.T) {
+	t.Run("Given a gateway with an entry of two servers, when the entry is applied with one of them, settings and policies, then listed and deleted over gRPC, assert that the gateway holds what each call says", func(t *testing.T) {
 		gateway := newRESTGateway(t)
 		gateway.store("mcp.target", "database", map[string]any{"name": "alpha", "endpoint": "/merged/mcp", "mcp": map[string]any{"host": "http://old/mcp"}})
 		gateway.store("mcp.target", "database", map[string]any{"name": "beta", "endpoint": "/merged/mcp"})
@@ -68,7 +68,8 @@ func TestCatalogMCPServersOverGRPC(t *testing.T) {
 		client := newCatalogGRPCClient(t, gateway.service(t))
 		spec := gatewayStruct(t, map[string]any{"mcp": map[string]any{"host": "http://alpha/mcp"}, "policies": map[string]any{"backendAuth": map[string]any{"key": map[string]any{"file": "/run/catalog-secrets/ALPHA"}}}})
 		settings := gatewayStruct(t, map[string]any{"prefixMode": "always", "failureMode": "failOpen"})
-		entry := &apiv1.MCPServer{Name: "merged", Servers: []*apiv1.MCPServerTarget{{Name: "alpha", Spec: spec}}, Settings: settings}
+		policies := gatewayStruct(t, map[string]any{"authorization": map[string]any{"rules": []any{"true"}}, "localRateLimit": []any{map[string]any{"maxTokens": 1}}})
+		entry := &apiv1.MCPServer{Name: "merged", Servers: []*apiv1.MCPServerTarget{{Name: "alpha", Spec: spec}}, Settings: settings, Policies: policies}
 
 		applied, err := client.ApplyMCPServer(t.Context(), &apiv1.ApplyMCPServerRequest{McpServer: entry})
 		require.NoError(t, err)
@@ -81,7 +82,7 @@ func TestCatalogMCPServersOverGRPC(t *testing.T) {
 		listed, err := client.ListMCPServers(t.Context(), &apiv1.ListMCPServersRequest{})
 		require.NoError(t, err)
 		require.Len(t, listed.GetMcpServers(), 2)
-		require.True(t, proto.Equal(&apiv1.MCPServer{Name: "merged", Settings: settings,
+		require.True(t, proto.Equal(&apiv1.MCPServer{Name: "merged", Settings: settings, Policies: policies,
 			Servers: []*apiv1.MCPServerTarget{{Name: "alpha", Spec: spec, Source: "database", Revision: "1"}}}, listed.GetMcpServers()[0]))
 		require.Equal(t, "other", listed.GetMcpServers()[1].GetName())
 		require.Nil(t, listed.GetMcpServers()[1].GetSettings())
@@ -90,9 +91,39 @@ func TestCatalogMCPServersOverGRPC(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"/other/mcp:beta"}, gateway.ids("mcp.target"))
 		require.Empty(t, gateway.ids("mcp.settings"))
+		require.Empty(t, gateway.ids("mcp.policy"))
 
 		_, err = client.DeleteMCPServer(t.Context(), &apiv1.DeleteMCPServerRequest{Name: "merged"})
 		assertGRPCCode(t, err, codes.NotFound)
+	})
+}
+
+func TestCatalogResourcesOverGRPC(t *testing.T) {
+	t.Run("Given a gateway with a virtual model, when a policy that is a list is applied, listed and deleted over gRPC, assert that the gateway holds what each call says", func(t *testing.T) {
+		gateway := newRESTGateway(t)
+		gateway.store("llm.virtualModel", "file", map[string]any{"name": "smart"})
+		client := newCatalogGRPCClient(t, gateway.service(t))
+		value, err := structpb.NewValue([]any{map[string]any{"maxTokens": 1}})
+		require.NoError(t, err)
+		stored := &apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value, Source: "database", Revision: "1"}
+
+		applied, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "llm.policy", Id: "localRateLimit", Value: value}})
+		require.NoError(t, err)
+		require.True(t, proto.Equal(stored, applied.GetResource()))
+
+		all, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{})
+		require.NoError(t, err)
+		require.Len(t, all.GetResources(), 2)
+		require.Equal(t, "smart", all.GetResources()[0].GetId())
+		require.True(t, proto.Equal(stored, all.GetResources()[1]))
+
+		one, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "llm.virtualModel"})
+		require.NoError(t, err)
+		require.Len(t, one.GetResources(), 1)
+
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "llm.policy", Id: "localRateLimit"})
+		require.NoError(t, err)
+		require.Empty(t, gateway.ids("llm.policy"))
 	})
 }
 
@@ -139,6 +170,10 @@ func TestCatalogRequestValidation(t *testing.T) {
 	target := func(name string, value map[string]any) *apiv1.MCPServerTarget {
 		return &apiv1.MCPServerTarget{Name: name, Spec: spec(value)}
 	}
+	applyResource := func(kind, id string) *apiv1.ApplyCatalogResourceRequest {
+		value := structpb.NewStructValue(spec(map[string]any{"name": "smart"}))
+		return &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: kind, Id: id, Value: value}}
+	}
 	for _, scenario := range []struct {
 		name    string
 		request proto.Message
@@ -165,11 +200,26 @@ func TestCatalogRequestValidation(t *testing.T) {
 		{"an MCP server whose server spec sets a name", &apiv1.ApplyMCPServerRequest{McpServer: &apiv1.MCPServer{Name: "tools", Servers: []*apiv1.MCPServerTarget{target("weather", map[string]any{"name": "other"})}}}, false},
 		{"an MCP server delete by name", &apiv1.DeleteMCPServerRequest{Name: "tools"}, true},
 		{"an MCP server delete whose name is a path", &apiv1.DeleteMCPServerRequest{Name: "tools/mcp"}, false},
+		{"a policy with an id", applyResource("llm.policy", "authorization"), true},
+		{"a policy without an id", applyResource("llm.policy", ""), false},
+		{"a policy of one MCP entry as a catalog resource", applyResource("mcp.policy", "/tools/mcp:authorization"), false},
+		{"a virtual model without an id", applyResource("llm.virtualModel", ""), true},
+		{"a virtual model with an id", applyResource("llm.virtualModel", "smart"), false},
+		{"a key without an id", applyResource("llm.apiKey", ""), true},
+		{"a kind that configures the gateway's routes", applyResource("traffic.route", ""), false},
+		{"a kind that has its own command", applyResource("llm.model", ""), false},
+		{"a catalog resource without a value", &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "llm.provider"}}, false},
+		{"a list of every kind", &apiv1.ListCatalogResourcesRequest{}, true},
+		{"a list of an unknown kind", &apiv1.ListCatalogResourcesRequest{Kind: "ui.policy"}, false},
+		{"a catalog resource delete by id", &apiv1.DeleteCatalogResourceRequest{Kind: "llm.virtualModel", Id: "smart"}, true},
+		{"a catalog resource delete without an id", &apiv1.DeleteCatalogResourceRequest{Kind: "llm.virtualModel"}, false},
+		{"a catalog resource delete of one MCP entry's policy", &apiv1.DeleteCatalogResourceRequest{Kind: "mcp.policy", Id: "/tools/mcp:authorization"}, false},
 	} {
 		t.Run("Given a gateway, when a caller sends "+strings.ReplaceAll(scenario.name, "/", " over ")+", assert that only a valid request reaches the gateway", func(t *testing.T) {
 			gateway := newRESTGateway(t)
 			gateway.store("llm.model", "database", map[string]any{"name": "gpt-*"})
 			gateway.store("mcp.target", "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
+			gateway.store("llm.virtualModel", "database", map[string]any{"name": "smart"})
 			before := gateway.requestCount()
 			client := newCatalogGRPCClient(t, gateway.service(t))
 
@@ -183,6 +233,12 @@ func TestCatalogRequestValidation(t *testing.T) {
 				_, err = client.ApplyMCPServer(t.Context(), request)
 			case *apiv1.DeleteMCPServerRequest:
 				_, err = client.DeleteMCPServer(t.Context(), request)
+			case *apiv1.ListCatalogResourcesRequest:
+				_, err = client.ListCatalogResources(t.Context(), request)
+			case *apiv1.ApplyCatalogResourceRequest:
+				_, err = client.ApplyCatalogResource(t.Context(), request)
+			case *apiv1.DeleteCatalogResourceRequest:
+				_, err = client.DeleteCatalogResource(t.Context(), request)
 			}
 
 			if scenario.valid {
@@ -210,6 +266,9 @@ func TestCatalogPoliciesMatchTheirEffect(t *testing.T) {
 		{"lists MCP servers", apiv1.CatalogService_ListMCPServers_FullMethodName, pkgauth.AccessRead, codes.OK},
 		{"applies an MCP server", apiv1.CatalogService_ApplyMCPServer_FullMethodName, pkgauth.AccessUpdate, codes.PermissionDenied},
 		{"deletes an MCP server", apiv1.CatalogService_DeleteMCPServer_FullMethodName, pkgauth.AccessDelete, codes.PermissionDenied},
+		{"lists catalog resources", apiv1.CatalogService_ListCatalogResources_FullMethodName, pkgauth.AccessRead, codes.OK},
+		{"applies a catalog resource", apiv1.CatalogService_ApplyCatalogResource_FullMethodName, pkgauth.AccessUpdate, codes.PermissionDenied},
+		{"deletes a catalog resource", apiv1.CatalogService_DeleteCatalogResource_FullMethodName, pkgauth.AccessDelete, codes.PermissionDenied},
 	} {
 		t.Run("Given a read-only share link, when its holder "+scenario.name+", assert that only reads pass authentication", func(t *testing.T) {
 			policies := DefaultMethodPolicies()
@@ -297,12 +356,17 @@ func (g *restGateway) store(kind, source string, value map[string]any) {
 	g.put(kind, source, value)
 }
 
-func (g *restGateway) put(kind, source string, value map[string]any) {
+func (g *restGateway) put(kind, source string, value map[string]any) map[string]any {
+	return g.putID(kind, restResourceID(kind, value), source, value)
+}
+
+func (g *restGateway) putID(kind, id, source string, value any) map[string]any {
 	if g.resources[kind] == nil {
 		g.resources[kind] = map[string]map[string]any{}
 	}
-	id := restResourceID(kind, value)
-	g.resources[kind][id] = map[string]any{"kind": kind, "id": id, "value": value, "source": source, "revision": 1}
+	resource := map[string]any{"kind": kind, "id": id, "value": value, "source": source, "revision": 1}
+	g.resources[kind][id] = resource
+	return resource
 }
 
 func (g *restGateway) ids(kind string) []string {
@@ -363,10 +427,25 @@ func (g *restGateway) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		stored := []any{}
 		for _, resource := range body.Resources {
-			g.put(kind, "database", resource.Value)
+			stored = append(stored, g.put(kind, "database", resource.Value))
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"resources": []any{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"resources": stored})
+	case r.Method == http.MethodPut && len(segments) == 2:
+		id, err := url.PathUnescape(segments[1])
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Value any `json:"value"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"resources": []any{g.putID(kind, id, "database", body.Value)}})
 	case r.Method == http.MethodDelete && len(segments) == 2:
 		id, err := url.PathUnescape(segments[1])
 		if err != nil {

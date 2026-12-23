@@ -5,6 +5,7 @@
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
+import type { Value } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_struct } from "@bufbuild/protobuf/wkt";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
 
@@ -12,7 +13,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file kagent/api/v1/catalog.proto.
  */
 export const file_kagent_api_v1_catalog: GenFile = /*@__PURE__*/
-  fileDesc("ChtrYWdlbnQvYXBpL3YxL2NhdGFsb2cucHJvdG8SDWthZ2VudC5hcGkudjEi8AEKBU1vZGVsEh8KBG5hbWUYASABKAlCEbpIDnIMEAEY/QEyBV5cUyskEi0KBHNwZWMYAiABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0Qga6SAPIAQESDgoGc291cmNlGAMgASgJEhAKCHJldmlzaW9uGAQgASgJOnW6SHIacAoXbW9kZWwuc3BlY193aXRob3V0X25hbWUSP3NwZWMgbXVzdCBub3Qgc2V0IG5hbWU7IHRoZSBtb2RlbCB0YWtlcyBpdHMgbmFtZSBmcm9tIHRoZSBlbnRyeRoUIWhhcyh0aGlzLnNwZWMubmFtZSkiyQIKD01DUFNlcnZlclRhcmdldBJDCgRuYW1lGAEgASgJQjW6SDJyMBABGD8yKl5bQS1aYS16MC05XShbLUEtWmEtejAtOV8uXSpbQS1aYS16MC05XSk/JBItCgRzcGVjGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdEIGukgDyAEBEg4KBnNvdXJjZRgDIAEoCRIQCghyZXZpc2lvbhgEIAEoCTqfAbpImwEamAEKJ21jcF9zZXJ2ZXJfdGFyZ2V0LnNwZWNfd2l0aG91dF9pZGVudGl0eRI7c3BlYyBtdXN0IG5vdCBzZXQgbmFtZSBvciBlbmRwb2ludDsgdGhlIGVudHJ5IHN1cHBsaWVzIGJvdGgaMCFoYXModGhpcy5zcGVjLm5hbWUpICYmICFoYXModGhpcy5zcGVjLmVuZHBvaW50KSKwAgoJTUNQU2VydmVyEkMKBG5hbWUYASABKAlCNbpIMnIwEAEYPzIqXltBLVphLXowLTldKFstQS1aYS16MC05Xy5dKltBLVphLXowLTldKT8kEjkKB3NlcnZlcnMYAiADKAsyHi5rYWdlbnQuYXBpLnYxLk1DUFNlcnZlclRhcmdldEIIukgFkgECCAESKQoIc2V0dGluZ3MYAyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0Oni6SHUacwoebWNwX3NlcnZlci51bmlxdWVfc2VydmVyX25hbWVzEiFzZXJ2ZXJzIG11c3QgaGF2ZSBkaWZmZXJlbnQgbmFtZXMaLnRoaXMuc2VydmVycy5tYXAoc2VydmVyLCBzZXJ2ZXIubmFtZSkudW5pcXVlKCkiEwoRTGlzdE1vZGVsc1JlcXVlc3QiOgoSTGlzdE1vZGVsc1Jlc3BvbnNlEiQKBm1vZGVscxgBIAMoCzIULmthZ2VudC5hcGkudjEuTW9kZWwiQAoRQXBwbHlNb2RlbFJlcXVlc3QSKwoFbW9kZWwYASABKAsyFC5rYWdlbnQuYXBpLnYxLk1vZGVsQga6SAPIAQEiOQoSQXBwbHlNb2RlbFJlc3BvbnNlEiMKBW1vZGVsGAEgASgLMhQua2FnZW50LmFwaS52MS5Nb2RlbCI1ChJEZWxldGVNb2RlbFJlcXVlc3QSHwoEbmFtZRgBIAEoCUIRukgOcgwQARj9ATIFXlxTKyQiFQoTRGVsZXRlTW9kZWxSZXNwb25zZSIXChVMaXN0TUNQU2VydmVyc1JlcXVlc3QiRwoWTGlzdE1DUFNlcnZlcnNSZXNwb25zZRItCgttY3Bfc2VydmVycxgBIAMoCzIYLmthZ2VudC5hcGkudjEuTUNQU2VydmVyIk0KFUFwcGx5TUNQU2VydmVyUmVxdWVzdBI0CgptY3Bfc2VydmVyGAEgASgLMhgua2FnZW50LmFwaS52MS5NQ1BTZXJ2ZXJCBrpIA8gBASJGChZBcHBseU1DUFNlcnZlclJlc3BvbnNlEiwKCm1jcF9zZXJ2ZXIYASABKAsyGC5rYWdlbnQuYXBpLnYxLk1DUFNlcnZlciJdChZEZWxldGVNQ1BTZXJ2ZXJSZXF1ZXN0EkMKBG5hbWUYASABKAlCNbpIMnIwEAEYPzIqXltBLVphLXowLTldKFstQS1aYS16MC05Xy5dKltBLVphLXowLTldKT8kIhkKF0RlbGV0ZU1DUFNlcnZlclJlc3BvbnNlMqwECg5DYXRhbG9nU2VydmljZRJRCgpMaXN0TW9kZWxzEiAua2FnZW50LmFwaS52MS5MaXN0TW9kZWxzUmVxdWVzdBohLmthZ2VudC5hcGkudjEuTGlzdE1vZGVsc1Jlc3BvbnNlElEKCkFwcGx5TW9kZWwSIC5rYWdlbnQuYXBpLnYxLkFwcGx5TW9kZWxSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5BcHBseU1vZGVsUmVzcG9uc2USVAoLRGVsZXRlTW9kZWwSIS5rYWdlbnQuYXBpLnYxLkRlbGV0ZU1vZGVsUmVxdWVzdBoiLmthZ2VudC5hcGkudjEuRGVsZXRlTW9kZWxSZXNwb25zZRJdCg5MaXN0TUNQU2VydmVycxIkLmthZ2VudC5hcGkudjEuTGlzdE1DUFNlcnZlcnNSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5MaXN0TUNQU2VydmVyc1Jlc3BvbnNlEl0KDkFwcGx5TUNQU2VydmVyEiQua2FnZW50LmFwaS52MS5BcHBseU1DUFNlcnZlclJlcXVlc3QaJS5rYWdlbnQuYXBpLnYxLkFwcGx5TUNQU2VydmVyUmVzcG9uc2USYAoPRGVsZXRlTUNQU2VydmVyEiUua2FnZW50LmFwaS52MS5EZWxldGVNQ1BTZXJ2ZXJSZXF1ZXN0GiYua2FnZW50LmFwaS52MS5EZWxldGVNQ1BTZXJ2ZXJSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_struct]);
+  fileDesc("ChtrYWdlbnQvYXBpL3YxL2NhdGFsb2cucHJvdG8SDWthZ2VudC5hcGkudjEi8AEKBU1vZGVsEh8KBG5hbWUYASABKAlCEbpIDnIMEAEY/QEyBV5cUyskEi0KBHNwZWMYAiABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0Qga6SAPIAQESDgoGc291cmNlGAMgASgJEhAKCHJldmlzaW9uGAQgASgJOnW6SHIacAoXbW9kZWwuc3BlY193aXRob3V0X25hbWUSP3NwZWMgbXVzdCBub3Qgc2V0IG5hbWU7IHRoZSBtb2RlbCB0YWtlcyBpdHMgbmFtZSBmcm9tIHRoZSBlbnRyeRoUIWhhcyh0aGlzLnNwZWMubmFtZSkiyQIKD01DUFNlcnZlclRhcmdldBJDCgRuYW1lGAEgASgJQjW6SDJyMBABGD8yKl5bQS1aYS16MC05XShbLUEtWmEtejAtOV8uXSpbQS1aYS16MC05XSk/JBItCgRzcGVjGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdEIGukgDyAEBEg4KBnNvdXJjZRgDIAEoCRIQCghyZXZpc2lvbhgEIAEoCTqfAbpImwEamAEKJ21jcF9zZXJ2ZXJfdGFyZ2V0LnNwZWNfd2l0aG91dF9pZGVudGl0eRI7c3BlYyBtdXN0IG5vdCBzZXQgbmFtZSBvciBlbmRwb2ludDsgdGhlIGVudHJ5IHN1cHBsaWVzIGJvdGgaMCFoYXModGhpcy5zcGVjLm5hbWUpICYmICFoYXModGhpcy5zcGVjLmVuZHBvaW50KSLbAgoJTUNQU2VydmVyEkMKBG5hbWUYASABKAlCNbpIMnIwEAEYPzIqXltBLVphLXowLTldKFstQS1aYS16MC05Xy5dKltBLVphLXowLTldKT8kEjkKB3NlcnZlcnMYAiADKAsyHi5rYWdlbnQuYXBpLnYxLk1DUFNlcnZlclRhcmdldEIIukgFkgECCAESKQoIc2V0dGluZ3MYAyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EikKCHBvbGljaWVzGAQgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdDp4ukh1GnMKHm1jcF9zZXJ2ZXIudW5pcXVlX3NlcnZlcl9uYW1lcxIhc2VydmVycyBtdXN0IGhhdmUgZGlmZmVyZW50IG5hbWVzGi50aGlzLnNlcnZlcnMubWFwKHNlcnZlciwgc2VydmVyLm5hbWUpLnVuaXF1ZSgpItQFCg9DYXRhbG9nUmVzb3VyY2USZQoEa2luZBgBIAEoCUJXukhUclJSDGxsbS5wcm92aWRlclIQbGxtLnZpcnR1YWxNb2RlbFIKbGxtLnBvbGljeVIKbGxtLmFwaUtleVIKbWNwLnBvbGljeVIMbW9kZWxDYXRhbG9nEhQKAmlkGAIgASgJQgi6SAVyAxj9ARItCgV2YWx1ZRgDIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5WYWx1ZUIGukgDyAEBEg4KBnNvdXJjZRgEIAEoCRIQCghyZXZpc2lvbhgFIAEoCTryA7pI7gMangEKGmNhdGFsb2dfcmVzb3VyY2UucG9saWN5X2lkEkFhIHBvbGljeSByZXF1aXJlcyBhbiBpZCwgdGhlIHBvbGljeSdzIG5hbWUsIHN1Y2ggYXMgYXV0aG9yaXphdGlvbho9ISh0aGlzLmtpbmQgaW4gWydsbG0ucG9saWN5JywgJ21jcC5wb2xpY3knXSkgfHwgdGhpcy5pZCAhPSAnJxq1AQobY2F0YWxvZ19yZXNvdXJjZS5kZXJpdmVkX2lkEkxpZCBpcyBvbmx5IGZvciBwb2xpY2llcyBhbmQga2V5czsgdGhlIGdhdGV3YXkgdGFrZXMgb3RoZXIgaWRzIGZyb20gdGhlIHZhbHVlGkh0aGlzLmtpbmQgaW4gWydsbG0ucG9saWN5JywgJ21jcC5wb2xpY3knLCAnbGxtLmFwaUtleSddIHx8IHRoaXMuaWQgPT0gJycakgEKHWNhdGFsb2dfcmVzb3VyY2UuZW50cnlfcG9saWN5EjphIHBvbGljeSBvZiBvbmUgTUNQIGVudHJ5IGJlbG9uZ3MgaW4gdGhhdCBlbnRyeSdzIHBvbGljaWVzGjV0aGlzLmtpbmQgIT0gJ21jcC5wb2xpY3knIHx8ICF0aGlzLmlkLnN0YXJ0c1dpdGgoJy8nKSITChFMaXN0TW9kZWxzUmVxdWVzdCI6ChJMaXN0TW9kZWxzUmVzcG9uc2USJAoGbW9kZWxzGAEgAygLMhQua2FnZW50LmFwaS52MS5Nb2RlbCJAChFBcHBseU1vZGVsUmVxdWVzdBIrCgVtb2RlbBgBIAEoCzIULmthZ2VudC5hcGkudjEuTW9kZWxCBrpIA8gBASI5ChJBcHBseU1vZGVsUmVzcG9uc2USIwoFbW9kZWwYASABKAsyFC5rYWdlbnQuYXBpLnYxLk1vZGVsIjUKEkRlbGV0ZU1vZGVsUmVxdWVzdBIfCgRuYW1lGAEgASgJQhG6SA5yDBABGP0BMgVeXFMrJCIVChNEZWxldGVNb2RlbFJlc3BvbnNlIhcKFUxpc3RNQ1BTZXJ2ZXJzUmVxdWVzdCJHChZMaXN0TUNQU2VydmVyc1Jlc3BvbnNlEi0KC21jcF9zZXJ2ZXJzGAEgAygLMhgua2FnZW50LmFwaS52MS5NQ1BTZXJ2ZXIiTQoVQXBwbHlNQ1BTZXJ2ZXJSZXF1ZXN0EjQKCm1jcF9zZXJ2ZXIYASABKAsyGC5rYWdlbnQuYXBpLnYxLk1DUFNlcnZlckIGukgDyAEBIkYKFkFwcGx5TUNQU2VydmVyUmVzcG9uc2USLAoKbWNwX3NlcnZlchgBIAEoCzIYLmthZ2VudC5hcGkudjEuTUNQU2VydmVyIl0KFkRlbGV0ZU1DUFNlcnZlclJlcXVlc3QSQwoEbmFtZRgBIAEoCUI1ukgycjAQARg/MipeW0EtWmEtejAtOV0oWy1BLVphLXowLTlfLl0qW0EtWmEtejAtOV0pPyQiGQoXRGVsZXRlTUNQU2VydmVyUmVzcG9uc2UihwEKG0xpc3RDYXRhbG9nUmVzb3VyY2VzUmVxdWVzdBJoCgRraW5kGAEgASgJQlq6SFfYAQFyUlIMbGxtLnByb3ZpZGVyUhBsbG0udmlydHVhbE1vZGVsUgpsbG0ucG9saWN5UgpsbG0uYXBpS2V5UgptY3AucG9saWN5Ugxtb2RlbENhdGFsb2ciUQocTGlzdENhdGFsb2dSZXNvdXJjZXNSZXNwb25zZRIxCglyZXNvdXJjZXMYASADKAsyHi5rYWdlbnQuYXBpLnYxLkNhdGFsb2dSZXNvdXJjZSJXChtBcHBseUNhdGFsb2dSZXNvdXJjZVJlcXVlc3QSOAoIcmVzb3VyY2UYASABKAsyHi5rYWdlbnQuYXBpLnYxLkNhdGFsb2dSZXNvdXJjZUIGukgDyAEBIlAKHEFwcGx5Q2F0YWxvZ1Jlc291cmNlUmVzcG9uc2USMAoIcmVzb3VyY2UYASABKAsyHi5rYWdlbnQuYXBpLnYxLkNhdGFsb2dSZXNvdXJjZSLLAgocRGVsZXRlQ2F0YWxvZ1Jlc291cmNlUmVxdWVzdBJlCgRraW5kGAEgASgJQle6SFRyUlIMbGxtLnByb3ZpZGVyUhBsbG0udmlydHVhbE1vZGVsUgpsbG0ucG9saWN5UgpsbG0uYXBpS2V5UgptY3AucG9saWN5Ugxtb2RlbENhdGFsb2cSFgoCaWQYAiABKAlCCrpIB3IFEAEY/QE6qwG6SKcBGqQBCiRkZWxldGVfY2F0YWxvZ19yZXNvdXJjZS5lbnRyeV9wb2xpY3kSRWEgcG9saWN5IG9mIG9uZSBNQ1AgZW50cnkgaXMgZGVsZXRlZCBieSBhcHBseWluZyB0aGUgZW50cnkgd2l0aG91dCBpdBo1dGhpcy5raW5kICE9ICdtY3AucG9saWN5JyB8fCAhdGhpcy5pZC5zdGFydHNXaXRoKCcvJykiHwodRGVsZXRlQ2F0YWxvZ1Jlc291cmNlUmVzcG9uc2UyggcKDkNhdGFsb2dTZXJ2aWNlElEKCkxpc3RNb2RlbHMSIC5rYWdlbnQuYXBpLnYxLkxpc3RNb2RlbHNSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5MaXN0TW9kZWxzUmVzcG9uc2USUQoKQXBwbHlNb2RlbBIgLmthZ2VudC5hcGkudjEuQXBwbHlNb2RlbFJlcXVlc3QaIS5rYWdlbnQuYXBpLnYxLkFwcGx5TW9kZWxSZXNwb25zZRJUCgtEZWxldGVNb2RlbBIhLmthZ2VudC5hcGkudjEuRGVsZXRlTW9kZWxSZXF1ZXN0GiIua2FnZW50LmFwaS52MS5EZWxldGVNb2RlbFJlc3BvbnNlEl0KDkxpc3RNQ1BTZXJ2ZXJzEiQua2FnZW50LmFwaS52MS5MaXN0TUNQU2VydmVyc1JlcXVlc3QaJS5rYWdlbnQuYXBpLnYxLkxpc3RNQ1BTZXJ2ZXJzUmVzcG9uc2USXQoOQXBwbHlNQ1BTZXJ2ZXISJC5rYWdlbnQuYXBpLnYxLkFwcGx5TUNQU2VydmVyUmVxdWVzdBolLmthZ2VudC5hcGkudjEuQXBwbHlNQ1BTZXJ2ZXJSZXNwb25zZRJgCg9EZWxldGVNQ1BTZXJ2ZXISJS5rYWdlbnQuYXBpLnYxLkRlbGV0ZU1DUFNlcnZlclJlcXVlc3QaJi5rYWdlbnQuYXBpLnYxLkRlbGV0ZU1DUFNlcnZlclJlc3BvbnNlEm8KFExpc3RDYXRhbG9nUmVzb3VyY2VzEioua2FnZW50LmFwaS52MS5MaXN0Q2F0YWxvZ1Jlc291cmNlc1JlcXVlc3QaKy5rYWdlbnQuYXBpLnYxLkxpc3RDYXRhbG9nUmVzb3VyY2VzUmVzcG9uc2USbwoUQXBwbHlDYXRhbG9nUmVzb3VyY2USKi5rYWdlbnQuYXBpLnYxLkFwcGx5Q2F0YWxvZ1Jlc291cmNlUmVxdWVzdBorLmthZ2VudC5hcGkudjEuQXBwbHlDYXRhbG9nUmVzb3VyY2VSZXNwb25zZRJyChVEZWxldGVDYXRhbG9nUmVzb3VyY2USKy5rYWdlbnQuYXBpLnYxLkRlbGV0ZUNhdGFsb2dSZXNvdXJjZVJlcXVlc3QaLC5rYWdlbnQuYXBpLnYxLkRlbGV0ZUNhdGFsb2dSZXNvdXJjZVJlc3BvbnNlQj1aO2dpdGh1Yi5jb20va2FnZW50LWRldi9rYWdlbnQvZ28vYXBpL2dlbi9rYWdlbnQvYXBpL3YxO2FwaXYxYgZwcm90bzM", [file_buf_validate_validate, file_google_protobuf_struct]);
 
 /**
  * Model is one model that sandboxes reach at http://llm.internal.
@@ -122,6 +123,14 @@ export type MCPServer = Message<"kagent.api.v1.MCPServer"> & {
    * @generated from field: google.protobuf.Struct settings = 3;
    */
   settings?: JsonObject | undefined;
+
+  /**
+   * The gateway's mcp.policy values for the entry, by policy name, such as
+   * authorization. Policies of the entry that a request does not list are deleted.
+   *
+   * @generated from field: google.protobuf.Struct policies = 4;
+   */
+  policies?: JsonObject | undefined;
 };
 
 /**
@@ -130,6 +139,57 @@ export type MCPServer = Message<"kagent.api.v1.MCPServer"> & {
  */
 export const MCPServerSchema: GenMessage<MCPServer> = /*@__PURE__*/
   messageDesc(file_kagent_api_v1_catalog, 2);
+
+/**
+ * CatalogResource is one resource of the gateway's model and MCP configuration
+ * that is neither a model nor part of an MCP entry.
+ *
+ * @generated from message kagent.api.v1.CatalogResource
+ */
+export type CatalogResource = Message<"kagent.api.v1.CatalogResource"> & {
+  /**
+   * The gateway's name for the kind.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * What the resource is addressed by. For a policy, its name. For a key, the id
+   * the gateway gave it, or empty to create a key. In a response it is always set.
+   *
+   * @generated from field: string id = 2;
+   */
+  id: string;
+
+  /**
+   * The gateway's own configuration for the resource. A policy may be a list.
+   *
+   * @generated from field: google.protobuf.Value value = 3;
+   */
+  value?: Value | undefined;
+
+  /**
+   * Output only. Where the gateway keeps the resource: "file" or "database".
+   *
+   * @generated from field: string source = 4;
+   */
+  source: string;
+
+  /**
+   * Output only. The gateway's revision of the resource, when it reports one.
+   *
+   * @generated from field: string revision = 5;
+   */
+  revision: string;
+};
+
+/**
+ * Describes the message kagent.api.v1.CatalogResource.
+ * Use `create(CatalogResourceSchema)` to create a new message.
+ */
+export const CatalogResourceSchema: GenMessage<CatalogResource> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 3);
 
 /**
  * @generated from message kagent.api.v1.ListModelsRequest
@@ -142,7 +202,7 @@ export type ListModelsRequest = Message<"kagent.api.v1.ListModelsRequest"> & {
  * Use `create(ListModelsRequestSchema)` to create a new message.
  */
 export const ListModelsRequestSchema: GenMessage<ListModelsRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 3);
+  messageDesc(file_kagent_api_v1_catalog, 4);
 
 /**
  * @generated from message kagent.api.v1.ListModelsResponse
@@ -159,7 +219,7 @@ export type ListModelsResponse = Message<"kagent.api.v1.ListModelsResponse"> & {
  * Use `create(ListModelsResponseSchema)` to create a new message.
  */
 export const ListModelsResponseSchema: GenMessage<ListModelsResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 4);
+  messageDesc(file_kagent_api_v1_catalog, 5);
 
 /**
  * @generated from message kagent.api.v1.ApplyModelRequest
@@ -176,7 +236,7 @@ export type ApplyModelRequest = Message<"kagent.api.v1.ApplyModelRequest"> & {
  * Use `create(ApplyModelRequestSchema)` to create a new message.
  */
 export const ApplyModelRequestSchema: GenMessage<ApplyModelRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 5);
+  messageDesc(file_kagent_api_v1_catalog, 6);
 
 /**
  * @generated from message kagent.api.v1.ApplyModelResponse
@@ -195,7 +255,7 @@ export type ApplyModelResponse = Message<"kagent.api.v1.ApplyModelResponse"> & {
  * Use `create(ApplyModelResponseSchema)` to create a new message.
  */
 export const ApplyModelResponseSchema: GenMessage<ApplyModelResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 6);
+  messageDesc(file_kagent_api_v1_catalog, 7);
 
 /**
  * @generated from message kagent.api.v1.DeleteModelRequest
@@ -212,7 +272,7 @@ export type DeleteModelRequest = Message<"kagent.api.v1.DeleteModelRequest"> & {
  * Use `create(DeleteModelRequestSchema)` to create a new message.
  */
 export const DeleteModelRequestSchema: GenMessage<DeleteModelRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 7);
+  messageDesc(file_kagent_api_v1_catalog, 8);
 
 /**
  * @generated from message kagent.api.v1.DeleteModelResponse
@@ -225,7 +285,7 @@ export type DeleteModelResponse = Message<"kagent.api.v1.DeleteModelResponse"> &
  * Use `create(DeleteModelResponseSchema)` to create a new message.
  */
 export const DeleteModelResponseSchema: GenMessage<DeleteModelResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 8);
+  messageDesc(file_kagent_api_v1_catalog, 9);
 
 /**
  * @generated from message kagent.api.v1.ListMCPServersRequest
@@ -238,7 +298,7 @@ export type ListMCPServersRequest = Message<"kagent.api.v1.ListMCPServersRequest
  * Use `create(ListMCPServersRequestSchema)` to create a new message.
  */
 export const ListMCPServersRequestSchema: GenMessage<ListMCPServersRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 9);
+  messageDesc(file_kagent_api_v1_catalog, 10);
 
 /**
  * @generated from message kagent.api.v1.ListMCPServersResponse
@@ -255,7 +315,7 @@ export type ListMCPServersResponse = Message<"kagent.api.v1.ListMCPServersRespon
  * Use `create(ListMCPServersResponseSchema)` to create a new message.
  */
 export const ListMCPServersResponseSchema: GenMessage<ListMCPServersResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 10);
+  messageDesc(file_kagent_api_v1_catalog, 11);
 
 /**
  * @generated from message kagent.api.v1.ApplyMCPServerRequest
@@ -272,7 +332,7 @@ export type ApplyMCPServerRequest = Message<"kagent.api.v1.ApplyMCPServerRequest
  * Use `create(ApplyMCPServerRequestSchema)` to create a new message.
  */
 export const ApplyMCPServerRequestSchema: GenMessage<ApplyMCPServerRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 11);
+  messageDesc(file_kagent_api_v1_catalog, 12);
 
 /**
  * @generated from message kagent.api.v1.ApplyMCPServerResponse
@@ -291,7 +351,7 @@ export type ApplyMCPServerResponse = Message<"kagent.api.v1.ApplyMCPServerRespon
  * Use `create(ApplyMCPServerResponseSchema)` to create a new message.
  */
 export const ApplyMCPServerResponseSchema: GenMessage<ApplyMCPServerResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 12);
+  messageDesc(file_kagent_api_v1_catalog, 13);
 
 /**
  * @generated from message kagent.api.v1.DeleteMCPServerRequest
@@ -308,7 +368,7 @@ export type DeleteMCPServerRequest = Message<"kagent.api.v1.DeleteMCPServerReque
  * Use `create(DeleteMCPServerRequestSchema)` to create a new message.
  */
 export const DeleteMCPServerRequestSchema: GenMessage<DeleteMCPServerRequest> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 13);
+  messageDesc(file_kagent_api_v1_catalog, 14);
 
 /**
  * @generated from message kagent.api.v1.DeleteMCPServerResponse
@@ -321,7 +381,115 @@ export type DeleteMCPServerResponse = Message<"kagent.api.v1.DeleteMCPServerResp
  * Use `create(DeleteMCPServerResponseSchema)` to create a new message.
  */
 export const DeleteMCPServerResponseSchema: GenMessage<DeleteMCPServerResponse> = /*@__PURE__*/
-  messageDesc(file_kagent_api_v1_catalog, 14);
+  messageDesc(file_kagent_api_v1_catalog, 15);
+
+/**
+ * @generated from message kagent.api.v1.ListCatalogResourcesRequest
+ */
+export type ListCatalogResourcesRequest = Message<"kagent.api.v1.ListCatalogResourcesRequest"> & {
+  /**
+   * The kind to list. Empty lists every kind.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+};
+
+/**
+ * Describes the message kagent.api.v1.ListCatalogResourcesRequest.
+ * Use `create(ListCatalogResourcesRequestSchema)` to create a new message.
+ */
+export const ListCatalogResourcesRequestSchema: GenMessage<ListCatalogResourcesRequest> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 16);
+
+/**
+ * @generated from message kagent.api.v1.ListCatalogResourcesResponse
+ */
+export type ListCatalogResourcesResponse = Message<"kagent.api.v1.ListCatalogResourcesResponse"> & {
+  /**
+   * @generated from field: repeated kagent.api.v1.CatalogResource resources = 1;
+   */
+  resources: CatalogResource[];
+};
+
+/**
+ * Describes the message kagent.api.v1.ListCatalogResourcesResponse.
+ * Use `create(ListCatalogResourcesResponseSchema)` to create a new message.
+ */
+export const ListCatalogResourcesResponseSchema: GenMessage<ListCatalogResourcesResponse> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 17);
+
+/**
+ * @generated from message kagent.api.v1.ApplyCatalogResourceRequest
+ */
+export type ApplyCatalogResourceRequest = Message<"kagent.api.v1.ApplyCatalogResourceRequest"> & {
+  /**
+   * @generated from field: kagent.api.v1.CatalogResource resource = 1;
+   */
+  resource?: CatalogResource | undefined;
+};
+
+/**
+ * Describes the message kagent.api.v1.ApplyCatalogResourceRequest.
+ * Use `create(ApplyCatalogResourceRequestSchema)` to create a new message.
+ */
+export const ApplyCatalogResourceRequestSchema: GenMessage<ApplyCatalogResourceRequest> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 18);
+
+/**
+ * @generated from message kagent.api.v1.ApplyCatalogResourceResponse
+ */
+export type ApplyCatalogResourceResponse = Message<"kagent.api.v1.ApplyCatalogResourceResponse"> & {
+  /**
+   * The resource as the gateway stored it. When the gateway generated a key, its
+   * value carries the secret here and in no later response.
+   *
+   * @generated from field: kagent.api.v1.CatalogResource resource = 1;
+   */
+  resource?: CatalogResource | undefined;
+};
+
+/**
+ * Describes the message kagent.api.v1.ApplyCatalogResourceResponse.
+ * Use `create(ApplyCatalogResourceResponseSchema)` to create a new message.
+ */
+export const ApplyCatalogResourceResponseSchema: GenMessage<ApplyCatalogResourceResponse> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 19);
+
+/**
+ * @generated from message kagent.api.v1.DeleteCatalogResourceRequest
+ */
+export type DeleteCatalogResourceRequest = Message<"kagent.api.v1.DeleteCatalogResourceRequest"> & {
+  /**
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message kagent.api.v1.DeleteCatalogResourceRequest.
+ * Use `create(DeleteCatalogResourceRequestSchema)` to create a new message.
+ */
+export const DeleteCatalogResourceRequestSchema: GenMessage<DeleteCatalogResourceRequest> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 20);
+
+/**
+ * @generated from message kagent.api.v1.DeleteCatalogResourceResponse
+ */
+export type DeleteCatalogResourceResponse = Message<"kagent.api.v1.DeleteCatalogResourceResponse"> & {
+};
+
+/**
+ * Describes the message kagent.api.v1.DeleteCatalogResourceResponse.
+ * Use `create(DeleteCatalogResourceResponseSchema)` to create a new message.
+ */
+export const DeleteCatalogResourceResponseSchema: GenMessage<DeleteCatalogResourceResponse> = /*@__PURE__*/
+  messageDesc(file_kagent_api_v1_catalog, 21);
 
 /**
  * CatalogService manages the egress gateway's catalog of models and MCP
@@ -386,6 +554,35 @@ export const CatalogService: GenService<{
     methodKind: "unary";
     input: typeof DeleteMCPServerRequestSchema;
     output: typeof DeleteMCPServerResponseSchema;
+  },
+  /**
+   * The remaining kinds of the gateway's model and MCP configuration, such as
+   * virtual models and the policies that apply to every model.
+   *
+   * @generated from rpc kagent.api.v1.CatalogService.ListCatalogResources
+   */
+  listCatalogResources: {
+    methodKind: "unary";
+    input: typeof ListCatalogResourcesRequestSchema;
+    output: typeof ListCatalogResourcesResponseSchema;
+  },
+  /**
+   * ApplyCatalogResource creates the resource or replaces the one with the same id.
+   *
+   * @generated from rpc kagent.api.v1.CatalogService.ApplyCatalogResource
+   */
+  applyCatalogResource: {
+    methodKind: "unary";
+    input: typeof ApplyCatalogResourceRequestSchema;
+    output: typeof ApplyCatalogResourceResponseSchema;
+  },
+  /**
+   * @generated from rpc kagent.api.v1.CatalogService.DeleteCatalogResource
+   */
+  deleteCatalogResource: {
+    methodKind: "unary";
+    input: typeof DeleteCatalogResourceRequestSchema;
+    output: typeof DeleteCatalogResourceResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_kagent_api_v1_catalog, 0);

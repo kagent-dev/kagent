@@ -33,11 +33,44 @@ type MCPTarget struct {
 }
 
 // MCPServer is one MCP entry of the catalog: the targets the gateway serves
-// together at the entry's endpoint, and the settings of that endpoint.
+// together at the entry's endpoint, and the settings and policies of that endpoint.
 type MCPServer struct {
 	Name     string
 	Servers  []MCPTarget
 	Settings map[string]any
+	// Policies are the gateway's mcp.policy values by policy name.
+	Policies map[string]any
+}
+
+// ResourceKinds are the kinds a caller manages as they are, in listing order. They
+// leave out the kinds behind a Model or an MCPServer, and those that configure
+// the gateway's listeners, routes and own API: every sandbox's egress runs through
+// them. llm.settings holds nothing but that listener configuration.
+var ResourceKinds = []string{KindProvider, KindVirtualModel, KindModelPolicy, KindAPIKey, KindMCPPolicy, KindModelCatalog}
+
+// IsEntryPolicy reports whether the resource is the policy of one MCP endpoint,
+// rather than one that applies to every endpoint.
+func IsEntryPolicy(resource Resource) bool {
+	return resource.Kind == KindMCPPolicy && strings.HasPrefix(resource.ID, "/")
+}
+
+// PolicyID is the gateway's id of an MCP entry's policy.
+func PolicyID(entry, policy string) string {
+	return EndpointForEntry(entry) + ":" + policy
+}
+
+// EntryPolicies returns the entry's policies by name, or nil when it has none.
+func EntryPolicies(entry string, policies []Resource) map[string]Resource {
+	var result map[string]Resource
+	for _, policy := range policies {
+		if name, found := strings.CutPrefix(policy.ID, PolicyID(entry, "")); found && name != "" {
+			if result == nil {
+				result = map[string]Resource{}
+			}
+			result[name] = policy
+		}
+	}
+	return result
 }
 
 // ModelNameMatches reports whether the catalog model name serves the requested
@@ -90,7 +123,7 @@ func ModelValue(model Model) map[string]any {
 func Models(resources []Resource) []Model {
 	models := make([]Model, 0, len(resources))
 	for _, resource := range resources {
-		name, _ := resource.Value[nameKey].(string)
+		name := resource.field(nameKey)
 		if name == "" {
 			continue
 		}
@@ -119,7 +152,7 @@ func EntryTargets(entry string, targets []Resource) []Resource {
 	endpoint := EndpointForEntry(entry)
 	var result []Resource
 	for _, target := range targets {
-		if value, _ := target.Value[endpointKey].(string); value == endpoint {
+		if target.field(endpointKey) == endpoint {
 			result = append(result, target)
 		}
 	}
@@ -128,19 +161,17 @@ func EntryTargets(entry string, targets []Resource) []Resource {
 
 // TargetName is the name of a target within its entry.
 func TargetName(target Resource) string {
-	name, _ := target.Value[nameKey].(string)
-	return name
+	return target.field(nameKey)
 }
 
 // MCPServers groups mcp.target resources into the catalog's MCP entries, in name
 // order with each entry's targets in name order, and attaches each entry's
-// settings. Targets at a path that is not one entry's are left out: no Agent can
+// settings and policies. Targets at a path that is not one entry's are left out: no Agent can
 // name them.
-func MCPServers(targets, settings []Resource) []MCPServer {
+func MCPServers(targets, settings, policies []Resource) []MCPServer {
 	entries := map[string]*MCPServer{}
 	for _, target := range targets {
-		endpoint, _ := target.Value[endpointKey].(string)
-		name, ok := EntryForEndpoint(endpoint)
+		name, ok := EntryForEndpoint(target.field(endpointKey))
 		if !ok {
 			continue
 		}
@@ -162,6 +193,12 @@ func MCPServers(targets, settings []Resource) []MCPServer {
 	servers := make([]MCPServer, 0, len(entries))
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		entry := entries[name]
+		for policy, resource := range EntryPolicies(name, policies) {
+			if entry.Policies == nil {
+				entry.Policies = map[string]any{}
+			}
+			entry.Policies[policy] = resource.Value
+		}
 		slices.SortStableFunc(entry.Servers, func(a, b MCPTarget) int { return cmp.Compare(a.Name, b.Name) })
 		servers = append(servers, *entry)
 	}
@@ -187,14 +224,14 @@ func SettingsID(entry string) string {
 
 // settingsEntry names the MCP entry an mcp.settings resource belongs to, or "".
 func settingsEntry(resource Resource) string {
-	endpoint, _ := resource.Value[endpointKey].(string)
-	name, _ := EntryForEndpoint(endpoint)
+	name, _ := EntryForEndpoint(resource.field(endpointKey))
 	return name
 }
 
 // without copies a value, leaving out the keys that identify it.
-func without(value map[string]any, keys ...string) map[string]any {
-	spec := maps.Clone(value)
+func without(value any, keys ...string) map[string]any {
+	object, _ := value.(map[string]any)
+	spec := maps.Clone(object)
 	for _, key := range keys {
 		delete(spec, key)
 	}

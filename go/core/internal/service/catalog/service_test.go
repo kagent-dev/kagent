@@ -102,6 +102,27 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 			"the gateway does not serve settings without a server")
 	})
 
+	t.Run("Given an entry with two policies beside other policies, when the entry is applied with one of them changed, assert that the other is deleted and no server is written before the new rule", func(t *testing.T) {
+		fixture := newFixture(t)
+		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:authorization", "database", map[string]any{"rules": []any{"false"}})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:localRateLimit", "database", []any{})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "/github/mcp:localRateLimit", "database", []any{})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "localRateLimit", "database", []any{})
+
+		err := fixture.service.ApplyMCPServer(fixture.ctx, catalog.MCPServer{Name: "tools",
+			Servers:  []catalog.MCPTarget{{Name: "search"}},
+			Policies: map[string]any{"authorization": map[string]any{"rules": []any{"true"}}},
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"/github/mcp:localRateLimit", "/tools/mcp:authorization", "localRateLimit"}, fixture.gateway.ids(catalog.KindMCPPolicy))
+		require.Equal(t, map[string]any{"rules": []any{"true"}}, fixture.gateway.values(catalog.KindMCPPolicy)["/tools/mcp:authorization"])
+		require.Less(t, fixture.gateway.callIndex("PUT mcp.policy /tools/mcp:authorization"), fixture.gateway.callIndex("PUT mcp.target"))
+		require.Less(t, fixture.gateway.callIndex("DELETE mcp.target /tools/mcp:weather"), fixture.gateway.callIndex("DELETE mcp.policy /tools/mcp:localRateLimit"),
+			"a server the apply removes stays under its old rules until it is gone")
+	})
+
 	t.Run("Given an entry with a server the gateway's file owns, when the entry is applied without it, assert that the gateway's refusal reaches the caller", func(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "file", map[string]any{"name": "builtin", "endpoint": "/tools/mcp"})
@@ -114,12 +135,13 @@ func TestApplyMCPServerReplacesTheEntry(t *testing.T) {
 }
 
 func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
-	t.Run("Given two entries with settings, when one is deleted, assert that its servers and settings are gone and the other entry is untouched", func(t *testing.T) {
+	t.Run("Given two entries with settings and policies, when one is deleted, assert that its servers, settings and policies are gone and the other entry is untouched", func(t *testing.T) {
 		fixture := newFixture(t)
 		for _, endpoint := range []string{"/tools/mcp", "/github/mcp"} {
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "a", "endpoint": endpoint})
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "b", "endpoint": endpoint})
 			fixture.gateway.store(catalog.KindMCPSettings, "database", map[string]any{"endpoint": endpoint, "prefixMode": "always"})
+			fixture.gateway.storeID(catalog.KindMCPPolicy, endpoint+":authorization", "database", map[string]any{})
 		}
 
 		err := fixture.service.DeleteMCPServer(fixture.ctx, "tools")
@@ -127,6 +149,9 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"/github/mcp:a", "/github/mcp:b"}, fixture.gateway.ids(catalog.KindMCPTarget))
 		require.Equal(t, []string{"/github/mcp"}, fixture.gateway.ids(catalog.KindMCPSettings))
+		require.Equal(t, []string{"/github/mcp:authorization"}, fixture.gateway.ids(catalog.KindMCPPolicy))
+		require.Less(t, fixture.gateway.callIndex("DELETE mcp.target /tools/mcp:b"), fixture.gateway.callIndex("DELETE mcp.policy"),
+			"a server is never served without the rules that limit it")
 	})
 
 	t.Run("Given an entry without settings, when it is deleted, assert that the missing settings are not an error", func(t *testing.T) {
@@ -167,6 +192,44 @@ func TestListMCPServersGroupsTargetsIntoEntries(t *testing.T) {
 			}},
 		}, servers)
 	})
+}
+
+func TestCatalogResourcesPassThroughToTheGateway(t *testing.T) {
+	t.Run("Given resources of several kinds, when every kind is listed, assert that models and single entries' policies are left out", func(t *testing.T) {
+		fixture := newFixture(t)
+		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
+		fixture.gateway.store(catalog.KindVirtualModel, "database", map[string]any{"name": "smart"})
+		fixture.gateway.storeID(catalog.KindModelPolicy, "localRateLimit", "file", []any{map[string]any{"maxTokens": 1.0}})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "authorization", "database", map[string]any{})
+		fixture.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:authorization", "database", map[string]any{})
+
+		resources, err := fixture.service.ListResources(fixture.ctx, "")
+
+		require.NoError(t, err)
+		require.Equal(t, []catalog.Resource{
+			{Kind: catalog.KindVirtualModel, ID: "smart", Value: map[string]any{"name": "smart"}, Source: "database", Revision: "1"},
+			{Kind: catalog.KindModelPolicy, ID: "localRateLimit", Value: []any{map[string]any{"maxTokens": 1.0}}, Source: "file", Revision: "1"},
+			{Kind: catalog.KindMCPPolicy, ID: "authorization", Value: map[string]any{}, Source: "database", Revision: "1"},
+		}, resources)
+	})
+
+	for _, scenario := range []struct{ name, kind, id, wantID string }{
+		{"a policy with its name", catalog.KindModelPolicy, "authorization", "authorization"},
+		{"a virtual model without an id", catalog.KindVirtualModel, "", "smart"},
+		{"a key without an id", catalog.KindAPIKey, "", "generated-id"},
+		{"a key with its id", catalog.KindAPIKey, "key-1", "key-1"},
+	} {
+		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that it is stored and returned under the id the gateway uses", func(t *testing.T) {
+			fixture := newFixture(t)
+			value := map[string]any{"name": "smart"}
+
+			stored, err := fixture.service.ApplyResource(fixture.ctx, scenario.kind, scenario.id, value)
+
+			require.NoError(t, err)
+			require.Equal(t, scenario.wantID, stored.ID)
+			require.Equal(t, map[string]map[string]any{scenario.wantID: value}, fixture.gateway.values(scenario.kind))
+		})
+	}
 }
 
 func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
@@ -221,6 +284,17 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			return s.ApplyMCPServer(ctx, catalog.MCPServer{Name: "tools", Servers: []catalog.MCPTarget{{Name: "weather"}}})
 		}},
 		{"an MCP server is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error { return s.DeleteMCPServer(ctx, "tools") }},
+		{"catalog resources are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ListResources(ctx, "")
+			return err
+		}},
+		{"a catalog resource is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			_, err := s.ApplyResource(ctx, catalog.KindProvider, "", map[string]any{"name": "openai"})
+			return err
+		}},
+		{"a catalog resource is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
+			return s.DeleteResource(ctx, catalog.KindModelPolicy, "authorization")
+		}},
 	}
 	for _, operation := range operations {
 		t.Run("Given a controller without a gateway catalog URL, when "+operation.name+", assert that the call fails as a precondition naming the setting", func(t *testing.T) {
@@ -237,6 +311,7 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
+			fixture.gateway.storeID(catalog.KindModelPolicy, "authorization", "database", map[string]any{})
 			fixture.gateway.calls = nil
 			service := gatewaycatalog.NewService(fixture.gateway, denyAuthorizer{})
 
@@ -250,6 +325,7 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
 			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
+			fixture.gateway.storeID(catalog.KindModelPolicy, "authorization", "database", map[string]any{})
 			fixture.gateway.calls = nil
 
 			err := operation.call(fixture.ctx, fixture.service)
@@ -309,16 +385,23 @@ func resourceID(kind string, value map[string]any) string {
 		return endpoint + ":" + name
 	case catalog.KindMCPSettings:
 		return endpoint
+	case catalog.KindAPIKey:
+		return "generated-id"
 	}
 	return name
 }
 
 func (g *fakeGateway) store(kind, source string, value map[string]any) {
+	g.storeID(kind, resourceID(kind, value), source, value)
+}
+
+func (g *fakeGateway) storeID(kind, id, source string, value any) catalog.Resource {
 	if g.resources[kind] == nil {
 		g.resources[kind] = map[string]catalog.Resource{}
 	}
-	id := resourceID(kind, value)
-	g.resources[kind][id] = catalog.Resource{Kind: kind, ID: id, Value: value, Source: source, Revision: "1"}
+	resource := catalog.Resource{Kind: kind, ID: id, Value: value, Source: source, Revision: "1"}
+	g.resources[kind][id] = resource
+	return resource
 }
 
 func (g *fakeGateway) ids(kind string) []string {
@@ -328,7 +411,7 @@ func (g *fakeGateway) ids(kind string) []string {
 func (g *fakeGateway) values(kind string) map[string]map[string]any {
 	values := map[string]map[string]any{}
 	for id, resource := range g.resources[kind] {
-		values[id] = resource.Value
+		values[id], _ = resource.Value.(map[string]any)
 	}
 	return values
 }
@@ -347,21 +430,27 @@ func (g *fakeGateway) List(_ context.Context, kind string) ([]catalog.Resource, 
 	return resources, nil
 }
 
-func (g *fakeGateway) Put(_ context.Context, kind string, values []map[string]any) error {
+func (g *fakeGateway) Put(_ context.Context, kind string, values []any) ([]catalog.Resource, error) {
 	g.calls = append(g.calls, "PUT "+kind)
 	if g.putFailure != nil {
-		return g.putFailure
+		return nil, g.putFailure
 	}
 	for _, value := range values {
-		id := resourceID(kind, value)
+		id := resourceID(kind, value.(map[string]any))
 		if g.resources[kind][id].Source == "file" {
-			return &catalog.Error{StatusCode: http.StatusConflict, Message: id + " is owned by the config file"}
+			return nil, &catalog.Error{StatusCode: http.StatusConflict, Message: id + " is owned by the config file"}
 		}
 	}
+	var stored []catalog.Resource
 	for _, value := range values {
-		g.store(kind, "database", value)
+		stored = append(stored, g.storeID(kind, resourceID(kind, value.(map[string]any)), "database", value))
 	}
-	return nil
+	return stored, nil
+}
+
+func (g *fakeGateway) PutID(_ context.Context, kind, id string, value any) ([]catalog.Resource, error) {
+	g.calls = append(g.calls, "PUT "+kind+" "+id)
+	return []catalog.Resource{g.storeID(kind, id, "database", value)}, nil
 }
 
 func (g *fakeGateway) Delete(_ context.Context, kind, id string) error {

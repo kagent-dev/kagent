@@ -47,9 +47,9 @@ func TestClientPutsResources(t *testing.T) {
 		gateway := newFakeGateway(t)
 		gateway.respond(http.StatusOK, `{"resources":[]}`)
 
-		err := gateway.client().Put(t.Context(), KindMCPTarget, []map[string]any{
-			{"name": "weather", "endpoint": "/tools/mcp", "mcp": map[string]any{"host": "http://weather/mcp"}},
-			{"name": "notes", "endpoint": "/tools/mcp"},
+		_, err := gateway.client().Put(t.Context(), KindMCPTarget, []any{
+			map[string]any{"name": "weather", "endpoint": "/tools/mcp", "mcp": map[string]any{"host": "http://weather/mcp"}},
+			map[string]any{"name": "notes", "endpoint": "/tools/mcp"},
 		})
 
 		require.NoError(t, err)
@@ -61,6 +61,31 @@ func TestClientPutsResources(t *testing.T) {
 		require.JSONEq(t, `{"resources":[
 			{"value":{"name":"weather","endpoint":"/tools/mcp","mcp":{"host":"http://weather/mcp"}}},
 			{"value":{"name":"notes","endpoint":"/tools/mcp"}}]}`, request.Body)
+	})
+}
+
+func TestClientPutsAResourceByID(t *testing.T) {
+	t.Run("Given a gateway, when an entry's policy is put as a list, assert that its id is one path segment and the stored resource is returned", func(t *testing.T) {
+		gateway := newFakeGateway(t)
+		gateway.respond(http.StatusOK, `{"resources":[{"kind":"mcp.policy","id":"/tools/mcp:localRateLimit","value":[{"maxTokens":1}],"source":"database","revision":3}]}`)
+
+		stored, err := gateway.client().PutID(t.Context(), KindMCPPolicy, "/tools/mcp:localRateLimit", []any{map[string]any{"maxTokens": 1}})
+
+		require.NoError(t, err)
+		require.Equal(t, []Resource{{Kind: KindMCPPolicy, ID: "/tools/mcp:localRateLimit", Value: []any{map[string]any{"maxTokens": 1.0}}, Source: "database", Revision: "3"}}, stored)
+		require.Len(t, gateway.requests, 1)
+		require.Equal(t, http.MethodPut, gateway.requests[0].Method)
+		require.Equal(t, "/api/config/resources/mcp.policy/%2Ftools%2Fmcp:localRateLimit", gateway.requests[0].URI)
+		require.JSONEq(t, `{"value":[{"maxTokens":1}]}`, gateway.requests[0].Body)
+	})
+
+	t.Run("Given a policy without an id, when it is put, assert that no request reaches the kind's collection", func(t *testing.T) {
+		gateway := newFakeGateway(t)
+
+		_, err := gateway.client().PutID(t.Context(), KindModelPolicy, "", map[string]any{})
+
+		require.ErrorContains(t, err, "has no id")
+		require.Empty(t, gateway.requests)
 	})
 }
 
@@ -112,7 +137,7 @@ func TestClientReportsGatewayRefusals(t *testing.T) {
 			gateway := newFakeGateway(t)
 			gateway.respond(scenario.status, scenario.body)
 
-			err := gateway.client().Put(t.Context(), KindModel, []map[string]any{{"name": "gpt-5"}})
+			_, err := gateway.client().Put(t.Context(), KindModel, []any{map[string]any{"name": "gpt-5"}})
 
 			var refusal *Error
 			require.ErrorAs(t, err, &refusal)
@@ -150,7 +175,7 @@ func TestClientRetriesAWriteThatLostARace(t *testing.T) {
 		client, err := NewClient(server.URL, nil, 5*time.Second)
 		require.NoError(t, err)
 
-		err = client.Put(t.Context(), KindModel, []map[string]any{{"name": "gpt-5"}})
+		_, err = client.Put(t.Context(), KindModel, []any{map[string]any{"name": "gpt-5"}})
 
 		require.NoError(t, err)
 		require.Len(t, bodies, 3)
