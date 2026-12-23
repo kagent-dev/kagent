@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,82 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	"github.com/kagent-dev/kagent/go/core/internal/service/sandbox"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
-const (
-	sandboxID   = "0190a6c4-5b7e-7c3d-8e9f-0a1b2c3d4e5f"
-	sandboxHost = sandboxID + ".sandboxes.kagent.dev"
-)
-
-func TestParseTarget(t *testing.T) {
-	valid := []struct {
-		name      string
-		authority string
-		id        string
-		port      int
-	}{
-		{"Given a canonical authority, when it is parsed, assert that the ID and port are returned", sandboxHost + ":8080", sandboxID, 8080},
-		{"Given an uppercase authority, when it is parsed, assert that the ID is normalized", strings.ToUpper(sandboxHost) + ":1", sandboxID, 1},
-		{"Given the highest port, when it is parsed, assert that it is accepted", sandboxHost + ":65535", sandboxID, 65535},
-	}
-	for _, scenario := range valid {
-		t.Run(scenario.name, func(t *testing.T) {
-			id, port, err := parseTarget(scenario.authority)
-
-			require.NoError(t, err)
-			require.Equal(t, scenario.id, id)
-			require.Equal(t, scenario.port, port)
-		})
-	}
-	invalid := []struct {
-		name      string
-		authority string
-	}{
-		{"Given an authority without a port, when it is parsed, assert that it is rejected", sandboxHost},
-		{"Given a bare UUID host, when it is parsed, assert that it is rejected", sandboxID + ":8080"},
-		{"Given a UUID under another domain, when it is parsed, assert that it is rejected", sandboxID + ".example.com:8080"},
-		{"Given a nested subdomain, when it is parsed, assert that it is rejected", "app." + sandboxHost + ":8080"},
-		{"Given a session name instead of a UUID, when it is parsed, assert that it is rejected", "my-session.sandboxes.kagent.dev:8080"},
-		{"Given a braced UUID, when it is parsed, assert that it is rejected", "{" + sandboxID + "}.sandboxes.kagent.dev:8080"},
-		{"Given a URN UUID, when it is parsed, assert that it is rejected", "urn:uuid:" + sandboxHost + ":8080"},
-		{"Given port zero, when it is parsed, assert that it is rejected", sandboxHost + ":0"},
-		{"Given a port above 65535, when it is parsed, assert that it is rejected", sandboxHost + ":65536"},
-		{"Given a signed port, when it is parsed, assert that it is rejected", sandboxHost + ":+80"},
-		{"Given a named port, when it is parsed, assert that it is rejected", sandboxHost + ":http"},
-		{"Given an empty authority, when it is parsed, assert that it is rejected", ""},
-	}
-	for _, scenario := range invalid {
-		t.Run(scenario.name, func(t *testing.T) {
-			_, _, err := parseTarget(scenario.authority)
-
-			require.Error(t, err)
-		})
-	}
-}
-
-func TestIsTunnelAuthority(t *testing.T) {
-	scenarios := []struct {
-		name      string
-		authority string
-		want      bool
-	}{
-		{"Given a sandbox tunnel authority, when it is checked, assert that it is in the tunnel domain", sandboxHost + ":8080", true},
-		{"Given a malformed sandbox label, when it is checked, assert that it is still in the tunnel domain", "not-a-uuid.SANDBOXES.kagent.dev:8080", true},
-		{"Given a bare UUID authority, when it is checked, assert that it is outside the tunnel domain", sandboxID + ":8080", false},
-		{"Given another host, when it is checked, assert that it is outside the tunnel domain", "example.com:443", false},
-		{"Given the tunnel domain itself, when it is checked, assert that it is outside the tunnel domain", "sandboxes.kagent.dev:443", false},
-		{"Given an authority without a port, when it is checked, assert that it is outside the tunnel domain", sandboxHost, false},
-	}
-	for _, scenario := range scenarios {
-		t.Run(scenario.name, func(t *testing.T) {
-			require.Equal(t, scenario.want, IsTunnelAuthority(scenario.authority))
-		})
-	}
-}
+const sandboxID = "0190a6c4-5b7e-7c3d-8e9f-0a1b2c3d4e5f"
 
 func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 	scenarios := []struct {
@@ -100,13 +31,12 @@ func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 		resolve   error
 		status    int
 	}{
-		{"Given no credentials, when a client opens a tunnel, assert that it is unauthorized", sandboxHost + ":8080", true, nil, http.StatusUnauthorized},
-		{"Given a non-UUID authority, when a client opens a tunnel, assert that it is a bad request", "session-1.sandboxes.kagent.dev:8080", false, nil, http.StatusBadRequest},
-		{"Given an out-of-range port, when a client opens a tunnel, assert that it is a bad request", sandboxHost + ":70000", false, nil, http.StatusBadRequest},
-		{"Given the caller lacks update access, when a client opens a tunnel, assert that it is forbidden", sandboxHost + ":8080", false, serviceerrors.NewPermissionDenied("Sandbox access denied", nil), http.StatusForbidden},
-		{"Given an unknown sandbox, when a client opens a tunnel, assert that it is not found", sandboxHost + ":8080", false, serviceerrors.NewNotFound("Sandbox or process not found", nil), http.StatusNotFound},
-		{"Given a suspended sandbox, when a client opens a tunnel, assert that it conflicts", sandboxHost + ":8080", false, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", sandbox.ErrSandboxNotReady), http.StatusConflict},
-		{"Given an expired sandbox, when a client opens a tunnel, assert that it is gone", sandboxHost + ":8080", false, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", sandbox.ErrSandboxGone), http.StatusGone},
+		{"Given no credentials, when a client opens a tunnel, assert that it is unauthorized", "tunnel:8080", true, nil, http.StatusUnauthorized},
+		{"Given an out-of-range port, when a client opens a tunnel, assert that it is a bad request", "tunnel:70000", false, nil, http.StatusBadRequest},
+		{"Given the caller lacks update access, when a client opens a tunnel, assert that it is forbidden", "tunnel:8080", false, serviceerrors.NewPermissionDenied("Sandbox access denied", nil), http.StatusForbidden},
+		{"Given an unknown sandbox, when a client opens a tunnel, assert that it is not found", "tunnel:8080", false, serviceerrors.NewNotFound("Sandbox or process not found", nil), http.StatusNotFound},
+		{"Given a suspended sandbox, when a client opens a tunnel, assert that it conflicts", "tunnel:8080", false, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", sandbox.ErrSandboxNotReady), http.StatusConflict},
+		{"Given an expired sandbox, when a client opens a tunnel, assert that it is gone", "tunnel:8080", false, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", sandbox.ErrSandboxGone), http.StatusGone},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -116,6 +46,7 @@ func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 			if scenario.anonymous {
 				headers = http.Header{}
 			}
+			headers.Set(sandboxapi.IDHeader, sandboxID)
 
 			response := f.connect(scenario.authority, headers)
 
@@ -127,7 +58,9 @@ func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 	t.Run("Given the reserved guest port, when a client opens a tunnel, assert that it is misdirected before resolution", func(t *testing.T) {
 		f := newFixture(t)
 
-		response := f.connect(sandboxHost+":80", http.Header{"X-User-Id": {"alice"}})
+		headers := http.Header{"X-User-Id": {"alice"}}
+		headers.Set(sandboxapi.IDHeader, sandboxID)
+		response := f.connect("tunnel:80", headers)
 
 		require.Equal(t, http.StatusMisdirectedRequest, response.StatusCode)
 		require.Empty(t, f.resolver.ids())
@@ -140,7 +73,7 @@ func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 		t.Cleanup(client.CloseIdleConnections)
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, f.server.URL, nil)
 		require.NoError(t, err)
-		request.Host = sandboxHost + ":8080"
+		request.Host = "tunnel:8080"
 		request.Header.Set("X-User-Id", "alice")
 
 		response, err := client.RoundTrip(request)
@@ -150,6 +83,38 @@ func TestTunnelRejectsBeforeStreaming(t *testing.T) {
 		require.Equal(t, http.StatusHTTPVersionNotSupported, response.StatusCode)
 		require.Empty(t, f.resolver.ids())
 	})
+}
+
+func TestTunnelSandboxHeader(t *testing.T) {
+	scenarios := []struct {
+		name     string
+		ids      []string
+		status   int
+		resolved bool
+	}{
+		{"a valid ID", []string{sandboxID}, http.StatusNotFound, true},
+		{"a missing ID", nil, http.StatusBadRequest, false},
+		{"an empty ID", []string{""}, http.StatusBadRequest, false},
+		{"a malformed ID", []string{"not-a-uuid"}, http.StatusBadRequest, false},
+		{"multiple IDs", []string{sandboxID, sandboxID}, http.StatusBadRequest, false},
+	}
+	for _, scenario := range scenarios {
+		t.Run("Given "+scenario.name+", when a client opens a tunnel, assert that the header is validated before resolution", func(t *testing.T) {
+			f := newFixture(t)
+			f.resolver.err = serviceerrors.NewNotFound("not found", nil)
+			headers := http.Header{"X-User-Id": {"alice"}}
+			for _, id := range scenario.ids {
+				headers.Add(sandboxapi.IDHeader, id)
+			}
+			response := f.connect("tunnel:8080", headers)
+			require.Equal(t, scenario.status, response.StatusCode)
+			if scenario.resolved {
+				require.Equal(t, []string{sandboxID}, f.resolver.ids())
+			} else {
+				require.Empty(t, f.resolver.ids())
+			}
+		})
+	}
 }
 
 type fixture struct {

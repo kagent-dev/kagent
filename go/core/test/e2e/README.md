@@ -15,6 +15,7 @@ It creates and cleans up its own SandboxTemplates. Run from `go/`:
 
 ```sh
 KAGENT_E2E_API_URL=http://<controller-address>:8083 \
+KAGENT_E2E_TUNNEL_URL=http://<controller-address>:8084 \
 KAGENT_E2E_SANDBOX_NAMESPACE=kagent \
 KAGENT_E2E_SANDBOX_WORKER_POOL=kagent-default \
 KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \

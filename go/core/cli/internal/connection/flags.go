@@ -13,6 +13,7 @@ import (
 const (
 	flagAPIURL     = "api-url"
 	flagGatewayURL = "gateway-url"
+	flagTunnelURL  = "tunnel-url"
 	flagCAFile     = "ca-file"
 	flagServerName = "server-name"
 	flagNamespace  = "namespace"
@@ -26,6 +27,7 @@ func RegisterFlags(flags *pflag.FlagSet) {
 	defaults := DefaultOptions()
 	flags.String(flagAPIURL, defaults.APIURL, "KAgent control-plane API URL")
 	flags.String(flagGatewayURL, defaults.GatewayURL, "KAgent A2A and MCP gateway URL")
+	flags.String(flagTunnelURL, defaults.TunnelURL, "KAgent sandbox tunnel URL")
 	flags.String(flagCAFile, defaults.CAFile, "CA certificate file for KAgent endpoints")
 	flags.String(flagServerName, defaults.ServerName, "TLS server name for KAgent endpoints")
 	flags.StringP(flagNamespace, "n", defaults.Namespace, "Namespace")
@@ -52,6 +54,9 @@ func OptionsFromCommand(cmd *cobra.Command) (Options, error) {
 		return Options{}, err
 	}
 	if options.GatewayURL, err = flags.GetString(flagGatewayURL); err != nil {
+		return Options{}, err
+	}
+	if options.TunnelURL, err = flags.GetString(flagTunnelURL); err != nil {
 		return Options{}, err
 	}
 	if options.CAFile, err = flags.GetString(flagCAFile); err != nil {

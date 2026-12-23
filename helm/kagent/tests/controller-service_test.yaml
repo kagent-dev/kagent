@@ -29,6 +29,20 @@ tests:
       - equal:
           path: spec.ports[0].protocol
           value: TCP
+      - contains:
+          path: spec.ports
+          content:
+            name: tunnel
+            port: 8084
+            targetPort: 8084
+            protocol: TCP
+      - contains:
+          path: spec.ports
+          content:
+            name: tunnel-tls
+            port: 8445
+            targetPort: 8445
+            protocol: TCP
 
   - it: should have correct selector labels
     asserts:
@@ -84,11 +98,11 @@ tests:
             PrivateDNSName: kagent
             service.beta.kubernetes.io/aws-load-balancer-type: nlb-ip
 
-  - it: should use one plaintext controller port for users and actors, beside the TLS port
+  - it: should expose API and tunnel listeners
     asserts:
       - lengthEqual:
           path: spec.ports
-          count: 2
+          count: 4
       - equal:
           path: spec.ports[0].name
           value: controller

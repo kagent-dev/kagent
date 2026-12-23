@@ -50,7 +50,7 @@ func newProxyCmd() *cobra.Command {
 		Long: `Forward one or more local ports to ports in a sandbox.
 
 Each accepted local connection opens one HTTP/2 CONNECT tunnel through the kagent
-gateway, using the CLI's gateway URL, identity, and TLS settings. Use a local port
+tunnel listener, using the CLI's tunnel URL, identity, and TLS settings. Use a local port
 of 0 to choose a free port. Remote port 80 is reserved for the sandbox control API.
 Sandbox ports must serve HTTP; upgrades such as WebSocket are supported, raw TCP
 is not.
@@ -119,8 +119,14 @@ func runProxyCommand(ctx context.Context, options connection.Options, sandboxID 
 		return err
 	}
 
+	portForward, err := connection.ConnectTunnel(ctx, &options)
+	if err != nil {
+		return err
+	}
+	defer portForward.Stop()
+
 	tunnels, err := newTunnelClient(tunnelClientConfig{
-		GatewayURL: options.GatewayURL,
+		TunnelURL:  options.TunnelURL,
 		CAFile:     options.CAFile,
 		ServerName: options.ServerName,
 		UserID:     options.UserID,
@@ -351,7 +357,7 @@ type tunnelError struct {
 }
 
 func (e *tunnelError) Error() string {
-	message := fmt.Sprintf("gateway returned %d %s", e.StatusCode, http.StatusText(e.StatusCode))
+	message := fmt.Sprintf("tunnel listener returned %d %s", e.StatusCode, http.StatusText(e.StatusCode))
 	if e.Message != "" {
 		message += ": " + e.Message
 	}
@@ -359,7 +365,7 @@ func (e *tunnelError) Error() string {
 }
 
 type tunnelClientConfig struct {
-	GatewayURL string
+	TunnelURL  string
 	CAFile     string
 	ServerName string
 	UserID     string
@@ -370,35 +376,35 @@ type tunnelClientConfig struct {
 }
 
 // tunnelClient opens HTTP/2 CONNECT tunnels to one sandbox. All tunnels share
-// one transport so they multiplex over a single gateway connection.
+// one transport so they multiplex over a single listener connection.
 type tunnelClient struct {
-	gateway   string
+	endpoint  *url.URL
 	transport *http.Transport
 	userID    string
 	sandboxID string
 	authorize func(context.Context) ([]string, error)
 
-	// retryBudget bounds retries of 502 responses, which the gateway returns
+	// retryBudget bounds retries of 502 responses, which the listener returns
 	// while the sandbox application is not yet listening.
 	retryBudget time.Duration
 	retryDelay  time.Duration
 }
 
 func newTunnelClient(config tunnelClientConfig) (*tunnelClient, error) {
-	gateway, err := url.Parse(config.GatewayURL)
+	endpoint, err := url.Parse(config.TunnelURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse gateway URL %q: %w", config.GatewayURL, err)
+		return nil, fmt.Errorf("failed to parse tunnel URL %q: %w", config.TunnelURL, err)
 	}
-	if gateway.Host == "" || (gateway.Path != "" && gateway.Path != "/") || gateway.RawQuery != "" || gateway.Fragment != "" {
-		return nil, fmt.Errorf("gateway URL %q must contain only a scheme and authority", config.GatewayURL)
+	if endpoint.Host == "" || endpoint.User != nil || (endpoint.Path != "" && endpoint.Path != "/") || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+		return nil, fmt.Errorf("tunnel URL %q must contain only a scheme and authority", config.TunnelURL)
 	}
-	// The gateway accepts CONNECT only over HTTP/2, so HTTP/1 is never offered.
+	// The listener accepts CONNECT only over HTTP/2, so HTTP/1 is never offered.
 	protocols := new(http.Protocols)
 	transport := &http.Transport{
 		Protocols: protocols,
 		HTTP2:     &http.HTTP2Config{SendPingTimeout: gatewayPingInterval},
 	}
-	switch gateway.Scheme {
+	switch endpoint.Scheme {
 	case "http":
 		// Cleartext HTTP/2 with prior knowledge (h2c).
 		protocols.SetUnencryptedHTTP2(true)
@@ -410,10 +416,10 @@ func newTunnelClient(config tunnelClientConfig) (*tunnelClient, error) {
 		protocols.SetHTTP2(true)
 		transport.TLSClientConfig = tlsConfig
 	default:
-		return nil, fmt.Errorf("gateway URL %q must use http or https", config.GatewayURL)
+		return nil, fmt.Errorf("tunnel URL %q must use http or https", config.TunnelURL)
 	}
 	return &tunnelClient{
-		gateway:     (&url.URL{Scheme: gateway.Scheme, Host: gateway.Host}).String(),
+		endpoint:    &url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host},
 		transport:   transport,
 		userID:      config.UserID,
 		sandboxID:   config.SandboxID,
@@ -481,11 +487,12 @@ func (c *tunnelClient) openOnce(ctx context.Context, remotePort uint16, authoriz
 	// Local bytes enter the pipe only after the tunnel opens, so a refused
 	// attempt never consumes data that a retry would need.
 	body, send := io.Pipe()
-	request, err := http.NewRequestWithContext(ctx, http.MethodConnect, c.gateway, body)
+	request, err := http.NewRequestWithContext(ctx, http.MethodConnect, c.endpoint.String(), body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build tunnel request: %w", err)
 	}
-	request.Host = sandboxapi.TunnelAuthority(c.sandboxID, remotePort)
+	request.Host = net.JoinHostPort(c.endpoint.Hostname(), strconv.Itoa(int(remotePort)))
+	request.Header.Set(sandboxapi.IDHeader, c.sandboxID)
 	request.Header.Set(userIDHeader, c.userID)
 	for _, value := range authorization {
 		request.Header.Add(authorizationHeader, value)

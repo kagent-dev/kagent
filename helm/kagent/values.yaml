@@ -283,6 +283,10 @@ controller:
   tls:
     # Must differ from the plaintext port and from the metrics port.
     port: 8444
+  # Sandbox tunnels use dedicated plaintext and TLS listeners.
+  tunnel:
+    port: 8084
+    tlsPort: 8445
   push:
     signing:
       # Optional operator-managed Secret with an unencrypted PKCS#8 Ed25519 key

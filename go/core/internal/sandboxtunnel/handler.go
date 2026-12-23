@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -35,16 +34,14 @@ var reservedPorts = map[int]string{
 	80: "guest control API",
 }
 
-var errMalformedTarget = errors.New("authority must be <sandbox-uuid>." + sandboxapi.TunnelDomain + ":<port>")
+var errMalformedTarget = errors.New("CONNECT requires one sandbox ID header and an authority with a port")
 
 type handler struct {
 	resolver Resolver
 	dialer   *substrate.RouterConnectDialer
 }
 
-// NewHandler returns a handler for CONNECT requests whose authority is
-// <sandbox-uuid>.sandboxes.kagent.dev:<port>. It authenticates each request with authn before
-// resolving the sandbox.
+// NewHandler authenticates CONNECT requests before resolving the sandbox.
 func NewHandler(resolver Resolver, dialer *substrate.RouterConnectDialer, authn auth.AuthProvider) http.Handler {
 	tunnel := auth.AuthnMiddleware(authn)(&handler{resolver: resolver, dialer: dialer})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +61,7 @@ func NewHandler(resolver Resolver, dialer *substrate.RouterConnectDialer, authn 
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	id, port, err := parseTarget(r.Host)
+	id, port, err := parseTarget(r.Header.Values(sandboxapi.IDHeader), r.Host)
 	if err != nil {
 		reject(w, http.StatusBadRequest, err.Error())
 		return
@@ -118,25 +115,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	<-uploaded
 }
 
-// IsTunnelAuthority reports whether authority names a host in the sandbox
-// tunnel domain. It does not validate the sandbox ID or port.
-func IsTunnelAuthority(authority string) bool {
-	host, _, err := net.SplitHostPort(authority)
-	return err == nil && strings.HasSuffix(strings.ToLower(host), "."+sandboxapi.TunnelDomain)
-}
-
-// parseTarget extracts the sandbox ID and port from a CONNECT authority.
-func parseTarget(authority string) (string, int, error) {
+func parseTarget(ids []string, authority string) (string, int, error) {
 	host, portText, err := net.SplitHostPort(authority)
-	if err != nil {
+	if err != nil || host == "" || len(ids) != 1 || len(ids[0]) != 36 {
 		return "", 0, errMalformedTarget
 	}
-	label, ok := strings.CutSuffix(strings.ToLower(host), "."+sandboxapi.TunnelDomain)
-	// Accept only the hyphenated form so one sandbox has one authority.
-	if !ok || len(label) != 36 {
-		return "", 0, errMalformedTarget
-	}
-	id, err := uuid.Parse(label)
+	id, err := uuid.Parse(ids[0])
 	if err != nil {
 		return "", 0, errMalformedTarget
 	}

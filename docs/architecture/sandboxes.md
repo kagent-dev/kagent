@@ -320,22 +320,19 @@ An interrupted file write reports an error and does not reserve lifecycle access
 ## Application access
 
 Applications listening inside a sandbox are reached through byte tunnels, not
-through the guest API. The access path is:
+through the guest API. Clients connect to a dedicated kagent tunnel listener,
+which connects to the Substrate router and then the sandbox's Actor port.
 
-```mermaid
-flowchart LR
-    C[Client] -- "h2 CONNECT sandbox-uuid.sandboxes.kagent.dev:port" --> GW[kagent API listener]
-    GW -- "h2 CONNECT actor:port over mTLS" --> R[Atenet router connect listener]
-    R --> A[Actor port]
-```
-
-The kagent API listener accepts HTTP/2 `CONNECT` (h2c without TLS, h2 with TLS)
-ahead of its HTTP routes; gRPC requests are unaffected. The request authority,
-`<sandbox-uuid>.sandboxes.kagent.dev:<port>`, is the only routing key; session
-and agent IDs are not targets. Only `CONNECT` requests whose host is under
-`sandboxes.kagent.dev` reach the tunnel handler; other `CONNECT` requests fall
-through to the normal HTTP routes. The name is a routing label in the
-`:authority`, not a DNS name: clients connect to the kagent API address. Requests use the API's normal authentication. Establishing a tunnel
+The tunnel listener accepts HTTP/2 `CONNECT` (h2c without TLS, h2 with TLS).
+The `kagent-sandbox-id` header identifies the sandbox, and the port in the
+CONNECT authority identifies its application port; the authority host does not
+select the sandbox. The default plaintext listener is `:8084`; Helm also
+exposes a TLS listener on `:8445` using the controller's serving certificate.
+Configure their ports with `controller.tunnel.port` and
+`controller.tunnel.tlsPort`. Outside Helm, `server.tunnelBindAddress` and
+`server.tunnelTlsBindAddress` configure the listeners; the latter reuses the
+certificate in `server.tls`. The API listener does not serve tunnels.
+Requests use the API's normal authentication. Establishing a tunnel
 requires `update` on the sandbox and a READY, unexpired sandbox; authorization
 is checked once, when the tunnel opens. Kagent resolves the Actor from storage
 and dials the router's connect listener (`config.substrate.routerConnectUrl`)
@@ -348,7 +345,7 @@ marked `Cache-Control: private, no-store`:
 
 | Status | Meaning |
 | --- | --- |
-| 400 | Malformed authority under `sandboxes.kagent.dev`, non-UUID sandbox ID, or port out of range |
+| 400 | Missing, duplicate, or invalid sandbox ID header, or invalid authority port |
 | 401 | Unauthenticated |
 | 403 | `update` on the sandbox is denied |
 | 404 | Sandbox is unknown or not visible to the caller |
@@ -390,8 +387,9 @@ Uploads replace the remote destination and may leave partial writes on failure.
 `proxy ID [LOCAL_PORT:]REMOTE_PORT...` forwards local ports to sandbox ports in
 the manner of `kubectl port-forward`. It checks the sandbox with `GetSandbox`,
 listens on `--address` (default `127.0.0.1`), and opens one HTTP/2 `CONNECT`
-tunnel per accepted connection through the gateway URL, sharing one gateway
-connection. A local port of `0` selects a free port; remote port 80 is reserved.
+tunnel per accepted connection through `--tunnel-url` (default
+`http://localhost:8084`), sharing one connection. A local port of `0` selects a
+free port; remote port 80 is reserved.
 Forwarded ports must serve HTTP, as described in [Application access](#application-access).
 Tunnels refused with 502 are retried for about ten seconds while the application
 starts. The command exits nonzero if no tunnel has opened before one fails;

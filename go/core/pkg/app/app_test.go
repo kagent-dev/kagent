@@ -22,7 +22,6 @@ import (
 
 	apiauthorization "github.com/kagent-dev/kagent/go/api/authorization"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
-	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
 	"github.com/kagent-dev/kagent/go/core/internal/dbtest"
 	"github.com/kagent-dev/kagent/go/core/internal/grpcserver"
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
@@ -296,8 +295,8 @@ func TestSandboxTunnelMetricsOmitSandboxAuthority(t *testing.T) {
 		}))
 
 		for _, authority := range []string{
-			sandboxapi.TunnelAuthority("11111111-1111-1111-1111-111111111111", 8080),
-			sandboxapi.TunnelAuthority("22222222-2222-2222-2222-222222222222", 9090),
+			"tunnel.example:8080",
+			"tunnel.example:9090",
 		} {
 			request := httptest.NewRequest(http.MethodConnect, "http://"+authority, nil)
 			request.Host = authority
@@ -318,7 +317,7 @@ func TestSandboxTunnelMetricsOmitSandboxAuthority(t *testing.T) {
 		}
 		require.Len(t, series, 1)
 		address, _ := series[0].Value("server.address")
-		require.Equal(t, sandboxapi.TunnelDomain, address.AsString())
+		require.Equal(t, "sandbox-tunnel", address.AsString())
 		require.False(t, series[0].HasValue("server.port"))
 	})
 }

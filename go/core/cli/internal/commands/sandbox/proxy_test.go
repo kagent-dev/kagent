@@ -12,7 +12,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
+	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
+	"github.com/kagent-dev/kagent/go/core/internal/sandboxtunnel"
+	sandboxservice "github.com/kagent-dev/kagent/go/core/internal/service/sandbox"
+	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 )
 
 const (
@@ -56,7 +61,7 @@ func TestSandboxProxy(t *testing.T) {
 	t.Run("Given a gateway that opens tunnels, when a local client sends bytes, assert that they echo through the sandbox target", func(t *testing.T) {
 		f := newProxyFixture(t).GivenGatewayResponses().WhenProxyStarts(8080)
 		f.AssertThatLocalConnectionEchoes("ping")
-		f.AssertThatGatewaySaw(1, sandboxapi.TunnelAuthority(proxyTestSandboxID, 8080))
+		f.AssertThatGatewaySaw(1, "127.0.0.1:8080")
 		f.AssertThatProxyStopsCleanlyOnCancel()
 	})
 
@@ -74,14 +79,14 @@ func TestSandboxProxy(t *testing.T) {
 	t.Run("Given a gateway whose target is not yet listening, when a local client connects, assert that the tunnel is retried until it opens", func(t *testing.T) {
 		f := newProxyFixture(t).GivenGatewayResponses(http.StatusBadGateway, http.StatusBadGateway).WhenProxyStarts(9090)
 		f.AssertThatLocalConnectionEchoes("retried")
-		f.AssertThatGatewaySaw(3, sandboxapi.TunnelAuthority(proxyTestSandboxID, 9090))
+		f.AssertThatGatewaySaw(3, "127.0.0.1:9090")
 	})
 
 	t.Run("Given a gateway that forbids the caller, when the first local client connects, assert that the proxy fails with the gateway message without retrying", func(t *testing.T) {
 		f := newProxyFixture(t).GivenGatewayResponses(http.StatusForbidden).WhenProxyStarts(8080)
 		f.WhenLocalClientConnects()
 		f.AssertThatProxyFails("403 Forbidden: refused by test gateway")
-		f.AssertThatGatewaySaw(1, sandboxapi.TunnelAuthority(proxyTestSandboxID, 8080))
+		f.AssertThatGatewaySaw(1, "127.0.0.1:8080")
 	})
 
 	t.Run("Given a gateway whose target never listens, when the first local client connects, assert that the proxy fails after the retry budget", func(t *testing.T) {
@@ -89,6 +94,68 @@ func TestSandboxProxy(t *testing.T) {
 		f.WhenLocalClientConnects()
 		f.AssertThatProxyFails("502 Bad Gateway: refused by test gateway")
 	})
+}
+
+func TestTunnelToRouter(t *testing.T) {
+	t.Run("Given a dedicated tunnel listener and router, when the CLI opens a sandbox tunnel, assert that the selected actor echoes bytes", func(t *testing.T) {
+		type route struct{ authority, actor, sandboxID string }
+		routes := make(chan route, 1)
+		router := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			routes <- route{r.Host, r.Header.Get("ate-target-actor"), r.Header.Get(sandboxapi.IDHeader)}
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+			_, _ = io.Copy(flushingResponse{w}, r.Body)
+		}))
+		router.Config.Protocols = new(http.Protocols)
+		router.Config.Protocols.SetUnencryptedHTTP2(true)
+		router.Start()
+		t.Cleanup(router.Close)
+
+		dialer, err := substrate.NewRouterConnectDialer(&configv1.SubstrateConfig{RouterConnectUrl: new(router.URL)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = dialer.Close() })
+		resolved := make(chan string, 1)
+		handler := sandboxtunnel.NewHandler(proxyResolver{resolved}, dialer, &authimpl.InsecureAuthenticator{})
+		listener := httptest.NewUnstartedServer(handler)
+		listener.Config.Protocols = new(http.Protocols)
+		listener.Config.Protocols.SetUnencryptedHTTP2(true)
+		listener.Start()
+		t.Cleanup(listener.Close)
+
+		client, err := newTunnelClient(tunnelClientConfig{TunnelURL: listener.URL, UserID: proxyTestUserID, SandboxID: proxyTestSandboxID})
+		require.NoError(t, err)
+		t.Cleanup(client.close)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		stream, err := client.open(ctx, 8080)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.send.Close(); _ = stream.receive.Close() })
+		_, err = io.WriteString(stream.send, "hello")
+		require.NoError(t, err)
+		echo := make([]byte, 5)
+		_, err = io.ReadFull(stream.receive, echo)
+		require.NoError(t, err)
+		require.Equal(t, "hello", string(echo))
+		require.Equal(t, proxyTestSandboxID, <-resolved)
+		require.Equal(t, route{"sandbox-actor:8080", "team-a/sandbox-actor", ""}, <-routes)
+	})
+}
+
+type proxyResolver struct{ ids chan<- string }
+
+func (r proxyResolver) ResolveTunnel(_ context.Context, id string) (sandboxservice.TunnelTarget, error) {
+	r.ids <- id
+	return sandboxservice.TunnelTarget{Atespace: "team-a", Actor: "sandbox-actor", ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+
+type flushingResponse struct{ http.ResponseWriter }
+
+func (w flushingResponse) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil {
+		err = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+	return n, err
 }
 
 type proxyFixture struct {
@@ -99,6 +166,7 @@ type proxyFixture struct {
 	always      int
 	authorities []string
 	userIDs     []string
+	sandboxIDs  []string
 
 	gateway  *httptest.Server
 	address  string
@@ -129,7 +197,7 @@ func (f *proxyFixture) GivenGatewayAlwaysResponds(status int) *proxyFixture {
 }
 
 func (f *proxyFixture) WhenProxyStarts(remotePort uint16) *proxyFixture {
-	tunnels, err := newTunnelClient(tunnelClientConfig{GatewayURL: f.gateway.URL, UserID: proxyTestUserID, SandboxID: proxyTestSandboxID})
+	tunnels, err := newTunnelClient(tunnelClientConfig{TunnelURL: f.gateway.URL, UserID: proxyTestUserID, SandboxID: proxyTestSandboxID})
 	require.NoError(f.t, err)
 	tunnels.retryBudget = 500 * time.Millisecond
 	tunnels.retryDelay = 10 * time.Millisecond
@@ -196,6 +264,7 @@ func (f *proxyFixture) AssertThatGatewaySaw(attempts int, authority string) {
 	for i := range attempts {
 		require.Equal(f.t, authority, f.authorities[i])
 		require.Equal(f.t, proxyTestUserID, f.userIDs[i])
+		require.Equal(f.t, proxyTestSandboxID, f.sandboxIDs[i])
 	}
 }
 
@@ -229,6 +298,7 @@ func (f *proxyFixture) serveConnect(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.authorities = append(f.authorities, r.Host)
 	f.userIDs = append(f.userIDs, r.Header.Get(userIDHeader))
+	f.sandboxIDs = append(f.sandboxIDs, r.Header.Get(sandboxapi.IDHeader))
 	status := f.always
 	if status == 0 && len(f.responses) > 0 {
 		status, f.responses = f.responses[0], f.responses[1:]

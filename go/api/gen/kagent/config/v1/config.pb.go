@@ -175,6 +175,7 @@ type ConnectionConfig struct {
 	CaFile        string                 `protobuf:"bytes,6,opt,name=ca_file,json=caFile,proto3" json:"ca_file,omitempty"`
 	ServerName    string                 `protobuf:"bytes,7,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
 	Verbose       bool                   `protobuf:"varint,8,opt,name=verbose,proto3" json:"verbose,omitempty"`
+	TunnelUrl     *string                `protobuf:"bytes,9,opt,name=tunnel_url,json=tunnelUrl,proto3,oneof" json:"tunnel_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -263,6 +264,13 @@ func (x *ConnectionConfig) GetVerbose() bool {
 		return x.Verbose
 	}
 	return false
+}
+
+func (x *ConnectionConfig) GetTunnelUrl() string {
+	if x != nil && x.TunnelUrl != nil {
+		return *x.TunnelUrl
+	}
+	return ""
 }
 
 type OutputConfig struct {
@@ -803,9 +811,13 @@ type ControllerServerConfig struct {
 	Auth           *AuthenticationConfig  `protobuf:"bytes,3,opt,name=auth,proto3" json:"auth,omitempty"`
 	// Serves the same API over TLS on a second listener. The plaintext listener
 	// on bind_address keeps serving.
-	Tls           *ControllerServerTLSConfig `protobuf:"bytes,4,opt,name=tls,proto3" json:"tls,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Tls *ControllerServerTLSConfig `protobuf:"bytes,4,opt,name=tls,proto3" json:"tls,omitempty"`
+	// Separate listener for sandbox application tunnels.
+	TunnelBindAddress *string `protobuf:"bytes,5,opt,name=tunnel_bind_address,json=tunnelBindAddress,proto3,oneof" json:"tunnel_bind_address,omitempty"`
+	// Optional TLS tunnel listener using the certificate and key from tls.
+	TunnelTlsBindAddress string `protobuf:"bytes,6,opt,name=tunnel_tls_bind_address,json=tunnelTlsBindAddress,proto3" json:"tunnel_tls_bind_address,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ControllerServerConfig) Reset() {
@@ -864,6 +876,20 @@ func (x *ControllerServerConfig) GetTls() *ControllerServerTLSConfig {
 		return x.Tls
 	}
 	return nil
+}
+
+func (x *ControllerServerConfig) GetTunnelBindAddress() string {
+	if x != nil && x.TunnelBindAddress != nil {
+		return *x.TunnelBindAddress
+	}
+	return ""
+}
+
+func (x *ControllerServerConfig) GetTunnelTlsBindAddress() string {
+	if x != nil {
+		return x.TunnelTlsBindAddress
+	}
+	return ""
 }
 
 type ControllerServerTLSConfig struct {
@@ -2316,7 +2342,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x04bell\x18\x02 \x01(\bH\x01R\x04bell\x88\x01\x01B\n" +
 	"\n" +
 	"\b_sidebarB\a\n" +
-	"\x05_bell\"\xbb\x03\n" +
+	"\x05_bell\"\x8b\x04\n" +
 	"\x10ConnectionConfig\x129\n" +
 	"\aapi_url\x18\x01 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x00R\x06apiUrl\x88\x01\x01\x12A\n" +
 	"\vgateway_url\x18\x02 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x01R\n" +
@@ -2328,14 +2354,17 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\aca_file\x18\x06 \x01(\tR\x06caFile\x12\x1f\n" +
 	"\vserver_name\x18\a \x01(\tR\n" +
 	"serverName\x12\x18\n" +
-	"\averbose\x18\b \x01(\bR\averboseB\n" +
+	"\averbose\x18\b \x01(\bR\averbose\x12?\n" +
+	"\n" +
+	"tunnel_url\x18\t \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x04R\ttunnelUrl\x88\x01\x01B\n" +
 	"\n" +
 	"\b_api_urlB\x0e\n" +
 	"\f_gateway_urlB\f\n" +
 	"\n" +
 	"_namespaceB\n" +
 	"\n" +
-	"\b_user_id\"P\n" +
+	"\b_user_idB\r\n" +
+	"\v_tunnel_url\"P\n" +
 	"\fOutputConfig\x125\n" +
 	"\x06format\x18\x01 \x01(\tB\x18\xbaH\x15r\x13R\x05tableR\x04jsonR\x04yamlH\x00R\x06format\x88\x01\x01B\t\n" +
 	"\a_format\"U\n" +
@@ -2393,13 +2422,16 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x0fleader_election\x18\x03 \x01(\bH\x01R\x0eleaderElection\x88\x01\x01B\f\n" +
 	"\n" +
 	"_namespaceB\x12\n" +
-	"\x10_leader_election\"\xfe\x01\n" +
+	"\x10_leader_election\"\x8b\x03\n" +
 	"\x16ControllerServerConfig\x12/\n" +
 	"\fbind_address\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\vbindAddress\x88\x01\x01\x12'\n" +
 	"\x0fgrpc_reflection\x18\x02 \x01(\bR\x0egrpcReflection\x12:\n" +
 	"\x04auth\x18\x03 \x01(\v2&.kagent.config.v1.AuthenticationConfigR\x04auth\x12=\n" +
-	"\x03tls\x18\x04 \x01(\v2+.kagent.config.v1.ControllerServerTLSConfigR\x03tlsB\x0f\n" +
-	"\r_bind_address\"\x91\x01\n" +
+	"\x03tls\x18\x04 \x01(\v2+.kagent.config.v1.ControllerServerTLSConfigR\x03tls\x12<\n" +
+	"\x13tunnel_bind_address\x18\x05 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x01R\x11tunnelBindAddress\x88\x01\x01\x125\n" +
+	"\x17tunnel_tls_bind_address\x18\x06 \x01(\tR\x14tunnelTlsBindAddressB\x0f\n" +
+	"\r_bind_addressB\x16\n" +
+	"\x14_tunnel_bind_address\"\x91\x01\n" +
 	"\x19ControllerServerTLSConfig\x12*\n" +
 	"\fbind_address\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\vbindAddress\x12$\n" +
 	"\tcert_file\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\bcertFile\x12\"\n" +

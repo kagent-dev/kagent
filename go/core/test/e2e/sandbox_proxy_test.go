@@ -24,6 +24,7 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	sandboxapi "github.com/kagent-dev/kagent/go/api/sandbox"
+	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
 const tunnelAppHTTPPort = 8080
@@ -70,26 +71,26 @@ func TestSandboxProxy(t *testing.T) {
 
 	scenarios := []struct {
 		name   string
-		target string
+		id     string
+		port   int
 		userID string
 		status int
 	}{
-		{name: "the reserved guest control port", target: sandboxapi.TunnelAuthority(sandbox.Id, 80), userID: "e2e", status: http.StatusMisdirectedRequest},
-		{name: "an unknown sandbox", target: sandboxapi.TunnelAuthority(uuid.NewString(), 8080), userID: "e2e", status: http.StatusNotFound},
-		{name: "another owner's sandbox", target: sandboxapi.TunnelAuthority(sandbox.Id, 8080), userID: "another-owner", status: http.StatusNotFound},
-		{name: "a bare sandbox ID without the tunnel domain", target: net.JoinHostPort(sandbox.Id, "8080"), userID: "e2e", status: http.StatusNotFound},
-		{name: "a malformed sandbox ID", target: "not-a-sandbox." + sandboxapi.TunnelDomain + ":8080", userID: "e2e", status: http.StatusBadRequest},
+		{name: "the reserved guest control port", id: sandbox.Id, port: 80, userID: "e2e", status: http.StatusMisdirectedRequest},
+		{name: "an unknown sandbox", id: uuid.NewString(), port: 8080, userID: "e2e", status: http.StatusNotFound},
+		{name: "another owner's sandbox", id: sandbox.Id, port: 8080, userID: "another-owner", status: http.StatusNotFound},
+		{name: "a malformed sandbox ID", id: "not-a-sandbox", port: 8080, userID: "e2e", status: http.StatusBadRequest},
 	}
 	for _, scenario := range scenarios {
 		t.Run("Given a ready sandbox, when a caller sends a CONNECT to "+scenario.name+", assert that the gateway rejects it with "+http.StatusText(scenario.status), func(t *testing.T) {
-			response, _ := connectSandbox(t, scenario.target, scenario.userID, nil)
+			response, _ := connectSandbox(t, scenario.id, scenario.port, scenario.userID, nil)
 			defer response.Body.Close()
 			require.Equal(t, scenario.status, response.StatusCode)
 		})
 	}
 
 	t.Run("Given a ready sandbox, when a caller sends a CONNECT with spoofed routing headers, assert that the tunnel still reaches the sandbox application", func(t *testing.T) {
-		response, send := connectSandbox(t, sandboxapi.TunnelAuthority(sandbox.Id, tunnelAppHTTPPort), "e2e", http.Header{
+		response, send := connectSandbox(t, sandbox.Id, tunnelAppHTTPPort, "e2e", http.Header{
 			"Ate-Target-Actor": {"kagent-e2e-other/victim"},
 			"Kagent-Sandbox":   {uuid.NewString()},
 		})
@@ -111,7 +112,7 @@ func TestSandboxProxyLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		f.wait(t, sandbox.Id, apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED)
 
-		response, _ := connectSandbox(t, sandboxapi.TunnelAuthority(sandbox.Id, tunnelAppHTTPPort), "e2e", nil)
+		response, _ := connectSandbox(t, sandbox.Id, tunnelAppHTTPPort, "e2e", nil)
 		defer response.Body.Close()
 		require.Equal(t, http.StatusConflict, response.StatusCode)
 	})
@@ -144,7 +145,7 @@ func TestSandboxProxyLifecycle(t *testing.T) {
 		case <-time.After(2 * time.Minute):
 			require.Fail(t, "tunnel stayed open after the sandbox was deleted")
 		}
-		response, _ := connectSandbox(t, sandboxapi.TunnelAuthority(sandbox.Id, tunnelAppHTTPPort), "e2e", nil)
+		response, _ := connectSandbox(t, sandbox.Id, tunnelAppHTTPPort, "e2e", nil)
 		defer response.Body.Close()
 		require.Equal(t, http.StatusGone, response.StatusCode)
 	})
@@ -220,7 +221,7 @@ var forwardingLine = regexp.MustCompile(`^Forwarding from (\S+) -> (\d+)$`)
 func startSandboxProxy(t *testing.T, id string, remotePorts ...int) map[int]string {
 	t.Helper()
 	endpoint := "http://" + interactionTarget(t)
-	args := []string{"--api-url", endpoint, "--gateway-url", endpoint, "--user-id", "e2e", "--timeout", "2m", "sandbox", "proxy", id}
+	args := []string{"--api-url", endpoint, "--tunnel-url", "http://" + tunnelTarget(t), "--user-id", "e2e", "--timeout", "2m", "sandbox", "proxy", id}
 	for _, port := range remotePorts {
 		args = append(args, fmt.Sprintf("0:%d", port))
 	}
@@ -252,10 +253,8 @@ func startSandboxProxy(t *testing.T, id string, remotePorts ...int) map[int]stri
 	return addresses
 }
 
-// connectSandbox sends one HTTP/2 CONNECT for target to the kagent gateway with
-// header added to the request. When the status is 200, the returned writer and
-// the response body are the two directions of the tunnel. Callers own the body.
-func connectSandbox(t *testing.T, target, userID string, header http.Header) (*http.Response, io.Writer) {
+// connectSandbox sends one HTTP/2 CONNECT to the tunnel listener.
+func connectSandbox(t *testing.T, id string, port int, userID string, header http.Header) (*http.Response, io.Writer) {
 	t.Helper()
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
@@ -263,14 +262,32 @@ func connectSandbox(t *testing.T, target, userID string, header http.Header) (*h
 	t.Cleanup(transport.CloseIdleConnections)
 	body, send := io.Pipe()
 	t.Cleanup(func() { _ = send.Close() })
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, (&url.URL{Scheme: "http", Host: interactionTarget(t)}).String(), body)
+	target := tunnelTarget(t)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, (&url.URL{Scheme: "http", Host: target}).String(), body)
 	require.NoError(t, err)
-	request.Host = target
+	host, _, err := net.SplitHostPort(target)
+	require.NoError(t, err)
+	request.Host = net.JoinHostPort(host, fmt.Sprint(port))
 	maps.Copy(request.Header, header)
 	request.Header.Set("x-user-id", userID)
+	request.Header.Set(sandboxapi.IDHeader, id)
 	response, err := transport.RoundTrip(request)
 	require.NoError(t, err)
 	return response, send
+}
+
+func tunnelTarget(t *testing.T) string {
+	t.Helper()
+	if raw := kagentenv.E2ETunnelURL.Get(); raw != "" {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		require.Equal(t, "http", u.Scheme, "E2E tunnel tests use h2c")
+		require.NotEmpty(t, u.Host)
+		return u.Host
+	}
+	host, _, err := net.SplitHostPort(interactionTarget(t))
+	require.NoError(t, err)
+	return net.JoinHostPort(host, "8084")
 }
 
 // getThroughTunnel sends an HTTP/1.1 GET for path over an open CONNECT tunnel
