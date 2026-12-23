@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
+	"github.com/kagent-dev/kagent/go/core/pkg/kubename"
 )
 
 // Credential binds a provider reference to an exact destination and HTTP header.
@@ -312,7 +313,7 @@ func validCredentialURI(raw string) error {
 		return fmt.Errorf("credential URI must identify the default locator, namespace, Secret and key")
 	}
 	namespace, secret, key := parts[1], parts[2], parts[3]
-	if len(validation.IsDNS1123Label(namespace)) != 0 || len(validation.IsDNS1123Subdomain(secret)) != 0 || len(validation.IsConfigMapKey(key)) != 0 {
+	if kubename.ValidateNamespaced(namespace, secret) != nil || len(validation.IsConfigMapKey(key)) != 0 {
 		return fmt.Errorf("credential URI must identify the default locator, namespace, Secret and key")
 	}
 	return nil

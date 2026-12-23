@@ -13,12 +13,12 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/database"
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/kubename"
 )
 
 const (
@@ -456,11 +456,8 @@ func (s *Service) authorizeResource(ctx context.Context, verb auth.Verb, resourc
 
 func validateCreate(agent *apiv1.ResourceReference, requestID string) error {
 	for _, ref := range []*apiv1.ResourceReference{agent} {
-		if problems := utilvalidation.IsDNS1123Label(ref.GetNamespace()); len(problems) > 0 {
-			return serviceerrors.NewInvalidArgument("target namespace is invalid: "+strings.Join(problems, "; "), nil)
-		}
-		if problems := utilvalidation.IsDNS1123Subdomain(ref.GetName()); len(problems) > 0 {
-			return serviceerrors.NewInvalidArgument("target name is invalid: "+strings.Join(problems, "; "), nil)
+		if err := kubename.ValidateNamespaced(ref.GetNamespace(), ref.GetName()); err != nil {
+			return serviceerrors.NewInvalidArgument("target "+err.Error(), nil)
 		}
 	}
 	if requestID == "" || strings.TrimSpace(requestID) != requestID || len(requestID) > 128 {

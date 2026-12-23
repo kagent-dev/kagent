@@ -12,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -22,6 +21,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
 	"github.com/kagent-dev/kagent/go/core/internal/utils"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/kubename"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
 
@@ -167,7 +167,7 @@ func (s *Service) visibleServers(ctx context.Context) ([]database.ToolServer, er
 	result := make([]database.ToolServer, 0, len(servers))
 	for _, server := range servers {
 		namespace, name, ok := strings.Cut(server.Name, "/")
-		if !ok || len(utilvalidation.IsDNS1123Label(namespace)) != 0 || len(utilvalidation.IsDNS1123Subdomain(name)) != 0 {
+		if !ok || kubename.ValidateNamespaced(namespace, name) != nil {
 			continue
 		}
 		if !supportedDiscoveryKind(server.GroupKind) {
