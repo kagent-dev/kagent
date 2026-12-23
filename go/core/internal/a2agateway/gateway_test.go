@@ -1023,6 +1023,7 @@ func TestGatewayBusySendRecoversACrashedTurn(t *testing.T) {
 			}
 			require.ErrorIs(t, err, a2atype.ErrUnsupportedOperation)
 			require.Equal(t, test.reason, errorInfoReason(err), "a refusal that is not a crash must not invite a retry loop")
+			require.True(t, sessionsvc.IsUnacceptedSend(err), "nothing was dispatched, so a schedule may send the prompt again")
 		})
 	}
 }

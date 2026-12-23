@@ -228,7 +228,7 @@ func (s *InteractionService) PrepareSend(ctx context.Context, agent types.Namesp
 	case errors.Is(err, database.ErrActiveTurn):
 		err = errTurnActive
 	case errors.Is(err, database.ErrConflict):
-		err = interactionStoreError(ctx, err)
+		err = errSessionUnsettled
 	}
 	if errors.Is(err, database.ErrMessageAccepted) {
 		var historyLength *int
@@ -337,6 +337,10 @@ var errSuspensionUnsettled = errors.New("runtime suspension has not settled")
 var errTurnActive = a2atype.NewError(a2atype.ErrUnsupportedOperation, database.ErrConflict.Error()).
 	WithErrorInfoMeta(map[string]string{"reason": "KAGENT_TURN_ACTIVE"})
 
+// errSessionUnsettled refuses a send while the Session is not ready for one: a
+// lifecycle operation or a checkpoint is in progress. Nothing was dispatched.
+var errSessionUnsettled = a2atype.NewError(a2atype.ErrUnsupportedOperation, database.ErrConflict.Error())
+
 // ErrRuntimeRecovering answers a send while a crash recovery is admitted but not
 // finished. It keeps ErrSendNotAccepted's reason, so existing clients retry it,
 // and adds state RECOVERING with a longer retry delay.
@@ -379,7 +383,7 @@ func (s *InteractionService) RuntimeCrashed(ctx context.Context, agent types.Nam
 // runtime could accept the message, so sending it again cannot duplicate work.
 // An ambiguous transport failure never qualifies.
 func IsUnacceptedSend(err error) bool {
-	return errors.Is(err, ErrSendNotAccepted) || errors.Is(err, ErrRuntimeRecovering) || errors.Is(err, errTurnActive)
+	return errors.Is(err, ErrSendNotAccepted) || errors.Is(err, ErrRuntimeRecovering) || errors.Is(err, errTurnActive) || errors.Is(err, errSessionUnsettled)
 }
 
 // RevokeSend releases an unused attempt. A true result proves that the input was

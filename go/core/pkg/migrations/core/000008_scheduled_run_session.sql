@@ -17,7 +17,11 @@ CREATE INDEX scheduled_run_execution_session_queue_idx
 -- +goose Down
 
 -- Older controllers create a Session per execution and ignore the target, so
--- schedules that had one keep firing into fresh Sessions.
+-- schedules that had one keep firing into fresh Sessions. They also treat an
+-- execution's Session as their own and suspend it at the deadline, so unfinished
+-- executions of a targeted Session are removed before they can reach one.
+DELETE FROM scheduled_run_execution e USING scheduled_run r
+    WHERE e.scheduled_run_id = r.id AND r.session_id IS NOT NULL AND e.completed_at IS NULL;
 DROP INDEX scheduled_run_execution_session_queue_idx;
 DROP INDEX scheduled_run_session_idx;
 ALTER TABLE scheduled_run DROP COLUMN session_id;
