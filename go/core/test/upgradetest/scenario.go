@@ -449,14 +449,18 @@ func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retri
 	}
 }
 
-// connect opens a TCP connection to target. When the first attempt fails, it
-// redials every second until ctx ends, and adds the connection and the time
-// from the first attempt to the end to retries.
+// connect opens a TCP connection to target. When the first attempt fails
+// before ctx ends, it redials every second until ctx ends, and adds the
+// connection and the time from the first attempt to the end to retries.
 func connect(ctx context.Context, target string, retries *probeRetries) (net.Conn, error) {
 	started := time.Now()
 	tcp, err := dialTCP(ctx, target)
 	if err == nil {
 		return tcp, nil
+	}
+	if ctx.Err() != nil {
+		// The probe stopped during the dial, so the controller refused nothing.
+		return nil, err
 	}
 	retries.log = append(retries.log, fmt.Sprintf("%s: %v", started.UTC().Format(time.RFC3339Nano), err))
 	defer func() { retries.redial += time.Since(started) }()
