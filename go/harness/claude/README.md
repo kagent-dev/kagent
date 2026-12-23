@@ -50,7 +50,7 @@ metrics, and ignores `TRACEPARENT`. The driver therefore adds a loopback
 Prometheus metrics reader and sends the prompt once `claude_code.session.count`
 appears there, which Claude Code increments only after its providers are
 registered. That ordering is a Claude Code implementation detail, verified on
-2.1.260, 2.1.282 and 2.1.285.
+2.1.341. The pinned CLI is also exercised against local protocol fixtures.
 
 The wait is bounded at 10 seconds, so a stalled settings fetch delays a turn by
 at most that much. The driver then sends the prompt and records a
@@ -65,7 +65,7 @@ The gate delays new stdin prompts only. Deferred replay starts automatically on
 
 ## Human-in-the-loop approval flow
 
-Claude runs in print mode with compiler-owned `PreToolUse` hooks. Protected MCP
+Claude runs in print mode with compiler-owned `PreToolUse` hooks. Configured MCP
 calls and `AskUserQuestion` return `permissionDecision: "defer"` before execution.
 Claude exits with the pending call preserved in its transcript. The driver saves
 A2A task ownership and the pending input, then returns `input-required` after
@@ -73,8 +73,11 @@ reaping the process.
 
 After DATA restore, the shared executor recovers ownership and the harness starts
 `claude -p --resume <session-id>` without adding a new user prompt. The hook reads
-the saved approval or answer. Explicit ask rules also consult the private MCP
-permission host; it returns only that matching saved decision. Ask-user answers
+the saved approval or answer. The harness executes each allowed MCP operation
+and saves its result. A compiler-owned `tool.run` mod supplies that result to
+the original native `tool_use_id`, without executing the native MCP call.
+Calls without `requireApproval` pass this boundary automatically. Explicit ask
+rules consult the private MCP permission host as a fallback. Ask-user answers
 are supplied through `updatedInput`.
 
 Cancellation resolves the native deferred call with a stop decision before
@@ -82,6 +85,30 @@ writing a tombstone.
 
 The native [defer documentation](https://code.claude.com/docs/en/hooks#defer-a-tool-call-for-later)
 describes the transcript-based continuation.
+
+### MCP URL elicitation
+
+The harness-owned MCP client advertises URL elicitation without form support.
+An MCP `input_required` result saves the tool, arguments, `requestState` and
+correlated `inputResponses` in private durable storage. The executor publishes
+`input-required` with the kagent HITL extension's `url_elicitation_request`.
+After `accept`, the client retries that operation with its server continuation.
+After `decline` or `cancel`, no retry runs. The saved result resumes the original
+native call without a new prompt. Native `Elicitation` callbacks are declined
+because they do not expose the continuation needed for durable resumption.
+
+URL elicitation can request authorization, payment or another external
+interaction. Acceptance records the person's response; the MCP server verifies
+completion. This mechanism does not implement OAuth authorization to the MCP
+server. MCP credentials use the configured gateway injection boundary.
+
+The private result endpoint requires the exact session, tool ID, name and
+arguments. A module-ready acknowledgement is required before execution and
+result release. Repeated reads return the same saved result. Text and structured
+content are preserved, images use the model API's image representation, and
+audio or binary resources become private files. Runtime events retain the full
+MCP result. The native mechanism is documented in
+[Claude Mods events](https://code.claude.com/docs/en/plugins/mods/events).
 
 ## Key limitations
 
@@ -92,9 +119,18 @@ describes the transcript-based continuation.
   restored. Parenting within an execution segment is retained.
   Deferred span duration includes replay startup and is not exact tool-only time.
 
-- **Parallel approvals are not supported.** Protected calls that Claude cannot
+- **Parallel deferred calls are not supported.** Calls that Claude cannot
   defer in a parallel batch are denied through the permission fallback. A
   remaining single call can still be deferred and approved.
+
+- **Each MCP call crosses a process boundary.** Preserving a durable native
+  call requires a defer and prompt-free resume, including calls whose approval
+  policy is automatic. A restored call can require another defer to verify
+  that the private result module loaded in the new harness.
+- **Only root-session MCP calls can be durably relayed.** Local subagents must
+  return work that needs external input to the root agent.
+- **A parked URL elicitation does not survive a downgrade.** An older harness
+  rejects the pending record, so a task waiting on one fails after a rollback.
 
 ## Planned / not yet supported
 

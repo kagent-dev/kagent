@@ -498,7 +498,8 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 
 	state := a2a.BuildRemoteHitlState(task, s.name)
 	if state == nil {
-		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned input_required without a valid HITL extension", "tool", s.name)
+		logging.FromContext(ctx).ErrorContext(ctx, "subagent returned a waiting task without a valid HITL extension", "tool", s.name, "task_id", task.ID, "task_state", task.Status.State)
+		s.cancelChildTask(ctx, task.ID)
 		return remoteA2AResponse{
 			Error:             fmt.Sprintf("Remote agent '%s' requested input without a valid HITL extension.", s.name),
 			Status:            "failed",
@@ -526,12 +527,18 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 		}
 	}
 
+	if state.URLElicitationRequest != nil && !kagenta2a.HITLActive(ctx) {
+		return s.refuseURLElicitation(ctx, task, contextID)
+	}
+
 	hint := a2a.RemoteHitlHint(state)
-	logging.FromContext(ctx).InfoContext(ctx, "subagent returned input_required, requesting confirmation from parent",
-		"tool", s.name, "task_id", task.ID)
+	logging.FromContext(ctx).InfoContext(ctx, "subagent requested parent input",
+		"tool", s.name, "task_id", task.ID, "task_state", task.Status.State)
 
 	if err := ctx.RequestConfirmation(hint, state.ToMap()); err != nil {
 		logging.FromContext(ctx).ErrorContext(ctx, "failed to request confirmation", "tool", s.name, "error", err)
+		s.cancelChildTask(ctx, task.ID)
+		return remoteA2AResponse{Error: "Unable to relay the remote agent's input request.", Status: "failed", SubagentSessionID: contextID}
 	}
 	return remoteA2AResponse{
 		Status:            "pending",
@@ -541,8 +548,16 @@ func (s *remoteA2AState) handleInputRequired(ctx adkagent.Context, task *a2atype
 	}
 }
 
-// cancelChildTask makes a best-effort CancelTask call so a child task that
-// paused again on resume does not stay stranded in input_required.
+func (s *remoteA2AState) refuseURLElicitation(ctx adkagent.Context, task *a2atype.Task, contextID string) remoteA2AResponse {
+	s.cancelChildTask(ctx, task.ID)
+	return remoteA2AResponse{
+		Error:             fmt.Sprintf("Remote agent '%s' needs the person to open a link, and this conversation's client cannot show one: the person has to use a client that supports the HITL extension.", s.name),
+		Status:            "failed",
+		SubagentSessionID: contextID,
+	}
+}
+
+// Cancellation errors are logged so the parent can finish its own cleanup.
 func (s *remoteA2AState) cancelChildTask(ctx adkagent.Context, taskID a2atype.TaskID) {
 	if taskID == "" || s.a2aClient == nil {
 		return

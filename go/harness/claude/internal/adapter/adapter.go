@@ -15,6 +15,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/harness/claude/config"
 	"github.com/kagent-dev/kagent/go/harness/claude/internal/driver"
+	"github.com/kagent-dev/kagent/go/harness/internal/mcpclient"
 	"github.com/kagent-dev/kagent/go/harness/internal/utils"
 	otel "github.com/kagent-dev/kagent/go/pkg/telemetry"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
@@ -121,35 +122,46 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 			return nil, fmt.Errorf("materialize Claude system prompt: %w", err)
 		}
 	}
-	approvalBroker, err := driver.NewApprovalBroker(protectedServers, filepath.Join(input.DurableDir, "adapter"), cfg.MaxEventBytes)
+	managedServers := slices.Collect(maps.Keys(cfg.MCPServers))
+	toolServers := make(map[string]mcpclient.Server, len(cfg.MCPServers))
+	for name, server := range cfg.MCPServers {
+		toolServers[name] = mcpclient.Server{Transport: server.Type, URL: server.URL, Headers: server.Headers}
+	}
+	toolBroker, err := driver.NewToolBroker(protectedServers, managedServers, filepath.Join(input.DurableDir, "adapter"), cfg.MaxEventBytes)
 	if err != nil {
 		return nil, fmt.Errorf("start Claude approval broker: %w", err)
 	}
-	settingsJSON, settingsErr := approvalBroker.SettingsJSON()
+	moduleRoot, err := toolBroker.MCPResultPlugin(input.EphemeralDir)
+	if err != nil {
+		_ = toolBroker.Close()
+		return nil, err
+	}
+	pluginDirs = append(pluginDirs, moduleRoot)
+	settingsJSON, settingsErr := toolBroker.SettingsJSON()
 	if settingsErr != nil {
-		_ = approvalBroker.Close()
+		_ = toolBroker.Close()
 		return nil, settingsErr
 	}
 	settingsPath := filepath.Join(input.EphemeralDir, "settings.json")
 	if err := utils.ReplacePrivateFile(settingsPath, settingsJSON); err != nil {
-		_ = approvalBroker.Close()
+		_ = toolBroker.Close()
 		return nil, fmt.Errorf("materialize Claude approval settings: %w", err)
 	}
 	permissionPromptTool := "mcp__" + approvalMCPServerName + "__" + driver.ApprovalToolName
 	mcpServers := make(map[string]config.MCPServer, len(cfg.MCPServers)+1)
 	maps.Copy(mcpServers, cfg.MCPServers)
 	mcpServers[approvalMCPServerName] = config.MCPServer{
-		Type: "http", URL: approvalBroker.URL(), Headers: approvalBroker.Headers(),
+		Type: "http", URL: toolBroker.URL(), Headers: toolBroker.Headers(),
 	}
 	cfg.MCPServers = mcpServers
 	mcpJSON, err := cfg.MCPConfigJSON()
 	if err != nil {
-		_ = approvalBroker.Close()
+		_ = toolBroker.Close()
 		return nil, err
 	}
 	mcpConfigPath := filepath.Join(input.EphemeralDir, "mcp.json")
 	if err := utils.ReplacePrivateFile(mcpConfigPath, mcpJSON); err != nil {
-		_ = approvalBroker.Close()
+		_ = toolBroker.Close()
 		return nil, fmt.Errorf("materialize Claude MCP configuration: %w", err)
 	}
 
@@ -157,7 +169,8 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		Executable: cfg.ClaudeExecutable, ExpectedVersion: cfg.ExpectedClaudeVersion,
 		StrictVersion: cfg.StrictVersion, Workspace: input.Workspace, Model: cfg.Model,
 		AppendSystemPromptFile: systemPromptPath, AgentsJSON: agentsJSON, MCPConfigPath: mcpConfigPath,
-		SettingsPath: settingsPath, PermissionPromptTool: permissionPromptTool, ApprovalBroker: approvalBroker,
+		SettingsPath: settingsPath, PermissionPromptTool: permissionPromptTool, ToolBroker: toolBroker,
+		Tools:      mcpclient.New(toolServers, environment),
 		PluginDirs: pluginDirs, Environment: environment,
 		MaxEventBytes: cfg.MaxEventBytes, MaxStderrBytes: cfg.MaxStderrBytes,
 		InterruptGrace: cfg.InterruptGrace(), AwaitTelemetry: awaitTelemetry,

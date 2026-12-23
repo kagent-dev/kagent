@@ -1,15 +1,15 @@
 # Claude Code model-call captures
 
-These are captured with Claude Code `config.PinnedClaudeVersion` (2.1.285). `TestCapturesUseThePinnedClaudeVersion` fails when the pin moves, so recapture on every pin bump.
+These are captured with Claude Code `config.PinnedClaudeVersion` (2.1.341). `TestCapturesUseThePinnedClaudeVersion` fails when the pin moves, so recapture on every pin bump. The model endpoint is a deterministic local Anthropic API fixture; the CLI runs in a container without external network access or user credentials.
 
 ## Setup
 
-Each scenario runs in a new empty directory `sandbox/` that holds only `notes.txt` with the text `hello\n`. Set `HOME` and `CLAUDE_CONFIG_DIR` to empty temporary directories, so that no user skills, plugins or settings are loaded. Authenticate with `ANTHROPIC_API_KEY`.
+Each scenario runs in a new empty directory `sandbox/` that holds only `notes.txt` with the text `hello\n`. Set `HOME` and `CLAUDE_CONFIG_DIR` to empty temporary directories, so that no user skills, plugins or settings are loaded. Set `ANTHROPIC_BASE_URL` to the local fixture and use a nonsecret fixture API key.
 
 ```sh
-npm install --prefix /tmp/claude-pin @anthropic-ai/claude-code@2.1.285
+npm install --prefix "$HOME/.cache/tmp/claude-pin" @anthropic-ai/claude-code@2.1.341
 printf '%s\n' "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":$PROMPT_JSON}}" |
-  /tmp/claude-pin/node_modules/.bin/claude -p --input-format stream-json --output-format stream-json \
+  "$HOME/.cache/tmp/claude-pin/node_modules/.bin/claude" -p --input-format stream-json --output-format stream-json \
     --verbose --include-partial-messages --strict-mcp-config --dangerously-skip-permissions \
     --model "$MODEL" > "claude-$SCENARIO.jsonl"
 ```
