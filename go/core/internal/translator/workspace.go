@@ -26,7 +26,12 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 		return nil, egress.Access{}, NewValidationError("workspace.repositories supports at most one repository")
 	}
 	source := selected.Repositories[0]
-	config := &configv1.GitWorkspaceConfig{Url: source.URL, Ref: source.Ref, Authorization: source.CredentialRef != nil || source.CredentialProvider != nil}
+	config := &configv1.GitWorkspaceConfig{
+		Url:           source.URL,
+		Ref:           source.Ref,
+		Depth:         source.Depth,
+		Authorization: source.CredentialRef != nil || source.CredentialProvider != nil,
+	}
 	if source.CredentialRef != nil && source.CredentialProvider != nil {
 		return nil, egress.Access{}, NewValidationError("workspace allows at most one of credentialRef and credentialProvider")
 	}
