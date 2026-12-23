@@ -135,6 +135,36 @@ func TestChatModelRendersMarkdownLinks(t *testing.T) {
 	assert.NotContains(t, ansi.Strip(view), "**")
 }
 
+// Agent replies are untrusted, so only their web links may open on a click.
+func TestAgentReplyLinks(t *testing.T) {
+	const hyperlinkStart = "\x1b]8;"
+	view := func(reply string) string {
+		m := newTestChatModel()
+		m.vp.Width, m.vp.Height = 80, 40
+		m.agentText = reply
+		m.commitAgentText()
+		m.render()
+		return m.vp.View()
+	}
+
+	t.Run("Given the chat, when an agent replies with a web link, assert that it is clickable", func(t *testing.T) {
+		assert.Contains(t, view("[docs](https://kagent.dev/docs)"), hyperlinkStart)
+	})
+
+	for _, tc := range []struct{ name, reply, url string }{
+		{"javascript link", "[docs](javascript:alert(1))", "javascript:alert(1)"},
+		{"javascript image", "![docs](javascript:alert(1))", "javascript:alert(1)"},
+		{"data link", "[docs](data:text/html;base64,AAAA)", "data:text/html;base64,AAAA"},
+		{"file link", "[docs](file:///etc/passwd)", "file:///etc/passwd"},
+	} {
+		t.Run("Given the chat, when an agent replies with a "+tc.name+", assert that it stays plain text", func(t *testing.T) {
+			got := view(tc.reply)
+			assert.Contains(t, ansi.Strip(got), tc.url)
+			assert.NotContains(t, got, hyperlinkStart)
+		})
+	}
+}
+
 // Angle brackets read as text, not HTML, so glamour keeps them; code shows them unescaped.
 func TestRenderMarkdownKeepsAngleBrackets(t *testing.T) {
 	renderer, err := markdownRenderer(80)
