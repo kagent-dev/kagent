@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { themeFor } from "@/theme/theme";
 import { EgressPolicyEditPage, EgressPolicyNewPage } from "./EgressPolicyFormPages";
-import { FIX_FIELDS_MESSAGE } from "@/components/form/useSubmitValidation";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -79,15 +78,18 @@ describe("new egress policy page", () => {
     const submit = screen.getByTestId("egress-form-submit");
     expect(submit).toHaveAttribute("aria-disabled", "true");
     const note = screen.getByTestId("egress-form-blocked");
-    expect(note).toHaveTextContent(FIX_FIELDS_MESSAGE);
-    expect(submit).toHaveAccessibleDescription(FIX_FIELDS_MESSAGE);
-    fireEvent.click(submit);
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(note).toHaveTextContent(/^Enter a name\. \d+ more fields? needs? a fix\.$/);
+    expect(submit).toHaveAccessibleDescription(note.textContent ?? "");
     expect(screen.queryByText("Enter a name.")).not.toBeInTheDocument();
 
     fireEvent.blur(screen.getByTestId("egress-destination-0-origin"));
     expect(screen.getByText("Enter an origin.")).toBeInTheDocument();
     expect(screen.queryByText("Enter a name.")).not.toBeInTheDocument();
+
+    // A press shows every problem instead of sending.
+    fireEvent.click(submit);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText("Enter a name.")).toBeInTheDocument();
   });
 
   it("files credential problems under their own fields", () => {
@@ -248,7 +250,8 @@ describe("egress policy rules", () => {
     secretRule(1, "authorization", "second");
     // Leaving the field shows its message at once; while typing it waits for a pause.
     fireEvent.blur(screen.getByTestId("egress-destination-0-rule-1-header"));
-    expect(screen.getByText("Another rule already sets the authorization header.")).toBeInTheDocument();
+    // Once on the field and once in the footer.
+    expect(screen.getAllByText("Another rule already sets the authorization header.")).toHaveLength(2);
     expect(screen.getByTestId("egress-form-submit")).toHaveAttribute("aria-disabled", "true");
   });
 
@@ -305,6 +308,22 @@ describe("edit egress policy page", () => {
     expect(mocks.update.mock.calls[0][0].resource.spec).toEqual({
       destinations: [{ origin: "https://api.github.com", rules: [{ header: "Authorization", secretKeyRef: { name: "gh", key: "token" } }] }],
     });
+  });
+
+  it("shows TLS passthrough read-only and keeps it when the last destination is removed", async () => {
+    const tlsPassthrough = [{ hostnames: ["cache.example.com"], ports: { numbers: [443, 8443] } }];
+    mocks.policy = {
+      ...existing,
+      resource: { ...existing.resource, spec: { destinations: [{ origin: "https://api.github.com" }], tlsPassthrough } },
+    };
+    renderAt("/policies/egress/kagent/github/edit");
+    const kept = within(screen.getByTestId("egress-tls-passthrough"));
+    expect(kept.getByText("cache.example.com")).toBeInTheDocument();
+    expect(kept.getByText("443, 8443")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove destination 1" }));
+    fireEvent.click(screen.getByTestId("egress-form-submit"));
+    expect(await screen.findByText("Policy detail")).toBeInTheDocument();
+    expect(mocks.update.mock.calls[0][0].resource.spec).toEqual({ destinations: [], tlsPassthrough });
   });
 
   it("guards unsaved edits", async () => {

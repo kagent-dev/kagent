@@ -1215,8 +1215,15 @@ const agentBuildingBlocks: Pick<
 /** Go marshals nil slices as null, so lists are normalised here once. */
 function toEgressPolicy(policy: PbEgressPolicy, rpcName: string): EgressPolicy {
   const resource = unwrap<EgressPolicyResource>(policy.resource, rpcName, `egress policy ${policy.ref?.name ?? ""}`);
-  const withAudiences = (rule: EgressRule): EgressRule =>
-    rule.actorJwt ? { ...rule, actorJwt: { ...rule.actorJwt, audiences: list(rule.actorJwt.audiences ?? undefined) } } : rule;
+  const withAudiences = (rule: EgressRule): EgressRule => {
+    if (rule.actorJwt) return { ...rule, actorJwt: { ...rule.actorJwt, audiences: list(rule.actorJwt.audiences ?? undefined) } };
+    const subject = rule.tokenExchange?.subjectActorJwt;
+    if (!rule.tokenExchange || !subject) return rule;
+    return {
+      ...rule,
+      tokenExchange: { ...rule.tokenExchange, subjectActorJwt: { ...subject, audiences: list(subject.audiences ?? undefined) } },
+    };
+  };
   const destinations = list(resource.spec?.destinations ?? undefined).map(({ authentication, rules, ...destination }) => ({
     ...destination,
     ...(authentication ? { authentication: withAudiences(authentication) } : {}),

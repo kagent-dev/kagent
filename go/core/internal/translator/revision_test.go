@@ -39,7 +39,7 @@ func TestRevisionDigestIncludesSandboxClass(t *testing.T) {
 }
 
 func TestRevisionDigestReplacesNameOnlyWorkerPoolTemplate(t *testing.T) {
-	revision := &Revision{Namespace: "tenant-a", AgentName: "helper", WorkerPoolName: "kagent-default"}
+	revision := &Revision{Namespace: "tenant-a", AgentName: "helper", WorkerPoolName: "kagent-default", WorkerPoolNamespace: "tenant-a"}
 	id, err := revision.Digest()
 	require.NoError(t, err)
 	require.NotEqual(t, "01d0e398a0a585b884d12b7d9ae7924437ca21d6c44c7461ac869e396980a75e", id.String(),

@@ -27,6 +27,7 @@ import (
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	configloader "github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // Exclusive: controller rollouts must not overlap other tests.
@@ -47,7 +48,7 @@ func TestExclusiveSessionIdleExpiration(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(fixture.ctx), time.Minute)
 			defer cancel()
-			require.NoError(t, deleteIdleSession(ctx, fixture.sessions, id))
+			require.NoError(t, e2efixture.DeleteIdleSession(ctx, fixture.sessions, id))
 		})
 		conversation := *fixture
 		conversation.sessionID, conversation.contextID = id, created.Session.ContextId
@@ -72,7 +73,7 @@ func TestExclusiveSessionIdleExpiration(t *testing.T) {
 		}
 		_, err = fixture.client.GetTask(fixture.ctx, &a2apb.GetTaskRequest{Tenant: conversation.tenant, Id: string(task.ID)})
 		require.Equal(t, codes.NotFound, status.Code(err))
-		actor, err := findSubstrateActor(fixture.ctx, fixture.system, request.Agent.Namespace, substrate.ActorName(id))
+		actor, err := e2efixture.FindSubstrateActor(fixture.ctx, fixture.system, request.Agent.Namespace, substrate.ActorName(id))
 		require.NoError(t, err)
 		require.Nil(t, actor, "expiration must remove the Substrate Actor")
 		var fresh *apiv1.CreateSessionResponse
@@ -83,7 +84,7 @@ func TestExclusiveSessionIdleExpiration(t *testing.T) {
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(fixture.ctx), time.Minute)
 			defer cancel()
-			require.NoError(t, deleteIdleSession(ctx, fixture.sessions, fresh.Session.Id))
+			require.NoError(t, e2efixture.DeleteIdleSession(ctx, fixture.sessions, fresh.Session.Id))
 		})
 		require.NotEqual(t, created.Session.ContextId, fresh.Session.ContextId)
 	})
@@ -104,7 +105,7 @@ func setSessionExpirationPolicy(t *testing.T, target, ttl, pollInterval string) 
 // Keep callers sequential and use a stable endpoint across controller rollouts.
 func updateControllerConfig(t *testing.T, target string, update func(*configv1.ControllerConfig)) {
 	t.Helper()
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	deployments := &appsv1.DeploymentList{}
 	require.NoError(t, kube.List(t.Context(), deployments, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}))
 	require.Len(t, deployments.Items, 1)
@@ -144,22 +145,29 @@ func updateControllerConfig(t *testing.T, target string, update func(*configv1.C
 		}
 		current.Spec.Template.Annotations["checksum/config"] = fmt.Sprintf("%x", sha256.Sum256([]byte(document)))
 		require.NoError(t, kube.Patch(ctx, current, ctrlclient.MergeFrom(base)))
-		require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-			observed := &appsv1.Deployment{}
-			if err := kube.Get(ctx, key, observed); err != nil {
-				return false, err
-			}
-			return observed.Status.ObservedGeneration >= current.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
-		}))
-		// Deployment readiness can precede Service/load-balancer routing.
-		// Check a fresh API connection after both setup and cleanup rollouts
-		// before handing the controller back to the next test.
-		conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		require.NoError(t, err)
-		defer func() { require.NoError(t, conn.Close()) }()
-		err = waitForControllerAPI(ctx, conn)
-		require.NoError(t, err, "controller API did not become reachable after rollout")
+		waitForControllerRollout(ctx, t, kube, current, target)
 	}
 	t.Cleanup(func() { apply(original) })
 	apply(string(updated))
+}
+
+// waitForControllerRollout waits until the Deployment has rolled out the
+// generation in patched and the API answers on a fresh connection.
+func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient.Client, patched *appsv1.Deployment, target string) {
+	t.Helper()
+	require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		observed := &appsv1.Deployment{}
+		if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(patched), observed); err != nil {
+			return false, err
+		}
+		return observed.Status.ObservedGeneration >= patched.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
+	}))
+	// Deployment readiness can precede Service/load-balancer routing.
+	// Check a fresh API connection after both setup and cleanup rollouts
+	// before handing the controller back to the next test.
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	err = e2efixture.WaitForControllerAPI(ctx, conn)
+	require.NoError(t, err, "controller API did not become reachable after rollout")
 }

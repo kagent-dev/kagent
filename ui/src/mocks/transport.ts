@@ -1634,10 +1634,12 @@ const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   etag: `d686bd1d-9124-4e96-8df7-00000000000${n}`,
   creator: MOCK_INSTANCE_CREATOR,
   agent: { namespace: "kagent", name: "k8s-agent-7f3a91c" },
-  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
+  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: n === 2 ? "0 6 1 1 *" : "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
   createdAt: stamp("2026-09-01T09:00:00Z"),
+  // The yearly one; the daily ones get theirs below.
+  nextExecutionTime: n === 2 ? timestampFromDate(new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1, 6))) : undefined,
 }));
-for (const schedule of scheduledRuns) schedule.nextExecutionTime = mockNextExecution(schedule.config);
+for (const schedule of scheduledRuns) schedule.nextExecutionTime ??= mockNextExecution(schedule.config);
 /*
  * One already deleted, because a delete now leaves the detail page and a reload resets
  * these fixtures — so the state a held link lands on had no way to be read otherwise.
@@ -1835,7 +1837,7 @@ function admittedEgressPolicy(
   const name = requireOptionalName("egress policy", ref?.name);
   if (!name) throw new ConnectError("EgressPolicy name is required", Code.InvalidArgument);
   const resource = value as unknown as EgressPolicyResource | undefined;
-  const spec = { destinations: resource?.spec?.destinations ?? [] };
+  const spec = { ...resource?.spec, destinations: resource?.spec?.destinations ?? [] };
   const problems = [...specProblems(spec), ...spec.destinations.flatMap(destinationProblems)];
   if (problems.length > 0) {
     throw new ConnectError(`EgressPolicy.api.kagent.dev "${name}" is invalid: ${problems.join(" ")}`, Code.InvalidArgument);

@@ -84,13 +84,13 @@ func newSandboxCollections(inputs Collections, policy substrate.SandboxPolicy, o
 		if _, err := egress.CanonicalAccess(state.EgressGrant.Destinations, state.EgressGrant.Credentials, nil); err != nil {
 			state.EgressConflict = err.Error()
 		}
-		pool := krt.FetchOne(ctx, inputs.WorkerPools, krt.FilterKey(template.Namespace+"/"+template.Spec.Substrate.WorkerPoolRef.Name))
-		if pool == nil {
+		pool, err := translator.ResolveWorkerPool(ctx, inputs.WorkerPools, template.Namespace, template.Spec.Substrate.WorkerPoolRef)
+		if err != nil {
 			state.Failure = &ReconciliationFailure{Reason: "WorkerPoolNotFound", Message: "The referenced sandbox WorkerPool does not exist"}
 		} else {
 			workspace, goldenAccess, err := translator.CompileWorkspace(ctx, inputs.Secrets, template.Namespace, template.Spec.Workspace)
 			if err == nil {
-				state.DesiredActorTemplate, state.RevisionID, state.SourceSnapshot, err = substrate.SandboxActorTemplate(template, (*pool).Spec.DefaultSandboxClass(), policy, workspace, goldenAccess)
+				state.DesiredActorTemplate, state.RevisionID, state.SourceSnapshot, err = substrate.SandboxActorTemplate(template, pool.Spec.DefaultSandboxClass(), policy, workspace, goldenAccess)
 			}
 			if err != nil {
 				state.CompilationError = err.Error()

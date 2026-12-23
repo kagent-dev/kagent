@@ -179,11 +179,11 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 	if err != nil {
 		return nil, err
 	}
-	workerKey := types.NamespacedName{Namespace: harness.Namespace, Name: harness.Spec.Substrate.WorkerPoolRef.Name}
-	workerPool := krt.FetchOne(c.ctx, c.collections.WorkerPools, krt.FilterObjectName(workerKey))
-	if workerPool == nil {
-		return nil, &WorkerPoolNotFoundError{WorkerPool: workerKey}
+	workerPool, err := ResolveWorkerPool(c.ctx, c.collections.WorkerPools, harness.Namespace, harness.Spec.Substrate.WorkerPoolRef)
+	if err != nil {
+		return nil, err
 	}
+	result.WorkerPoolName, result.WorkerPoolNamespace = workerPool.Name, workerPool.Namespace
 	result.AgentName = agent.Name
 	result.HarnessType = harnessType(harness)
 	if workspace != nil {
@@ -192,7 +192,7 @@ func (c *Compiler) compileConfiguration(ctx context.Context, agent *v1alpha3.Age
 	result.Image = image
 	result.CPU, result.Memory = harnessLimits(harness, c.settings)
 	result.AddCapabilities, result.DropCapabilities = actorCapabilities(harness)
-	result.SandboxClass = (*workerPool).Spec.DefaultSandboxClass()
+	result.SandboxClass = workerPool.Spec.DefaultSandboxClass()
 	// Shared agents and plugin selections can contribute the same image.
 	// Normalize once after the complete harness configuration has been compiled.
 	slices.Sort(result.SkillImages)

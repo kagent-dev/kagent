@@ -113,7 +113,7 @@ The shared `atelet.storageBackend` becomes `objectStore.backend` for Atelet.
 For a different store, configure the main chart's storage settings and the
 Atelet chart's `objectStore` settings. Point `objectStore.credentialsSecret` at
 your existing Secret, or set it to `""` to use the SDK credential chain. See the
-[Atelet chart values](https://github.com/kagent-dev/substrate/blob/v1.1.0-rc.1/charts/substrate-atelet/README.md#values).
+[Atelet chart values](https://github.com/kagent-dev/substrate/blob/v1.1.0/charts/substrate-atelet/README.md#values).
 
 Existing installations can move Atelet to the separate release in place. Use
 Helm 3.17 or later and follow [Moving atelet to substrate-atelet in the rc4
@@ -139,11 +139,11 @@ before running `kagent install` again, with these Kagent-specific adjustments:
    helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent \
      --version "${KAGENT_CHART_VERSION:?Set the installed Kagent chart version}" \
      -n kagent --reuse-values \
-     --set substrateWorkerPool.workerImage=ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0-rc.1 \
+     --set substrateWorkerPool.workerImage=ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0 \
      --wait
    ```
 
-   For microVM WorkerPools, use `ateworker-microvm:v1.1.0-rc.1` instead. Update any
+   For microVM WorkerPools, use `ateworker-microvm:v1.1.0` instead. Update any
    other WorkerPools through their owning configuration as well.
 4. In step 5, pass `-n ate-system` when upgrading `substrate-crds` installed by
    the CLI. Upgrade the base chart with `atelet.enabled=false`, then remove the
@@ -181,12 +181,12 @@ when overriding its ServiceAccount or certificate trust domain.
 
 Rc1 also changes Substrate's node-local image cache format. Stop actors on each
 node before deleting its old image cache (`/var/lib/ate/image-cache` by default);
-Atelet recreates it. See the [Substrate chart upgrade notes](https://github.com/kagent-dev/substrate/blob/v1.1.0-rc.1/charts/substrate/README.md)
+Atelet recreates it. See the [Substrate chart upgrade notes](https://github.com/kagent-dev/substrate/blob/v1.1.0/charts/substrate/README.md)
 before upgrading an existing installation.
 
 Substrate v0.7.0-alpha2 squashed its PostgreSQL migrations. Databases created by
 earlier releases, including v0.7.0-alpha1, cannot be upgraded in place and must be
-recreated. See Substrate's [schema evolution guide](https://github.com/kagent-dev/substrate/blob/v1.1.0-rc.1/docs/dev/postgresql-schema-evolution.md).
+recreated. See Substrate's [schema evolution guide](https://github.com/kagent-dev/substrate/blob/v1.1.0/docs/dev/postgresql-schema-evolution.md).
 
 The v0.6.0 snapshot-format transition requires a fresh development database and
 recreated Actors, Tags, and WorkerPools; Substrate does not migrate the older
@@ -207,7 +207,8 @@ cluster's DNS domain and use full names in custom model, MCP, and telemetry URLs
 Substrate alpha3 returns `NXDOMAIN` for denied DNS lookups, allowing musl-based
 Codex and Claude clients to continue past Kubernetes search-domain expansions.
 Service URLs no longer need the trailing-dot workaround. Continue using full
-service names; short-name aliases are not inferred from egress policies.
+service names; the only short name kagent makes resolvable is the control
+plane's own `<service>.<namespace>.svc` URL (see [Controller TLS](#controller-tls)).
 Native retry caps remain temporary: even with the DNS fix, denied connections
 can trigger minutes of native retries.
 
@@ -318,7 +319,7 @@ Each run sets each login's password to its variable. An empty value removes the 
 
 Set `config.database.owner.role`, `config.database.readWrite.role` and `config.database.schema` to the values you used, and put a connection string for each login in the Secrets that `database.postgres.ownerConnectionStringSecretRef` and `database.postgres.readWriteConnectionStringSecretRef` name. Leave role settings out of the connection strings: Kagent assumes each role after it connects. With `config.database.skipMigrations: true`, only the read/write Secret and role are needed.
 
-Substrate needs its own identities. Run Substrate's [`pkg/postgressetup/setup.sql`](https://github.com/kagent-dev/substrate/blob/v1.1.0-rc.1/pkg/postgressetup/setup.sql) the same way, with its `substrate_*` variables.
+Substrate needs its own identities. Run Substrate's [`pkg/postgressetup/setup.sql`](https://github.com/kagent-dev/substrate/blob/v1.1.0/pkg/postgressetup/setup.sql) the same way, with its `substrate_*` variables.
 
 When vectors are enabled, install pgvector into `config.database.vectorSchema` before Kagent starts, and grant both Kagent roles `USAGE` on that schema. Migrations do not create the extension, and startup fails if it is installed in a different schema.
 
@@ -366,7 +367,12 @@ Substrate worker images are published to GHCR, for example
 `ghcr.io/kagent-dev/substrate/ateworker-microvm:latest`. For a pinned installation,
 use a release tag matching your Substrate version.
 
-Reference the pool through `spec.substrate.workerPoolRef` on a Harness in the same namespace.
+Reference the pool through `spec.substrate.workerPoolRef` on a Harness. To keep privileged workers
+out of Agent namespaces, reference a pool in another namespace with `workerPoolRef.namespace`.
+With `rbac.namespaces` set, the controller only finds pools in those namespaces, so include the
+pool's namespace in that list. Which pools a namespace may use is up to RBAC on Harnesses and
+SandboxTemplates and to admission policy.
+See [WorkerPools in another namespace](../docs/architecture/configuration-and-compilation.md#workerpools-in-another-namespace).
 
 The worker pods run as a ServiceAccount with the name `substrateWorkerPool.name`, which the
 chart creates. To use your own ServiceAccount, set `substrateWorkerPool.serviceAccount.create`
@@ -461,6 +467,30 @@ through `controller.env`/`envFrom` for this controller process only.
 
 See [process configuration](../docs/architecture/process-configuration.md) for examples,
 validation commands, defaults, and runtime configuration.
+
+### Controller TLS
+
+The controller also serves its API over TLS on `controller.tls.port` (8444),
+with a rotating Substrate ServiceDNS certificate. The plaintext port keeps
+serving, and runtimes use it by default.
+
+- The TLS port must differ from the plaintext port and the metrics port. A
+  `LoadBalancer` controller Service exposes it too.
+- The certificate comes from the Substrate pod certificate controller and its
+  ServiceDNS signer, which the Substrate chart installs. Without them the
+  controller pod waits on its certificate volume.
+- To move runtimes to HTTPS, set `config.runtimeDefaults.controlPlaneUrl` to
+  `https://<fullname>-controller.<namespace>.svc:8444`, without the cluster
+  domain. New runtime revisions then call the TLS port. Existing Sessions keep
+  working on the URL they were built with, in either direction, and move to the
+  new one with `kagent session upgrade`.
+- The Substrate egress gateway verifies the controller against the ServiceDNS CA
+  for hosts that match the Substrate chart's `atenetEgress.serviceDNSHostname`
+  (default `*.kagent.svc`). Set that value when kagent runs in another
+  namespace.
+
+See
+[Controller TLS listener](../docs/architecture/process-configuration.md#controller-tls-listener).
 
 ## Upgrading
 

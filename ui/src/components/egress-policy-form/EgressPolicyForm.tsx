@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Form, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
-import { EGRESS_LIMITS, isApiError, type EgressPolicy, type EgressPolicyResource } from "@/api";
+import { EGRESS_LIMITS, isApiError, passthroughGrants, type EgressPolicy, type EgressPolicyResource } from "@/api";
 import { SubmitError } from "@/components/common/SubmitError";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { NameInput } from "@/components/form/NameInput";
 import { FormRow, FormRowList } from "@/components/form/FormRowList";
@@ -13,6 +14,7 @@ import { useSubmitValidation } from "@/components/form/useSubmitValidation";
 import { useUnsavedChangesGuard } from "@/components/form/useUnsavedChangesGuard";
 import { DestinationEditor } from "./DestinationEditor";
 import { egressCopy } from "./egressPolicyCopy";
+import { TLSPassthroughTable } from "./TLSPassthroughTable";
 import {
   draftFieldIssues,
   emptyDestination,
@@ -84,7 +86,7 @@ export function EgressPolicyForm({
     }
   }
 
-  const full = draft.destinations.length >= EGRESS_LIMITS.destinations;
+  const full = draft.destinations.length + passthroughGrants(draft) >= EGRESS_LIMITS.destinations;
 
   function addDestination() {
     const next = emptyDestination();
@@ -106,7 +108,7 @@ export function EgressPolicyForm({
   }, [draft.destinations]);
 
   return (
-    <div ref={container} css={{ display: "flex", flexDirection: "column", gap: theme.space(4), maxWidth: 860 }}>
+    <FormColumn ref={container}>
       <Form
         layout="vertical"
         component="div"
@@ -168,7 +170,7 @@ export function EgressPolicyForm({
             title={egressCopy.form.destinationTitle(index + 1)}
             removeLabel={egressCopy.form.removeDestination(index + 1)}
             removeDisabled={saving}
-            onRemove={draft.destinations.length > 1 ? () => removeDestination(index) : undefined}
+            onRemove={draft.destinations.length > 1 || draft.tlsPassthrough.length > 0 ? () => removeDestination(index) : undefined}
           >
             <DestinationEditor
               index={index}
@@ -197,9 +199,19 @@ export function EgressPolicyForm({
         <Text type="danger" data-testid="egress-destinations-error">{validation.errorFor("destinations")}</Text>
       ) : null}
 
+      {draft.tlsPassthrough.length > 0 ? (
+        <div data-testid="egress-tls-passthrough">
+          <Text strong css={{ display: "block" }}>{egressCopy.form.tlsPassthrough}</Text>
+          <Text css={{ display: "block", marginBottom: theme.space(2), color: theme.color.textMuted }}>
+            {egressCopy.form.tlsPassthroughKept}
+          </Text>
+          <TLSPassthroughTable entries={draft.tlsPassthrough} />
+        </div>
+      ) : null}
+
       <FormActions
         testIdPrefix="egress-form"
-        blocked={!validation.valid}
+        validation={validation}
         submitLabel={editing ? egressCopy.form.save : egressCopy.form.create}
         onSubmit={() => void submit()}
         submitting={saving}
@@ -233,6 +245,6 @@ export function EgressPolicyForm({
       />
 
       <UnsavedChangesModal blocker={blocker} testIdPrefix="egress-form" />
-    </div>
+    </FormColumn>
   );
 }

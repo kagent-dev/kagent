@@ -4,25 +4,7 @@ import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { useCollapsedBelow } from "@/components/conversation/useNarrowViewport";
-
-/**
- * The row's layout on every agent page: the gap between the rail, the gutter icons, the
- * content and the panel (10px from each icon with its button's 4px padding), and how far
- * the row reaches into the app's 24px content padding (to 8px).
- */
-export const agentSurfaceRow = {
-  gap: 6,
-  marginInline: -16,
-  // How far a collapsed rail or panel pulls its gutter icon outward: from 8px off the edge
-  // to 10px, the same as on its inner side. Read by `AgentRail` as well as below.
-  "--agent-gutter-collapsed-pull": "2px",
-} as const;
-
-/** For a conversation row: its columns run to the window's foot, through the app's 24px bottom padding. */
-export const agentSurfaceToFoot = {
-  "--agent-surface-foot": "0px",
-  marginBlockEnd: -24,
-} as const;
+import { agentSurfaceRow } from "@/components/conversation/agentSurface";
 
 /** Where the agent panel's open state is remembered, per reader, for every page that shows it. */
 const CONTEXT_OPEN = "kagent.conversation.agentPanel.open";
@@ -80,6 +62,8 @@ export function AgentContextAside({
       <div
         css={{
           ...sticky,
+          top: `calc(${sticky.top} - var(--agent-gutter-button-lift, 0px))`,
+          marginBlockStart: "calc(-1 * var(--agent-gutter-button-lift, 0px))",
           flexShrink: 0,
           // Hidden rather than absent, so the row does not shift when the subject loads.
           visibility: ready ? "visible" : "hidden",
@@ -100,11 +84,16 @@ export function AgentContextAside({
       <div
         css={{
           ...sticky,
+          // Starts at the header so scrolled cards pass under its edge; the padding below keeps the resting gap.
+          top: `calc(${sticky.top} - var(--agent-surface-scroll-start, 0px))`,
+          marginBlockStart: "calc(-1 * var(--agent-surface-scroll-start, 0px))",
           flexShrink: 0,
           width: isOpen && !unavailable ? CONTEXT_WIDTH : 0,
           // Closed, it gives back the row gap before it too, so the toggle sits as far from the edge as the left one.
           marginInlineStart: isOpen && !unavailable ? 0 : -agentSurfaceRow.gap,
-          marginInlineEnd: isOpen && !unavailable ? 0 : "calc(-1 * var(--agent-gutter-collapsed-pull, 0px))",
+          marginInlineEnd: isOpen && !unavailable
+            ? "calc(-1 * var(--agent-surface-edge, 0px))"
+            : "calc(-1 * var(--agent-gutter-collapsed-pull, 0px))",
           overflow: "hidden",
           // Hidden for real once closed, after the width transition; immediate when opening.
           visibility: isOpen ? "visible" : "hidden",
@@ -116,8 +105,9 @@ export function AgentContextAside({
           data-testid="conversation-context-aside"
           css={{
             width: CONTEXT_WIDTH,
-            maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}))`,
+            maxHeight: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(6)} - var(--agent-surface-foot, ${theme.space(6)}) + var(--agent-surface-scroll-start, 0px))`,
             overflowY: "auto",
+            paddingBlockStart: "var(--agent-surface-scroll-start, 0px)",
           }}
         >
           {children}

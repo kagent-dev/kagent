@@ -114,7 +114,7 @@ func TestAgentEgressPoliciesDoNotChangeRuntimeAcrossHarnesses(t *testing.T) {
 			policy, secret := egressPolicy()
 			harness := &v1alpha3.Harness{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "runner"}, Spec: v1alpha3.HarnessSpec{
 				Workload:  v1alpha3.HarnessWorkload{Image: new("runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")},
-				Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
+				Substrate: v1alpha3.RuntimeSubstratePolicy{WorkerPoolRef: v1alpha3.WorkerPoolReference{Name: "default"}, SnapshotPolicy: v1alpha3.RuntimeSnapshotPolicy{Location: "snapshots"}},
 			}}
 			switch kind {
 			case "kagent":
@@ -431,5 +431,66 @@ func TestEgressPolicyReferenceKinds(t *testing.T) {
 	t.Run("Given no EgressPolicy, when a reference names it, assert that NotFound names the EgressPolicy resource", func(t *testing.T) {
 		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t), "test", []v1alpha3.EgressPolicyReference{{Name: "tickets"}})
 		require.Equal(t, []translator.EgressGrantIssue{{Policy: "test/tickets", Reason: v1alpha3.EgressPoliciesReasonNotFound, Message: `egresspolicies.api.kagent.dev "tickets" not found`}}, resolution.Issues)
+	})
+}
+
+func TestEgressPolicyTLSPassthrough(t *testing.T) {
+	passthrough := func(hostnames []string, ports ...int32) v1alpha3.EgressTLSPassthrough {
+		return v1alpha3.EgressTLSPassthrough{Hostnames: hostnames, Ports: v1alpha3.EgressPorts{Numbers: ports}}
+	}
+	compile := func(t *testing.T, spec v1alpha3.EgressPolicySpec) translator.EgressGrantResolution {
+		t.Helper()
+		policy, secret := egressPolicy()
+		policy.Spec = spec
+		return translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}})
+	}
+	t.Run("Given a policy with only a passthrough entry, when it is compiled, assert that every hostname is granted on every port", func(t *testing.T) {
+		resolution := compile(t, v1alpha3.EgressPolicySpec{TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"Cache.example.com", "*.example.net"}, 443, 8443)}})
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []string{"tls://*.example.net:443", "tls://*.example.net:8443", "tls://cache.example.com:443", "tls://cache.example.com:8443"}, resolution.Access.Destinations)
+		require.Empty(t, resolution.Access.Credentials)
+	})
+	t.Run("Given a policy with a credentialed destination, when a passthrough entry for another host is added and compiled, assert that both are granted and the credential stays on its origin", func(t *testing.T) {
+		policy, _ := egressPolicy()
+		spec := policy.Spec
+		spec.TLSPassthrough = []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443)}
+		resolution := compile(t, spec)
+		require.Empty(t, resolution.Issues)
+		require.Equal(t, []string{"https://tickets.example.com:443", "tls://cache.example.com:443"}, resolution.Access.Destinations)
+		require.Len(t, resolution.Access.Credentials, 1)
+		require.Equal(t, "https://tickets.example.com:443", resolution.Access.Credentials[0].Origin)
+	})
+	for name, spec := range map[string]v1alpha3.EgressPolicySpec{
+		"passes through a destination's host and port": {
+			Destinations:   []v1alpha3.EgressDestination{{Origin: "https://cache.example.com"}},
+			TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443)},
+		},
+		"has neither destinations nor passthrough entries": {},
+		"has a passthrough entry without hostnames":        {TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443), passthrough(nil, 443)}},
+		"has a passthrough entry without ports":            {TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443), passthrough([]string{"other.example.com"})}},
+		"passes through an IP address":                     {TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"192.0.2.1"}, 443)}},
+		"passes through a hostname with a port":            {TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com:8443"}, 443)}},
+		"passes through port zero":                         {TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 0)}},
+		"grants more than 64 hostname and port pairs": {
+			Destinations:   []v1alpha3.EgressDestination{{Origin: "https://api.example.com"}},
+			TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com", "g.example.com", "h.example.com"}, 1, 2, 3, 4, 5, 6, 7, 8)},
+		},
+	} {
+		t.Run("Given a policy that "+name+", when it is compiled, assert that it grants nothing", func(t *testing.T) {
+			resolution := compile(t, spec)
+			require.Len(t, resolution.Issues, 1)
+			require.Equal(t, v1alpha3.EgressPoliciesReasonInvalidEgressPolicy, resolution.Issues[0].Reason)
+			require.Empty(t, resolution.Access.Destinations)
+		})
+	}
+	t.Run("Given a policy that passes through a host, when another policy grants that host and port as HTTPS, assert that each compiles and their union conflicts", func(t *testing.T) {
+		policy, secret := egressPolicy()
+		other := policy.DeepCopy()
+		other.Name = "passthrough"
+		other.Spec = v1alpha3.EgressPolicySpec{TLSPassthrough: []v1alpha3.EgressTLSPassthrough{passthrough([]string{"tickets.example.com"}, 443)}}
+		resolution := translator.CompileEgressPolicies(krt.TestingDummyContext{}, mockCollections(t, policy, other, secret), "test", []v1alpha3.EgressPolicyReference{{Name: policy.Name}, {Name: other.Name}})
+		require.Empty(t, resolution.Issues, "individually valid policies reach admission")
+		_, err := egress.CanonicalAccess(resolution.Access.Destinations, resolution.Access.Credentials, nil)
+		require.ErrorContains(t, err, "both intercepted and passed through")
 	})
 }

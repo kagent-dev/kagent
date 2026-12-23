@@ -49,6 +49,9 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'controlPlaneUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.example:8083'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'clusterDomain: cluster.example'
 
   - it: mounts one config document and secret files
     template: controller-deployment.yaml
@@ -179,6 +182,15 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'incrementalArtifactSaves: true'
+  - it: renders the automatic recovery interval when set
+    template: controller-configmap.yaml
+    set:
+      config.sessions.automaticRecovery: true
+      config.sessions.automaticRecoveryInterval: 30s
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'automaticRecoveryInterval: 30s'
   - it: preserves explicit false and zero duration
     template: controller-configmap.yaml
     set:
@@ -327,3 +339,60 @@ tests:
       - matchRegex:
           path: data["controller.yaml"]
           pattern: 'issuer: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:'
+
+  - it: serves TLS beside the plaintext port by default and keeps runtimes on the plaintext URL
+    template: controller-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :8444\n\s+certFile: /run/kagent-controller-tls/credential-bundle.pem\n\s+keyFile: /run/kagent-controller-tls/credential-bundle.pem'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'bindAddress: :8083'
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'controlPlaneUrl: http://RELEASE-NAME-controller.NAMESPACE.svc.cluster.local:8083'
+
+  - it: points new runtime revisions at the TLS listener when config.runtimeDefaults.controlPlaneUrl names it
+    template: controller-configmap.yaml
+    set:
+      config.runtimeDefaults.controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'controlPlaneUrl: https://RELEASE-NAME-controller.NAMESPACE.svc:8444'
+
+  - it: binds the TLS listener to controller.tls.port
+    template: controller-configmap.yaml
+    set:
+      controller.tls.port: 9444
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :9444'
+
+  - it: rejects a TLS port that is also the plaintext port
+    template: controller-deployment.yaml
+    set:
+      controller.tls.port: 8083
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.tls.port must differ from the controller's plaintext port
+
+  - it: rejects a TLS port that is also the metrics port
+    template: controller-deployment.yaml
+    set:
+      controller.tls.port: 8443
+      controller.metrics.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.tls.port must differ from the metrics port in config.metrics.bindAddress
+
+  - it: serves TLS and metrics together on the default ports
+    template: controller-configmap.yaml
+    set:
+      controller.metrics.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: 'tls:\n\s+bindAddress: :8444'

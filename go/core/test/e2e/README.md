@@ -21,6 +21,10 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
   go test ./core/test/e2e -run '^TestSandbox' -v -count=1 -timeout 15m
 ```
 
+`TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into
+a new namespace with one worker and runs an Agent on it. It needs Substrate
+to watch WorkerPools in all namespaces and capacity for that extra worker.
+
 The controller restart test needs a stable service endpoint (NodePort or ingress);
 `kubectl port-forward` exits when the selected pod is replaced. The suite tests
 public gRPC/MCP calls, owner isolation, binary files, process execution/output,
@@ -37,6 +41,11 @@ runtime and sandbox tools.
 
 `TestExclusiveSessionSendRecoversCrashedRuntime` requires `config.sessions.automaticRecovery: true`
 in the test install. CI enables it to exercise recovery through ordinary sends.
+The setting also recovers crashes in the background, every
+`config.sessions.automaticRecoveryInterval`. CI sets that to `3600s`, so the tests
+that recover a crash through their own revert or send are not recovered first;
+for local runs, install with the same value. `TestExclusiveSessionCrashSettlesTurnWithoutClient`
+covers background recovery and sets its own `5s` interval for its duration.
 
 CI sets `config.sessions.incrementalArtifactSaves: true` in the gVisor jobs and
 leaves it off in the microVM jobs, so every test that streams runs with artifact
@@ -48,6 +57,14 @@ the turn fails with the drain message once `config.runtimeDefaults.drainTimeout`
 passes, and the Actor is suspended rather than crashed. CI sets
 `drainTimeout: 5s`; for local runs, install with the same value, or the test
 waits for the 1200s default and times out.
+
+`TestExclusiveControlPlaneTLSOptIn` covers the opt-in to HTTPS: the suite
+installs with runtimes on the plaintext control-plane URL. It creates a Session
+per harness on that URL, then points `runtimeDefaults.controlPlaneUrl` at the
+controller's TLS listener. Each Session must report the resulting revision as
+available, complete a turn on the revision it was built with, and after an
+upgrade complete a turn on the HTTPS revision. The harness cases share the
+rollout, and the original config is restored afterward.
 
 `TestExclusiveSessionIdleExpiration` runs its harness cases in parallel so they share the
 idle period and expiration sweep. Its parent is exclusive to isolate the
@@ -81,7 +98,9 @@ send, the same Actor must return to `SUSPENDED`: the controller finishes the
 interrupted resume and the runtime reports its idle wakeup. Two more cases retry
 immediately after a cancellation, once just after readiness and once during the
 restore while resume recovery may hold the Actor, and each must produce exactly
-one completed turn. The
+one completed turn. A refused retry is sent again only after the Actor leaves
+`RESUMING`, because a live send makes resume recovery yield and a restore slower
+than the router's parking budget would never finish. The
 BYO test agent's opt-in `--block-message-id` holds only the selected message
 before task admission. CI sets `config.runtimeDefaults.idleTimeout: 5s`; for
 local runs, install with the same value, or the suspension waits exceed the
@@ -225,7 +244,7 @@ Each job uploads its own `e2e-logs-<sandbox class>-<shard>` artifact, such as
 The same setup is available locally:
 `KIND_SANDBOX_CLASS=microvm make create-kind-cluster` checks KVM and mounts it
 into the Kind node. After installing Substrate, run
-`SUBSTRATE_VERSION=1.1.0-rc.1 bash scripts/kind/setup-microvm.sh`.
+`SUBSTRATE_VERSION=1.1.0 bash scripts/kind/setup-microvm.sh`.
 It fetches the matching Substrate release and runs
 `ate-setup deploy sandboxconfig --sandbox-classes=microvm`. The installer assembles
 and verifies the assets, uploads them to RustFS, and applies the SandboxConfig.
@@ -320,6 +339,8 @@ port 8083, including MCP Tasks polling, synchronous fallback, A2A task identity,
 input continuation, and cancellation.
 
 `mocks/` contains the deterministic LLM responses used by interaction tests.
+The MCP tool-call responses, which the upgrade scenario also uses, are in
+[`../e2efixture/mocks`](../e2efixture/mocks) with the shared fixtures.
 
 `TestOCISkillsSurviveSuspension` publishes a tiny skill image to the local
 registry named by `KAGENT_E2E_RUNTIME_IMAGE`. It exercises golden preparation,
@@ -342,6 +363,30 @@ after resume and in a checkpoint fork. Runtime configuration stays on the same
 prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
+`TestSandboxEgressPolicyPassesTLSThrough` grants a `tlsPassthrough` entry to a
+destination whose certificate only the probe trusts, so a request that arrives
+was not decrypted by the gateway. From a sandbox it checks that the request is
+denied, then served, that a policy intercepting the same host and port reports
+`EgressGrantConflict` without breaking the passthrough, and that revocation
+denies again.
+
+`TestEgressPolicyTokenExchangeFailsClosed` checks that a token exchange rule
+reaches the egress gateway and that a request is not forwarded when the
+exchange fails. `TestEgressPolicyTokenExchange` covers a successful exchange:
+it serves a token endpoint and checks the exchange request the endpoint receives
+and that the destination gets the exchanged token. `TestModelTokenExchange` and
+`TestMCPTokenExchange` check the same for `ModelConfig.spec.tokenExchange` and
+`RemoteMCPServer.spec.tokenExchange` on every harness: the model or MCP server
+receives the exchanged token, and the exchange presents the Actor's own JWT.
+
+The egress gateway reads its token endpoint roots only at startup, so the suite
+prepares one CA before any test runs. `TestMain` keeps the CA in the
+`e2e-token-exchange-ca` Secret, publishes its certificate in the
+`atenet-token-exchange-ca` ClusterTrustBundle that the Substrate chart mounts
+into the gateway, and restarts the gateway once. Later runs against the same
+cluster reuse the stored CA and do not restart it. Tests sign a certificate for
+their own endpoint with `suiteTokenExchangeCA`. The setup runs only when
+`KAGENT_E2E_API_URL` is set.
 
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and
@@ -371,7 +416,7 @@ For local interaction debugging, start any retained response fixture from the
 `go` directory:
 
 ```bash
-go run ./core/hack/mockllm invoke_mcp_agent.json
+go run ./core/hack/mockllm invoke_agent.json
 ```
 
 Pending-input coverage waits for a suspended Actor and a verified durable VOLUMES

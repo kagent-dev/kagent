@@ -23,7 +23,7 @@ func (c *Client) CheckActorEgressPolicy(ctx context.Context, atespace, revision 
 	if err != nil {
 		return fmt.Errorf("load intended actor egress: %w", err)
 	}
-	_, err = compileActorEgressPolicy(ctx, atespace, access, c.cfg.ControlPlaneURL, c.cfg.EgressPolicyCompilers)
+	_, err = compileActorEgressPolicy(ctx, atespace, access, c.cfg.ControlPlaneURL, c.cfg.ClusterDomain, c.cfg.EgressPolicyCompilers)
 	return err
 }
 
@@ -39,6 +39,7 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		return fmt.Errorf("actor egress policy store is required")
 	}
 	actor := actorRef(atespace, name)
+	var rejected error
 	for range 5 {
 		existing, err := c.GetActorEgressPolicy(ctx, &ateapipb.GetActorEgressPolicyRequest{Actor: actor, Name: "default"})
 		if err != nil && status.Code(err) != codes.NotFound {
@@ -48,7 +49,10 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		if err != nil {
 			return fmt.Errorf("load intended actor egress: %w", err)
 		}
-		policy, chainErr := compileActorEgressPolicy(ctx, atespace, access, c.cfg.ControlPlaneURL, c.cfg.EgressPolicyCompilers)
+		policy, chainErr := compileActorEgressPolicy(ctx, atespace, access, c.cfg.ControlPlaneURL, c.cfg.ClusterDomain, c.cfg.EgressPolicyCompilers)
+		if chainErr == nil {
+			chainErr = rejected
+		}
 		if chainErr != nil {
 			// No rules denies all; extensions may have removed built-in access.
 			policy = &ateapipb.EgressPolicy{Metadata: &ateapipb.ResourceMetadata{Atespace: atespace, Name: "default"}}
@@ -64,11 +68,18 @@ func (c *Client) EnsureActorEgressPolicy(ctx context.Context, atespace, name, re
 		if status.Code(err) == codes.AlreadyExists || status.Code(err) == codes.Aborted {
 			continue
 		}
+		if status.Code(err) == codes.InvalidArgument && rejected == nil {
+			// Substrate stored nothing, so the Actor still has its previous
+			// policy. Kagent's validation should match Substrate's, but if they
+			// drift, deny all rather than keep access the policy no longer grants.
+			rejected = fmt.Errorf("substrate rejected the actor egress policy: %w", err)
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		if chainErr != nil {
-			return fmt.Errorf("denied actor egress after extension failure: %w", chainErr)
+			return fmt.Errorf("denied actor egress: %w", chainErr)
 		}
 		// A source update may have discovered this instance before its Actor
 		// existed. Recheck after applying so creation cannot miss that update.

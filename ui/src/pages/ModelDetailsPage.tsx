@@ -54,6 +54,16 @@ export function ModelDetailsPage() {
         </Space>
       );
     }
+    if (spec.tokenExchange) {
+      return (
+        <Space size={4} wrap>
+          <Tag>Token exchange</Tag>
+          <Text css={mono} data-testid="model-detail-token-url">
+            {spec.tokenExchange.tokenUrl}
+          </Text>
+        </Space>
+      );
+    }
     if (spec.tokenPassthrough) return <Tag>Passthrough</Tag>;
     if (spec.apiKeySecret) {
       return (
@@ -122,7 +132,8 @@ export function ModelDetailsPage() {
     <>
       <ReturnBackLink back={back} />
       <PageFrame
-        title={name ? `Model: ${name}` : "Model"}
+        title={name || "Model"}
+        kind={name ? "Model" : undefined}
         icon={resourceIcons.model}
         actions={
           <Space size={8} wrap>
@@ -155,7 +166,7 @@ export function ModelDetailsPage() {
           </Space>
         }
       >
-        <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 900 }}>
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
           {missing ? (
             <Alert
               type="warning"

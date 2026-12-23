@@ -2,6 +2,27 @@ suite: test ui config configmap
 templates:
   - ui-nginx-configmap.yaml
 tests:
+  - it: keeps the nginx default for large client headers
+    asserts:
+      - notMatchRegex:
+          path: data["nginx.conf"]
+          pattern: 'large_client_header_buffers'
+
+  - it: sets the buffer count and size for large OIDC cookies
+    set:
+      ui.nginx.largeClientHeaderBuffers: "4 16k"
+    asserts:
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: 'large_client_header_buffers 4 16k;'
+
+  - it: rejects a header buffer size without a count
+    set:
+      ui.nginx.largeClientHeaderBuffers: "16k"
+    asserts:
+      - failedTemplate:
+          errorMessage: "ui.nginx.largeClientHeaderBuffers must be a count and size, e.g. 4 16k"
+
   - it: preserves internal identity header forwarding in insecure mode
     asserts:
       - notMatchRegex:

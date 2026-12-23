@@ -26,7 +26,7 @@ spec:
 ```
 
 The response contains the current Agent's namespace, name, UID, labels, and
-annotations, alongside the bound Session ID and its pinned runtime revision:
+annotations, alongside the bound Session ID, its creator, and its pinned runtime revision:
 
 ```json
 {
@@ -38,7 +38,8 @@ annotations, alongside the bound Session ID and its pinned runtime revision:
     "annotations": {"description": "Ticket triage"}
   },
   "sessionId": "<Session UUID>",
-  "runtimeRevision": "<Runtime revision digest>"
+  "runtimeRevision": "<Runtime revision digest>",
+  "sessionCreator": "<Session creator>"
 }
 ```
 
@@ -53,10 +54,10 @@ revision. The current Kubernetes Agent must have the same UID. Obsolete actors,
 deleted Sessions, and deleted or recreated Agents cannot resolve metadata. Label
 and annotation edits on the same Agent UID are visible immediately.
 
-`sessionId` and `runtimeRevision` come from that verified Session binding. The
+`sessionId`, `sessionCreator`, and `runtimeRevision` come from that verified Session binding. The
 revision stays pinned even when the Agent's current configuration changes; live
 labels and annotations do not describe a snapshot of that revision. Returning
-the Session ID does not grant access to the Session API or its conversation.
+the Session ID and creator does not grant access to the Session API or its conversation.
 
 The shared authentication interceptor selects the metadata verifier only for
 this RPC. It requires exactly one Bearer credential and passes the verified

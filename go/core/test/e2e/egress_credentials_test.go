@@ -20,6 +20,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestEgressPolicyCredentialDelivery(t *testing.T) {
@@ -51,7 +52,7 @@ func TestEgressPolicyMultiHeaderCredentialDelivery(t *testing.T) {
 func testEgressCredentialDelivery(t *testing.T, policies func(origin string, ref *corev1.SecretKeySelector) []v1alpha3.EgressPolicySpec) {
 	t.Helper()
 	target := interactionTarget(t)
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	const token = "explicit-policy-test-token"
 	destination := startAuthenticatedEgressDestination(t, token)
 	image := publishSkillImage(t)
@@ -104,7 +105,7 @@ func startAuthenticatedEgressDestination(t *testing.T, token string) string {
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
 	server.Listener = listener
-	origin := reachableServerURL(t, "http://"+listener.Addr().String(), "")
+	origin := e2efixture.ReachableServerURL(t, "http://"+listener.Addr().String(), "")
 	parsed, err := url.Parse(origin)
 	require.NoError(t, err)
 	server.Start()
@@ -141,7 +142,7 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 	t.Run("Given a SandboxTemplate, when it selects a policy naming an external provider, assert that the policy is applied", func(t *testing.T) {
 		t.Parallel()
 		f := newSandboxFixture(t)
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		policy := providerPolicy(f.template.Namespace, "github-app.example.com", "my-org/token")
 		require.NoError(t, kube.Create(f.ctx, policy))
 		t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), policy))) })
@@ -172,7 +173,7 @@ func TestEgressPolicyCredentialProvider(t *testing.T) {
 	for _, scenario := range scenarios {
 		t.Run("Given the EgressPolicy API, when a policy names "+scenario.name+", assert that admission rejects it", func(t *testing.T) {
 			t.Parallel()
-			kube := interactionKubeClient(t)
+			kube := e2efixture.KubeClient(t)
 			policy := providerPolicy("kagent", scenario.provider, scenario.path)
 			err := kube.Create(t.Context(), policy)
 			if err == nil {

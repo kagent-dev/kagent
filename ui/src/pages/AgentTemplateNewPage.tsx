@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Skeleton, Space } from "antd";
+import { Skeleton } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { resourceIcons } from "@/components/common/resourceIcons";
@@ -15,6 +15,7 @@ import {
 import { SubmitError } from "@/components/common/SubmitError";
 import { BackLink } from "@/components/form/BackLink";
 import { FormActions } from "@/components/form/FormActions";
+import { FormColumn } from "@/components/form/FormColumn";
 import { FormField } from "@/components/form/FormField";
 import { NamespaceSelect } from "@/components/form/NamespaceSelect";
 import { toastSaved } from "@/components/form/saveToast";
@@ -155,7 +156,7 @@ export function AgentTemplateCreateForm({
 
   return (
     <>
-      <Space orientation="vertical" size="middle" css={{ display: "flex", maxWidth: 860 }}>
+      <FormColumn>
         {notice}
         <AgentTemplateForm
           draft={draft}
@@ -188,7 +189,7 @@ export function AgentTemplateCreateForm({
           submitting={isSubmitting}
           cancel={cancel}
           testIdPrefix="template"
-          blocked={!validation.valid}
+          validation={validation}
           error={
             failure !== undefined ? (
               <SubmitError
@@ -200,7 +201,7 @@ export function AgentTemplateCreateForm({
             ) : null
           }
         />
-      </Space>
+      </FormColumn>
       <UnsavedChangesModal blocker={blocker} testIdPrefix="template" />
     </>
   );

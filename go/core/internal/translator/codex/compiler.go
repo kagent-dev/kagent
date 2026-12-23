@@ -72,7 +72,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	// The runtime reports this identity on every invocation span and on its
 	// resource, so a user-supplied resource marker is never required.
 	runtimeTelemetry := telemetryConfig.RuntimeTelemetry(
-		tracing.RuntimeCodex, input.AgentName, template.Namespace, model.Spec)
+		tracing.RuntimeCodex, input.AgentName, template.Namespace, input.Root.ResolvedModelConfig)
 
 	provider, providerEnvironment, egress, err := c.compileProvider(ctx, input.Root.ResolvedModelConfig)
 	if err != nil {
@@ -104,6 +104,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		return nil, err
 	}
 	cfg := codexconfig.Production(model.Spec.Model, input.Root.Instruction)
+	if model.Spec.Provider == v1alpha3.ModelProviderOpenAI {
+		cfg.ReasoningEffort = string(ptr.Deref(model.Spec.OpenAI.ReasoningEffort, ""))
+	}
 	cfg.Workspace = input.Workspace
 	cfg.Provider, cfg.Agents, cfg.MCPServers = provider, agents, mcp.servers
 	cfg.RuntimeTelemetry = runtimeTelemetry
@@ -153,7 +156,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			Namespace:       template.Namespace,
 			SkillImages:     skills.Images,
 			Environment:     environment, ConfigJSON: configJSON, AgentCard: card,
-			WorkerPoolName: harness.Spec.Substrate.WorkerPoolRef.Name, SnapshotLocation: harness.Spec.Substrate.SnapshotPolicy.Location,
+			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},
 		Warnings: mcp.warnings,
@@ -163,9 +166,9 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.ResolvedModelConfig) (codexconfig.Provider, []corev1.EnvVar, []string, error) {
 	model := resolved.Config
 	var credential corev1.EnvVar
-	if model.Spec.ActorJWT != nil {
+	if translator.ModelGatewayCredential(model.Spec) != "" {
 		var err error
-		credential, err = translator.ActorJWTEnvironment(resolved)
+		credential, err = translator.GatewayCredentialEnvironment(resolved)
 		if err != nil {
 			return codexconfig.Provider{}, nil, nil, err
 		}
@@ -177,11 +180,11 @@ func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.Res
 		}
 		options := *model.Spec.OpenAI
 		baseURL := strings.TrimSpace(options.BaseURL)
-		options.BaseURL, options.APIFormat = "", nil
+		options.BaseURL, options.APIFormat, options.ReasoningEffort = "", nil, nil
 		if !reflect.DeepEqual(options, v1alpha3.OpenAIConfig{}) {
-			return codexconfig.Provider{}, nil, nil, translator.NewValidationError("Codex does not support OpenAI provider options beyond baseUrl and apiFormat responses")
+			return codexconfig.Provider{}, nil, nil, translator.NewValidationError("Codex does not support OpenAI provider options beyond baseUrl, apiFormat responses, and reasoningEffort")
 		}
-		if model.Spec.ActorJWT == nil {
+		if translator.ModelGatewayCredential(model.Spec) == "" {
 			if err := c.requireSecretKey(ctx, model.Namespace, model.Spec.APIKeySecret, model.Spec.APIKeySecretKey); err != nil {
 				return codexconfig.Provider{}, nil, nil, err
 			}

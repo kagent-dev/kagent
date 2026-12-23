@@ -26,6 +26,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	kagentenv "github.com/kagent-dev/kagent/go/core/pkg/env"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestOCISkillsSurviveSuspension(t *testing.T) {
@@ -36,8 +37,8 @@ func TestOCISkillsSurviveSuspension(t *testing.T) {
 		t.Parallel()
 		root := harness.skillsRoot()
 		model, setPhase := startMountedSkillsMock(t, root)
-		kube := interactionKubeClient(t)
-		config := harness.createModel(t, kube, reachableModelURL(t, model.URL), nil)
+		kube := e2efixture.KubeClient(t)
+		config := harness.createModel(t, kube, e2efixture.ReachableModelURL(t, model.URL), nil)
 		template := &v1alpha3.AgentTemplate{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "oci-skills-", Namespace: "kagent", Labels: harness.labels()},
 			Spec: v1alpha3.AgentTemplateSpec{
@@ -54,8 +55,8 @@ func TestOCISkillsSurviveSuspension(t *testing.T) {
 			setPhase(phase)
 			start := len(model.Requests("", ""))
 			_, _, task := fixture.send(t, "Run mounted skills "+phase+".")
-			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, taskText(task))
-			require.Contains(t, taskText(task), "SKILLS_"+phase+"_DONE")
+			require.Equal(t, a2atype.TaskStateCompleted, task.Status.State, e2efixture.TaskText(task))
+			require.Contains(t, e2efixture.TaskText(task), "SKILLS_"+phase+"_DONE")
 			requests := slices.DeleteFunc(model.Requests("", "")[start:], func(r recordedModelRequest) bool { return len(r.Body) == 0 })
 			require.NotEmpty(t, requests)
 			for _, description := range []string{"Execute the standalone mounted skill.", "Execute the selected mounted skill."} {
@@ -156,7 +157,7 @@ func startMountedSkillsMock(t *testing.T, root string) (*modelRecorder, func(str
 		data := strings.NewReplacer("PHASE", phase, "ROOT", root, `"COMMAND_ARGUMENTS"`, string(encodedArgs), `"CODEX_COMMAND_ARGUMENTS"`, string(encodedCodexArgs), `"COMMAND"`, string(encodedCommand)).Replace(string(fixture))
 		var part mockllm.Config
 		require.NoError(t, json.Unmarshal([]byte(data), &part))
-		upstream, err := url.Parse(startMockLLMConfig(t, part))
+		upstream, err := url.Parse(e2efixture.StartMockLLM(t, part))
 		require.NoError(t, err)
 		proxies[phase] = httputil.NewSingleHostReverseProxy(upstream)
 	}

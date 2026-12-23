@@ -129,6 +129,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 	})
 	t.Run("model discovery configuration", func(t *testing.T) { testModelDiscoveryValidation(t, cl, namespace) })
 	t.Run("Actor JWT credentials", func(t *testing.T) { testActorJWTValidation(t, cl, namespace) })
+	t.Run("token exchange credentials", func(t *testing.T) { testTokenExchangeValidation(t, cl, namespace) })
 	t.Run("cross namespace references survive admission", func(t *testing.T) {
 		for _, ref := range []ModelConfigReference{{Name: "model"}, {Name: "model", Namespace: namespace}, {Name: "model", Namespace: "shared"}, {Group: new("api.kagent.dev"), Name: "model"}, {Group: new("example.com"), Kind: new("Model"), Name: "model"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-", Namespace: namespace}, Spec: AgentTemplateSpec{
@@ -691,7 +692,21 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		{
 			name:       "SandboxTemplate requires a worker pool",
 			object:     sandboxTemplateForValidation(namespace, "sandbox-empty-pool", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "" }),
-			wantReject: "workerPoolRef name must not be empty",
+			wantReject: "spec.substrate.workerPoolRef.name",
+		},
+		{
+			name:   "SandboxTemplate accepts a WorkerPool in another namespace",
+			object: sandboxTemplateForValidation(namespace, "sandbox-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "kagent-workers" }),
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool namespace",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-namespace", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Namespace = "Team_A" }),
+			wantReject: "spec.substrate.workerPoolRef.namespace",
+		},
+		{
+			name:       "SandboxTemplate rejects an invalid WorkerPool name",
+			object:     sandboxTemplateForValidation(namespace, "sandbox-invalid-pool-name", func(spec *SandboxTemplateSpec) { spec.Substrate.WorkerPoolRef.Name = "Bad_Name" }),
+			wantReject: "spec.substrate.workerPoolRef.name",
 		},
 		{
 			name:       "SandboxTemplate rejects whitespace in snapshot location",
@@ -876,7 +891,7 @@ func TestConfigurationCRDValidation(t *testing.T) {
 func sandboxTemplateForValidation(namespace, name string, mutate func(*SandboxTemplateSpec)) *SandboxTemplate {
 	spec := SandboxTemplateSpec{
 		Workload:  SandboxTemplateWorkload{Image: "registry.example.com/guest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		Substrate: RuntimeSubstratePolicy{WorkerPoolRef: corev1.LocalObjectReference{Name: "default"}, SnapshotPolicy: RuntimeSnapshotPolicy{Location: "s3://snapshots"}},
+		Substrate: RuntimeSubstratePolicy{WorkerPoolRef: WorkerPoolReference{Name: "default"}, SnapshotPolicy: RuntimeSnapshotPolicy{Location: "s3://snapshots"}},
 	}
 	if mutate != nil {
 		mutate(&spec)

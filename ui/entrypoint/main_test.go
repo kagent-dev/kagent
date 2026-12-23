@@ -126,6 +126,55 @@ func TestBuiltinSkills(t *testing.T) {
 	}
 }
 
+func TestVersionCommitAndBuildDate(t *testing.T) {
+	scenarios := []struct {
+		name    string
+		environ []string
+		want    map[string]string
+	}{
+		{
+			name:    "Given a chart version and an image commit, when rendered, assert that both arrive",
+			environ: []string{"KAGENT_UI_VERSION=2026.11.1-patch.0", "KAGENT_UI_COMMIT=a1b2c3d4e5f6"},
+			want:    map[string]string{"VERSION": "2026.11.1-patch.0", "COMMIT": "a1b2c3d4e5f6"},
+		},
+		{
+			name:    "Given only a commit, when rendered, assert that the version is absent",
+			environ: []string{"KAGENT_UI_VERSION=", "KAGENT_UI_COMMIT=a1b2c3d4e5f6"},
+			want:    map[string]string{"COMMIT": "a1b2c3d4e5f6"},
+		},
+		{
+			name:    "Given an image build date, when rendered, assert that it arrives",
+			environ: []string{"KAGENT_UI_COMMIT=a1b2c3d4e5f6", "KAGENT_UI_BUILD_DATE=2026-12-10T08:30:00Z"},
+			want:    map[string]string{"COMMIT": "a1b2c3d4e5f6", "BUILD_DATE": "2026-12-10T08:30:00Z"},
+		},
+		{
+			name:    "Given an empty build date, when rendered, assert that it is absent",
+			environ: []string{"KAGENT_UI_VERSION=2026.11.1-patch.0", "KAGENT_UI_BUILD_DATE="},
+			want:    map[string]string{"VERSION": "2026.11.1-patch.0"},
+		},
+		{
+			name: "Given none of them, when rendered, assert that all are absent",
+			want: map[string]string{},
+		},
+	}
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			config, _ := render(s.environ)
+			body := strings.TrimSuffix(strings.TrimPrefix(config, "window.environmentVariables = "), ";\n")
+			var got map[string]string
+			if err := json.Unmarshal([]byte(body), &got); err != nil {
+				t.Fatalf("env-config.js is not a JSON object: %v\n%s", err, config)
+			}
+			for _, key := range []string{"VERSION", "COMMIT", "BUILD_DATE"} {
+				want, wantOK := s.want[key]
+				if value, ok := got[key]; ok != wantOK || value != want {
+					t.Errorf("%s = %q (present %v), want %q (present %v)", key, value, ok, want, wantOK)
+				}
+			}
+		})
+	}
+}
+
 func TestInstallSettings(t *testing.T) {
 	config, _ := render([]string{
 		"KAGENT_UI_INSTALL_NAMESPACE=agents",
