@@ -46,6 +46,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	if !filepath.IsAbs(input.Workspace) || !filepath.IsAbs(input.DurableDir) || !filepath.IsAbs(input.EphemeralDir) {
 		return nil, fmt.Errorf("workspace, durable, and ephemeral directories must be absolute paths")
 	}
+	workspaceRoot := input.Workspace
 	claudeDir := filepath.Join(input.DurableDir, "claude")
 	if cfg.Workspace != nil && filepath.Clean(input.Workspace) != workspace.Path(input.DurableDir) {
 		return nil, fmt.Errorf("repository workspace must be under the durable directory")
@@ -65,7 +66,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		skillRoot = filepath.Join(input.DurableDir, "generated", "claude")
 	}
 	for _, directory := range []struct{ name, path string }{
-		{name: "workspace", path: input.Workspace},
+		{name: "workspace", path: workspaceRoot},
 		{name: "Claude state", path: claudeDir},
 	} {
 		if err := utils.EnsurePrivateDir(directory.path); err != nil {

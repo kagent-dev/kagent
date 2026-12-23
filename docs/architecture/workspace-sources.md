@@ -241,6 +241,10 @@ Git access separately when an agent needs to fetch or push after preparation.
 Go ADK, Codex, Claude, and the managed Sandbox guest initialize the source
 before serving traffic. Python ADK and BYO runtimes reject configured sources.
 
+Claude and Codex set private permissions on the workspace root. They preserve
+permissions on nested working directories, including the targets of symlinks
+that stay within the workspace.
+
 Before each turn, the Codex adapter rejects `.codex/config.toml` in the
 starting directory or any ancestor up to the workspace root. The check also
 covers the resolved path through a symlink. Configuration in an unrelated

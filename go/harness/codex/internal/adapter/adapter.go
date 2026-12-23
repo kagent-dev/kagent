@@ -57,7 +57,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		cfg.DeveloperInstruction = workspace.WithLayout(cfg.DeveloperInstruction, input.DurableDir, input.Workspace, cfg.Workspace)
 	}
 	skillsRoot := config.SkillsRoot(input.DurableDir)
-	for _, directory := range []string{input.Workspace, codexHome, filepath.Join(codexHome, "agents"), skillsRoot} {
+	for _, directory := range []string{workspaceRoot, codexHome, filepath.Join(codexHome, "agents"), skillsRoot} {
 		if err := utils.EnsurePrivateDir(directory); err != nil {
 			return nil, fmt.Errorf("prepare Codex directory %q: %w", directory, err)
 		}
