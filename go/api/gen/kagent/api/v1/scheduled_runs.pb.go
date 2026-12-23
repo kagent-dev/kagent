@@ -176,8 +176,15 @@ type ScheduledRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Human owner; this does not select credentials for execution or tool calls.
-	Creator           string                 `protobuf:"bytes,2,opt,name=creator,proto3" json:"creator,omitempty"`
-	Agent             *ResourceReference     `protobuf:"bytes,11,opt,name=agent,proto3" json:"agent,omitempty"`
+	Creator string `protobuf:"bytes,2,opt,name=creator,proto3" json:"creator,omitempty"`
+	// The Agent that runs each execution. For a schedule that targets a Session
+	// this is that Session's Agent.
+	Agent *ResourceReference `protobuf:"bytes,11,opt,name=agent,proto3" json:"agent,omitempty"`
+	// Immutable. When set, every execution sends its prompt to this Session, one
+	// at a time in the order accepted, and the Session is exempt from idle
+	// expiration while the schedule exists. Executions fail once the Session is
+	// deleted. When empty, every execution creates a fresh Session.
+	SessionId         string                 `protobuf:"bytes,12,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Config            *ScheduledRunConfig    `protobuf:"bytes,5,opt,name=config,proto3" json:"config,omitempty"`
 	Etag              string                 `protobuf:"bytes,6,opt,name=etag,proto3" json:"etag,omitempty"`
 	NextExecutionTime *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next_execution_time,json=nextExecutionTime,proto3" json:"next_execution_time,omitempty"`
@@ -240,6 +247,13 @@ func (x *ScheduledRun) GetAgent() *ResourceReference {
 	return nil
 }
 
+func (x *ScheduledRun) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
 func (x *ScheduledRun) GetConfig() *ScheduledRunConfig {
 	if x != nil {
 		return x.Config
@@ -283,10 +297,12 @@ func (x *ScheduledRun) GetDeletedAt() *timestamppb.Timestamp {
 }
 
 type CreateScheduledRunRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Agent         *ResourceReference     `protobuf:"bytes,5,opt,name=agent,proto3" json:"agent,omitempty"`
-	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Config        *ScheduledRunConfig    `protobuf:"bytes,4,opt,name=config,proto3" json:"config,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Agent *ResourceReference     `protobuf:"bytes,5,opt,name=agent,proto3" json:"agent,omitempty"`
+	// An existing Session owned by the caller. Its Agent becomes the schedule's.
+	SessionId     string              `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	RequestId     string              `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Config        *ScheduledRunConfig `protobuf:"bytes,4,opt,name=config,proto3" json:"config,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -326,6 +342,13 @@ func (x *CreateScheduledRunRequest) GetAgent() *ResourceReference {
 		return x.Agent
 	}
 	return nil
+}
+
+func (x *CreateScheduledRunRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
 }
 
 func (x *CreateScheduledRunRequest) GetRequestId() string {
@@ -873,7 +896,8 @@ type ScheduledRunExecution struct {
 	Prompt    string                          `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	CreatedAt *timestamppb.Timestamp          `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	Deadline  *timestamppb.Timestamp          `protobuf:"bytes,8,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// Empty until a session is reserved. Retained after that session is deleted;
+	// Empty until a session is reserved; set from the start when the schedule
+	// targets a Session. Retained after that session is deleted;
 	// it is a historical reference and does not imply that the session still exists.
 	SessionId string                     `protobuf:"bytes,9,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	State     ScheduledRunExecutionState `protobuf:"varint,10,opt,name=state,proto3,enum=kagent.api.v1.ScheduledRunExecutionState" json:"state,omitempty"`
@@ -1239,11 +1263,13 @@ const file_kagent_api_v1_scheduled_runs_proto_rawDesc = "" +
 	"\x06prompt\x18\x04 \x01(\tB\x0f\xbaH\fr\n" +
 	"\x10\x01(\x80\x80\x022\x02\\SR\x06prompt\x12\x16\n" +
 	"\x06paused\x18\x05 \x01(\bR\x06paused\x12[\n" +
-	"\x11execution_timeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationB\x13\xbaH\x10\xaa\x01\r\"\x06\b\x84\xfa\x85\xae\"2\x03\x10\xe8\aR\x10executionTimeout\"\xe1\x03\n" +
+	"\x11execution_timeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationB\x13\xbaH\x10\xaa\x01\r\"\x06\b\x84\xfa\x85\xae\"2\x03\x10\xe8\aR\x10executionTimeout\"\x80\x04\n" +
 	"\fScheduledRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\acreator\x18\x02 \x01(\tR\acreator\x126\n" +
-	"\x05agent\x18\v \x01(\v2 .kagent.api.v1.ResourceReferenceR\x05agent\x129\n" +
+	"\x05agent\x18\v \x01(\v2 .kagent.api.v1.ResourceReferenceR\x05agent\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\f \x01(\tR\tsessionId\x129\n" +
 	"\x06config\x18\x05 \x01(\v2!.kagent.api.v1.ScheduledRunConfigR\x06config\x12\x12\n" +
 	"\x04etag\x18\x06 \x01(\tR\x04etag\x12J\n" +
 	"\x13next_execution_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x11nextExecutionTime\x129\n" +
@@ -1253,13 +1279,16 @@ const file_kagent_api_v1_scheduled_runs_proto_rawDesc = "" +
 	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
 	"\n" +
 	"deleted_at\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\aharnessR\x0eagent_template\"\xee\x01\n" +
-	"\x19CreateScheduledRunRequest\x12>\n" +
-	"\x05agent\x18\x05 \x01(\v2 .kagent.api.v1.ResourceReferenceB\x06\xbaH\x03\xc8\x01\x01R\x05agent\x12)\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\aharnessR\x0eagent_template\"\x8f\x03\n" +
+	"\x19CreateScheduledRunRequest\x126\n" +
+	"\x05agent\x18\x05 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x05agent\x12*\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\tsessionId\x12)\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\trequestId\x12A\n" +
-	"\x06config\x18\x04 \x01(\v2!.kagent.api.v1.ScheduledRunConfigB\x06\xbaH\x03\xc8\x01\x01R\x06configJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\aharnessR\x0eagent_template\"^\n" +
+	"\x06config\x18\x04 \x01(\v2!.kagent.api.v1.ScheduledRunConfigB\x06\xbaH\x03\xc8\x01\x01R\x06config:{\xbaHx\x1av\n" +
+	"\x18scheduled_run.one_target\x12.exactly one of agent or session_id is required\x1a*has(this.agent) != (this.session_id != '')J\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\aharnessR\x0eagent_template\"^\n" +
 	"\x1aCreateScheduledRunResponse\x12@\n" +
 	"\rscheduled_run\x18\x01 \x01(\v2\x1b.kagent.api.v1.ScheduledRunR\fscheduledRun\"L\n" +
 	"\x16GetScheduledRunRequest\x122\n" +

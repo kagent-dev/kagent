@@ -85,6 +85,10 @@ func (w *scheduledControllerWorkflow) Delete(ctx context.Context, session *apiv1
 	return w.finish(ctx, session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, "")
 }
 
+func (w *scheduledControllerWorkflow) Revert(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	return session, nil
+}
+
 func (w *scheduledControllerWorkflow) Quiesce(context.Context, *apiv1.Session) (*database.SessionTaskSnapshot, error) {
 	w.quiesces.Add(1)
 	return &database.SessionTaskSnapshot{Atespace: "team", URI: "s3://snapshots/snapshot", Fidelity: "SNAPSHOT_FIDELITY_MEMORY"}, nil

@@ -20,7 +20,8 @@ import { buildPath, paths } from "@/router/routes";
  */
 export function ScheduledRunNewPage() {
   const navigate = useNavigate();
-  const from = useSearchParams()[0].get("from") || undefined;
+  const [params] = useSearchParams();
+  const from = params.get("from") || undefined;
   const source = useApiResource(from ? ["scheduledRuns.get", from] : null, () =>
     invoke("scheduledRuns.get", { scheduledRunId: from ?? "" }),
   );
@@ -34,6 +35,10 @@ export function ScheduledRunNewPage() {
     (Boolean(source.data) && !copyOf);
   const waiting = Boolean(from) && !source.error && !source.data;
   const mountedBlank = useMountedBlank(from, !waiting, Boolean(copyOf));
+  // `?session=<id>` schedules a prompt in that conversation; a copy keeps its source's target.
+  const fromConversation = params.get("session") || undefined;
+  const sessionId = fromConversation ?? (copyOf?.sessionId || undefined);
+  const cancelTo = fromConversation ? buildPath(paths.agentConversation, { id: fromConversation }) : paths.scheduledRuns;
 
   return (
     <>
@@ -41,7 +46,9 @@ export function ScheduledRunNewPage() {
       <PageFrame
         title="New schedule"
         icon={resourceIcons.schedule}
-        description="Run an agent automatically. Each execution starts a new conversation."
+        description={sessionId
+          ? "Send a prompt to a conversation automatically. Each execution continues that conversation."
+          : "Run an agent automatically. Each execution starts a new conversation."}
       >
         {from && (
           <CopyNotice
@@ -60,7 +67,8 @@ export function ScheduledRunNewPage() {
           <ScheduledRunForm
             key={from ?? "new"}
             copyOf={copyOf}
-            cancelTo={paths.scheduledRuns}
+            sessionId={sessionId}
+            cancelTo={cancelTo}
             onSaved={(saved) => void navigate(buildPath(paths.scheduledRun, { id: saved.id }))}
           />
         )}

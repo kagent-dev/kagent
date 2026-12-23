@@ -100,7 +100,7 @@ export function ScheduledRunsPage() {
       row.config ? scheduleDescription(row.config.schedule) : undefined, row.config?.schedule, row.config?.timeZone || "UTC", zoneAbbreviation(row.config?.timeZone || "UTC")]),
   ), [scheduledRuns, selectedNamespaces, selectedStatuses, view.query]);
 
-  return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation."
+  return <PageFrame title="Schedules" icon={CalendarClock} description="Run an agent automatically. Each execution starts a new conversation, or continues the one its schedule targets."
     actions={<Space size={8}>
       <Link to={paths.scheduledRunNew}>
         <Button type="primary" icon={<Plus size={14} />} data-testid="schedules-new">New schedule</Button>
@@ -225,7 +225,9 @@ function ScheduledRunDetails({ id }: { id: string }) {
         await invoke("scheduledRuns.trigger", { scheduledRunId: id, requestId });
         setTriggerRequestId(undefined);
         page.reset();
-        setNotice("Execution queued. A new conversation will appear when the agent starts.");
+        setNotice(schedule.sessionId
+          ? "Execution queued. It runs in the schedule's conversation after any earlier executions."
+          : "Execution queued. A new conversation will appear when the agent starts.");
       }
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
@@ -289,6 +291,8 @@ function ScheduledRunDetails({ id }: { id: string }) {
         { key: "agent", label: "Agent", children: schedule.agent
           ? <Link to={buildPath(paths.agent, { namespace: schedule.agent.namespace, name: schedule.agent.name })}>
             {schedule.agent.namespace}/{schedule.agent.name}</Link> : "—" },
+        ...(schedule.sessionId ? [{ key: "conversation", label: "Conversation", children:
+          <Link data-testid="schedule-conversation" to={buildPath(paths.agentConversation, { id: schedule.sessionId })}>Open conversation</Link> }] : []),
         { key: "next", label: "Next execution", children: <RelativeTime value={schedule.nextExecutionTime} /> },
         { key: "created", label: "Created", children: time(schedule.createdAt) },
         { key: "timeout", label: "Execution timeout", children: durationLabel(config.executionTimeout

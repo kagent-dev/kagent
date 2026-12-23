@@ -93,7 +93,9 @@ Session runtime suspension and resumption are platform-managed: idle settlement
 suspends the Actor while the Session stays READY, and Substrate ingress resumes
 it for the next interaction. There are no public Session suspend/resume controls;
 standalone Sandboxes retain their explicit controls. Scheduled-run deadline cleanup
-can still suspend a Session internally when no scheduled task can be identified.
+can still suspend a Session internally when no scheduled task can be identified;
+this applies only to a Session the execution created, never to one a schedule
+targets.
 Deletion closes task admission,
 stops and deletes the Actor, then tombstones the session. The workflow
 entry points are in

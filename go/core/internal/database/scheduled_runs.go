@@ -25,7 +25,7 @@ import (
 // ErrIdempotencyConflict; an unknown request returns ErrNotFound.
 func (c *Client) FindScheduledRunRequest(ctx context.Context, creator, requestID string, hash []byte) (*apiv1.ScheduledRun, error) {
 	row, err := queryOne(ctx, c.db, `
-		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
+		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
 		    FROM scheduled_run WHERE creator = $1 AND request_id = $2
 	`, pgx.RowToStructByName[scheduledRunRow], creator, requestID)
 	if err != nil {
@@ -40,24 +40,49 @@ func (c *Client) FindScheduledRunRequest(ctx context.Context, creator, requestID
 // CreateScheduledRun atomically stores a schedule with a new ID, etag, and initial due
 // time. Reusing a creator/requestID returns the existing schedule if the request hash
 // matches, or ErrIdempotencyConflict otherwise. Paused schedules have no due time;
-// execution is left to the scheduler.
+// execution is left to the scheduler. A schedule that targets a Session must
+// name one its creator owns; a missing one returns ErrFailedPrecondition.
 func (c *Client) CreateScheduledRun(ctx context.Context, request *apiv1.ScheduledRun, requestID string, hash []byte) (*apiv1.ScheduledRun, error) {
 	schedule := proto.CloneOf(request)
 	id := uuid.New()
 	schedule.Id, schedule.Etag = id.String(), uuid.NewString()
 	schedule.CreatedAt, schedule.UpdatedAt = nil, nil
 	schedule.NextExecutionTime, schedule.DeletedAt = nil, nil
+	// The column owns the target; the payload does not repeat it.
+	var sessionID *uuid.UUID
+	if schedule.SessionId != "" {
+		parsed, err := uuid.Parse(schedule.SessionId)
+		if err != nil {
+			return nil, fmt.Errorf("invalid schedule session %q: %w", schedule.SessionId, err)
+		}
+		sessionID, schedule.SessionId = &parsed, ""
+	}
 	data, err := proto.Marshal(schedule)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode schedule: %w", err)
 	}
 	var row scheduledRunRow
 	err = c.withTx(ctx, func(tx pgx.Tx) error {
+		if sessionID != nil {
+			// Deletion closes task admission under this lock, so a schedule
+			// never starts out targeting a Session already being deleted.
+			_, err := queryOne(ctx, tx, `
+				SELECT id FROM runtime_instance WHERE id = $1 AND user_id = $2 AND kind = 'agent'
+				    AND state NOT IN ('RUNTIME_STATE_DELETING', 'RUNTIME_STATE_DELETED')
+				    AND operation <> 'RUNTIME_OPERATION_DELETE' FOR SHARE
+			`, pgx.RowTo[uuid.UUID], sessionID, schedule.Creator)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("target Session %s does not exist or is being deleted: %w", sessionID, ErrFailedPrecondition)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		row, err = queryOne(ctx, tx, `
-			INSERT INTO scheduled_run (id, creator, request_id, request_hash, data)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (creator, request_id) DO NOTHING RETURNING id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
-		`, pgx.RowToStructByName[scheduledRunRow], id, schedule.Creator, requestID, hash, data)
+			INSERT INTO scheduled_run (id, creator, request_id, request_hash, data, session_id)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (creator, request_id) DO NOTHING RETURNING id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
+		`, pgx.RowToStructByName[scheduledRunRow], id, schedule.Creator, requestID, hash, data, sessionID)
 		if err != nil {
 			return err
 		}
@@ -91,7 +116,7 @@ func (c *Client) GetScheduledRun(ctx context.Context, id uuid.UUID, creator stri
 // AfterID, up to Limit.
 func (c *Client) ListScheduledRuns(ctx context.Context, query ScheduledRunQuery) ([]*apiv1.ScheduledRun, error) {
 	rows, err := queryMany(ctx, c.db, `
-		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
+		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
 		    FROM scheduled_run WHERE creator = $1 AND deleted_at IS NULL
 		  AND ($3::uuid IS NULL OR id > $3::uuid)
 		ORDER BY id LIMIT $2
@@ -253,7 +278,7 @@ func (c *Client) ReserveDueScheduledRuns(ctx context.Context, limit int) error {
 		rows, err := queryMany(ctx, tx, `
 			SELECT scheduled_run.id, scheduled_run.creator, scheduled_run.request_hash,
 			    scheduled_run.data, scheduled_run.created_at, scheduled_run.updated_at, scheduled_run.next_execution_time,
-			    scheduled_run.deleted_at, statement_timestamp()::timestamptz AS db_time FROM scheduled_run
+			    scheduled_run.deleted_at, scheduled_run.session_id, statement_timestamp()::timestamptz AS db_time FROM scheduled_run
 			WHERE deleted_at IS NULL AND next_execution_time <= statement_timestamp()
 			ORDER BY next_execution_time, id LIMIT $1 FOR UPDATE SKIP LOCKED
 		`, pgx.RowToStructByName[dueScheduledRunRow], int32(limit))
@@ -299,14 +324,15 @@ func (c *Client) ReserveDueScheduledRuns(ctx context.Context, limit int) error {
 // must supply a transaction to retain the lock.
 func getScheduledRunForUpdate(ctx context.Context, db dbExecutor, id uuid.UUID, creator string) (scheduledRunRow, error) {
 	row, err := queryOne(ctx, db, `
-		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
+		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
 		    FROM scheduled_run WHERE creator = $1 AND id = $2 FOR UPDATE
 	`, pgx.RowToStructByName[scheduledRunRow], creator, id)
 	return row, notFoundOr(err)
 }
 
 // reserveScheduledRunExecution records a pending execution with the current prompt and
-// timeout, using either a scheduled time or manual request ID. Callers hold the schedule
+// timeout, using either a scheduled time or manual request ID. An execution of a
+// schedule that targets a Session is linked to it from the start. Callers hold the schedule
 // lock and handle deduplication in the same transaction; this function does not launch
 // runtime work.
 func reserveScheduledRunExecution(ctx context.Context, db dbExecutor, schedule *apiv1.ScheduledRun, due *time.Time, manualRequestID *string) (scheduledRunExecutionRow, error) {
@@ -328,15 +354,23 @@ func reserveScheduledRunExecution(ctx context.Context, db dbExecutor, schedule *
 	if err != nil {
 		return scheduledRunExecutionRow{}, err
 	}
+	var sessionID *uuid.UUID
+	if schedule.SessionId != "" {
+		parsed, err := uuid.Parse(schedule.SessionId)
+		if err != nil {
+			return scheduledRunExecutionRow{}, err
+		}
+		sessionID = &parsed
+	}
 	// PostgreSQL timestamps have microsecond precision; don't shorten a timeout.
 	timeout := (schedule.Config.ExecutionTimeout.AsDuration() + time.Microsecond - 1) / time.Microsecond
 	return queryOne(ctx, db, `
-		INSERT INTO scheduled_run_execution (id, scheduled_run_id, scheduled_time, manual_request_id, data, deadline)
+		INSERT INTO scheduled_run_execution (id, scheduled_run_id, scheduled_time, manual_request_id, data, deadline, session_id)
 		VALUES ($1, $2, $3, $4, $5,
-		    statement_timestamp() + $6::interval) RETURNING id, scheduled_run_id, scheduled_time, manual_request_id, data, created_at, deadline, session_id, task_id, completed_at, state
+		    statement_timestamp() + $6::interval, $7) RETURNING id, scheduled_run_id, scheduled_time, manual_request_id, data, created_at, deadline, session_id, task_id, completed_at, state
 	`,
 		pgx.RowToStructByName[scheduledRunExecutionRow], id, schedule.Id, due, manualRequestID, data,
-		pgtype.Interval{Microseconds: int64(timeout), Valid: true},
+		pgtype.Interval{Microseconds: int64(timeout), Valid: true}, sessionID,
 	)
 }
 
@@ -503,35 +537,45 @@ func toScheduledRunExecution(row scheduledRunExecutionRow) (*apiv1.ScheduledRunE
 }
 
 // LeaseScheduledRunExecutions claims up to limit pending or running executions due for
-// retry, excluding rows held by other workers. Each claim lasts thirty seconds and must be
+// retry, excluding rows held by other workers. Executions linked to one Session run
+// in the order they were accepted: one waits for every older unfinished execution
+// of its Session, and is claimed regardless once its own deadline has passed. Each claim lasts thirty seconds and must be
 // supplied when recording progress. Malformed executions are logged and omitted, retaining
 // their lease delay before retry.
 func (c *Client) LeaseScheduledRunExecutions(ctx context.Context, limit int) ([]LeasedScheduledRunExecution, error) {
 	token := uuid.New()
 	rows, err := queryMany(ctx, c.db, `
 		WITH candidates AS (
-		    SELECT id FROM scheduled_run_execution
-		    WHERE state IN ('SCHEDULED_RUN_EXECUTION_STATE_PENDING', 'SCHEDULED_RUN_EXECUTION_STATE_RUNNING')
-		      AND next_attempt_at <= statement_timestamp()
-		    ORDER BY next_attempt_at, id LIMIT $1 FOR UPDATE SKIP LOCKED
+		    SELECT e.id FROM scheduled_run_execution e
+		    WHERE e.state IN ('SCHEDULED_RUN_EXECUTION_STATE_PENDING', 'SCHEDULED_RUN_EXECUTION_STATE_RUNNING')
+		      AND e.next_attempt_at <= statement_timestamp()
+		      AND (e.session_id IS NULL OR e.deadline <= statement_timestamp() OR NOT EXISTS (
+		          SELECT 1 FROM scheduled_run_execution older
+		          WHERE older.session_id = e.session_id AND older.completed_at IS NULL
+		            AND (older.created_at, older.id) < (e.created_at, e.id)))
+		    ORDER BY e.next_attempt_at, e.id LIMIT $1 FOR UPDATE OF e SKIP LOCKED
 		)
 		UPDATE scheduled_run_execution e
 		SET lease_token = $2::uuid, next_attempt_at = clock_timestamp() + interval '30 seconds'
-		FROM candidates c WHERE e.id = c.id RETURNING e.id, e.scheduled_run_id, e.scheduled_time, e.manual_request_id, e.data, e.created_at, e.deadline, e.session_id, e.task_id, e.completed_at, e.state
-	`, pgx.RowToStructByName[scheduledRunExecutionRow], int32(limit), token)
+		FROM candidates c WHERE e.id = c.id RETURNING e.id, e.scheduled_run_id, e.scheduled_time, e.manual_request_id, e.data, e.created_at, e.deadline, e.session_id, e.task_id, e.completed_at, e.state,
+		    (SELECT s.session_id IS NOT NULL FROM scheduled_run s WHERE s.id = e.scheduled_run_id) AS shared_session
+	`, pgx.RowToStructByName[leasedExecutionRow], int32(limit), token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to lease scheduled executions: %w", err)
 	}
 	leases := make([]LeasedScheduledRunExecution, 0, len(rows))
 	for _, row := range rows {
-		execution, err := toScheduledRunExecution(row)
+		execution, err := toScheduledRunExecution(row.scheduledRunExecutionRow)
 		if err != nil {
 			// The committed lease supplies the retry delay. A bad payload must
 			// not discard healthy leases or invent a terminal runtime state.
 			logging.FromContext(ctx).ErrorContext(ctx, "skipping malformed scheduled execution", "execution_id", row.ID, "error", err)
 			continue
 		}
-		leases = append(leases, LeasedScheduledRunExecution{Execution: execution, Lease: ScheduledRunExecutionLease{ExecutionID: row.ID, Token: token}})
+		leases = append(leases, LeasedScheduledRunExecution{
+			Execution: execution, SharedSession: row.SharedSession,
+			Lease: ScheduledRunExecutionLease{ExecutionID: row.ID, Token: token},
+		})
 	}
 	return leases, nil
 }
@@ -554,6 +598,42 @@ func (c *Client) ClaimScheduledRunDispatch(ctx context.Context, lease ScheduledR
 		return ErrConflict
 	}
 	return nil
+}
+
+// RetryUnacceptedScheduledRun returns a claimed dispatch to pending after the
+// Session refused the send, so no native work can exist for it. It requires the
+// claiming lease and an execution without a task; otherwise it returns ErrConflict.
+func (c *Client) RetryUnacceptedScheduledRun(ctx context.Context, lease ScheduledRunExecutionLease) error {
+	result, err := c.db.Exec(ctx, `
+		UPDATE scheduled_run_execution SET state = 'SCHEDULED_RUN_EXECUTION_STATE_PENDING'
+		WHERE id = $1 AND lease_token = $2 AND next_attempt_at > clock_timestamp()
+		  AND state = 'SCHEDULED_RUN_EXECUTION_STATE_RUNNING' AND task_id IS NULL
+	`, lease.ExecutionID, lease.Token)
+	if err != nil {
+		return fmt.Errorf("retry unaccepted scheduled dispatch: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// ScheduledMessageMayRun reports whether a claimed send whose outcome is unknown
+// may still start work: the Session holds an unexpired dispatch, or history
+// already contains the message. A deleted Session cannot run it.
+func (c *Client) ScheduledMessageMayRun(ctx context.Context, sessionID, messageID string) (bool, error) {
+	mayRun, err := queryOne(ctx, c.db, `
+		SELECT COALESCE(s.dispatch_expires_at > clock_timestamp(), false) OR EXISTS (
+		    SELECT 1 FROM session_task_event WHERE history_id = s.history_id AND message_id = $2)
+		FROM session s WHERE s.id = $1
+	`, pgx.RowTo[bool], sessionID, messageID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check scheduled message: %w", err)
+	}
+	return mayRun, nil
 }
 
 // UpdateScheduledRunExecution records progress only under a matching, unexpired lease on a
@@ -643,6 +723,10 @@ func toScheduledRun(row scheduledRunRow) (*apiv1.ScheduledRun, error) {
 		return nil, fmt.Errorf("invalid schedule config %s: %w", row.ID, err)
 	}
 	schedule.Id, schedule.Creator = row.ID.String(), row.Creator
+	schedule.SessionId = ""
+	if row.SessionID != nil {
+		schedule.SessionId = row.SessionID.String()
+	}
 	schedule.NextExecutionTime, schedule.DeletedAt = optionalTimestamp(row.NextExecutionTime), optionalTimestamp(row.DeletedAt)
 	return schedule, nil
 }
@@ -669,6 +753,12 @@ type scheduledRunRow struct {
 	UpdatedAt         time.Time
 	NextExecutionTime *time.Time
 	DeletedAt         *time.Time
+	SessionID         *uuid.UUID
+}
+
+type leasedExecutionRow struct {
+	scheduledRunExecutionRow
+	SharedSession bool
 }
 
 type scheduledRunExecutionRow struct {
@@ -702,7 +792,7 @@ func saveScheduledRun(ctx context.Context, db dbExecutor, id uuid.UUID, data []b
 		UPDATE scheduled_run SET data = $2, next_execution_time = $3,
 		    updated_at = statement_timestamp(),
 		    deleted_at = CASE WHEN $4::boolean THEN statement_timestamp() END
-		WHERE id = $1 RETURNING id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
+		WHERE id = $1 RETURNING id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
 	`, pgx.RowToStructByName[scheduledRunRow], id, data, next, deleted)
 }
 
@@ -710,7 +800,7 @@ func saveScheduledRun(ctx context.Context, db dbExecutor, id uuid.UUID, data []b
 // locking it. Missing schedules and other owners return pgx.ErrNoRows.
 func readScheduledRun(ctx context.Context, db dbExecutor, id uuid.UUID, creator string) (scheduledRunRow, error) {
 	return queryOne(ctx, db, `
-		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at
+		SELECT id, creator, request_hash, data, created_at, updated_at, next_execution_time, deleted_at, session_id
 		    FROM scheduled_run WHERE creator = $1 AND id = $2
 	`, pgx.RowToStructByName[scheduledRunRow], creator, id)
 }

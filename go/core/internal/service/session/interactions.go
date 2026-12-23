@@ -375,6 +375,13 @@ func (s *InteractionService) RuntimeCrashed(ctx context.Context, agent types.Nam
 	return s.crashes.RuntimeCrashed(ctx, session)
 }
 
+// IsUnacceptedSend reports a refusal the in-process gateway produced before the
+// runtime could accept the message, so sending it again cannot duplicate work.
+// An ambiguous transport failure never qualifies.
+func IsUnacceptedSend(err error) bool {
+	return errors.Is(err, ErrSendNotAccepted) || errors.Is(err, ErrRuntimeRecovering) || errors.Is(err, errTurnActive)
+}
+
 // RevokeSend releases an unused attempt. A true result proves that the input was
 // not accepted, allowing the gateway to distinguish rejection from uncertainty.
 // A failed delivery that the runtime never accepted may have interrupted an

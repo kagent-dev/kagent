@@ -10,7 +10,8 @@ import "kagent/api/v1/common.proto";
 option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
 
 // Creator-owned automation stored in PostgreSQL. Each occurrence creates a fresh
-// Session; Task state and history belong to upstream A2A.
+// Session, or runs in the schedule's Session when it targets one. Task state and
+// history belong to upstream A2A.
 service ScheduledRunService {
   rpc CreateScheduledRun(CreateScheduledRunRequest) returns (CreateScheduledRunResponse);
   rpc GetScheduledRun(GetScheduledRunRequest) returns (GetScheduledRunResponse);
@@ -54,7 +55,14 @@ message ScheduledRun {
   string creator = 2;
   reserved 3, 4;
   reserved "harness", "agent_template";
+  // The Agent that runs each execution. For a schedule that targets a Session
+  // this is that Session's Agent.
   ResourceReference agent = 11;
+  // Immutable. When set, every execution sends its prompt to this Session, one
+  // at a time in the order accepted, and the Session is exempt from idle
+  // expiration while the schedule exists. Executions fail once the Session is
+  // deleted. When empty, every execution creates a fresh Session.
+  string session_id = 12;
   ScheduledRunConfig config = 5;
   string etag = 6;
   google.protobuf.Timestamp next_execution_time = 7;
@@ -67,7 +75,14 @@ message ScheduledRun {
 message CreateScheduledRunRequest {
   reserved 1, 2;
   reserved "harness", "agent_template";
-  ResourceReference agent = 5 [(buf.validate.field).required = true];
+  option (buf.validate.message).cel = {
+    id: "scheduled_run.one_target"
+    message: "exactly one of agent or session_id is required"
+    expression: "has(this.agent) != (this.session_id != '')"
+  };
+  ResourceReference agent = 5;
+  // An existing Session owned by the caller. Its Agent becomes the schedule's.
+  string session_id = 6 [(buf.validate.field).string = {uuid: true}, (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE];
   string request_id = 3 [(buf.validate.field).string = {
     min_len: 1
     max_len: 128
@@ -139,7 +154,8 @@ message ScheduledRunExecution {
   string prompt = 6;
   google.protobuf.Timestamp created_at = 7;
   google.protobuf.Timestamp deadline = 8;
-  // Empty until a session is reserved. Retained after that session is deleted;
+  // Empty until a session is reserved; set from the start when the schedule
+  // targets a Session. Retained after that session is deleted;
   // it is a historical reference and does not imply that the session still exists.
   string session_id = 9;
   ScheduledRunExecutionState state = 10;
