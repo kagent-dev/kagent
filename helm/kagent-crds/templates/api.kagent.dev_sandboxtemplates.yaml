@@ -248,8 +248,10 @@ spec:
                           minimum: 0
                           type: integer
                         name:
-                          description: Name is this checkout's directory name. Required
-                            for multiple repositories.
+                          description: |-
+                            Name overrides this checkout's directory name. With multiple repositories,
+                            the default is the last URL path segment without a trailing .git suffix.
+                            Set a unique name if the default is invalid or conflicts with another checkout.
                           maxLength: 63
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                           type: string
@@ -290,18 +292,21 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-validations:
-                - message: multiple repositories require a name for every checkout
+                - message: set an explicit name when the repository URL does not end
+                    in a valid checkout name
                   rule: '!has(self.repositories) || size(self.repositories) <= 1 ||
-                    self.repositories.all(r, has(r.name))'
-                - message: repository names must be unique
-                  rule: '!has(self.repositories) || self.repositories.all(r, !has(r.name)
-                    || self.repositories.filter(x, has(x.name) && x.name == r.name).size()
-                    == 1)'
+                    self.repositories.all(r, has(r.name) || r.url.matches(''^https://[^/]+/(.*/)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.]git)?/*$''))'
+                - message: repository names must be unique, set an explicit name to
+                    resolve a collision
+                  rule: '!has(self.repositories) || size(self.repositories) <= 1 ||
+                    [self.repositories.map(r, has(r.name) ? r.name : r.url.find(''[^/]+/*$'').find(''^[^/.]+''))].all(names,
+                    names.all(n, names.indexOf(n) == names.lastIndexOf(n)))'
                 - message: a non-root workingDir requires a repository and must start
                     with an exact checkout name for named repositories
                   rule: '!has(self.workingDir) || self.workingDir == ''.'' || (has(self.repositories)
-                    && self.repositories.exists(r, !has(r.name) || self.workingDir
-                    == r.name || self.workingDir.startsWith(r.name + ''/'')))'
+                    && ((size(self.repositories) == 1 && !has(self.repositories[0].name))
+                    || self.workingDir.split(''/'')[0] in self.repositories.map(r,
+                    has(r.name) ? r.name : r.url.find(''[^/]+/*$'').find(''^[^/.]+''))))'
             required:
             - substrate
             - workload

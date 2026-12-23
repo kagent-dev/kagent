@@ -4,6 +4,7 @@
 package v1alpha3
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,12 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 	publicRepo := map[string]any{"url": "https://github.com/org/repo.git", "ref": "main"}
 	frontend := map[string]any{"name": "frontend", "url": "https://github.com/org/frontend.git", "ref": "main"}
 	api := map[string]any{"name": "api", "url": "https://github.com/org/api.git", "ref": "main"}
+	inferredAPI := map[string]any{"url": "https://github.com/org/api.git", "ref": "release"}
+	other := map[string]any{"url": "https://github.com/org/other", "ref": "main"}
+	maximum := make([]any, 16)
+	for i := range maximum {
+		maximum[i] = map[string]any{"url": fmt.Sprintf("https://github.com/org/repo-%d.git", i), "ref": "main"}
+	}
 	for _, resource := range []struct {
 		kind   string
 		object ctrlclient.Object
@@ -37,7 +44,16 @@ func testWorkspaceValidation(t *testing.T, cl ctrlclient.Client, namespace strin
 			{"omitted", nil, ""},
 			{"empty", map[string]any{}, ""},
 			{"empty-list", map[string]any{"repositories": []any{}}, ""},
-			{"two-repositories", repositories(publicRepo, map[string]any{"url": "https://github.com/org/other.git", "ref": "main"}), "multiple repositories require a name"},
+			{"inferred", map[string]any{"workingDir": "other/src", "repositories": []any{publicRepo, other}}, ""},
+			{"inferred-with-alias", map[string]any{"workingDir": "api/src", "repositories": []any{frontend, inferredAPI}}, ""},
+			{"maximum", repositories(maximum...), ""},
+			{"duplicate-inferred", repositories(publicRepo, map[string]any{"url": "https://git.example.org/repo/", "ref": "release"}), "repository names must be unique"},
+			{"duplicate-mixed", repositories(api, inferredAPI), "repository names must be unique"},
+			{"alias-resolves-collision", repositories(inferredAPI, map[string]any{"url": "https://git.example.org/org/api.git", "ref": "main", "name": "web"}), ""},
+			{"encoded-separator", repositories(publicRepo, map[string]any{"url": "https://github.com/org/foo%2Fapi.git", "ref": "main"}), "explicit name"},
+			{"invalid-inferred", repositories(publicRepo, map[string]any{"url": "https://github.com/org/Bad_Name.git", "ref": "main"}), "explicit name"},
+			{"host-only", repositories(publicRepo, map[string]any{"url": "https://example", "ref": "main"}), "explicit name"},
+			{"inferred-prefix", map[string]any{"workingDir": "api-v2/src", "repositories": []any{frontend, inferredAPI}}, "checkout name"},
 			{"named-pair", map[string]any{"workingDir": "frontend", "repositories": []any{frontend, api}}, ""},
 			{"named-single", repositories(frontend), ""},
 			{"named-root", map[string]any{"workingDir": ".", "repositories": []any{frontend, api}}, ""},

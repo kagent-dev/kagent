@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -47,12 +48,10 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 		if len(selected.Repositories) == 1 && source.Name == nil {
 			config.Url, config.Ref, config.Depth, config.Authorization = compiled.Url, compiled.Ref, compiled.Depth, compiled.Authorization
 		} else {
-			if source.Name == nil {
-				return nil, egress.Access{}, NewValidationError("multiple repositories require a name for every checkout")
-			}
-			config.Repositories = append(config.Repositories, &configv1.GitRepositoryConfig{Name: *source.Name, Url: compiled.Url, Ref: compiled.Ref, Depth: compiled.Depth, Authorization: compiled.Authorization})
+			name := checkoutName(source)
+			config.Repositories = append(config.Repositories, &configv1.GitRepositoryConfig{Name: name, Url: compiled.Url, Ref: compiled.Ref, Depth: compiled.Depth, Authorization: compiled.Authorization})
 			for _, credential := range access.Credentials {
-				checkoutsByOrigin[credential.Origin] = append(checkoutsByOrigin[credential.Origin], *source.Name)
+				checkoutsByOrigin[credential.Origin] = append(checkoutsByOrigin[credential.Origin], name)
 			}
 		}
 		destinations = append(destinations, access.Destinations...)
@@ -72,6 +71,16 @@ func CompileWorkspace(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Sec
 		return nil, egress.Access{}, NewValidationError("invalid workspace access: %w", err)
 	}
 	return config, access, nil
+}
+
+// checkoutName runs after URL validation. Use the escaped path so an encoded
+// slash cannot change the final segment that admission checked.
+func checkoutName(source v1alpha3.GitWorkspaceSource) string {
+	if source.Name != nil {
+		return *source.Name
+	}
+	u, _ := url.Parse(source.URL)
+	return strings.TrimSuffix(path.Base(u.EscapedPath()), ".git")
 }
 
 func compileWorkspaceSource(ctx krt.HandlerContext, secrets krt.Collection[*corev1.Secret], namespace string, source v1alpha3.GitWorkspaceSource) (*configv1.GitWorkspaceConfig, egress.Access, error) {

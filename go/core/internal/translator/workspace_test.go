@@ -198,9 +198,12 @@ func TestWorkspaceRejectsUnsupportedAndMissingInputs(t *testing.T) {
 		mutate func(*v1alpha3.Agent, *v1alpha3.Harness, *corev1.Secret)
 		want   string
 	}{
-		{"multiple repositories", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
-			a.Spec.Workspace.Repositories = append(a.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{URL: "https://github.com/org/other.git", Ref: "main"})
-		}, "require a name"},
+		{"duplicate inferred names", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
+			a.Spec.Workspace.Repositories = append(a.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{URL: "https://github.com/another/repo", Ref: "main"})
+		}, "repository names must be unique"},
+		{"invalid inferred name", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
+			a.Spec.Workspace.Repositories = append(a.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{URL: "https://github.com/org/bad_name.git", Ref: "main"})
+		}, "name"},
 		{"missing credential", func(_ *v1alpha3.Agent, _ *v1alpha3.Harness, s *corev1.Secret) { s.Data = nil }, "missing or empty"},
 		{"optional credential", func(a *v1alpha3.Agent, _ *v1alpha3.Harness, _ *corev1.Secret) {
 			a.Spec.Workspace.Repositories[0].CredentialRef.Optional = new(true)
@@ -298,6 +301,10 @@ func TestNamedWorkspaceCompilation(t *testing.T) {
 	reorderedID, err := reordered.Digest()
 	require.NoError(t, err)
 	require.Equal(t, firstID, reorderedID, "repository order must not select a working directory or alter prepared identity")
+	agent.Spec.Workspace.Repositories[0].Name = nil
+	inferred, err := c.CompileAgent(t.Context(), agent)
+	require.NoError(t, err)
+	require.Equal(t, first.ConfigJSON, inferred.ConfigJSON, "omitting a redundant name must preserve the workspace receipt")
 	agent.Spec.Workspace.WorkingDir = new("api")
 	changed, err := c.CompileAgent(t.Context(), agent)
 	require.NoError(t, err)
@@ -320,7 +327,7 @@ func TestWorkspaceCredentialConflict(t *testing.T) {
 			secret.Data["other"] = []byte("Bearer other-private-token")
 			agent.Spec.Workspace.Repositories[0].Name = new("frontend")
 			agent.Spec.Workspace.Repositories = append(agent.Spec.Workspace.Repositories, v1alpha3.GitWorkspaceSource{
-				Name: new("api"), URL: "https://GITHUB.com:443/org/api.git", Ref: "main",
+				URL: "https://GITHUB.com:443/org/api.git", Ref: "main",
 				CredentialRef: scenario.secret, CredentialProvider: scenario.provider,
 			})
 

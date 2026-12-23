@@ -33,18 +33,22 @@ spec:
 
 The same `spec.workspace.repositories` list applies to SandboxTemplates. A single
 unnamed repository keeps the existing checkout at `/data/workspace`.
-An omitted or empty list selects an empty initial workspace. Names are unique
-lowercase DNS labels, and each named checkout occupies `/data/workspace/<name>`.
+An omitted or empty list selects an empty initial workspace.
+
+With multiple repositories, each checkout defaults to the last URL path segment
+without the trailing `.git`. Set `name` to override it, for example to check
+out `web-client.git` as `frontend`. Names must be unique lowercase DNS labels.
+If two URLs end in `api.git`, give at least one a different name. Use an explicit
+name for a repository like `My_API.git` whose default is invalid.
 
 ```yaml
 workspace:
   workingDir: frontend
   repositories:
     - name: frontend
-      url: https://github.com/org/frontend.git
+      url: https://github.com/org/web-client.git
       ref: 0123456789abcdef0123456789abcdef01234567
-    - name: api
-      url: https://github.com/org/api.git
+    - url: https://github.com/org/api.git
       ref: 89abcdef0123456789abcdef0123456789abcdef
 ```
 

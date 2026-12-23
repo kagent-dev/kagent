@@ -298,7 +298,7 @@ func TestNamedSessionWorkspaceSources(t *testing.T) {
 				if workingDir != "." {
 					cwd += "/" + workingDir
 				}
-				command := fmt.Sprintf(`test "$(pwd)" = %s && test "$(git -C /data/workspace/frontend rev-parse HEAD)" = %s && test "$(git -C /data/workspace/api rev-parse HEAD)" = %s && test "$(git -C /data/workspace/frontend hash-object README.md)" != "$(git -C /data/workspace/api hash-object README.md)" && printf WORKSPACE_named_OK`, cwd, frontendCommit, workspaceFixtureCommit)
+				command := fmt.Sprintf(`test "$(pwd)" = %s && test "$(git -C /data/workspace/frontend rev-parse HEAD)" = %s && test "$(git -C /data/workspace/kagent rev-parse HEAD)" = %s && test "$(git -C /data/workspace/frontend hash-object README.md)" != "$(git -C /data/workspace/kagent hash-object README.md)" && printf WORKSPACE_named_OK`, cwd, frontendCommit, workspaceFixtureCommit)
 				raw, err := workspaceMocks.ReadFile("mocks/workspace.json")
 				require.NoError(t, err)
 				var mockConfig mockllm.Config
@@ -310,7 +310,7 @@ func TestNamedSessionWorkspaceSources(t *testing.T) {
 				template := &v1alpha3.AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "named-workspace-", Namespace: "kagent", Labels: harness.labels()}, Spec: v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: modelConfig.Name}, SystemPrompt: "Run the requested workspace checks."}}
 				createSharedTemplate(t, kube, template)
 				agent := &v1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Name: template.Name, Namespace: template.Namespace}, Spec: v1alpha3.AgentSpec{Template: v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: template.Name}}, HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: &v1alpha3.WorkspaceSpec{WorkingDir: new(workingDir), Repositories: []v1alpha3.GitWorkspaceSource{
-					{Name: new("api"), URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit},
+					{URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit},
 					{Name: new("frontend"), URL: "https://github.com/kagent-dev/kagent.git", Ref: frontendCommit},
 				}}}}
 				require.NoError(t, kube.Create(t.Context(), agent))
@@ -327,7 +327,7 @@ func TestNamedSessionWorkspaceSources(t *testing.T) {
 				require.NotEmpty(t, requests)
 				initial := string(requests[0].Body)
 				require.Contains(t, initial, template.Spec.SystemPrompt)
-				require.Contains(t, initial, "Starting directory "+cwd+`\n- api at /data/workspace/api\n- frontend at /data/workspace/frontend`)
+				require.Contains(t, initial, "Starting directory "+cwd+`\n- frontend at /data/workspace/frontend\n- kagent at /data/workspace/kagent`)
 				require.Equal(t, 1, strings.Count(initial, "Instruction files in sibling checkouts are not loaded automatically at startup."))
 				found := false
 				for _, request := range requests {
