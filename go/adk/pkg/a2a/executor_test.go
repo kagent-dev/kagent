@@ -950,3 +950,107 @@ func TestKAgentExecutor_RejectsAnInvalidHITLDecisionBeforeWorking(t *testing.T) 
 		})
 	}
 }
+
+func TestKAgentExecutor_WaitsOnAccessAndContinues(t *testing.T) {
+	t.Run("Given a turn whose blocker report is pending, when it ends and the person then sends a plain message, assert that it waits on access and the message continues the task", func(t *testing.T) {
+		var prompts []string
+		executor := newReportingADKExecutor(t, func(ic adkagent.InvocationContext, yield func(*adksession.Event, error) bool) {
+			prompts = append(prompts, ic.UserContent().Parts[0].Text)
+			if len(prompts) == 1 && !yieldReportBlocker(ic, yield, "pending") {
+				return
+			}
+			yield(textEvent(ic, "done"), nil)
+		})
+		first := &a2asrv.ExecutorContext{TaskID: "task-1", ContextID: "ctx-1",
+			Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("fetch"))}
+
+		waiting := lastStatus(t, executor.Execute(t.Context(), first))
+
+		require.Equal(t, a2atype.TaskStateAuthRequired, waiting.Status.State)
+		require.Equal(t, &apia2a.AccessRequestWait{Type: apia2a.HITLTypeAccessRequest, Requests: []apia2a.AccessRequest{{ID: "req-1", Kind: "egress", Key: "https://api.github.com:443"}}},
+			apia2a.ParseAccessRequestWait(waiting.Status.Message))
+		_, ok := apia2a.TimelinePosition(waiting.Status.Message)
+		require.True(t, ok, "the waiting status is a timeline item")
+
+		reply := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("Skip it."))
+		reply.TaskID, reply.ContextID = first.TaskID, first.ContextID
+		next := &a2asrv.ExecutorContext{TaskID: first.TaskID, ContextID: first.ContextID, Message: reply,
+			StoredTask: &a2atype.Task{ID: first.TaskID, ContextID: first.ContextID, Status: waiting.Status}}
+		completed := lastStatus(t, executor.Execute(t.Context(), next))
+
+		require.Equal(t, a2atype.TaskStateCompleted, completed.Status.State)
+		require.Equal(t, []string{"fetch", "Skip it."}, prompts)
+	})
+	t.Run("Given a turn whose blocker report found no block, when it ends, assert that it completes", func(t *testing.T) {
+		executor := newReportingADKExecutor(t, func(ic adkagent.InvocationContext, yield func(*adksession.Event, error) bool) {
+			if yieldReportBlocker(ic, yield, "no_block_found") {
+				yield(textEvent(ic, "done"), nil)
+			}
+		})
+		request := &a2asrv.ExecutorContext{TaskID: "task-1", ContextID: "ctx-1",
+			Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("fetch"))}
+
+		require.Equal(t, a2atype.TaskStateCompleted, lastStatus(t, executor.Execute(t.Context(), request)).Status.State)
+	})
+	t.Run("Given structured output and a turn whose blocker report is pending, when it ends without a result, assert that it waits on access instead of failing", func(t *testing.T) {
+		executor := newReportingADKExecutor(t, func(ic adkagent.InvocationContext, yield func(*adksession.Event, error) bool) {
+			if yieldReportBlocker(ic, yield, "pending") {
+				yield(textEvent(ic, "done"), nil)
+			}
+		})
+		executor.structuredOutputEnabled = true
+		request := &a2asrv.ExecutorContext{TaskID: "task-1", ContextID: "ctx-1",
+			Message: a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("fetch"))}
+
+		require.Equal(t, a2atype.TaskStateAuthRequired, lastStatus(t, executor.Execute(t.Context(), request)).Status.State)
+	})
+}
+
+func newReportingADKExecutor(t *testing.T, run func(adkagent.InvocationContext, func(*adksession.Event, error) bool)) *KAgentExecutor {
+	t.Helper()
+	agent, err := adkagent.New(adkagent.Config{Name: "reporting-agent", Run: func(ic adkagent.InvocationContext) iter.Seq2[*adksession.Event, error] {
+		return func(yield func(*adksession.Event, error) bool) { run(ic, yield) }
+	}})
+	require.NoError(t, err)
+	executor, err := NewKAgentExecutor(KAgentExecutorConfig{
+		AppName: "access-app", SessionService: adksession.InMemoryService(), Logger: slog.New(slog.DiscardHandler),
+		RunnerConfig: runner.Config{AppName: "access-app", Agent: agent},
+	})
+	require.NoError(t, err)
+	return executor
+}
+
+// yieldReportBlocker emits a report_blocker call and its MCP result with status.
+func yieldReportBlocker(ic adkagent.InvocationContext, yield func(*adksession.Event, error) bool, status string) bool {
+	call := genai.NewPartFromFunctionCall("report_blocker", map[string]any{"target": "https://api.github.com"})
+	call.FunctionCall.ID = "call-1"
+	output := map[string]any{"id": "req-1", "kind": "egress", "key": "https://api.github.com:443", "status": status, "message": "m"}
+	response := genai.NewPartFromFunctionResponse("report_blocker", map[string]any{"output": output})
+	response.FunctionResponse.ID = "call-1"
+	for _, part := range []*genai.Part{call, response} {
+		event := &adksession.Event{Author: ic.Agent().Name(), InvocationID: ic.InvocationID(), Branch: ic.Branch(),
+			LLMResponse: model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{part}}}}
+		if !yield(event, nil) {
+			return false
+		}
+	}
+	return true
+}
+
+func textEvent(ic adkagent.InvocationContext, text string) *adksession.Event {
+	return &adksession.Event{Author: ic.Agent().Name(), InvocationID: ic.InvocationID(), Branch: ic.Branch(),
+		LLMResponse: model.LLMResponse{Content: genai.NewContentFromText(text, genai.RoleModel), FinishReason: genai.FinishReasonStop}}
+}
+
+func lastStatus(t *testing.T, events iter.Seq2[a2atype.Event, error]) *a2atype.TaskStatusUpdateEvent {
+	t.Helper()
+	var last *a2atype.TaskStatusUpdateEvent
+	for event, err := range events {
+		require.NoError(t, err)
+		if update, ok := event.(*a2atype.TaskStatusUpdateEvent); ok {
+			last = update
+		}
+	}
+	require.NotNil(t, last)
+	return last
+}
