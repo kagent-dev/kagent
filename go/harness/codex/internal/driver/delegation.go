@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,32 +13,41 @@ import (
 // Start the read at spawn and keep draining notifications. Only a wait
 // returning this child needs its identity, even if the parent spawns more
 // children while the read is in flight.
-type bindingLookup func() string
+type bindingLookup func(deadline time.Time) string
 
 func (c *rpcClient) sharedBinding(ctx context.Context, parent, child string, agents []string) bindingLookup {
 	id := fmt.Sprintf(`"thread-read-%s"`, uuid.NewString())
 	// Keep only the verified role until the wait. A thread snapshot can
 	// include other private fields even when its turns are excluded.
-	reply := make(chan string, 1)
+	var role string
+	ready := make(chan struct{})
 	c.threadReads.Store(id, func(message rpcMessage) {
-		reply <- verifiedBinding(message, parent, child, agents)
+		role = verifiedBinding(message, parent, child, agents)
+		close(ready)
 	})
 	request := rpcMessage{JSONRPC: "2.0", ID: json.RawMessage(id), Method: "thread/read", Trace: traceContextFromContext(ctx)}
 	if err := c.write(request, map[string]any{"threadId": child, "includeTurns": false}); err != nil {
 		c.threadReads.Delete(id)
 		return nil
 	}
-	return sync.OnceValue(func() string {
-		defer c.threadReads.Delete(id)
+	return func(deadline time.Time) string {
+		// Keep ready siblings even if an earlier lookup used up the budget.
+		select {
+		case <-ready:
+			return role
+		default:
+		}
 		select {
 		case <-ctx.Done():
+			c.threadReads.Delete(id)
 			return ""
-		case <-time.After(time.Second):
+		case <-time.After(time.Until(deadline)):
+			// A later native wait can still use a delayed reply.
 			return ""
-		case role := <-reply:
+		case <-ready:
 			return role
 		}
-	})
+	}
 }
 
 func verifiedBinding(message rpcMessage, parent, child string, agents []string) string {
@@ -103,6 +111,7 @@ func (t *eventTranslator) recordSpawn(callID, child string) {
 // message is review text. Error messages can contain raw provider responses.
 func (t *eventTranslator) waitOutcomes(targets, receivers []string, states map[string]agentState) []waitOutcome {
 	var outcomes []waitOutcome
+	deadline := time.Now().Add(time.Second)
 	for i, child := range receivers {
 		d := t.delegations[child]
 		if d.binding == nil || d.callID != t.spawnedBy[child] || !slices.Contains(targets, child) || slices.Contains(receivers[:i], child) {
@@ -117,7 +126,7 @@ func (t *eventTranslator) waitOutcomes(targets, receivers []string, states map[s
 		default:
 			continue
 		}
-		entry.Binding = d.binding()
+		entry.Binding = d.binding(deadline)
 		if entry.Binding != "" {
 			outcomes = append(outcomes, entry)
 		}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -98,7 +99,7 @@ func TestSharedWaitOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := newEventTranslator("parent", "turn")
-			tr.lookupBinding = func(string) bindingLookup { return func() string { return "reviewer" } }
+			tr.lookupBinding = func(string) bindingLookup { return func(time.Time) string { return "reviewer" } }
 			sink := &recordingSink{}
 			call := func(id, tool, receivers, states string) {
 				item := json.RawMessage(`{"id":"` + id + `","type":"collabAgentToolCall","senderThreadId":"parent","tool":"` + tool + `","receiverThreadIds":` + receivers + `,"status":"completed","agentsStates":` + states + `}`)
@@ -159,7 +160,8 @@ func TestSharedBindingDoesNotConsumeOtherRPCs(t *testing.T) {
 	require.NoError(t, decoder.Decode(&a))
 	require.NoError(t, decoder.Decode(&b))
 	cancel()
-	require.Empty(t, first())
+	deadline, _ := timeout.Deadline()
+	require.Empty(t, first(deadline))
 
 	// The server request and interrupt response share the same transport
 	// with two out-of-order reads, including a reply after cancellation.
@@ -169,9 +171,9 @@ func TestSharedBindingDoesNotConsumeOtherRPCs(t *testing.T) {
 {"id":4,"result":{}}
 `, b.ID, a.ID)
 	require.NoError(t, err)
-	require.Equal(t, "reviewer", second())
-	require.Equal(t, "reviewer", second(), "a repeated wait reuses the same role")
-	require.Empty(t, first())
+	require.Equal(t, "reviewer", second(deadline))
+	require.Equal(t, "reviewer", second(deadline), "a repeated wait reuses the same role")
+	require.Empty(t, first(deadline))
 	select {
 	case frame := <-client.frames:
 		require.Equal(t, "mcpServer/elicitation/request", frame.message.Method)
@@ -182,10 +184,56 @@ func TestSharedBindingDoesNotConsumeOtherRPCs(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestSharedWaitWithDelayedMetadata(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, replies := io.Pipe()
+		defer server.Close()
+		defer replies.Close()
+		requests := &bytes.Buffer{}
+		client := newRPCClient(nopWriteCloser{Buffer: requests}, server, 4096)
+		tr := newEventTranslator("parent", "turn")
+		tr.lookupBinding = func(child string) bindingLookup {
+			return client.sharedBinding(t.Context(), "parent", child, []string{"reviewer"})
+		}
+		children := []string{"late", "reused", "ready"}
+		states := make(map[string]agentState)
+		metadata := make(map[string]string)
+		for _, child := range children {
+			tr.spawnedBy[child] = "spawn-" + child
+			tr.recordSpawn(tr.spawnedBy[child], child)
+			states[child] = agentState{Status: "completed"}
+			var request rpcMessage
+			require.NoError(t, json.NewDecoder(requests).Decode(&request))
+			metadata[child] = fmt.Sprintf(`{"id":%s,"result":{"thread":{"id":%q,"parentThreadId":"parent","agentRole":"reviewer"}}}`+"\n", request.ID, child)
+		}
+
+		// The reader cannot reach the final two replies until the wait returns
+		// and the driver resumes draining notifications.
+		count := cap(client.frames) + 1
+		notifications := strings.Repeat(`{"method":"thread/status/changed"}`+"\n", count)
+		_, err := io.WriteString(replies, metadata["ready"]+notifications+metadata["late"]+metadata["reused"])
+		require.NoError(t, err)
+		synctest.Wait()
+		start := time.Now()
+		ready := waitOutcome{SpawnCallID: "spawn-ready", Binding: "reviewer", Status: "completed"}
+		first := tr.waitOutcomes(children, children, states)
+		elapsed := time.Since(start)
+
+		tr.recordSpawn("another", "reused")
+		for range count {
+			require.Equal(t, "thread/status/changed", (<-client.frames).message.Method)
+		}
+		late := waitOutcome{SpawnCallID: "spawn-late", Binding: "reviewer", Status: "completed"}
+		require.Equal(t, []waitOutcome{ready}, first)
+		require.Equal(t, time.Second, elapsed, "one budget for the entire wait")
+		require.Equal(t, []waitOutcome{late, ready}, tr.waitOutcomes(children, children, states))
+	})
+}
+
 func TestSharedWaitOnlyAttributesVerifiedTargets(t *testing.T) {
 	tr := newEventTranslator("parent", "turn")
 	tr.lookupBinding = func(child string) bindingLookup {
-		return func() string {
+		return func(time.Time) string {
 			if child == "unverified" {
 				return ""
 			}
@@ -224,7 +272,7 @@ func TestSharedWaitBoundsTheEncodedArray(t *testing.T) {
 
 func TestSharedWaitRejectsCrossedSpawnIDs(t *testing.T) {
 	tr := newEventTranslator("parent", "turn")
-	tr.lookupBinding = func(string) bindingLookup { return func() string { return "reviewer" } }
+	tr.lookupBinding = func(string) bindingLookup { return func(time.Time) string { return "reviewer" } }
 	spawn := func(id, child string) {
 		tr.spawnedBy[child] = id
 		tr.recordSpawn(id, child)
