@@ -181,10 +181,12 @@ commit. Both formats fit within 4 KiB. Interrupted publication can resume.
 Unexpected nonempty files without a receipt cause initialization to fail.
 
 The receipt sits outside the checkout. Restarts preserve changed HEAD, edited and
-untracked files, and deliberate removal of `.git` or the checkout. Runtime tools
-may recreate an empty working directory when it is absent, but never repopulate
-it from Git. Removing the private initialization metadata is state corruption,
-not a refresh mechanism.
+untracked files, and deliberate removal of `.git` or the checkout. If a Session
+renames or removes its configured `workingDir`, the next wake or checkpoint fork
+starts in `/data/workspace` without recreating the directory or fetching from Git.
+The same fallback applies to a restored Sandbox. A path that points outside the
+workspace or names a regular file still fails. Removing the private initialization
+metadata corrupts the workspace state.
 
 Substrate owns golden actors, outbound access before readiness, snapshotting,
 and cleanup. Kagent publishes only prepared revisions. Normal Actor creation uses

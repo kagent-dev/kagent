@@ -58,7 +58,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 		if err != nil {
 			return nil, err
 		}
-		cfg.AppendSystemPrompt = workspace.WithLayout(cfg.AppendSystemPrompt, input.DurableDir, cfg.Workspace)
+		cfg.AppendSystemPrompt = workspace.WithLayout(cfg.AppendSystemPrompt, input.DurableDir, input.Workspace, cfg.Workspace)
 	}
 	var skillRoot string
 	if cfg.SkillResources != nil {

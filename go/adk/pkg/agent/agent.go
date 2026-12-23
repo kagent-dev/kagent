@@ -63,13 +63,18 @@ func CreateGoogleADKAgent(ctx context.Context, config *configv1.ADKConfig, agent
 	if config.Agent.GetMode() != configv1.ADKAgentMode_ADK_AGENT_MODE_UNSPECIFIED {
 		return nil, fmt.Errorf("the root agent sets a subagent mode, but it has no parent")
 	}
-	return createGoogleADKAgent(ctx, config.Agent, agentName, stsPlugin, runtimeconfig.ProcessConfig(config), workspace.WorkingDirectory("/data", config.Workspace), false, extraTools...)
+	workingDir, err := workspace.ResolveWorkingDirectory("/data", config.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	instruction := workspace.WithLayout(config.Agent.Instruction, "/data", workingDir, config.Workspace)
+	return createGoogleADKAgent(ctx, config.Agent, agentName, instruction, stsPlugin, runtimeconfig.ProcessConfig(config), workingDir, false, extraTools...)
 }
 
 // createGoogleADKAgent builds one agent and its subagents. standalone marks an
 // agent that runs as a tool in a session of its own: nothing it does can reach
 // a person, so it gets no ask_user tool and cannot require approvals.
-func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentConfig, agentName string, stsPlugin *sts.TokenPropagationPlugin, runtime *configv1.ADKRuntimeConfig, workingDir string, standalone bool, extraTools ...tool.Tool) (agent.Agent, error) {
+func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentConfig, agentName, instruction string, stsPlugin *sts.TokenPropagationPlugin, runtime *configv1.ADKRuntimeConfig, workingDir string, standalone bool, extraTools ...tool.Tool) (agent.Agent, error) {
 	log := logging.FromContext(ctx)
 
 	if agentConfig == nil {
@@ -162,7 +167,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 			return nil, fmt.Errorf("subagent %q uses AsTool mode, which cannot be combined with in-process STS token exchange: the exchanged token is cached per session", childConfig.Name)
 		}
 		// A shared child of a standalone agent runs in that agent's session too.
-		child, err := createGoogleADKAgent(ctx, childConfig, childConfig.Name, stsPlugin, runtime, workingDir, standalone || ownSession)
+		child, err := createGoogleADKAgent(ctx, childConfig, childConfig.Name, childConfig.Instruction, stsPlugin, runtime, workingDir, standalone || ownSession)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create sub-agent %q: %w", childConfig.Name, err)
 		}
@@ -191,7 +196,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	llmAgentConfig := llmagent.Config{
 		Name:                  agentName,
 		Description:           agentConfig.Description,
-		Instruction:           agentConfig.Instruction,
+		Instruction:           instruction,
 		Model:                 llmModel,
 		GenerateContentConfig: generateContentConfig(agentConfig.Model),
 		IncludeContents:       llmagent.IncludeContentsDefault,

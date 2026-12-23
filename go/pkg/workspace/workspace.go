@@ -92,14 +92,8 @@ func repositories(config *configv1.GitWorkspaceConfig) []*configv1.GitRepository
 	return []*configv1.GitRepositoryConfig{{Url: config.Url, Ref: config.Ref, Depth: config.Depth, Authorization: config.Authorization}}
 }
 
-// WorkingDirectory is the configured starting directory, not a repository selector.
-// Callers validate the configuration before using it.
-func WorkingDirectory(dataDir string, config *configv1.GitWorkspaceConfig) string {
-	return filepath.Join(Path(dataDir), config.GetWorkingDir())
-}
-
 // WithLayout appends the named checkout locations to the Agent's instructions.
-func WithLayout(instructions, dataDir string, config *configv1.GitWorkspaceConfig) string {
+func WithLayout(instructions, dataDir, workingDir string, config *configv1.GitWorkspaceConfig) string {
 	if len(config.GetRepositories()) == 0 {
 		return instructions
 	}
@@ -108,7 +102,7 @@ func WithLayout(instructions, dataDir string, config *configv1.GitWorkspaceConfi
 		note.WriteString(instructions)
 		note.WriteString("\n\n")
 	}
-	fmt.Fprintf(&note, "Starting directory %s\n", WorkingDirectory(dataDir, config))
+	fmt.Fprintf(&note, "Starting directory %s\n", workingDir)
 	for _, repo := range config.Repositories {
 		fmt.Fprintf(&note, "- %s at %s\n", repo.Name, filepath.Join(Path(dataDir), repo.Name))
 	}
@@ -116,15 +110,35 @@ func WithLayout(instructions, dataDir string, config *configv1.GitWorkspaceConfi
 	return note.String()
 }
 
-// ResolveWorkingDirectory verifies an explicitly selected directory on startup.
-// Default workspaces keep their existing restore behavior when files are removed.
+// ResolveWorkingDirectory selects the startup directory after Initialize.
+// Preparation already checked the original checkout. A restored session may
+// have renamed or removed that directory since then.
 func ResolveWorkingDirectory(dataDir string, config *configv1.GitWorkspaceConfig) (string, error) {
-	if config.GetWorkingDir() != "" {
-		if err := checkWorkingDirectory(Path(dataDir), config.WorkingDir); err != nil {
-			return "", err
-		}
+	root, relative := Path(dataDir), config.GetWorkingDir()
+	if relative == "" {
+		return root, nil
 	}
-	return WorkingDirectory(dataDir, config), nil
+	err := checkWorkingDirectory(root, relative)
+	if err == nil {
+		return filepath.Join(root, relative), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	// A missing child of an escaping symlink also reports ENOENT.
+	// Confirm the directory is missing within the workspace before falling back.
+	base, openErr := os.OpenRoot(root)
+	if openErr != nil {
+		if _, statErr := os.Lstat(root); errors.Is(statErr, os.ErrNotExist) {
+			return root, nil
+		}
+		return "", fmt.Errorf("open workspace root: %w", openErr)
+	}
+	defer base.Close()
+	if _, statErr := base.Stat(relative); !errors.Is(statErr, os.ErrNotExist) {
+		return "", err
+	}
+	return root, nil
 }
 
 func checkWorkingDirectory(root, relative string) error {

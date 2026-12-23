@@ -18,8 +18,8 @@ import (
 
 func TestWorkspaceLayout(t *testing.T) {
 	const prompt = "Review the change."
-	require.Equal(t, prompt, WithLayout(prompt, "/data", nil))
-	require.Equal(t, prompt, WithLayout(prompt, "/data", &configv1.GitWorkspaceConfig{Url: "https://example.com/repo", Ref: "main"}))
+	require.Equal(t, prompt, WithLayout(prompt, "/data", "/data/workspace", nil))
+	require.Equal(t, prompt, WithLayout(prompt, "/data", "/data/workspace", &configv1.GitWorkspaceConfig{Url: "https://example.com/repo", Ref: "main"}))
 
 	config := &configv1.GitWorkspaceConfig{Repositories: []*configv1.GitRepositoryConfig{
 		{Name: "api", Url: "https://example.com/api", Ref: "main"},
@@ -27,9 +27,9 @@ func TestWorkspaceLayout(t *testing.T) {
 	}}
 	const checkouts = "\n- api at /data/workspace/api\n- frontend at /data/workspace/frontend\n\n" +
 		"Instruction files in sibling checkouts are not loaded automatically at startup."
-	require.Equal(t, "Starting directory /data/workspace"+checkouts, WithLayout("", "/data", config))
+	require.Equal(t, "Starting directory /data/workspace"+checkouts, WithLayout("", "/data", "/data/workspace", config))
 	config.WorkingDir = "frontend/src"
-	require.Equal(t, prompt+"\n\nStarting directory /data/workspace/frontend/src"+checkouts, WithLayout(prompt, "/data", config))
+	require.Equal(t, prompt+"\n\nStarting directory /data/workspace/frontend/src"+checkouts, WithLayout(prompt, "/data", "/data/workspace/frontend/src", config))
 }
 
 func TestNamedRepositories(t *testing.T) {
@@ -166,6 +166,53 @@ func TestWorkingDirectoryPreparation(t *testing.T) {
 			cwd, err := ResolveWorkingDirectory(root, config)
 			require.NoError(t, err)
 			require.Equal(t, filepath.Join(Path(root), scenario.path), cwd)
+		})
+	}
+}
+
+func TestRestoreWorkingDirectory(t *testing.T) {
+	fixture, config, _ := repositoryPair(t)
+	config.WorkingDir = "api/src"
+	data := t.TempDir()
+	require.NoError(t, Initialize(t.Context(), data, config))
+	fixture.server.Close()
+
+	api := filepath.Join(Path(data), "api")
+	require.NoError(t, os.Rename(filepath.Join(api, "src"), filepath.Join(api, "app")))
+	fork := t.TempDir()
+	require.NoError(t, os.CopyFS(fork, os.DirFS(data)))
+	for action, dir := range map[string]string{"waking the session": data, "starting a checkpoint fork": fork} {
+		t.Run("Given a renamed working directory, when "+action+", assert that the workspace root is used without undoing the rename", func(t *testing.T) {
+			require.NoError(t, Initialize(t.Context(), dir, config))
+			cwd, err := ResolveWorkingDirectory(dir, config)
+			require.NoError(t, err)
+			require.Equal(t, Path(dir), cwd)
+			require.Contains(t, WithLayout("", dir, cwd, config), "Starting directory "+cwd+"\n")
+			require.NoDirExists(t, filepath.Join(cwd, "api/src"))
+			require.FileExists(t, filepath.Join(cwd, "api/app/example.txt"))
+		})
+	}
+
+	t.Run("Given a removed checkout, when resuming, assert that the workspace root is used", func(t *testing.T) {
+		require.NoError(t, os.RemoveAll(api))
+		require.NoError(t, Initialize(t.Context(), data, config))
+		cwd, err := ResolveWorkingDirectory(data, config)
+		require.NoError(t, err)
+		require.Equal(t, Path(data), cwd)
+		require.NoDirExists(t, api)
+	})
+}
+
+func TestRestoreRejectsInvalidWorkingDirectory(t *testing.T) {
+	data := t.TempDir()
+	root := Path(data)
+	require.NoError(t, os.Mkdir(root, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o644))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(root, "outside")))
+	for _, path := range []string{"file", "outside", "outside/missing"} {
+		t.Run("Given a restored workspace, when selecting "+strings.ReplaceAll(path, "/", "_")+", assert that startup fails", func(t *testing.T) {
+			_, err := ResolveWorkingDirectory(data, &configv1.GitWorkspaceConfig{WorkingDir: path})
+			require.Error(t, err)
 		})
 	}
 }

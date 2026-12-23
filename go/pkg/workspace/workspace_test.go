@@ -79,6 +79,7 @@ func runGit(t *testing.T, directory string, args ...string) string {
 func TestInitializeAndRestore(t *testing.T) {
 	fixture := repository(t, true, "sha1")
 	config, server, requests, commit := fixture.config, fixture.server, fixture.requests, fixture.commit
+	config.WorkingDir = "."
 	seed := t.TempDir()
 	require.NoError(t, Initialize(t.Context(), seed, config))
 	require.Equal(t, commit, runGit(t, Path(seed), "rev-parse", "HEAD"))
@@ -117,7 +118,13 @@ func TestInitializeAndRestore(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(Path(first), ".git"))
 	require.NoError(t, os.RemoveAll(Path(first)))
 	require.NoError(t, Initialize(t.Context(), first, config))
+	cwd, err := ResolveWorkingDirectory(first, config)
+	require.NoError(t, err)
+	require.Equal(t, Path(first), cwd)
 	require.NoDirExists(t, Path(first))
+	require.NoError(t, os.Symlink(filepath.Join(first, "missing"), Path(first)))
+	_, err = ResolveWorkingDirectory(first, config)
+	require.Error(t, err, "a dangling workspace link is not an absent checkout")
 	require.Equal(t, before, requests.Load(), "restores must never access the source")
 }
 
