@@ -364,6 +364,24 @@ prepared revision. New sessions continue using that revision with current grants
 even when a policy cannot resolve. `TestSandboxEgressPolicyUpdatesLiveActor` exercises live
 grant, revocation, and resume through the standalone sandbox process API.
 
+`TestEgressPolicyTokenExchangeFailsClosed` checks that a token exchange rule
+reaches the egress gateway and that a request is not forwarded when the
+exchange fails. `TestEgressPolicyTokenExchange` covers a successful exchange:
+it serves a token endpoint and checks the exchange request the endpoint receives
+and that the destination gets the exchanged token. `TestModelTokenExchange` and
+`TestMCPTokenExchange` check the same for `ModelConfig.spec.tokenExchange` and
+`RemoteMCPServer.spec.tokenExchange` on every harness: the model or MCP server
+receives the exchanged token, and the exchange presents the Actor's own JWT.
+
+The egress gateway reads its token endpoint roots only at startup, so the suite
+prepares one CA before any test runs. `TestMain` keeps the CA in the
+`e2e-token-exchange-ca` Secret, publishes its certificate in the
+`atenet-token-exchange-ca` ClusterTrustBundle that the Substrate chart mounts
+into the gateway, and restarts the gateway once. Later runs against the same
+cluster reuse the stored CA and do not restart it. Tests sign a certificate for
+their own endpoint with `suiteTokenExchangeCA`. The setup runs only when
+`KAGENT_E2E_API_URL` is set.
+
 `TestSessionUpgrade` edits an AgentTemplate's system prompt after a Session's
 first turn, waits for the Session to report the new revision as available, and
 upgrades it. It checks that the Session keeps its Actor on the new revision's

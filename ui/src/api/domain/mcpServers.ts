@@ -4,7 +4,7 @@
  * Kagent agents bind RemoteMCPServer resources that describe HTTP MCP endpoints.
  */
 
-import type { ActorJWT, ResourceMetadata, TLSConfig, ValueRef } from "./common";
+import type { ActorJWT, ResourceMetadata, TLSConfig, TokenExchange, ValueRef } from "./common";
 import type { SecretMaterial } from "./models";
 
 export type RemoteMCPServerProtocol = "SSE" | "STREAMABLE_HTTP";
@@ -15,6 +15,7 @@ export interface RemoteMCPServerSpec {
   url: string;
   headersFrom: ValueRef[];
   actorJwt?: ActorJWT;
+  tokenExchange?: TokenExchange;
   timeout?: string;
   sseReadTimeout?: string;
   terminateOnClose?: boolean;
