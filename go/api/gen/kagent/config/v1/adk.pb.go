@@ -3009,8 +3009,8 @@ type GitWorkspaceConfig struct {
 	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Ref           string                 `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
 	Authorization bool                   `protobuf:"varint,3,opt,name=authorization,proto3" json:"authorization,omitempty"`
-	// Git fetch depth from ref. Zero selects the default depth of one.
-	Depth         int32 `protobuf:"varint,4,opt,name=depth,proto3" json:"depth,omitempty"`
+	// Git fetch depth from ref. Unset fetches ref alone; zero fetches its full history.
+	Depth         *int32 `protobuf:"varint,4,opt,name=depth,proto3,oneof" json:"depth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3067,8 +3067,8 @@ func (x *GitWorkspaceConfig) GetAuthorization() bool {
 }
 
 func (x *GitWorkspaceConfig) GetDepth() int32 {
-	if x != nil {
-		return x.Depth
+	if x != nil && x.Depth != nil {
+		return *x.Depth
 	}
 	return 0
 }
@@ -3412,12 +3412,13 @@ const file_kagent_config_v1_adk_proto_rawDesc = "" +
 	"\"runtime.telemetry.service_identity\x12bruntime telemetry resource_attributes must not override compiled service.name or service.namespace\x1ac!('service.name' in this.resource_attributes) && !('service.namespace' in this.resource_attributes)R\ttelemetry\x12I\n" +
 	"\rbuiltin_tools\x18\v \x01(\v2$.kagent.config.v1.BuiltinToolsConfigR\fbuiltinToolsB\a\n" +
 	"\x05_portB\x15\n" +
-	"\x13_max_content_length\"\xbe\x01\n" +
+	"\x13_max_content_length\"\xcd\x01\n" +
 	"\x12GitWorkspaceConfig\x12&\n" +
 	"\x03url\x18\x01 \x01(\tB\x14\xbaH\x11r\x0f\x10\x01\x18\x80\x10:\bhttps://R\x03url\x12;\n" +
 	"\x03ref\x18\x02 \x01(\tB)\xbaH&r$\x10\x01\x18\x80\x022\x1d^[A-Za-z0-9][A-Za-z0-9._/-]*$R\x03ref\x12$\n" +
-	"\rauthorization\x18\x03 \x01(\bR\rauthorization\x12\x1d\n" +
-	"\x05depth\x18\x04 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x05depth*f\n" +
+	"\rauthorization\x18\x03 \x01(\bR\rauthorization\x12\"\n" +
+	"\x05depth\x18\x04 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00H\x00R\x05depth\x88\x01\x01B\b\n" +
+	"\x06_depth*f\n" +
 	"\fADKAgentMode\x12\x1e\n" +
 	"\x1aADK_AGENT_MODE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16ADK_AGENT_MODE_HANDOFF\x10\x01\x12\x1a\n" +
@@ -3591,6 +3592,7 @@ func file_kagent_config_v1_adk_proto_init() {
 		(*ADKPluginSource_Directory)(nil),
 	}
 	file_kagent_config_v1_adk_proto_msgTypes[34].OneofWrappers = []any{}
+	file_kagent_config_v1_adk_proto_msgTypes[35].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

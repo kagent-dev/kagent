@@ -56,12 +56,13 @@ func TestWorkspaceSelectionAndPreparationAccess(t *testing.T) {
 					}
 					objects := []any{model, template, harness, modelSecret}
 					wantURL := agent.Spec.Workspace.Repositories[0].URL
-					wantDepth := int32(0)
+					var wantDepth *int32
 					switch selection {
 					case "referenced", "inline":
 						objects = append(objects, secret)
 					case "public":
-						wantURL, wantDepth = "https://git.example.com/other/repo.git", 25
+						// An explicit zero must stay distinct from an omitted depth.
+						wantURL, wantDepth = "https://git.example.com/other/repo.git", new(int32(0))
 						agent.Spec.Workspace = &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{URL: wantURL, Ref: "release", Depth: wantDepth}}}
 					case "omitted":
 						wantURL = ""
@@ -82,7 +83,11 @@ func TestWorkspaceSelectionAndPreparationAccess(t *testing.T) {
 					}
 					require.NoError(t, json.Unmarshal(result.ConfigJSON, &compiled))
 					require.Equal(t, wantURL, compiled.Workspace.GetUrl())
-					require.Equal(t, wantDepth, compiled.Workspace.GetDepth())
+					var gotDepth *int32
+					if compiled.Workspace != nil {
+						gotDepth = compiled.Workspace.Depth
+					}
+					require.Equal(t, wantDepth, gotDepth)
 					require.NotContains(t, result.EgressDestinations, "https://github.com:443")
 					for _, credential := range result.Credentials {
 						require.NotEqual(t, "https://github.com:443", credential.Origin)

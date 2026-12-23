@@ -43,6 +43,13 @@ Sandboxes reuse the prepared commit even if the branch moves. There is no fetch
 at Session creation, first turn, resume, or checkpoint fork.
 Both SHA-1 and SHA-256 Git repositories are supported.
 
+`depth` selects how much history preparation fetches, because runtimes cannot fetch
+more later without their own repository access. Omit it to fetch only the selected
+commit, set a positive value for a shallow history of that depth, or set `0` for the
+full history of `ref`. Other branches and tags are not fetched. The fetch must finish
+within the three-minute preparation timeout, so prefer a bounded depth for large
+repositories.
+
 For example, if `main` points to commit A during preparation and later advances
 to B, new instances may continue to receive A. A configuration change that causes
 another preparation, such as a runtime image update, can resolve `main` to B.

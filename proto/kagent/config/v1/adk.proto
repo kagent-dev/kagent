@@ -473,6 +473,6 @@ message GitWorkspaceConfig {
     pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
   }];
   bool authorization = 3;
-  // Git fetch depth from ref. Zero selects the default depth of one.
-  int32 depth = 4 [(buf.validate.field).int32 = {gte: 0}];
+  // Git fetch depth from ref. Unset fetches ref alone; zero fetches its full history.
+  optional int32 depth = 4 [(buf.validate.field).int32 = {gte: 0}];
 }

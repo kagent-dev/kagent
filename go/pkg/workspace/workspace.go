@@ -253,9 +253,14 @@ func checkout(ctx context.Context, directory string, config *configv1.GitWorkspa
 	if _, err := git(ctx, directory, "remote", "add", "origin", config.Url); err != nil {
 		return "", fmt.Errorf("configure workspace remote: %w", err)
 	}
-	// Zero, the unset value, fetches the selected commit alone.
-	depth := max(config.Depth, 1)
-	if _, err := git(ctx, directory, append(transport, "fetch", "--quiet", "--no-tags", "--depth="+strconv.Itoa(int(depth)), "origin", config.Ref)...); err != nil {
+	fetch := append(transport, "fetch", "--quiet", "--no-tags")
+	// An explicit zero fetches the full history; unset fetches the selected commit alone.
+	if config.Depth == nil {
+		fetch = append(fetch, "--depth=1")
+	} else if *config.Depth > 0 {
+		fetch = append(fetch, "--depth="+strconv.Itoa(int(*config.Depth)))
+	}
+	if _, err := git(ctx, directory, append(fetch, "origin", config.Ref)...); err != nil {
 		return "", fmt.Errorf("fetch workspace ref: %w", err)
 	}
 	if _, err := git(ctx, directory, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {

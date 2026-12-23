@@ -43,7 +43,7 @@ const (
 
 func workspaceFixture(credential *corev1.Secret) *v1alpha3.WorkspaceSpec {
 	return &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{
-		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit, Depth: 2,
+		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit, Depth: new(int32(2)),
 		CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: credential.Name}, Key: "authorization"},
 	}}}
 }

@@ -44,10 +44,11 @@ type GitWorkspaceSource struct {
 	// must be registered with the egress gateway. Only golden preparation receives this grant.
 	// +optional
 	CredentialProvider *EgressCredentialProvider `json:"credentialProvider,omitempty"`
-	// Depth sets the Git fetch depth from Ref. Omit it to fetch only Ref.
+	// Depth sets the Git fetch depth from Ref. Omit it to fetch only Ref, or
+	// set it to 0 to fetch the full history of Ref.
 	// A depth of 2 includes all immediate parents, so a merge can yield
 	// more commits than the requested depth.
-	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Minimum=0
 	// +optional
-	Depth int32 `json:"depth,omitempty"`
+	Depth *int32 `json:"depth,omitempty"`
 }

@@ -243,13 +243,14 @@ func TestInitializeDepth(t *testing.T) {
 	head := commits[2]
 	for _, test := range []struct {
 		name    string
-		depth   int32
+		depth   *int32
 		history int
 	}{
-		{"unset fetches the commit alone", 0, 1},
-		{"one", 1, 1},
-		{"two reaches the parent", 2, 2},
-		{"beyond the history fetches all of it", 10, 3},
+		{"unset fetches the commit alone", nil, 1},
+		{"zero fetches the full history", new(int32(0)), 3},
+		{"one", new(int32(1)), 1},
+		{"two reaches the parent", new(int32(2)), 2},
+		{"beyond the history fetches all of it", new(int32(10)), 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -263,7 +264,7 @@ func TestInitializeDepth(t *testing.T) {
 			}
 		})
 	}
-	require.Error(t, Validate(&configv1.GitWorkspaceConfig{Url: fixture.config.Url, Ref: head, Depth: -1}))
+	require.Error(t, Validate(&configv1.GitWorkspaceConfig{Url: fixture.config.Url, Ref: head, Depth: new(int32(-1))}))
 }
 
 func TestMovingBranchIsResolvedOnlyDuringPreparation(t *testing.T) {
