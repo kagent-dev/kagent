@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -152,7 +153,10 @@ func updateControllerConfig(t *testing.T, target string, update func(*configv1.C
 }
 
 // waitForControllerRollout waits until the Deployment has rolled out the
-// generation in patched and the API answers on a fresh connection.
+// generation in patched, no replaced pod is still terminating, and the API
+// answers on a fresh connection. Deployment status stops counting a pod when it
+// starts terminating, but the pod keeps serving with its old configuration
+// through its preStop sleep.
 func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient.Client, patched *appsv1.Deployment, target string) {
 	t.Helper()
 	require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
@@ -160,7 +164,14 @@ func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient
 		if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(patched), observed); err != nil {
 			return false, err
 		}
-		return observed.Status.ObservedGeneration >= patched.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
+		if observed.Status.ObservedGeneration < patched.Generation || observed.Status.UpdatedReplicas != *observed.Spec.Replicas || observed.Status.AvailableReplicas != *observed.Spec.Replicas || observed.Status.Replicas != *observed.Spec.Replicas {
+			return false, nil
+		}
+		pods := &corev1.PodList{}
+		if err := kube.List(ctx, pods, ctrlclient.InNamespace(observed.Namespace), ctrlclient.MatchingLabels(observed.Spec.Selector.MatchLabels)); err != nil {
+			return false, err
+		}
+		return !slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return pod.DeletionTimestamp != nil }), nil
 	}))
 	// Deployment readiness can precede Service/load-balancer routing.
 	// Check a fresh API connection after both setup and cleanup rollouts

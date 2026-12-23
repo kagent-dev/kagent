@@ -192,6 +192,12 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with .Values.controller.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
           {{- if .Values.controller.startupProbe }}
           startupProbe:
             {{- toYaml .Values.controller.startupProbe | nindent 12 }}
