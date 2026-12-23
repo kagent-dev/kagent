@@ -245,12 +245,13 @@ func TestInitializeDepth(t *testing.T) {
 		name    string
 		depth   *int32
 		history int
+		shallow bool
 	}{
-		{"unset fetches the commit alone", nil, 1},
-		{"zero fetches the full history", new(int32(0)), 3},
-		{"one", new(int32(1)), 1},
-		{"two reaches the parent", new(int32(2)), 2},
-		{"beyond the history fetches all of it", new(int32(10)), 3},
+		{"unset fetches the commit alone", nil, 1, true},
+		{"zero fetches the full history", new(int32(0)), 3, false},
+		{"one", new(int32(1)), 1, true},
+		{"two reaches the parent", new(int32(2)), 2, true},
+		{"beyond the history fetches all of it", new(int32(10)), 3, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -258,6 +259,7 @@ func TestInitializeDepth(t *testing.T) {
 			checkout := Path(dataDir)
 			require.Equal(t, head, runGit(t, checkout, "rev-parse", "HEAD"))
 			require.Equal(t, strconv.Itoa(test.history), runGit(t, checkout, "rev-list", "--count", "HEAD"))
+			require.Equal(t, strconv.FormatBool(test.shallow), runGit(t, checkout, "rev-parse", "--is-shallow-repository"))
 			if test.history > 1 {
 				// The parent is present, so a diff against it needs no network access.
 				require.Equal(t, "README.md", runGit(t, checkout, "diff", "--name-only", commits[1], head))
@@ -442,4 +444,25 @@ func TestMissingGitDoesNotPublishWorkspace(t *testing.T) {
 	require.ErrorContains(t, err, "executable file not found")
 	require.NoFileExists(t, filepath.Join(root, stateDirectory, "complete.json"))
 	require.NoDirExists(t, Path(root))
+}
+
+func TestReceiptFromBeforeDepth(t *testing.T) {
+	// Without Git, only a matching receipt lets initialization succeed.
+	t.Setenv("PATH", t.TempDir())
+	// SHA-256 of the url and ref fields as encoded before depth existed. Never
+	// regenerate it: a change strands the workspaces of existing instances.
+	const input = "fbe497dffb3d1c21dc7c5c92290aeb60460797014f2bd5c2c5e9c6f8bed3f81b"
+	root := t.TempDir()
+	state := filepath.Join(root, stateDirectory)
+	require.NoError(t, os.Mkdir(state, 0o700))
+	receipt := `{"version":1,"input":"` + input + `","commit":"0123456789abcdef0123456789abcdef01234567"}`
+	require.NoError(t, os.WriteFile(filepath.Join(state, "complete.json"), []byte(receipt), 0o600))
+
+	t.Run("Given a receipt from before depth, when a runtime restarts with depth omitted, assert that the workspace is reused", func(t *testing.T) {
+		require.NoError(t, Initialize(t.Context(), root, &configv1.GitWorkspaceConfig{Url: "https://git.example/repo", Ref: "main"}))
+	})
+	t.Run("Given a receipt from before depth, when a runtime restarts with depth 0, assert that the receipt conflicts", func(t *testing.T) {
+		err := Initialize(t.Context(), root, &configv1.GitWorkspaceConfig{Url: "https://git.example/repo", Ref: "main", Depth: new(int32(0))})
+		require.ErrorContains(t, err, "conflicts with the configured source")
+	})
 }

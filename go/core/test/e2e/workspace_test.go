@@ -36,14 +36,16 @@ import (
 // Pin the source fixture independently of whichever revision is under test.
 const (
 	workspaceFixtureCommit          = "8d5ff4d3640f1d184cbfe39d2fce16be791ef901"
-	workspaceHistoryCheck           = `test "$(git rev-list --count HEAD)" = 2 && test "$(git diff --name-only HEAD~1 HEAD)" = ui/src/pages/agents/AgentConcepts.tsx`
+	workspaceParentCheck            = `test "$(git diff --name-only HEAD~1 HEAD)" = ui/src/pages/agents/AgentConcepts.tsx`
+	workspaceBoundedHistoryCheck    = `test "$(git rev-list --count HEAD)" = 2 && ` + workspaceParentCheck
+	workspaceFullHistoryCheck       = `test "$(git rev-parse --is-shallow-repository)" = false && ` + workspaceParentCheck
 	invalidWorkspaceAuthorization   = "Basic aW52YWxpZDppbnZhbGlk"
 	anonymousWorkspaceAuthorization = "Basic Og=="
 )
 
-func workspaceFixture(credential *corev1.Secret) *v1alpha3.WorkspaceSpec {
+func workspaceFixture(credential *corev1.Secret, depth int32) *v1alpha3.WorkspaceSpec {
 	return &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{
-		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit, Depth: new(int32(2)),
+		URL: "https://github.com/kagent-dev/kagent.git", Ref: workspaceFixtureCommit, Depth: &depth,
 		CredentialRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: credential.Name}, Key: "authorization"},
 	}}}
 }
@@ -73,7 +75,7 @@ func TestSessionWorkspaceSource(t *testing.T) {
 		secret := createWorkspaceCredential(t, kube, template.Namespace, authorization)
 		agent := &v1alpha3.Agent{ObjectMeta: metav1.ObjectMeta{Name: template.Name, Namespace: template.Namespace}, Spec: v1alpha3.AgentSpec{
 			Template:   v1alpha3.AgentTemplateSource{Ref: &corev1.LocalObjectReference{Name: template.Name}},
-			HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: workspaceFixture(secret),
+			HarnessRef: corev1.LocalObjectReference{Name: harness.name}, Workspace: workspaceFixture(secret, 2),
 		}}
 		require.NoError(t, kube.Create(t.Context(), agent))
 		t.Cleanup(func() { assert.NoError(t, ctrlclient.IgnoreNotFound(kube.Delete(context.Background(), agent))) })
@@ -182,7 +184,7 @@ func startWorkspaceMock(t *testing.T) (*modelRecorder, func(string)) {
 	for _, phase := range []string{"initial", "restored", "forked"} {
 		command := "test \"$(pwd)\" = /data/workspace && test \"$(git rev-parse HEAD)\" = " + workspaceFixtureCommit + " && test -f AGENTS.md && "
 		if phase == "initial" {
-			command += workspaceHistoryCheck + " && "
+			command += workspaceBoundedHistoryCheck + " && "
 			command += "git diff --quiet && test ! -e workspace-untracked && printf edited > README.md && printf private > workspace-untracked"
 			// Restored native turns must load repository instructions without
 			// executing hooks from repository-owned project settings.
@@ -232,7 +234,7 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	require.NoError(t, kube.Get(f.ctx, key, template))
 	secret := createWorkspaceCredential(t, kube, template.Namespace, invalidWorkspaceAuthorization)
 	before := template.DeepCopy()
-	template.Spec.Workspace = workspaceFixture(secret)
+	template.Spec.Workspace = workspaceFixture(secret, 0)
 	require.NoError(t, kube.Patch(f.ctx, template, ctrlclient.MergeFrom(before)))
 	require.Eventually(t, func() bool {
 		require.NoError(t, kube.Get(f.ctx, key, template))
@@ -249,7 +251,7 @@ func TestSandboxWorkspaceSource(t *testing.T) {
 	first := f.create(t, 10*time.Minute)
 	// Keep source credentials valid while checking runtime isolation: a leaked
 	// source grant must not be hidden by GitHub rejecting invalid credentials.
-	command := workspaceHistoryCheck + " || exit 1; printf edited > README.md; printf private > workspace-untracked; if timeout 10 git ls-remote https://github.com/kagent-dev/kagent.git; then exit 1; fi"
+	command := workspaceFullHistoryCheck + " || exit 1; printf edited > README.md; printf private > workspace-untracked; if timeout 10 git ls-remote https://github.com/kagent-dev/kagent.git; then exit 1; fi"
 	started, err := f.processes.StartProcess(f.guestContext(first.Id), &guestpb.StartProcessRequest{Command: []string{"sh", "-c", command}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {

@@ -158,6 +158,12 @@ func TestWorkspaceRevisionIdentity(t *testing.T) {
 	agent.Spec.Workspace.Repositories[0].CredentialRef.Key = "other"
 	secret.Data["other"] = secret.Data["authorization"]
 	require.NotEqual(t, pinned, compile(), "the reference, not its value, is immutable input")
+	omitted := compile()
+	agent.Spec.Workspace.Repositories[0].Depth = new(int32(0))
+	fullHistory := compile()
+	require.NotEqual(t, omitted, fullHistory, "an explicit zero depth is not an omitted depth")
+	agent.Spec.Workspace.Repositories[0].Depth = new(int32(1))
+	require.NotEqual(t, fullHistory, compile())
 }
 
 func TestAgentsChooseRepositoriesIndependentlyOfTemplate(t *testing.T) {
