@@ -29,15 +29,25 @@ const (
 // genai.Schema holds one type, so a type list with two or more non-null types
 // loses its type constraint too.
 func ToGenAISchema(raw json.RawMessage) (*genai.Schema, error) {
+	resolved, err := Resolve(raw)
+	if err != nil {
+		return nil, err
+	}
+	converter := schemaConverter{root: resolved.Schema()}
+	return converter.convert(converter.root, nil, 1)
+}
+
+// Resolve compiles the canonical schema before any provider-specific projection.
+func Resolve(raw []byte) (*jsonschema.Resolved, error) {
 	var schema jsonschema.Schema
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		return nil, fmt.Errorf("decode output schema: %w", err)
 	}
-	if _, err := schema.Resolve(nil); err != nil {
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
 		return nil, fmt.Errorf("resolve output schema: %w", err)
 	}
-	converter := schemaConverter{root: &schema}
-	return converter.convert(&schema, nil, 1)
+	return resolved, nil
 }
 
 type schemaConverter struct {

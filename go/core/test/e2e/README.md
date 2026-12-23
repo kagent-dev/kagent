@@ -323,6 +323,12 @@ reachable IPv4 address. Its Service and EndpointSlice route to the receiver.
 `TestMCPInteraction` starts `mockmcp` on the same reachable host, registers it
 as a `RemoteMCPServer`, and verifies an actual `tools/call` request.
 
+`TestAsToolChildOutputSchema` runs two Go ADK reviewers concurrently against
+scripted OpenAI Chat Completions. One reads a fresh MCP sample and uses a strict
+inline schema. The other uses a ConfigMap schema. The parent gives the same
+answer even when the second review fails. The test checks the model input and
+stored `GetTask` artifacts by call ID for both outcomes.
+
 `TestSessionContextCompaction` clones the `kagent` Harness into one whose
 `spec.kagent.compaction` fires a sliding window after two turns, with a
 dedicated summarizer `ModelConfig` pointing at the same mock LLM behind a

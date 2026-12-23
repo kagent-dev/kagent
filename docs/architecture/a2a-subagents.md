@@ -67,6 +67,12 @@ starts from, so do not keep values there that it should not see.
 The Go ADK runs each call in an in-memory ADK session inside the parent Actor.
 BYO images must implement the binding themselves. The Python ADK does not implement it.
 
+On the kagent Harness a reviewer can declare its own
+[structured result](structured-output.md#shared-astool-results) using
+`outputSchema` or `outputSchemaFrom`. The parent receives validated JSON text
+or a failed tool response on the original call ID. Each call is checked
+independently, including parallel invocations of one binding.
+
 If your Harness pins a Go ADK image, use a build that supports `mode: AsTool`.
 Older builds ignore the field and use `Handoff` behavior, so the specialist can
 see the parent’s conversation history and take over the conversation.
@@ -78,6 +84,8 @@ fails the model request.
 The controller reports `Compatible=False` for these configurations:
 
 - A Codex or Claude Harness with an `AsTool` binding.
+- A structured `AsTool` child outside the kagent Harness or using a child
+  model other than OpenAI Chat Completions with a single choice.
 - An `AsTool` binding whose name matches an explicitly selected MCP tool on the parent.
 - An `AsTool` subagent with an MCP binding that sets `requireApproval`.
 - An `AsTool` binding with in-process ADK token exchange configured through

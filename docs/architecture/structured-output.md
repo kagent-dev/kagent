@@ -54,11 +54,11 @@ revision. Invalid schemas and unsupported Harnesses fail compilation. The
 kagent Harness supports structured output in its Go ADK runtime;
 Codex, Claude, and BYO Harnesses do not currently support it.
 
-The contract belongs to the public root agent. It is not inherited by local
-child agents or agent tools. If a child template is compiled and invoked as a
-root agent, its own schema applies to that independent revision.
+Each contract belongs to the template that declares it. A parent can return
+prose while two [Shared AsTool children](a2a-subagents.md) return independently
+checked findings. The parent's schema never propagates to a child.
 
-## A2A response contract
+## Root A2A response contract
 
 The runtime suppresses partial root-answer fragments, validates the complete
 value, and publishes the successful result as one A2A `DataPart` with media
@@ -76,6 +76,56 @@ Structured output has no text fallback. Provider refusal, incomplete output,
 invalid JSON, or schema validation failure fails the Task. Invalid model output
 is not published or included in errors because it may contain sensitive data.
 
+## Shared AsTool results
+
+Bind a reviewer with `subAgent.mode: AsTool` and put the following fields on
+the **reviewer's** `AgentTemplate.spec`. A ConfigMap selected with
+`outputSchemaFrom` works the same way.
+
+```yaml
+outputSchemaStrict: true
+outputSchema:
+  type: object
+  properties:
+    verdict: {type: string, enum: [supported, refuted, unknown]}
+    evidence: {type: string}
+  required: [verdict, evidence]
+  additionalProperties: false
+```
+
+This path requires the kagent Harness, a matching Go ADK image, and an OpenAI
+child ModelConfig using Chat Completions (the default) with `n` omitted or 1.
+Other providers and API formats are unsupported for structured children.
+OpenAI-compatible endpoints must support tools and streaming. For example,
+a Qwen endpoint may send prose alongside `set_model_response`. Only the
+function arguments count as the answer.
+Handoff ignores child schemas. A child without a schema keeps its usual behavior.
+
+The adapter offers the reserved function `set_model_response` alongside the
+child's tools. It supplies the canonical schema and strict flag on that function
+and omits `response_format` so the model can request evidence. The function
+must be the only call in the final turn. The adapter validates its arguments
+without a second model turn. If any evidence call has malformed arguments,
+the adapter rejects the entire batch before dispatch.
+A direct JSON answer must pass the same checks. A conflicting tool name fails
+the invocation.
+
+The parent receives the checked JSON as text. In the A2A task, the result
+retains the original binding name and call ID in the tool activity.
+
+```json
+{"result":"{\"verdict\":\"refuted\",\"evidence\":\"No matching events.\"}"}
+```
+
+An invalid or empty answer, duplicate key, refusal or incomplete response
+fails that call. The parent and other calls can continue. The failed response is
+`{"isError":true,"error":"Child output validation failed."}`. A client requiring
+reviews must check each recorded outcome even if the parent task completed.
+The schema checks the shape of a finding. For example, a reviewer can return
+a valid `supported` verdict with evidence that contradicts it. Applications
+still need to check the evidence. The root Agent Card and final artifact
+remain independent.
+
 ## Portable schema profile
 
 Schemas must have an object root. The portable profile supports primitive JSON
@@ -89,7 +139,7 @@ document.
 External or recursive references, conditional schemas, tuple arrays, and other
 unsupported keywords are rejected during compilation rather than silently
 weakened for a provider. A provider or model can still reject structured output
-at runtime; in that case the Task fails.
+at runtime. A rejection fails the affected AsTool call or the root Task.
 
 The schema is enforced in two places. The provider may constrain generation,
 and the runtime validates every final answer. Each provider receives the schema
@@ -110,7 +160,8 @@ Schemas that exceed fixed size and complexity limits fail compilation.
 
 The semantic resolution code is in
 [`go/core/internal/translator/outputschema.go`](../../go/core/internal/translator/outputschema.go).
-Runtime validation and A2A conversion are owned by the Go kagent ADK executor.
+The Go ADK runtime validates child results before returning them to the parent.
+The A2A executor validates and publishes the root result.
 
 ## Strict mode
 
