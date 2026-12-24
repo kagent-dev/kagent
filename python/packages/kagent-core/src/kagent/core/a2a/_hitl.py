@@ -172,8 +172,9 @@ def require_ask_user_response(
     """Ensure ask_user response correlates and answers every question.
 
     Same rationale as require_tool_approval_response: validates the response
-    against the stored request's id and question count, which only exist
-    outside the response payload, so it can't live on the response model.
+    against the stored request's id, question count, and per-question
+    selection rules, which only exist outside the response payload, so they
+    can't live on the response model.
     """
     if response is None or response.id != request.id:
         raise ValueError("ask_user response has invalid correlation")
@@ -181,6 +182,13 @@ def require_ask_user_response(
         raise ValueError("ask_user response contains no answers")
     if len(response.answers) != len(request.questions):
         raise ValueError("ask_user response must answer every question")
+    for index, (question, entry) in enumerate(zip(request.questions, response.answers, strict=True), start=1):
+        selections = entry.get("answer")
+        if not selections:
+            raise ValueError(f"ask_user question {index} has no answer")
+        multiple = bool(question.get("multiple")) if isinstance(question, dict) else False
+        if not multiple and len(selections) != 1:
+            raise ValueError(f"ask_user question {index} takes one answer, not {len(selections)}")
     return response
 
 

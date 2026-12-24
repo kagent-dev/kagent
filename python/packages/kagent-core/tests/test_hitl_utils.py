@@ -1,10 +1,12 @@
 """Tests for the public A2A HITL Message extension helpers."""
 
+import pytest
 from a2a.types import Message, Role
 
 from kagent.core.a2a import (
     HITL_EXTENSION_URI,
     AskUserRequest,
+    AskUserResponse,
     HitlTool,
     ToolApproval,
     ToolApprovalRequest,
@@ -16,6 +18,7 @@ from kagent.core.a2a import (
     get_tool_approval_response,
     hitl_activated,
     hitl_status_text,
+    require_ask_user_response,
 )
 
 
@@ -135,3 +138,58 @@ def test_status_text_for_ask_user_is_the_question() -> None:
 
 def test_status_text_without_tools() -> None:
     assert hitl_status_text([]) == "Human input is required before the agent can continue."
+
+
+@pytest.mark.parametrize(
+    ("answers", "response_id", "error"),
+    [
+        ([{"answer": ["PostgreSQL"]}, {"answer": ["us-east-1"]}], "request", None),
+        ([{"answer": ["PostgreSQL"]}, {"answer": ["us-east-1", "eu-west-1"]}], "request", None),
+        ([{"answer": []}, {"answer": ["us-east-1"]}], "request", "question 1 has no answer"),
+        ([{}, {"answer": ["us-east-1"]}], "request", "question 1 has no answer"),
+        ([{"answer": ["PostgreSQL"]}, {"answer": []}], "request", "question 2 has no answer"),
+        (
+            [{"answer": ["PostgreSQL", "MySQL"]}, {"answer": ["us-east-1"]}],
+            "request",
+            "question 1 takes one answer, not 2",
+        ),
+        ([{"answer": ["PostgreSQL"]}], "request", "must answer every question"),
+        (
+            [{"answer": ["PostgreSQL"]}, {"answer": ["us-east-1"]}, {"answer": ["extra"]}],
+            "request",
+            "must answer every question",
+        ),
+        ([{"answer": ["PostgreSQL"]}, {"answer": ["us-east-1"]}], "other", "invalid correlation"),
+    ],
+)
+def test_require_ask_user_response_selection_rules(
+    answers: list[dict[str, list[str]]],
+    response_id: str,
+    error: str | None,
+) -> None:
+    request = AskUserRequest(
+        id="request",
+        questions=[
+            {"question": "Which database?", "choices": ["PostgreSQL", "MySQL"], "multiple": False},
+            {"question": "Which regions?", "choices": ["us-east-1", "eu-west-1"], "multiple": True},
+        ],
+    )
+    response = AskUserResponse(id=response_id, answers=answers)
+    if error is None:
+        assert require_ask_user_response(request, response) is response
+        return
+    with pytest.raises(ValueError, match=error):
+        require_ask_user_response(request, response)
+
+
+def test_require_ask_user_response_rejects_missing_or_empty_answers() -> None:
+    request = AskUserRequest(id="request", questions=[{"question": "Which database?"}])
+    with pytest.raises(ValueError, match="invalid correlation"):
+        require_ask_user_response(request, None)
+    with pytest.raises(ValueError, match="contains no answers"):
+        require_ask_user_response(request, AskUserResponse(id="request", answers=[]))
+    with pytest.raises(ValueError, match="question 1 takes one answer, not 2"):
+        require_ask_user_response(
+            request,
+            AskUserResponse(id="request", answers=[{"answer": ["PostgreSQL", "MySQL"]}]),
+        )

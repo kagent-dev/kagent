@@ -286,20 +286,82 @@ func TestBuildHITLStatusMessage(t *testing.T) {
 }
 
 func TestBuildResumeHITLMessageAskUser(t *testing.T) {
-	incoming := hitlDecisionMessage(&apia2a.AskUserResponse{
-		Type: HITLTypeAskUserResponse, ID: "confirm-1",
-		Answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}},
-	})
 	stored := &a2atype.Task{Status: a2atype.TaskStatus{
 		State: a2atype.TaskStateInputRequired,
 		Message: AttachHitlExtension(a2atype.NewMessage(a2atype.MessageRoleAgent, a2atype.NewTextPart("Answer required")), &apia2a.AskUserRequest{
 			Type: HITLTypeAskUserRequest, ID: "confirm-1",
-			Questions: []apia2a.HITLQuestion{{Question: "Which database?"}},
+			Questions: []apia2a.HITLQuestion{
+				{Question: "Which database?", Choices: []string{"PostgreSQL", "MySQL"}},
+				{Question: "Which regions?", Choices: []string{"us-east-1", "eu-west-1"}, Multiple: true},
+			},
 		}),
 	}}
-	resume, err := BuildResumeHITLMessage(stored, incoming)
-	if err != nil || len(resume.Parts) != 1 {
-		t.Fatalf("resume = %#v, err = %v", resume, err)
+	for _, tc := range []struct {
+		name    string
+		id      string
+		answers []apia2a.AskUserAnswer
+		wantErr bool
+	}{
+		{
+			name:    "one answer each",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}, {Answer: []string{"us-east-1"}}},
+		},
+		{
+			name:    "multiple answers where allowed",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}, {Answer: []string{"us-east-1", "eu-west-1"}}},
+		},
+		{
+			name:    "empty single-select answer",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{}}, {Answer: []string{"us-east-1"}}},
+			wantErr: true,
+		},
+		{
+			name:    "empty multi-select answer",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}, {Answer: []string{}}},
+			wantErr: true,
+		},
+		{
+			name:    "two answers for single-select question",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL", "MySQL"}}, {Answer: []string{"us-east-1"}}},
+			wantErr: true,
+		},
+		{
+			name:    "missing question answer",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}},
+			wantErr: true,
+		},
+		{
+			name:    "extra answer",
+			id:      "confirm-1",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}, {Answer: []string{"us-east-1"}}, {Answer: []string{"extra"}}},
+			wantErr: true,
+		},
+		{
+			name:    "mismatched request ID",
+			id:      "other",
+			answers: []apia2a.AskUserAnswer{{Answer: []string{"PostgreSQL"}}, {Answer: []string{"us-east-1"}}},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			incoming := hitlDecisionMessage(&apia2a.AskUserResponse{
+				Type: HITLTypeAskUserResponse, ID: tc.id, Answers: tc.answers,
+			})
+			resume, err := BuildResumeHITLMessage(stored, incoming)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Nil(t, resume)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, resume.Parts, 1)
+		})
 	}
 }
 
