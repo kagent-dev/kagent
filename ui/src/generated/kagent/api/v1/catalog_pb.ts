@@ -44,6 +44,8 @@ export type CatalogResource = Message<"kagent.api.v1.CatalogResource"> & {
    *     without its name and endpoint. In a list each also has source and revision.
    *   settings: optional, the gateway's mcp.settings, such as prefixMode.
    *   policies: optional, the gateway's mcp.policy values by policy name.
+   * In a response each secret, such as a provider's key, is "<redacted>". In an
+   * entry to apply, "<redacted>" keeps the secret the catalog holds in that place.
    *
    * @generated from field: google.protobuf.Value spec = 3;
    */
@@ -130,8 +132,8 @@ export const ApplyCatalogResourceRequestSchema: GenMessage<ApplyCatalogResourceR
  */
 export type ApplyCatalogResourceResponse = Message<"kagent.api.v1.ApplyCatalogResourceResponse"> & {
   /**
-   * The entry as applied. When the gateway generated a key, its
-   * spec carries the secret here and in no later response.
+   * The entry as applied, with its secrets redacted. The one exception is a key the
+   * gateway generated: its spec carries the key here and in no later response.
    *
    * @generated from field: kagent.api.v1.CatalogResource resource = 1;
    */

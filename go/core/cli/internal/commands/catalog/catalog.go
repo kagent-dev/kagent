@@ -79,7 +79,10 @@ are deleted.
 
 A policy's name says what it does, such as authorization. A ModelAPIKey without a
 name creates a key. When its spec has no key, the gateway generates one and it is
-printed once; it cannot be read again.`,
+printed once; it cannot be read again.
+
+"kagent catalog list" shows each secret as <redacted>. Applying an entry that still
+says <redacted> keeps the secret the catalog holds.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Read every entry before connecting, so a file that does not parse changes nothing.
 			data, err := readFile(file, cmd.InOrStdin())

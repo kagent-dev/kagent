@@ -40,6 +40,9 @@ type CatalogResource struct {
 	//	  without its name and endpoint. In a list each also has source and revision.
 	//	settings: optional, the gateway's mcp.settings, such as prefixMode.
 	//	policies: optional, the gateway's mcp.policy values by policy name.
+	//
+	// In a response each secret, such as a provider's key, is "<redacted>". In an
+	// entry to apply, "<redacted>" keeps the secret the catalog holds in that place.
 	Spec *structpb.Value `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
 	// Output only. Where the gateway keeps the entry: "file" or "database".
 	// Not set for an MCPServer, whose servers can differ.
@@ -250,8 +253,8 @@ func (x *ApplyCatalogResourceRequest) GetResource() *CatalogResource {
 
 type ApplyCatalogResourceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The entry as applied. When the gateway generated a key, its
-	// spec carries the secret here and in no later response.
+	// The entry as applied, with its secrets redacted. The one exception is a key the
+	// gateway generated: its spec carries the key here and in no later response.
 	Resource      *CatalogResource `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

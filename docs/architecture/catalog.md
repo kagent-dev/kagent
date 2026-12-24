@@ -95,6 +95,14 @@ The gateway serves the tools of an MCPServer's servers together, each prefixed
 with its server's name. The API has one `CatalogResource` message for every kind,
 and authorizes each call by the entry's kind and name.
 
+Responses never carry a secret. kagent replaces each one, such as a provider's
+key, with `<redacted>`. Applying an entry that still says `<redacted>` keeps the
+secret the catalog holds in that place, so a listed entry can be edited and
+applied again. The one exception is a ModelAPIKey the gateway generates: its key
+is in the response to that apply, and never again. kagent finds secrets by field
+name, so a literal inside a CEL expression is shown as written. Anyone who may
+update an entry can also point its stored key at another address.
+
 The gateway's listeners, routes and own API (`traffic.*`, `frontend.policy`,
 `ui.*`, `identity.apiKey`, `llm.settings`) are not exposed. All sandbox egress
 runs through them, and the Substrate chart configures them.

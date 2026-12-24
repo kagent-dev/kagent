@@ -36,7 +36,8 @@ func NewService(gateway Gateway, authorizer auth.Authorizer) *Service {
 	return &Service{gateway: gateway, authorizer: authorizer}
 }
 
-// ListEntries lists the entries of one kind, or of every kind when it is empty.
+// ListEntries lists the entries of one kind, or of every kind when it is empty, with
+// their secrets redacted.
 func (s *Service) ListEntries(ctx context.Context, kind string) ([]catalog.Entry, error) {
 	kinds := catalog.EntryKinds()
 	if kind != "" {
@@ -48,33 +49,45 @@ func (s *Service) ListEntries(ctx context.Context, kind string) ([]catalog.Entry
 		if err != nil {
 			return nil, err
 		}
-		if kind == catalog.MCPServerKind {
-			servers, err := listMCPServers(ctx, gateway)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, servers...)
-			continue
-		}
-		resources, err := gateway.List(ctx, gatewayKind)
+		entries, err := listEntries(ctx, gateway, kind, gatewayKind)
 		if err != nil {
-			return nil, gatewayError("list catalog "+kind, err)
+			return nil, err
 		}
-		entries, err := catalog.Entries(kind, resources)
-		if err != nil {
-			return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
+		for _, entry := range entries {
+			result = append(result, catalog.RedactSecrets(entry))
 		}
-		result = append(result, entries...)
 	}
 	return result, nil
 }
 
+func listEntries(ctx context.Context, gateway Gateway, kind, gatewayKind string) ([]catalog.Entry, error) {
+	if kind == catalog.MCPServerKind {
+		return listMCPServers(ctx, gateway)
+	}
+	resources, err := gateway.List(ctx, gatewayKind)
+	if err != nil {
+		return nil, gatewayError("list catalog "+kind, err)
+	}
+	entries, err := catalog.Entries(kind, resources)
+	if err != nil {
+		return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
+	}
+	return entries, nil
+}
+
 // ApplyEntry creates the entry or replaces the one with its name, and returns it as
-// applied. The gateway names a new ModelAPIKey.
+// applied. A redacted secret keeps its stored value. The gateway names a new
+// ModelAPIKey. Secrets are redacted in the result, except a key the gateway generated:
+// this is the only time it can be read.
 func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog.Entry, error) {
 	gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbUpdate, entry.Kind, entry.Name)
 	if err != nil {
 		return nil, err
+	}
+	if catalog.HoldsRedacted(entry.Spec) {
+		if entry, err = restoreSecrets(ctx, gateway, gatewayKind, entry); err != nil {
+			return nil, err
+		}
 	}
 	if entry.Kind == catalog.MCPServerKind {
 		server, err := catalog.ParseMCPServer(entry)
@@ -88,6 +101,7 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog
 		if err != nil {
 			return nil, serviceerrors.NewInternal("Failed to read the applied catalog entry", err)
 		}
+		applied = catalog.RedactSecrets(applied)
 		return &applied, nil
 	}
 	id, value, err := catalog.EntryValue(entry)
@@ -107,7 +121,35 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog
 	if err != nil || len(entries) != 1 {
 		return nil, serviceerrors.NewInternal("Failed to read the applied catalog entry", errors.Join(err, fmt.Errorf("the gateway returned %d entries for one %s", len(entries), entry.Kind)))
 	}
-	return &entries[0], nil
+	applied := entries[0]
+	if !generatesKey(entry) {
+		applied = catalog.RedactSecrets(applied)
+	}
+	return &applied, nil
+}
+
+// restoreSecrets fills the entry's redacted secrets from the entry it replaces.
+func restoreSecrets(ctx context.Context, gateway Gateway, gatewayKind string, entry catalog.Entry) (catalog.Entry, error) {
+	entries, err := listEntries(ctx, gateway, entry.Kind, gatewayKind)
+	if err != nil {
+		return entry, err
+	}
+	var stored catalog.Entry
+	if at := slices.IndexFunc(entries, func(candidate catalog.Entry) bool { return candidate.Name == entry.Name }); at >= 0 {
+		stored = entries[at]
+	}
+	restored, err := catalog.RestoreSecrets(entry, stored)
+	if err != nil {
+		return entry, serviceerrors.NewInvalidArgument(err.Error(), err)
+	}
+	return restored, nil
+}
+
+// generatesKey reports whether the gateway makes the key of the entry: a ModelAPIKey
+// that gives neither a key nor a hash of one.
+func generatesKey(entry catalog.Entry) bool {
+	spec, _ := entry.Spec.(map[string]any)
+	return entry.Kind == "ModelAPIKey" && spec["key"] == nil && spec["keyHash"] == nil
 }
 
 func (s *Service) DeleteEntry(ctx context.Context, kind, name string) error {

@@ -230,6 +230,86 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 	}
 }
 
+func TestSecretsAreReturnedRedacted(t *testing.T) {
+	t.Run("Given a model and an MCP server that hold keys, when every kind is listed, assert that the keys are redacted and the rest is returned", func(t *testing.T) {
+		fixture := newFixture(t)
+		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "params": map[string]any{"model": "gpt-5", "apiKey": "sk-model"}})
+		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp",
+			"mcp": map[string]any{"host": "http://weather/mcp"}, "policies": map[string]any{"backendAuth": map[string]any{"key": "sk-server"}}})
+
+		entries, err := fixture.service.ListEntries(fixture.ctx, "")
+
+		require.NoError(t, err)
+		require.Len(t, entries, 2)
+		require.Equal(t, map[string]any{"params": map[string]any{"model": "gpt-5", "apiKey": catalog.Redacted}}, entries[0].Spec)
+		require.Equal(t, map[string]any{"servers": []any{map[string]any{"name": "weather", "source": "database", "revision": "1", "spec": map[string]any{
+			"mcp": map[string]any{"host": "http://weather/mcp"}, "policies": map[string]any{"backendAuth": map[string]any{"key": catalog.Redacted}},
+		}}}}, entries[1].Spec)
+	})
+
+	t.Run("Given a stored model, when it is applied as listed with another base URL, assert that the gateway keeps the key and the caller does not see it", func(t *testing.T) {
+		fixture := newFixture(t)
+		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "params": map[string]any{"baseUrl": "http://old", "apiKey": "sk-model"}})
+
+		applied, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5",
+			Spec: map[string]any{"params": map[string]any{"baseUrl": "http://new", "apiKey": catalog.Redacted}}})
+
+		require.NoError(t, err)
+		require.Equal(t, map[string]map[string]any{"gpt-5": {"name": "gpt-5", "params": map[string]any{"baseUrl": "http://new", "apiKey": "sk-model"}}}, fixture.gateway.values(catalog.KindModel))
+		require.Equal(t, map[string]any{"params": map[string]any{"baseUrl": "http://new", "apiKey": catalog.Redacted}}, applied.Spec)
+	})
+
+	t.Run("Given an MCP server with two servers that hold keys, when it is applied as listed without the first, assert that the second keeps its own key", func(t *testing.T) {
+		fixture := newFixture(t)
+		for _, name := range []string{"notes", "weather"} {
+			fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": name, "endpoint": "/tools/mcp", "policies": map[string]any{"backendAuth": map[string]any{"key": "sk-" + name}}})
+		}
+		entries, err := fixture.service.ListEntries(fixture.ctx, catalog.MCPServerKind)
+		require.NoError(t, err)
+		spec := entries[0].Spec.(map[string]any)
+		spec["servers"] = spec["servers"].([]any)[1:]
+
+		applied, err := fixture.service.ApplyEntry(fixture.ctx, entries[0])
+
+		require.NoError(t, err)
+		require.Equal(t, map[string]map[string]any{
+			"/tools/mcp:weather": {"name": "weather", "endpoint": "/tools/mcp", "policies": map[string]any{"backendAuth": map[string]any{"key": "sk-weather"}}},
+		}, fixture.gateway.values(catalog.KindMCPTarget))
+		require.False(t, holdsText(applied.Spec, "sk-weather"))
+	})
+
+	t.Run("Given a gateway without the model, when a model is applied with a redacted key, assert that it is refused and nothing is written", func(t *testing.T) {
+		fixture := newFixture(t)
+
+		_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"params": map[string]any{"apiKey": catalog.Redacted}}})
+
+		require.Equal(t, serviceerrors.CodeInvalidArgument, serviceerrors.CodeOf(err))
+		require.Contains(t, serviceerrors.MessageOf(err), "spec.params.apiKey")
+		require.Empty(t, fixture.gateway.ids(catalog.KindModel))
+	})
+
+	for _, scenario := range []struct {
+		name string
+		spec map[string]any
+		want any
+	}{
+		{"without a key, assert that the key the gateway generated is returned", map[string]any{"metadata": map[string]any{"team": "a"}}, "sk-generated"},
+		{"with a key, assert that the key is not returned", map[string]any{"key": "sk-mine"}, catalog.Redacted},
+	} {
+		t.Run("Given a gateway that generates missing keys, when a ModelAPIKey is applied "+scenario.name, func(t *testing.T) {
+			fixture := newFixture(t)
+			fixture.gateway.generatedKey = "sk-generated"
+
+			applied, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "ModelAPIKey", Spec: scenario.spec})
+
+			require.NoError(t, err)
+			require.Equal(t, scenario.want, applied.Spec.(map[string]any)["key"])
+		})
+	}
+}
+
+func holdsText(value any, text string) bool { return strings.Contains(fmt.Sprint(value), text) }
+
 func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 	for _, scenario := range []struct {
 		name    string
@@ -399,6 +479,8 @@ type fakeGateway struct {
 	resources  map[string]map[string]catalog.Resource
 	calls      []string
 	putFailure error
+	// generatedKey is the key a new llm.apiKey without one gets.
+	generatedKey string
 }
 
 var _ gatewaycatalog.Gateway = (*fakeGateway)(nil)
@@ -471,6 +553,9 @@ func (g *fakeGateway) Put(_ context.Context, kind string, values []any) ([]catal
 	}
 	var stored []catalog.Resource
 	for _, value := range values {
+		if fields := value.(map[string]any); kind == catalog.KindAPIKey && g.generatedKey != "" && fields["key"] == nil {
+			value = map[string]any{"key": g.generatedKey}
+		}
 		stored = append(stored, g.storeID(kind, resourceID(kind, value.(map[string]any)), "database", value))
 	}
 	return stored, nil
