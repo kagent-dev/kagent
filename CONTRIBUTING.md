@@ -217,7 +217,7 @@ uv run pytest ./packages/**/tests/
 
    ```bash
 cd ui
-npm run test
+yarn test
 ```
 
 #### End-to-End (E2E) Tests
@@ -275,7 +275,7 @@ All code must be reviewed by at least one [maintainer](https://github.com/kagent
 
    **UI Code**:
    - Follow the project's ESLint configuration.
-   - Run `npm run lint` before submitting.
+   - Run `yarn lint` before submitting.
 
 2. **Testing**
 
