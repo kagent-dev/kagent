@@ -8,6 +8,8 @@ import {
   isPending,
   isPresent,
   itemStatus,
+  modelKey,
+  modelReference,
   outcomeOfError,
   platformTemplate,
   quickstartAgent,
@@ -15,6 +17,7 @@ import {
   SPECIALISTS,
   specialistTemplate,
   specialistUnavailable,
+  usesModel,
 } from "./quickstartExamples";
 
 const catalog: BuiltinSkillsCatalog = {
@@ -95,6 +98,38 @@ describe("quickstart resources", () => {
       harnessRef: { name: "kagent-default" },
     });
     expect(quickstartAgent("helm-agent", "platform-helm", "codex-default").spec.harnessRef).toEqual({ name: "codex-default" });
+  });
+});
+
+describe("quickstart model reference", () => {
+  // A `models.list` override can list models of another kind next to the ModelConfigs.
+  const other = { group: "models.example.com", kind: "Model", name: "default-model-config" };
+
+  it("saves a ModelConfig as its bare name, as it always has", () => {
+    const key = modelKey({ name: "anthropic-model-config" });
+    expect(key).toBe("anthropic-model-config");
+    expect(specialistTemplate(byKey("helm"), catalog, key)!.spec.modelConfig).toStrictEqual({ name: "anthropic-model-config" });
+    expect(platformTemplate([byKey("helm")], key).spec.modelConfig).toStrictEqual({ name: "anthropic-model-config" });
+    expect(modelKey({ group: "api.kagent.dev", kind: "ModelConfig", name: "anthropic-model-config" })).toBe(key);
+  });
+
+  it("saves the group and kind of a model of another kind", () => {
+    const key = modelKey(other);
+    expect(key).toBe("Model.models.example.com/default-model-config");
+    expect(specialistTemplate(byKey("helm"), catalog, key)!.spec.modelConfig).toStrictEqual(other);
+    expect(platformTemplate([byKey("helm")], key).spec.modelConfig).toStrictEqual(other);
+  });
+
+  it("keeps a ModelConfig and a model of another kind with the same name apart", () => {
+    expect(modelKey(other)).not.toBe(modelKey({ name: other.name }));
+    expect(modelReference(MODEL)).toStrictEqual({ name: MODEL });
+    expect(usesModel({ name: MODEL }, MODEL, "kagent")).toBe(true);
+    expect(usesModel({ name: MODEL, namespace: "kagent" }, MODEL, "kagent")).toBe(true);
+    expect(usesModel(other, MODEL, "kagent")).toBe(false);
+    expect(usesModel({ name: MODEL }, modelKey(other), "kagent")).toBe(false);
+    expect(usesModel(other, modelKey(other), "kagent")).toBe(true);
+    expect(usesModel({ name: MODEL, namespace: "shared" }, MODEL, "kagent")).toBe(false);
+    expect(usesModel(undefined, MODEL, "kagent")).toBe(false);
   });
 });
 

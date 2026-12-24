@@ -127,6 +127,12 @@ export interface ModelConfigSpec {
 export interface ModelConfig {
   ref: string;
   spec: ModelConfigSpec;
+  /**
+   * The API group and kind of a row that is not a ModelConfig. A `models.list` operation
+   * override can list such rows. A model picker copies both into the reference it saves.
+   */
+  group?: string;
+  kind?: string;
 }
 
 /** A model provider the backend knows how to configure. */
