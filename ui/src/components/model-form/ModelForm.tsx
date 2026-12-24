@@ -79,7 +79,7 @@ const ENUM_PARAMS: Record<string, { values: string[]; help: string }> = {
     help: "chatCompletions (default) posts to /v1/chat/completions; responses posts to /v1/responses. Codex requires responses.",
   },
   reasoningEffort: {
-    values: ["none", "minimal", "low", "medium", "high", "xhigh"] satisfies OpenAIReasoningEffort[],
+    values: ["none", "minimal", "low", "medium", "high", "xhigh", "max"] satisfies OpenAIReasoningEffort[],
     help: "How many reasoning tokens the model spends before answering; none disables reasoning. Supported values vary by model.",
   },
 };
