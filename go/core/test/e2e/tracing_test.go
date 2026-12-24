@@ -511,15 +511,21 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 			tracing.AttributeOperationName: tracing.OperationInvokeAgent,
 		})
 		require.Len(t, invocations, 1, "expected one exported agent invocation: %s", receiver.diagnostic(traceID))
-		request, invocation := requests[0].span, invocations[0].span
+		workflows := receiver.selectSpans(traceID, "", "", "", map[string]string{
+			tracing.AttributeOperationName: conv.GenAIOperationNameInvokeWorkflow,
+		})
+		require.Len(t, workflows, 1, "expected one exported ADK workflow: %s", receiver.diagnostic(traceID))
+		request, workflow, invocation := requests[0].span, workflows[0].span, invocations[0].span
 		require.Equal(t, turn.contextID, stringAttribute(request.GetAttributes(), tracing.AttributeConversationID), "request span conversation ID")
-		require.Equal(t, turn.contextID, stringAttribute(invocation.GetAttributes(), tracing.AttributeConversationID), "Go ADK invocation conversation ID")
+		// The workflow span records ADK's resolved session ID after kagent
+		// stamps request attributes at span start.
+		require.Equal(t, turn.contextID, stringAttribute(workflow.GetAttributes(), tracing.AttributeConversationID), "Go ADK workflow conversation ID")
 
-		// Go ADK inserts an invoke_workflow span between its root invocation
-		// and the transport span. Walk the exported ancestry, not just one edge.
 		spans := receiver.selectSpans(traceID, "", "", "", nil)
-		require.True(t, traceSpanDescendsFrom(invocation, request, spans),
-			"agent invocation is not beneath the request: %s", receiver.diagnostic(traceID))
+		require.True(t, traceSpanDescendsFrom(workflow, request, spans),
+			"ADK workflow is not beneath the request: %s", receiver.diagnostic(traceID))
+		require.True(t, traceSpanDescendsFrom(invocation, workflow, spans),
+			"agent invocation is not beneath the ADK workflow: %s", receiver.diagnostic(traceID))
 	})
 }
 
