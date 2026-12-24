@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -949,4 +950,24 @@ func TestKAgentExecutor_RejectsAnInvalidHITLDecisionBeforeWorking(t *testing.T) 
 			require.Nil(t, builtin.message)
 		})
 	}
+}
+
+func TestExtractSessionName_TruncatesOnRuneBoundary(t *testing.T) {
+	msg := func(text string) *a2atype.Message {
+		return a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart(text))
+	}
+
+	// ASCII behaviour is unchanged: the first 20 characters plus an ellipsis.
+	require.Equal(t, "abcdefghijklmnopqrst...", extractSessionName(msg("abcdefghijklmnopqrstuvwxyz")))
+	require.Equal(t, "short", extractSessionName(msg("short")))
+
+	// 3-byte characters: a byte cut at 20 would land inside the 7th character.
+	long := strings.Repeat("会", 30)
+	got := extractSessionName(msg(long))
+	require.True(t, utf8.ValidString(got), "session name must be valid UTF-8: %q", got)
+	require.Equal(t, strings.Repeat("会", sessionNameMaxLength)+"...", got)
+
+	// Exactly the limit is not truncated.
+	exact := strings.Repeat("会", sessionNameMaxLength)
+	require.Equal(t, exact, extractSessionName(msg(exact)))
 }

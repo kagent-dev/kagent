@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -514,8 +515,15 @@ func extractSessionName(message *a2atype.Message) string {
 			continue
 		}
 		if text := part.Text(); text != "" {
-			if len(text) > sessionNameMaxLength {
-				return text[:sessionNameMaxLength] + "..."
+			// Count characters, not bytes: a byte cut can split a multi-byte
+			// character and leave invalid UTF-8 in the session name.
+			if utf8.RuneCountInString(text) > sessionNameMaxLength {
+				cut := 0
+				for n := 0; n < sessionNameMaxLength; n++ {
+					_, size := utf8.DecodeRuneInString(text[cut:])
+					cut += size
+				}
+				return text[:cut] + "..."
 			}
 			return text
 		}
