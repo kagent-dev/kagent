@@ -3,6 +3,8 @@ package gatewaycatalog
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,8 @@ type MCPServer struct {
 	Settings map[string]any `json:"settings,omitzero"`
 	// Policies are the gateway's mcp.policy values by policy name.
 	Policies map[string]any `json:"policies,omitzero"`
+	// Revision is one for all of the entry's gateway resources. MCPServers sets it.
+	Revision string `json:"-"`
 }
 
 // MCPServerKind is the one kind of Entry that is several gateway resources. Read and
@@ -50,8 +54,10 @@ type Entry struct {
 	Name string
 	// Spec is the gateway's own configuration without the entry's name.
 	Spec any
-	// Source and Revision are empty for an MCPServer: each of its servers has its own.
-	Source   string
+	// Source is empty for an MCPServer: each of its servers has its own.
+	Source string
+	// Revision changes whenever the entry does. It is empty for one from the
+	// gateway's file, and for an MCPServer that was not read from the gateway.
 	Revision string
 }
 
@@ -151,6 +157,25 @@ func Entries(kind string, resources []Resource) ([]Entry, error) {
 	}
 	slices.SortStableFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
 	return entries, nil
+}
+
+// FindResource returns the resource behind the entry with the name. The gateway's id of
+// a model can differ from its name.
+func FindResource(kind, name string, resources []Resource) (Resource, bool) {
+	found, err := lookupEntryKind(kind)
+	if err != nil {
+		return Resource{}, false
+	}
+	at := slices.IndexFunc(resources, func(resource Resource) bool {
+		if found.named {
+			return ResourceName(resource) == name
+		}
+		return resource.ID == name
+	})
+	if at < 0 {
+		return Resource{}, false
+	}
+	return resources[at], true
 }
 
 func withName(spec map[string]any, name string) map[string]any {
@@ -295,7 +320,7 @@ func (s MCPServer) Entry() (Entry, error) {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return Entry{}, fmt.Errorf("encode MCPServer %q: %w", s.Name, err)
 	}
-	return Entry{Kind: MCPServerKind, Name: s.Name, Spec: spec}, nil
+	return Entry{Kind: MCPServerKind, Name: s.Name, Spec: spec, Revision: s.Revision}, nil
 }
 
 // MCPServers groups mcp.target resources into the catalog's MCP entries, in name
@@ -304,6 +329,7 @@ func (s MCPServer) Entry() (Entry, error) {
 // name them.
 func MCPServers(targets, settings, policies []Resource) []MCPServer {
 	entries := map[string]*MCPServer{}
+	parts := map[string][]Resource{} // each entry's gateway resources
 	for _, target := range targets {
 		name, ok := EntryForEndpoint(target.field(endpointKey))
 		if !ok {
@@ -314,6 +340,7 @@ func MCPServers(targets, settings, policies []Resource) []MCPServer {
 			entry = &MCPServer{Name: name}
 			entries[name] = entry
 		}
+		parts[name] = append(parts[name], target)
 		entry.Servers = append(entry.Servers, MCPTarget{
 			Name: ResourceName(target), Spec: without(target.Value, nameKey, endpointKey),
 			Source: target.Source, Revision: target.Revision,
@@ -322,6 +349,7 @@ func MCPServers(targets, settings, policies []Resource) []MCPServer {
 	for _, resource := range settings {
 		if entry := entries[settingsEntry(resource)]; entry != nil {
 			entry.Settings = without(resource.Value, endpointKey)
+			parts[entry.Name] = append(parts[entry.Name], resource)
 		}
 	}
 	servers := make([]MCPServer, 0, len(entries))
@@ -332,11 +360,26 @@ func MCPServers(targets, settings, policies []Resource) []MCPServer {
 				entry.Policies = map[string]any{}
 			}
 			entry.Policies[policy] = resource.Value
+			parts[name] = append(parts[name], resource)
 		}
 		slices.SortStableFunc(entry.Servers, func(a, b MCPTarget) int { return cmp.Compare(a.Name, b.Name) })
+		entry.Revision = combinedRevision(parts[name])
 		servers = append(servers, *entry)
 	}
 	return servers
+}
+
+// combinedRevision is one revision for several resources: it changes when any of them
+// does, or when one is added or removed. It is built from their revisions and not
+// their values, which can hold secrets.
+func combinedRevision(resources []Resource) string {
+	lines := make([]string, 0, len(resources))
+	for _, resource := range resources {
+		lines = append(lines, fmt.Sprintf("%q %q %q %q", resource.Kind, resource.ID, resource.Source, resource.Revision))
+	}
+	slices.Sort(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:8])
 }
 
 // SettingsValue is the mcp.settings value the gateway stores for the entry: the

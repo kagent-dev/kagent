@@ -103,6 +103,14 @@ is in the response to that apply, and never again. kagent finds secrets by field
 name, so a literal inside a CEL expression is shown as written. Anyone who may
 update an entry can also point its stored key at another address.
 
+A listed entry has a `revision` that changes whenever the entry does. An apply or
+delete can send it back as `expected_revision`, and fails with `ABORTED` when the
+entry has another by then. An apply with an empty one only creates. Without the
+field, as `kagent catalog` sends it, the last write wins. For most entries the
+gateway checks the revision together with the write. An MCPServer is several
+gateway resources without a revision in common, so kagent derives one from theirs
+and checks it just before it writes. A change made between the two is overwritten.
+
 The gateway's listeners, routes and own API (`traffic.*`, `frontend.policy`,
 `ui.*`, `identity.apiKey`, `llm.settings`) are not exposed. All sandbox egress
 runs through them, and the Substrate chart configures them.
@@ -117,9 +125,15 @@ Substrate chart also admits only the controller to the API port. The gateway
 cannot tell kagent's users apart, so kagent authorizes each call with its own
 authorizer.
 
-The UI reads the same API. The Models and MCP Servers pages have a read-only Catalog tab, and the
-agent and template forms offer catalog entries beside the Kubernetes ones. The tab is hidden when
-the controller has no catalog.
+The UI uses the same API. The Models and MCP Servers pages have a Catalog tab, where
+models, virtual models and MCP servers are created, edited as YAML and deleted. The
+other kinds are only in the API and the CLI. An edit sends the revision it started
+from, so it never overwrites someone else's change unseen. The editor completes and
+checks fields against a copy of the gateway's schema
+(`ui/scripts/generateCatalogSchema.mjs`). What it finds are only hints, because the
+installed gateway can be another version: the gateway checks each write itself. The
+agent and template forms offer catalog entries beside the Kubernetes ones. The tab is
+hidden when the controller has no catalog.
 
 ## Agent status
 

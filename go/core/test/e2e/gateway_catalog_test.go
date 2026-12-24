@@ -11,8 +11,13 @@ import (
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
@@ -103,6 +108,71 @@ func TestGatewayCatalogPolicies(t *testing.T) {
 		require.Contains(t, e2efixture.TaskText(admitted), e2efixture.MCPResult)
 		require.NotEmpty(t, mcpServer.Requests())
 	})
+}
+
+// TestGatewayCatalogRevisions covers two people editing one entry: only the installed
+// gateway says when a revision changes.
+func TestGatewayCatalogRevisions(t *testing.T) {
+	t.Parallel()
+	target := interactionTarget(t)
+	client := apiv1.NewCatalogServiceClient(e2efixture.Conn(t, target))
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e")
+	for _, scenario := range []struct {
+		kind string
+		spec func(host string) map[string]any
+	}{
+		{kind: "Model", spec: func(host string) map[string]any {
+			return map[string]any{"provider": "openAI", "params": map[string]any{"baseUrl": "http://" + host, "apiKey": "e2e"}}
+		}},
+		{kind: "MCPServer", spec: func(host string) map[string]any {
+			return map[string]any{"servers": []any{map[string]any{"name": "docs", "spec": map[string]any{"mcp": map[string]any{"host": "http://" + host + "/mcp"}}}}}
+		}},
+	} {
+		t.Run("Given a "+scenario.kind+" that two people read, when both change it and one deletes it, assert that only the changes made to the entry as it was read are kept", func(t *testing.T) {
+			name := "e2e-" + uuid.NewString()[:8]
+			apply := func(host, revision string) error {
+				spec, err := structpb.NewValue(scenario.spec(host))
+				require.NoError(t, err)
+				_, err = client.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{
+					Resource:         &apiv1.CatalogResource{Kind: scenario.kind, Name: name, Spec: spec},
+					ExpectedRevision: &revision,
+				})
+				return err
+			}
+			read := func() *apiv1.CatalogResource {
+				listed, err := client.ListCatalogResources(ctx, &apiv1.ListCatalogResourcesRequest{Kind: scenario.kind})
+				require.NoError(t, err)
+				for _, resource := range listed.GetResources() {
+					if resource.GetName() == name {
+						return resource
+					}
+				}
+				return nil
+			}
+			remove := func(revision string) error {
+				_, err := client.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: scenario.kind, Name: name, ExpectedRevision: &revision})
+				return err
+			}
+			require.NoError(t, apply("first.example", ""))
+			t.Cleanup(func() {
+				_, _ = client.DeleteCatalogResource(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"),
+					&apiv1.DeleteCatalogResourceRequest{Kind: scenario.kind, Name: name})
+			})
+			both := read().GetRevision()
+
+			require.NoError(t, apply("second.example", both))
+			require.Equal(t, codes.Aborted, status.Code(apply("third.example", both)))
+			require.Equal(t, codes.AlreadyExists, status.Code(apply("third.example", "")))
+			require.Equal(t, codes.Aborted, status.Code(remove(both)))
+
+			latest := read()
+			require.Contains(t, latest.GetSpec().String(), "second.example")
+			require.NoError(t, remove(latest.GetRevision()))
+			require.Nil(t, read())
+			require.Equal(t, codes.Aborted, status.Code(apply("third.example", latest.GetRevision())))
+			require.Nil(t, read())
+		})
+	}
 }
 
 // gatewayCatalogTemplate describes an Agent that names a catalog model and a

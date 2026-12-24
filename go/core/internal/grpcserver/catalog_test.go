@@ -63,6 +63,27 @@ func TestCatalogModelsOverGRPC(t *testing.T) {
 	})
 }
 
+func TestCatalogExpectedRevisionOverGRPC(t *testing.T) {
+	t.Run("Given a model at revision 1, when it is written as new, at another revision and at its own over gRPC, assert that only the last call changes it", func(t *testing.T) {
+		gateway := newRESTGateway(t)
+		gateway.store("llm.model", "database", map[string]any{"name": "gpt-5", "provider": "openAI"})
+		client := newCatalogGRPCClient(t, gateway.service(t))
+		changed := catalogEntry(t, "Model", "gpt-5", map[string]any{"provider": "anthropic"})
+
+		_, err := client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: changed, ExpectedRevision: new("")})
+		assertGRPCCode(t, err, codes.AlreadyExists)
+		_, err = client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: changed, ExpectedRevision: new("9")})
+		assertGRPCCode(t, err, codes.Aborted)
+		_, err = client.DeleteCatalogResource(t.Context(), &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: "gpt-5", ExpectedRevision: new("9")})
+		assertGRPCCode(t, err, codes.Aborted)
+		require.Equal(t, map[string]any{"name": "gpt-5", "provider": "openAI"}, gateway.value("llm.model", "gpt-5"))
+
+		_, err = client.ApplyCatalogResource(t.Context(), &apiv1.ApplyCatalogResourceRequest{Resource: changed, ExpectedRevision: new("1")})
+		require.NoError(t, err)
+		require.Equal(t, "anthropic", gateway.value("llm.model", "gpt-5")["provider"])
+	})
+}
+
 func TestCatalogMCPServersOverGRPC(t *testing.T) {
 	t.Run("Given a gateway with an entry of two servers, when the entry is applied with one of them, settings and policies, then listed and deleted over gRPC, assert that the gateway holds what each call says", func(t *testing.T) {
 		gateway := newRESTGateway(t)
@@ -90,7 +111,10 @@ func TestCatalogMCPServersOverGRPC(t *testing.T) {
 		listed, err := client.ListCatalogResources(t.Context(), &apiv1.ListCatalogResourcesRequest{Kind: "MCPServer"})
 		require.NoError(t, err)
 		require.Len(t, listed.GetResources(), 2)
-		require.True(t, proto.Equal(merged(map[string]any{"source": "database", "revision": "1"}), listed.GetResources()[0]))
+		want := merged(map[string]any{"source": "database", "revision": "1"})
+		want.Revision = listed.GetResources()[0].GetRevision() // opaque
+		require.NotEmpty(t, want.Revision)
+		require.True(t, proto.Equal(want, listed.GetResources()[0]))
 		require.Equal(t, "other", listed.GetResources()[1].GetName())
 		require.NotContains(t, listed.GetResources()[1].GetSpec().GetStructValue().GetFields(), "settings")
 

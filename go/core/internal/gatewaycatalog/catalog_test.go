@@ -158,6 +158,10 @@ func TestMCPServersFromResources(t *testing.T) {
 	t.Run("Given targets at two entries and at a path that is no entry's, when they are grouped, assert that each entry holds its own targets, settings and policies", func(t *testing.T) {
 		servers := MCPServers(targets, settings, policies)
 
+		for i := range servers {
+			require.NotEmpty(t, servers[i].Revision)
+			servers[i].Revision = "" // opaque
+		}
 		require.Equal(t, []MCPServer{
 			{Name: "github", Servers: []MCPTarget{{Name: "github", Spec: map[string]any{}, Source: "file"}}},
 			{Name: "tools", Settings: map[string]any{"prefixMode": "always"}, Policies: map[string]any{
@@ -186,7 +190,10 @@ func TestMCPServersFromResources(t *testing.T) {
 
 		require.Equal(t, map[string]any{"name": "weather", "endpoint": "/tools/mcp", "mcp": map[string]any{"host": "http://weather/mcp"}}, targetValue)
 		require.Equal(t, map[string]any{"endpoint": "/tools/mcp", "prefixMode": "always", "failureMode": "failOpen"}, settingsValue)
-		require.Equal(t, []MCPServer{{Name: "tools", Servers: []MCPTarget{target}, Settings: map[string]any{"prefixMode": "always", "failureMode": "failOpen"}}},
-			MCPServers([]Resource{{Value: targetValue}}, []Resource{{Value: settingsValue}}, nil))
+		servers := MCPServers([]Resource{{Value: targetValue}}, []Resource{{Value: settingsValue}}, nil)
+		require.Len(t, servers, 1)
+		require.NotEmpty(t, servers[0].Revision)
+		servers[0].Revision = "" // opaque
+		require.Equal(t, []MCPServer{{Name: "tools", Servers: []MCPTarget{target}, Settings: map[string]any{"prefixMode": "always", "failureMode": "failOpen"}}}, servers)
 	})
 }

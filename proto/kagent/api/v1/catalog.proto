@@ -71,7 +71,8 @@ message CatalogResource {
   // Output only. Where the gateway keeps the entry: "file" or "database".
   // Not set for an MCPServer, whose servers can differ.
   string source = 4;
-  // Output only. The gateway's revision of the entry, when it reports one.
+  // Output only. Changes whenever the entry does. An entry of the gateway's file has
+  // none, and neither does an MCPServer in the response to its apply.
   string revision = 5;
 }
 
@@ -91,6 +92,14 @@ message ListCatalogResourcesResponse {
 
 message ApplyCatalogResourceRequest {
   CatalogResource resource = 1 [(buf.validate.field).required = true];
+  // The revision of the entry this one was edited from. The call fails with ABORTED
+  // when the entry has changed since, or was deleted. Empty means that the entry must
+  // not exist yet: the call fails with ALREADY_EXISTS when it does. When not set, the
+  // entry is created or replaced whatever it holds.
+  // The gateway checks it together with the write, except for a new policy and for an
+  // MCPServer, which is several gateway resources: kagent checks those just before it
+  // writes them.
+  optional string expected_revision = 2 [(buf.validate.field).string.max_len = 64];
 }
 
 message ApplyCatalogResourceResponse {
@@ -121,6 +130,12 @@ message DeleteCatalogResourceRequest {
   string name = 2 [(buf.validate.field).string = {
     min_len: 1
     max_len: 253
+  }];
+  // The revision the caller read. The call fails with ABORTED when the entry has
+  // changed since. When not set, the entry is deleted whatever it holds.
+  optional string expected_revision = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
   }];
 }
 

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -104,7 +105,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 			fixture.gateway.storeID(catalog.KindMCPPolicy, endpoint+":authorization", "database", map[string]any{})
 		}
 
-		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools", nil)
 
 		require.NoError(t, err)
 		require.Equal(t, []string{"/github/mcp:a", "/github/mcp:b"}, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -118,7 +119,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
 
-		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "tools", nil)
 
 		require.NoError(t, err)
 		require.Empty(t, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -128,7 +129,7 @@ func TestDeleteMCPServerRemovesTheEntry(t *testing.T) {
 		fixture := newFixture(t)
 		fixture.gateway.store(catalog.KindMCPTarget, "database", map[string]any{"name": "weather", "endpoint": "/tools/mcp"})
 
-		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "github")
+		err := fixture.service.DeleteEntry(fixture.ctx, catalog.MCPServerKind, "github", nil)
 
 		require.Equal(t, serviceerrors.CodeNotFound, serviceerrors.CodeOf(err))
 		require.Equal(t, []string{"/tools/mcp:weather"}, fixture.gateway.ids(catalog.KindMCPTarget))
@@ -145,6 +146,7 @@ func TestListMCPServersGroupsTargetsIntoEntries(t *testing.T) {
 		entries, err := fixture.service.ListEntries(fixture.ctx, catalog.MCPServerKind)
 
 		require.NoError(t, err)
+		clearMCPServerRevisions(t, entries)
 		require.Equal(t, []catalog.Entry{
 			{Kind: "MCPServer", Name: "github", Spec: map[string]any{
 				"servers": []any{map[string]any{"name": "github", "spec": map[string]any{}, "source": "file", "revision": "1"}},
@@ -170,6 +172,7 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 		entries, err := fixture.service.ListEntries(fixture.ctx, "")
 
 		require.NoError(t, err)
+		clearMCPServerRevisions(t, entries)
 		require.Equal(t, []catalog.Entry{
 			{Kind: "Model", Name: "gpt-5", Spec: map[string]any{}, Source: "database", Revision: "1"},
 			{Kind: "VirtualModel", Name: "smart", Spec: map[string]any{"routing": "x"}, Source: "database", Revision: "1"},
@@ -202,7 +205,7 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that the gateway stores it in its own form and the caller gets the entry back", func(t *testing.T) {
 			fixture := newFixture(t)
 
-			stored, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry)
+			stored, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, map[string]map[string]any{scenario.wantID: scenario.wantValue}, fixture.gateway.values(scenario.gatewayKind))
@@ -222,7 +225,7 @@ func TestEntriesPassThroughToTheGateway(t *testing.T) {
 		t.Run("Given a gateway, when "+scenario.name+" is applied, assert that it is refused before the gateway is called", func(t *testing.T) {
 			fixture := newFixture(t)
 
-			_, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry)
+			_, err := fixture.service.ApplyEntry(fixture.ctx, scenario.entry, nil)
 
 			require.Equal(t, serviceerrors.CodeInvalidArgument, serviceerrors.CodeOf(err))
 			require.Empty(t, fixture.gateway.calls)
@@ -252,7 +255,7 @@ func TestSecretsAreReturnedRedacted(t *testing.T) {
 		fixture.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "params": map[string]any{"baseUrl": "http://old", "apiKey": "sk-model"}})
 
 		applied, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5",
-			Spec: map[string]any{"params": map[string]any{"baseUrl": "http://new", "apiKey": catalog.Redacted}}})
+			Spec: map[string]any{"params": map[string]any{"baseUrl": "http://new", "apiKey": catalog.Redacted}}}, nil)
 
 		require.NoError(t, err)
 		require.Equal(t, map[string]map[string]any{"gpt-5": {"name": "gpt-5", "params": map[string]any{"baseUrl": "http://new", "apiKey": "sk-model"}}}, fixture.gateway.values(catalog.KindModel))
@@ -269,7 +272,7 @@ func TestSecretsAreReturnedRedacted(t *testing.T) {
 		spec := entries[0].Spec.(map[string]any)
 		spec["servers"] = spec["servers"].([]any)[1:]
 
-		applied, err := fixture.service.ApplyEntry(fixture.ctx, entries[0])
+		applied, err := fixture.service.ApplyEntry(fixture.ctx, entries[0], nil)
 
 		require.NoError(t, err)
 		require.Equal(t, map[string]map[string]any{
@@ -281,7 +284,7 @@ func TestSecretsAreReturnedRedacted(t *testing.T) {
 	t.Run("Given a gateway without the model, when a model is applied with a redacted key, assert that it is refused and nothing is written", func(t *testing.T) {
 		fixture := newFixture(t)
 
-		_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"params": map[string]any{"apiKey": catalog.Redacted}}})
+		_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"params": map[string]any{"apiKey": catalog.Redacted}}}, nil)
 
 		require.Equal(t, serviceerrors.CodeInvalidArgument, serviceerrors.CodeOf(err))
 		require.Contains(t, serviceerrors.MessageOf(err), "spec.params.apiKey")
@@ -300,7 +303,7 @@ func TestSecretsAreReturnedRedacted(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.generatedKey = "sk-generated"
 
-			applied, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "ModelAPIKey", Spec: scenario.spec})
+			applied, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "ModelAPIKey", Spec: scenario.spec}, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, scenario.want, applied.Spec.(map[string]any)["key"])
@@ -319,14 +322,15 @@ func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 	}{
 		{name: "rejects the entry as invalid", failure: &catalog.Error{StatusCode: http.StatusUnprocessableEntity, Message: `unknown provider "openAi"`}, code: serviceerrors.CodeInvalidArgument, message: `Failed to apply catalog Model "gpt-5": unknown provider "openAi"`},
 		{name: "reports a clash with a file-owned entry", failure: &catalog.Error{StatusCode: http.StatusConflict, Message: "gpt-5 is owned by the config file"}, code: serviceerrors.CodeFailedPrecondition, message: `Failed to apply catalog Model "gpt-5": gpt-5 is owned by the config file`},
-		{name: "fails internally", failure: &catalog.Error{StatusCode: http.StatusInternalServerError, Message: "database is down"}, code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog Model "gpt-5": database is down`},
+		{name: "lacks something the entry needs", failure: &catalog.Error{StatusCode: http.StatusInternalServerError, Message: "environment variable not found"}, code: serviceerrors.CodeFailedPrecondition, message: `Failed to apply catalog Model "gpt-5": environment variable not found`},
+		{name: "is behind a proxy that cannot reach it", failure: &catalog.Error{StatusCode: http.StatusBadGateway, Message: "bad gateway"}, code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog Model "gpt-5": bad gateway`},
 		{name: "cannot be reached", failure: errors.New("dial tcp: connection refused"), code: serviceerrors.CodeUnavailable, message: `Failed to apply catalog Model "gpt-5": the gateway could not be reached`},
 	} {
 		t.Run("Given a gateway that "+scenario.name+", when a model is applied, assert that the caller gets the matching code and the gateway's text", func(t *testing.T) {
 			fixture := newFixture(t)
 			fixture.gateway.putFailure = fmt.Errorf("failed to apply gateway llm.model resources: %w", scenario.failure)
 
-			_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAi"}})
+			_, err := fixture.service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAi"}}, nil)
 
 			require.Equal(t, scenario.code, serviceerrors.CodeOf(err))
 			require.Equal(t, scenario.message, serviceerrors.MessageOf(err))
@@ -337,7 +341,7 @@ func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 	t.Run("Given a gateway without the model, when the model is deleted, assert that the caller is told it was not found", func(t *testing.T) {
 		fixture := newFixture(t)
 
-		err := fixture.service.DeleteEntry(fixture.ctx, "Model", "gpt-5")
+		err := fixture.service.DeleteEntry(fixture.ctx, "Model", "gpt-5", nil)
 
 		require.Equal(t, serviceerrors.CodeNotFound, serviceerrors.CodeOf(err))
 	})
@@ -354,22 +358,22 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 			return err
 		}},
 		{"a model is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAI"}})
+			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": "openAI"}}, nil)
 			return err
 		}},
 		{"a model is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.DeleteEntry(ctx, "Model", "gpt-5")
+			return s.DeleteEntry(ctx, "Model", "gpt-5", nil)
 		}},
 		{"MCP servers are listed", func(ctx context.Context, s *gatewaycatalog.Service) error {
 			_, err := s.ListEntries(ctx, "MCPServer")
 			return err
 		}},
 		{"an MCP server is applied", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "MCPServer", Name: "tools", Spec: map[string]any{"servers": []any{map[string]any{"name": "weather", "spec": map[string]any{}}}}})
+			_, err := s.ApplyEntry(ctx, catalog.Entry{Kind: "MCPServer", Name: "tools", Spec: map[string]any{"servers": []any{map[string]any{"name": "weather", "spec": map[string]any{}}}}}, nil)
 			return err
 		}},
 		{"an MCP server is deleted", func(ctx context.Context, s *gatewaycatalog.Service) error {
-			return s.DeleteEntry(ctx, "MCPServer", "tools")
+			return s.DeleteEntry(ctx, "MCPServer", "tools", nil)
 		}},
 	}
 	for _, operation := range operations {
@@ -416,9 +420,9 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 
 		_, err := service.ListEntries(fixture.ctx, "MCPServer")
 		require.NoError(t, err)
-		_, err = service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{}})
+		_, err = service.ApplyEntry(fixture.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{}}, nil)
 		require.NoError(t, err)
-		require.NoError(t, service.DeleteEntry(fixture.ctx, "Model", "gpt-5"))
+		require.NoError(t, service.DeleteEntry(fixture.ctx, "Model", "gpt-5", nil))
 
 		require.Equal(t, []string{
 			fmt.Sprintf("%s MCPServer", pkgauth.VerbList), fmt.Sprintf("%s Model gpt-5", pkgauth.VerbUpdate), fmt.Sprintf("%s Model gpt-5", pkgauth.VerbDelete),
@@ -432,6 +436,134 @@ func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 
 		require.Equal(t, serviceerrors.CodeUnauthenticated, serviceerrors.CodeOf(err))
 		require.Empty(t, fixture.gateway.calls)
+	})
+}
+
+func TestExpectedRevision(t *testing.T) {
+	expect := func(revision string) *string { return &revision }
+	model := func(provider string) catalog.Entry {
+		return catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: map[string]any{"provider": provider}}
+	}
+	server := func(host string) catalog.Entry {
+		return catalog.Entry{Kind: "MCPServer", Name: "tools", Spec: map[string]any{
+			"servers":  []any{map[string]any{"name": "weather", "spec": map[string]any{"mcp": map[string]any{"host": host}}}},
+			"policies": map[string]any{"authorization": map[string]any{"rules": []any{"true"}}},
+		}}
+	}
+	// revisionOf reads the entry as an editor would before changing it.
+	revisionOf := func(t *testing.T, f fixture, kind string) string {
+		t.Helper()
+		entries, err := f.service.ListEntries(f.ctx, kind)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.NotEmpty(t, entries[0].Revision)
+		return entries[0].Revision
+	}
+
+	for _, scenario := range []struct {
+		kind  string
+		entry func(string) catalog.Entry
+	}{{"Model", model}, {"MCPServer", server}} {
+		t.Run("Given a "+scenario.kind+" that was read, when it is applied and deleted with its revision, assert that both succeed", func(t *testing.T) {
+			f := newFixture(t)
+			_, err := f.service.ApplyEntry(f.ctx, scenario.entry("first"), expect(""))
+			require.NoError(t, err)
+
+			_, err = f.service.ApplyEntry(f.ctx, scenario.entry("second"), expect(revisionOf(t, f, scenario.kind)))
+			require.NoError(t, err)
+			entries, err := f.service.ListEntries(f.ctx, scenario.kind)
+			require.NoError(t, err)
+			require.True(t, holdsText(entries[0].Spec, "second"))
+
+			require.NoError(t, f.service.DeleteEntry(f.ctx, scenario.kind, scenario.entry("").Name, expect(entries[0].Revision)))
+			require.Empty(t, f.gateway.ids(catalog.KindModel))
+			require.Empty(t, f.gateway.ids(catalog.KindMCPTarget))
+		})
+
+		t.Run("Given a "+scenario.kind+" that changed after it was read, when it is applied or deleted with the old revision, assert that the newer entry stays", func(t *testing.T) {
+			f := newFixture(t)
+			_, err := f.service.ApplyEntry(f.ctx, scenario.entry("first"), nil)
+			require.NoError(t, err)
+			stale := revisionOf(t, f, scenario.kind)
+			_, err = f.service.ApplyEntry(f.ctx, scenario.entry("newer"), nil)
+			require.NoError(t, err)
+
+			_, err = f.service.ApplyEntry(f.ctx, scenario.entry("mine"), expect(stale))
+			require.Equal(t, serviceerrors.CodeAborted, serviceerrors.CodeOf(err))
+			err = f.service.DeleteEntry(f.ctx, scenario.kind, scenario.entry("").Name, expect(stale))
+			require.Equal(t, serviceerrors.CodeAborted, serviceerrors.CodeOf(err))
+
+			entries, err := f.service.ListEntries(f.ctx, scenario.kind)
+			require.NoError(t, err)
+			require.True(t, holdsText(entries[0].Spec, "newer"))
+		})
+
+		t.Run("Given a "+scenario.kind+" that exists, when one with its name is applied as new, assert that it is refused and nothing is written", func(t *testing.T) {
+			f := newFixture(t)
+			_, err := f.service.ApplyEntry(f.ctx, scenario.entry("first"), nil)
+			require.NoError(t, err)
+			before := revisionOf(t, f, scenario.kind)
+
+			_, err = f.service.ApplyEntry(f.ctx, scenario.entry("second"), expect(""))
+
+			require.Equal(t, serviceerrors.CodeAlreadyExists, serviceerrors.CodeOf(err))
+			require.Equal(t, before, revisionOf(t, f, scenario.kind))
+		})
+
+		t.Run("Given a "+scenario.kind+" that was deleted after it was read, when it is applied with its revision, assert that it is not created again", func(t *testing.T) {
+			f := newFixture(t)
+
+			_, err := f.service.ApplyEntry(f.ctx, scenario.entry("mine"), expect("1"))
+
+			require.Equal(t, serviceerrors.CodeAborted, serviceerrors.CodeOf(err))
+			require.Empty(t, f.gateway.ids(catalog.KindModel))
+			require.Empty(t, f.gateway.ids(catalog.KindMCPTarget))
+		})
+	}
+
+	t.Run("Given an MCPServer that was read, when only one of its policies changes, assert that its revision changes", func(t *testing.T) {
+		f := newFixture(t)
+		_, err := f.service.ApplyEntry(f.ctx, server("host"), nil)
+		require.NoError(t, err)
+		before := revisionOf(t, f, "MCPServer")
+
+		f.gateway.storeID(catalog.KindMCPPolicy, "/tools/mcp:authorization", "database", map[string]any{"rules": []any{"false"}})
+
+		require.NotEqual(t, before, revisionOf(t, f, "MCPServer"))
+	})
+
+	t.Run("Given a model another writer changes between kagent's check and its write, when it is applied with its revision, assert that the gateway's refusal is reported as a change", func(t *testing.T) {
+		f := newFixture(t)
+		f.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
+		f.gateway.beforeWrite = func() {
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "provider": "newer"})
+		}
+
+		_, err := f.service.ApplyEntry(f.ctx, model("mine"), expect("1"))
+
+		require.Equal(t, serviceerrors.CodeAborted, serviceerrors.CodeOf(err))
+		require.Equal(t, "newer", f.gateway.values(catalog.KindModel)["gpt-5"]["provider"])
+	})
+
+	t.Run("Given a model another writer creates between kagent's check and its write, when one with its name is applied as new, assert that the caller is told it exists", func(t *testing.T) {
+		f := newFixture(t)
+		f.gateway.beforeWrite = func() {
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "provider": "newer"})
+		}
+
+		_, err := f.service.ApplyEntry(f.ctx, model("mine"), expect(""))
+
+		require.Equal(t, serviceerrors.CodeAlreadyExists, serviceerrors.CodeOf(err))
+		require.Equal(t, "newer", f.gateway.values(catalog.KindModel)["gpt-5"]["provider"])
+	})
+
+	t.Run("Given a model whose gateway id is not its name, when it is deleted with its revision, assert that the model is found and deleted", func(t *testing.T) {
+		f := newFixture(t)
+		f.gateway.storeID(catalog.KindModel, "model_01", "database", map[string]any{"id": "model_01", "name": "gpt-5"})
+
+		require.NoError(t, f.service.DeleteEntry(f.ctx, "Model", "gpt-5", expect("1")))
+
+		require.Empty(t, f.gateway.ids(catalog.KindModel))
 	})
 }
 
@@ -455,8 +587,20 @@ func (f fixture) applyMCPServer(t *testing.T, server catalog.MCPServer) error {
 	t.Helper()
 	entry, err := server.Entry()
 	require.NoError(t, err)
-	_, err = f.service.ApplyEntry(f.ctx, entry)
+	_, err = f.service.ApplyEntry(f.ctx, entry, nil)
 	return err
+}
+
+// clearMCPServerRevisions checks that each MCPServer has a revision and removes it. Its
+// text is opaque; TestExpectedRevision covers when it changes.
+func clearMCPServerRevisions(t *testing.T, entries []catalog.Entry) {
+	t.Helper()
+	for i := range entries {
+		if entries[i].Kind == catalog.MCPServerKind {
+			require.NotEmpty(t, entries[i].Revision)
+			entries[i].Revision = ""
+		}
+	}
 }
 
 // recordingAuthorizer admits every call and keeps what it was asked.
@@ -481,6 +625,8 @@ type fakeGateway struct {
 	putFailure error
 	// generatedKey is the key a new llm.apiKey without one gets.
 	generatedKey string
+	// beforeWrite runs just before a revision is checked, as another writer could.
+	beforeWrite func()
 }
 
 var _ gatewaycatalog.Gateway = (*fakeGateway)(nil)
@@ -509,7 +655,8 @@ func (g *fakeGateway) storeID(kind, id, source string, value any) catalog.Resour
 	if g.resources[kind] == nil {
 		g.resources[kind] = map[string]catalog.Resource{}
 	}
-	resource := catalog.Resource{Kind: kind, ID: id, Value: value, Source: source, Revision: "1"}
+	revision, _ := strconv.Atoi(g.resources[kind][id].Revision)
+	resource := catalog.Resource{Kind: kind, ID: id, Value: value, Source: source, Revision: strconv.Itoa(revision + 1)}
 	g.resources[kind][id] = resource
 	return resource
 }
@@ -561,13 +708,45 @@ func (g *fakeGateway) Put(_ context.Context, kind string, values []any) ([]catal
 	return stored, nil
 }
 
-func (g *fakeGateway) PutID(_ context.Context, kind, id string, value any) ([]catalog.Resource, error) {
+func (g *fakeGateway) Create(ctx context.Context, kind string, value any) ([]catalog.Resource, error) {
+	if g.beforeWrite != nil {
+		g.beforeWrite()
+	}
+	if id := resourceID(kind, value.(map[string]any)); g.has(kind, id) {
+		return nil, &catalog.Error{StatusCode: http.StatusConflict, Message: id + " already exists"}
+	}
+	return g.Put(ctx, kind, []any{value})
+}
+
+func (g *fakeGateway) has(kind, id string) bool {
+	_, found := g.resources[kind][id]
+	return found
+}
+
+// ensureRevision refuses a write that depends on another revision, as the gateway does.
+func (g *fakeGateway) ensureRevision(kind, id, revision string) error {
+	if g.beforeWrite != nil {
+		g.beforeWrite()
+	}
+	if revision != "" && g.resources[kind][id].Revision != revision {
+		return &catalog.Error{StatusCode: http.StatusPreconditionFailed, Message: id + " was modified concurrently"}
+	}
+	return nil
+}
+
+func (g *fakeGateway) PutID(_ context.Context, kind, id, revision string, value any) ([]catalog.Resource, error) {
 	g.calls = append(g.calls, "PUT "+kind+" "+id)
+	if err := g.ensureRevision(kind, id, revision); err != nil {
+		return nil, err
+	}
 	return []catalog.Resource{g.storeID(kind, id, "database", value)}, nil
 }
 
-func (g *fakeGateway) Delete(_ context.Context, kind, id string) error {
+func (g *fakeGateway) Delete(_ context.Context, kind, id, revision string) error {
 	g.calls = append(g.calls, "DELETE "+kind+" "+id)
+	if err := g.ensureRevision(kind, id, revision); err != nil {
+		return err
+	}
 	resource, found := g.resources[kind][id]
 	if !found {
 		return &catalog.Error{StatusCode: http.StatusNotFound, Message: id + " not found"}

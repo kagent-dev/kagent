@@ -18,9 +18,10 @@ import (
 // Gateway is the gateway's configuration API.
 type Gateway interface {
 	List(ctx context.Context, kind string) ([]catalog.Resource, error)
+	Create(ctx context.Context, kind string, value any) ([]catalog.Resource, error)
 	Put(ctx context.Context, kind string, values []any) ([]catalog.Resource, error)
-	PutID(ctx context.Context, kind, id string, value any) ([]catalog.Resource, error)
-	Delete(ctx context.Context, kind, id string) error
+	PutID(ctx context.Context, kind, id, revision string, value any) ([]catalog.Resource, error)
+	Delete(ctx context.Context, kind, id, revision string) error
 }
 
 var _ Gateway = (*catalog.Client)(nil)
@@ -79,10 +80,19 @@ func listEntries(ctx context.Context, gateway Gateway, kind, gatewayKind string)
 // applied. A redacted secret keeps its stored value. The gateway names a new
 // ModelAPIKey. Secrets are redacted in the result, except a key the gateway generated:
 // this is the only time it can be read.
-func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog.Entry, error) {
+//
+// When expected is set, the entry must still have that revision, or not exist when it
+// is empty.
+func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry, expected *string) (*catalog.Entry, error) {
 	gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbUpdate, entry.Kind, entry.Name)
 	if err != nil {
 		return nil, err
+	}
+	var replaced catalog.Resource
+	if expected != nil {
+		if replaced, err = checkRevision(ctx, gateway, gatewayKind, entry.Kind, entry.Name, *expected); err != nil {
+			return nil, err
+		}
 	}
 	if catalog.HoldsRedacted(entry.Spec) {
 		if entry, err = restoreSecrets(ctx, gateway, gatewayKind, entry); err != nil {
@@ -109,10 +119,23 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog
 		return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
 	}
 	var stored []catalog.Resource
-	if id == "" {
+	switch {
+	case replaced.ID != "":
+		stored, err = gateway.PutID(ctx, gatewayKind, replaced.ID, replaced.Revision, value)
+	case id != "":
+		stored, err = gateway.PutID(ctx, gatewayKind, id, "", value)
+	case expected != nil:
+		stored, err = gateway.Create(ctx, gatewayKind, value)
+		if catalog.StatusCode(err) == http.StatusConflict { // created since the check above
+			return nil, serviceerrors.NewAlreadyExists(fmt.Sprintf("The catalog already has a %s named %q", entry.Kind, entry.Name), err)
+		}
+	default:
 		stored, err = gateway.Put(ctx, gatewayKind, []any{value})
-	} else {
-		stored, err = gateway.PutID(ctx, gatewayKind, id, value)
+	}
+	if refusal := (*catalog.Error)(nil); errors.As(err, &refusal) && refusal.StatusCode == http.StatusInternalServerError {
+		// The gateway also answers 500 when the entry needs something it lacks, such as
+		// an environment variable, so this is not reported as an unreachable gateway.
+		return nil, serviceerrors.NewFailedPrecondition(fmt.Sprintf("Failed to apply catalog %s %q: %s", entry.Kind, entry.Name, refusal.Message), err)
 	}
 	if err != nil {
 		return nil, gatewayError(fmt.Sprintf("apply catalog %s %q", entry.Kind, entry.Name), err)
@@ -126,6 +149,42 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry) (*catalog
 		applied = catalog.RedactSecrets(applied)
 	}
 	return &applied, nil
+}
+
+// checkRevision fails unless the entry has the expected revision, or does not exist when
+// that is empty. It returns the gateway's resource behind the entry, whose revision the
+// write must repeat; an MCPServer has several, so it returns none for one.
+func checkRevision(ctx context.Context, gateway Gateway, gatewayKind, kind, name, expected string) (catalog.Resource, error) {
+	var resource catalog.Resource
+	var revision string
+	found := false
+	if kind == catalog.MCPServerKind {
+		servers, err := listMCPServers(ctx, gateway)
+		if err != nil {
+			return resource, err
+		}
+		for _, server := range servers {
+			if server.Name == name {
+				found, revision = true, server.Revision
+			}
+		}
+	} else {
+		resources, err := gateway.List(ctx, gatewayKind)
+		if err != nil {
+			return resource, gatewayError(fmt.Sprintf("read catalog %s %q", kind, name), err)
+		}
+		resource, found = catalog.FindResource(kind, name, resources)
+		revision = resource.Revision
+	}
+	switch {
+	case expected == "" && found:
+		return resource, serviceerrors.NewAlreadyExists(fmt.Sprintf("The catalog already has a %s named %q", kind, name), nil)
+	case expected != "" && !found:
+		return resource, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q was deleted since it was read", kind, name), nil)
+	case expected != revision:
+		return resource, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q changed since it was read", kind, name), nil)
+	}
+	return resource, nil
 }
 
 // restoreSecrets fills the entry's redacted secrets from the entry it replaces.
@@ -152,16 +211,24 @@ func generatesKey(entry catalog.Entry) bool {
 	return entry.Kind == "ModelAPIKey" && spec["key"] == nil && spec["keyHash"] == nil
 }
 
-func (s *Service) DeleteEntry(ctx context.Context, kind, name string) error {
+// DeleteEntry deletes the entry. When expected is set, the entry must still have that
+// revision.
+func (s *Service) DeleteEntry(ctx context.Context, kind, name string, expected *string) error {
 	gateway, gatewayKind, err := s.authorizedEntry(ctx, auth.VerbDelete, kind, name)
 	if err != nil {
 		return err
 	}
+	// The gateway's id of an entry is its name, unless a model sets another.
+	target := catalog.Resource{ID: name}
+	if expected != nil {
+		if target, err = checkRevision(ctx, gateway, gatewayKind, kind, name, *expected); err != nil {
+			return err
+		}
+	}
 	if kind == catalog.MCPServerKind {
 		return deleteMCPServer(ctx, gateway, name)
 	}
-	// The gateway's id of every other kind of entry is its name.
-	return gatewayError(fmt.Sprintf("delete catalog %s %q", kind, name), gateway.Delete(ctx, gatewayKind, name))
+	return gatewayError(fmt.Sprintf("delete catalog %s %q", kind, name), gateway.Delete(ctx, gatewayKind, target.ID, target.Revision))
 }
 
 // authorizedEntry returns the gateway, and its kind for the entry's, for a caller that
@@ -221,7 +288,7 @@ func applyMCPServer(ctx context.Context, gateway Gateway, server catalog.MCPServ
 		return gatewayError(action, err)
 	}
 	for _, name := range slices.Sorted(maps.Keys(server.Policies)) {
-		if _, err := gateway.PutID(ctx, catalog.KindMCPPolicy, catalog.PolicyID(server.Name, name), server.Policies[name]); err != nil {
+		if _, err := gateway.PutID(ctx, catalog.KindMCPPolicy, catalog.PolicyID(server.Name, name), "", server.Policies[name]); err != nil {
 			return gatewayError(action, err)
 		}
 	}
@@ -238,7 +305,7 @@ func applyMCPServer(ctx context.Context, gateway Gateway, server catalog.MCPServ
 		if listed[catalog.ResourceName(target)] {
 			continue
 		}
-		if err := gateway.Delete(ctx, catalog.KindMCPTarget, target.ID); err != nil {
+		if err := gateway.Delete(ctx, catalog.KindMCPTarget, target.ID, ""); err != nil {
 			return gatewayError(action, err)
 		}
 	}
@@ -254,7 +321,7 @@ func applyMCPServer(ctx context.Context, gateway Gateway, server catalog.MCPServ
 		if _, listed := server.Policies[name]; listed {
 			continue
 		}
-		if err := gateway.Delete(ctx, catalog.KindMCPPolicy, policy.ID); err != nil {
+		if err := gateway.Delete(ctx, catalog.KindMCPPolicy, policy.ID, ""); err != nil {
 			return gatewayError(action, err)
 		}
 	}
@@ -270,7 +337,7 @@ func deleteMCPServer(ctx context.Context, gateway Gateway, name string) error {
 	}
 	targets := catalog.EntryTargets(name, existing)
 	for _, target := range targets {
-		if err := gateway.Delete(ctx, catalog.KindMCPTarget, target.ID); err != nil {
+		if err := gateway.Delete(ctx, catalog.KindMCPTarget, target.ID, ""); err != nil {
 			return gatewayError(action, err)
 		}
 	}
@@ -285,7 +352,7 @@ func deleteMCPServer(ctx context.Context, gateway Gateway, name string) error {
 	}
 	policies := catalog.EntryPolicies(name, resources)
 	for _, policy := range policies {
-		if err := gateway.Delete(ctx, catalog.KindMCPPolicy, policy.ID); err != nil {
+		if err := gateway.Delete(ctx, catalog.KindMCPPolicy, policy.ID, ""); err != nil {
 			return gatewayError(action, err)
 		}
 	}
@@ -297,7 +364,7 @@ func deleteMCPServer(ctx context.Context, gateway Gateway, name string) error {
 
 // deleteSettings deletes the entry's settings and reports whether it had any.
 func deleteSettings(ctx context.Context, gateway Gateway, entry string) (bool, error) {
-	err := gateway.Delete(ctx, catalog.KindMCPSettings, catalog.SettingsID(entry))
+	err := gateway.Delete(ctx, catalog.KindMCPSettings, catalog.SettingsID(entry), "")
 	if catalog.StatusCode(err) == http.StatusNotFound {
 		return false, nil
 	}
@@ -339,6 +406,8 @@ func gatewayError(action string, err error) error {
 		return serviceerrors.NewInvalidArgument(message, err)
 	case http.StatusNotFound:
 		return serviceerrors.NewNotFound(message, err)
+	case http.StatusPreconditionFailed:
+		return serviceerrors.NewAborted(message, err)
 	case http.StatusConflict:
 		return serviceerrors.NewFailedPrecondition(message, err)
 	}

@@ -1,6 +1,7 @@
 package gatewaycatalog
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"io"
@@ -69,7 +70,7 @@ func TestClientPutsAResourceByID(t *testing.T) {
 		gateway := newFakeGateway(t)
 		gateway.respond(http.StatusOK, `{"resources":[{"kind":"mcp.policy","id":"/tools/mcp:localRateLimit","value":[{"maxTokens":1}],"source":"database","revision":3}]}`)
 
-		stored, err := gateway.client().PutID(t.Context(), KindMCPPolicy, "/tools/mcp:localRateLimit", []any{map[string]any{"maxTokens": 1}})
+		stored, err := gateway.client().PutID(t.Context(), KindMCPPolicy, "/tools/mcp:localRateLimit", "", []any{map[string]any{"maxTokens": 1}})
 
 		require.NoError(t, err)
 		require.Equal(t, []Resource{{Kind: KindMCPPolicy, ID: "/tools/mcp:localRateLimit", Value: []any{map[string]any{"maxTokens": 1.0}}, Source: "database", Revision: "3"}}, stored)
@@ -82,11 +83,53 @@ func TestClientPutsAResourceByID(t *testing.T) {
 	t.Run("Given a policy without an id, when it is put, assert that no request reaches the kind's collection", func(t *testing.T) {
 		gateway := newFakeGateway(t)
 
-		_, err := gateway.client().PutID(t.Context(), KindModelPolicy, "", map[string]any{})
+		_, err := gateway.client().PutID(t.Context(), KindModelPolicy, "", "", map[string]any{})
 
 		require.ErrorContains(t, err, "has no id")
 		require.Empty(t, gateway.requests)
 	})
+}
+
+func TestClientSendsWritePreconditions(t *testing.T) {
+	model := map[string]any{"name": "gpt-5"}
+	for _, scenario := range []struct {
+		name    string
+		write   func(context.Context, *Client) error
+		match   string
+		noMatch string
+	}{
+		{name: "a model is created", noMatch: "*", write: func(ctx context.Context, c *Client) error {
+			_, err := c.Create(ctx, KindModel, model)
+			return err
+		}},
+		{name: "a model is replaced at a revision", match: "7", write: func(ctx context.Context, c *Client) error {
+			_, err := c.PutID(ctx, KindModel, "gpt-5", "7", model)
+			return err
+		}},
+		{name: "a model is deleted at a revision", match: "7", write: func(ctx context.Context, c *Client) error {
+			return c.Delete(ctx, KindModel, "gpt-5", "7")
+		}},
+		{name: "a model is replaced at any revision", write: func(ctx context.Context, c *Client) error {
+			_, err := c.PutID(ctx, KindModel, "gpt-5", "", model)
+			return err
+		}},
+	} {
+		t.Run("Given a gateway, when "+scenario.name+", assert that the request carries only that precondition", func(t *testing.T) {
+			var headers http.Header
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				headers = r.Header
+				_, _ = w.Write([]byte(`{"resources":[]}`))
+			}))
+			t.Cleanup(server.Close)
+			client, err := NewClient(server.URL, nil, time.Minute)
+			require.NoError(t, err)
+
+			require.NoError(t, scenario.write(t.Context(), client))
+
+			require.Equal(t, scenario.match, headers.Get("If-Match"))
+			require.Equal(t, scenario.noMatch, headers.Get("If-None-Match"))
+		})
+	}
 }
 
 func TestClientDeletesResourcesByID(t *testing.T) {
@@ -104,7 +147,7 @@ func TestClientDeletesResourcesByID(t *testing.T) {
 			gateway := newFakeGateway(t)
 			gateway.respond(http.StatusNoContent, "")
 
-			err := gateway.client().Delete(t.Context(), scenario.kind, scenario.id)
+			err := gateway.client().Delete(t.Context(), scenario.kind, scenario.id, "")
 
 			require.NoError(t, err)
 			require.Equal(t, []recordedRequest{{Method: http.MethodDelete, URI: scenario.uri}}, gateway.requests)
@@ -114,7 +157,7 @@ func TestClientDeletesResourcesByID(t *testing.T) {
 	t.Run("Given a resource without an id, when it is deleted, assert that no request reaches the kind's collection", func(t *testing.T) {
 		gateway := newFakeGateway(t)
 
-		err := gateway.client().Delete(t.Context(), KindMCPTarget, "")
+		err := gateway.client().Delete(t.Context(), KindMCPTarget, "", "")
 
 		require.ErrorContains(t, err, "has no id")
 		require.Empty(t, gateway.requests)
@@ -262,7 +305,7 @@ func TestNewClientRequiresAnHTTPBaseURL(t *testing.T) {
 		client, err := NewClient(gateway.server.URL+"/admin/", nil, time.Second)
 		require.NoError(t, err)
 
-		require.NoError(t, client.Delete(t.Context(), KindMCPTarget, "/tools/mcp:weather"))
+		require.NoError(t, client.Delete(t.Context(), KindMCPTarget, "/tools/mcp:weather", ""))
 
 		require.Equal(t, "/admin/api/config/resources/mcp.target/%2Ftools%2Fmcp:weather", gateway.requests[0].URI)
 	})

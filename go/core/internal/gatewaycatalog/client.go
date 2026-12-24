@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -113,7 +114,7 @@ func NewClient(baseURL string, tlsConfig *tls.Config, timeout time.Duration) (*C
 
 // List returns every resource of a kind, from the gateway's file and its database.
 func (c *Client) List(ctx context.Context, kind string) ([]Resource, error) {
-	body, err := c.do(ctx, http.MethodGet, c.resourceURL(kind, ""), nil)
+	body, err := c.do(ctx, http.MethodGet, c.resourceURL(kind, ""), nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list gateway %s resources: %w", kind, err)
 	}
@@ -122,6 +123,12 @@ func (c *Client) List(ctx context.Context, kind string) ([]Resource, error) {
 		return nil, fmt.Errorf("failed to decode gateway %s resources: %w", kind, err)
 	}
 	return resources, nil
+}
+
+// Create creates value as a resource of the kind. It fails with a conflict when the
+// resource exists.
+func (c *Client) Create(ctx context.Context, kind string, value any) ([]Resource, error) {
+	return c.put(ctx, kind, "", wireValueList{Resources: []wireValue{{Value: value}}}, http.Header{"If-None-Match": {"*"}})
 }
 
 // Put creates each value as a resource of the kind, or replaces the resource with
@@ -133,25 +140,34 @@ func (c *Client) Put(ctx context.Context, kind string, values []any) ([]Resource
 	for _, value := range values {
 		list.Resources = append(list.Resources, wireValue{Value: value})
 	}
-	return c.put(ctx, kind, "", list)
+	return c.put(ctx, kind, "", list, nil)
 }
 
 // PutID replaces the resource with the id. It also creates a policy, whose id the
-// gateway cannot take from the value; any other kind must exist.
-func (c *Client) PutID(ctx context.Context, kind, id string, value any) ([]Resource, error) {
+// gateway cannot take from the value; any other kind must exist. When revision is set
+// and is not the resource's, the gateway refuses with a failed precondition.
+func (c *Client) PutID(ctx context.Context, kind, id, revision string, value any) ([]Resource, error) {
 	if id == "" {
 		// Without an id the request would address the kind's whole collection.
 		return nil, fmt.Errorf("failed to apply gateway %s resource: the resource has no id", kind)
 	}
-	return c.put(ctx, kind, id, wireValue{Value: value})
+	return c.put(ctx, kind, id, wireValue{Value: value}, ifMatch(revision))
 }
 
-func (c *Client) put(ctx context.Context, kind, id string, request any) ([]Resource, error) {
+// ifMatch makes a write depend on the revision, when there is one.
+func ifMatch(revision string) http.Header {
+	if revision == "" {
+		return nil
+	}
+	return http.Header{"If-Match": {revision}}
+}
+
+func (c *Client) put(ctx context.Context, kind, id string, request any, precondition http.Header) ([]Resource, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode gateway %s resources: %w", kind, err)
 	}
-	response, err := c.do(ctx, http.MethodPut, c.resourceURL(kind, id), body)
+	response, err := c.do(ctx, http.MethodPut, c.resourceURL(kind, id), body, precondition)
 	if err != nil {
 		return nil, fmt.Errorf("failed to apply gateway %s resources: %w", kind, err)
 	}
@@ -162,13 +178,14 @@ func (c *Client) put(ctx context.Context, kind, id string, request any) ([]Resou
 	return resources, nil
 }
 
-// Delete removes one resource by the id the gateway listed it with.
-func (c *Client) Delete(ctx context.Context, kind, id string) error {
+// Delete removes one resource by the id the gateway listed it with. It treats revision
+// as PutID does.
+func (c *Client) Delete(ctx context.Context, kind, id, revision string) error {
 	if id == "" {
 		// Without an id the request would address the kind's whole collection.
 		return fmt.Errorf("failed to delete gateway %s resource: the resource has no id", kind)
 	}
-	if _, err := c.do(ctx, http.MethodDelete, c.resourceURL(kind, id), nil); err != nil {
+	if _, err := c.do(ctx, http.MethodDelete, c.resourceURL(kind, id), nil, ifMatch(revision)); err != nil {
 		return fmt.Errorf("failed to delete gateway %s resource %s: %w", kind, id, err)
 	}
 	return nil
@@ -194,10 +211,10 @@ func (c *Client) resourceURL(kind, id string) string {
 // do sends a request, and sends it again while the gateway answers with a
 // conflict. The status does not tell a lost race from a clash with an entry of the
 // gateway's file, so a clash is reported only after the last attempt.
-func (c *Client) do(ctx context.Context, method, address string, body []byte) ([]byte, error) {
+func (c *Client) do(ctx context.Context, method, address string, body []byte, precondition http.Header) ([]byte, error) {
 	backoff := conflictBackoff
 	for {
-		data, err := c.send(ctx, method, address, body)
+		data, err := c.send(ctx, method, address, body, precondition)
 		if StatusCode(err) != http.StatusConflict || backoff.Steps <= 1 {
 			return data, err
 		}
@@ -209,11 +226,12 @@ func (c *Client) do(ctx context.Context, method, address string, body []byte) ([
 	}
 }
 
-func (c *Client) send(ctx context.Context, method, address string, body []byte) ([]byte, error) {
+func (c *Client) send(ctx context.Context, method, address string, body []byte, precondition http.Header) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(request.Header, precondition)
 	request.Header.Set("Accept", "application/json")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")

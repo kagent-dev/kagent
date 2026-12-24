@@ -34,7 +34,7 @@ func (s *catalogServer) ListCatalogResources(ctx context.Context, request *apiv1
 
 func (s *catalogServer) ApplyCatalogResource(ctx context.Context, request *apiv1.ApplyCatalogResourceRequest) (*apiv1.ApplyCatalogResourceResponse, error) {
 	resource := request.GetResource()
-	stored, err := s.service.ApplyEntry(ctx, gatewaycatalog.Entry{Kind: resource.GetKind(), Name: resource.GetName(), Spec: resource.GetSpec().AsInterface()})
+	stored, err := s.service.ApplyEntry(ctx, gatewaycatalog.Entry{Kind: resource.GetKind(), Name: resource.GetName(), Spec: resource.GetSpec().AsInterface()}, request.ExpectedRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (s *catalogServer) ApplyCatalogResource(ctx context.Context, request *apiv1
 }
 
 func (s *catalogServer) DeleteCatalogResource(ctx context.Context, request *apiv1.DeleteCatalogResourceRequest) (*apiv1.DeleteCatalogResourceResponse, error) {
-	if err := s.service.DeleteEntry(ctx, request.GetKind(), request.GetName()); err != nil {
+	if err := s.service.DeleteEntry(ctx, request.GetKind(), request.GetName(), request.ExpectedRevision); err != nil {
 		return nil, err
 	}
 	return &apiv1.DeleteCatalogResourceResponse{}, nil

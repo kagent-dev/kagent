@@ -47,7 +47,8 @@ type CatalogResource struct {
 	// Output only. Where the gateway keeps the entry: "file" or "database".
 	// Not set for an MCPServer, whose servers can differ.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	// Output only. The gateway's revision of the entry, when it reports one.
+	// Output only. Changes whenever the entry does. An entry of the gateway's file has
+	// none, and neither does an MCPServer in the response to its apply.
 	Revision      string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -208,10 +209,18 @@ func (x *ListCatalogResourcesResponse) GetResources() []*CatalogResource {
 }
 
 type ApplyCatalogResourceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Resource      *CatalogResource       `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Resource *CatalogResource       `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
+	// The revision of the entry this one was edited from. The call fails with ABORTED
+	// when the entry has changed since, or was deleted. Empty means that the entry must
+	// not exist yet: the call fails with ALREADY_EXISTS when it does. When not set, the
+	// entry is created or replaced whatever it holds.
+	// The gateway checks it together with the write, except for a new policy and for an
+	// MCPServer, which is several gateway resources: kagent checks those just before it
+	// writes them.
+	ExpectedRevision *string `protobuf:"bytes,2,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ApplyCatalogResourceRequest) Reset() {
@@ -249,6 +258,13 @@ func (x *ApplyCatalogResourceRequest) GetResource() *CatalogResource {
 		return x.Resource
 	}
 	return nil
+}
+
+func (x *ApplyCatalogResourceRequest) GetExpectedRevision() string {
+	if x != nil && x.ExpectedRevision != nil {
+		return *x.ExpectedRevision
+	}
+	return ""
 }
 
 type ApplyCatalogResourceResponse struct {
@@ -298,11 +314,14 @@ func (x *ApplyCatalogResourceResponse) GetResource() *CatalogResource {
 }
 
 type DeleteCatalogResourceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The revision the caller read. The call fails with ABORTED when the entry has
+	// changed since. When not set, the entry is deleted whatever it holds.
+	ExpectedRevision *string `protobuf:"bytes,3,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DeleteCatalogResourceRequest) Reset() {
@@ -345,6 +364,13 @@ func (x *DeleteCatalogResourceRequest) GetKind() string {
 func (x *DeleteCatalogResourceRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *DeleteCatalogResourceRequest) GetExpectedRevision() string {
+	if x != nil && x.ExpectedRevision != nil {
+		return *x.ExpectedRevision
 	}
 	return ""
 }
@@ -404,18 +430,22 @@ const file_kagent_api_v1_catalog_proto_rawDesc = "" +
 	"\x1bListCatalogResourcesRequest\x12\x84\x01\n" +
 	"\x04kind\x18\x01 \x01(\tBp\xbaHm\xd8\x01\x01rhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\"\\\n" +
 	"\x1cListCatalogResourcesResponse\x12<\n" +
-	"\tresources\x18\x01 \x03(\v2\x1e.kagent.api.v1.CatalogResourceR\tresources\"a\n" +
+	"\tresources\x18\x01 \x03(\v2\x1e.kagent.api.v1.CatalogResourceR\tresources\"\xb2\x01\n" +
 	"\x1bApplyCatalogResourceRequest\x12B\n" +
-	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceB\x06\xbaH\x03\xc8\x01\x01R\bresource\"Z\n" +
+	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceB\x06\xbaH\x03\xc8\x01\x01R\bresource\x129\n" +
+	"\x11expected_revision\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x18@H\x00R\x10expectedRevision\x88\x01\x01B\x14\n" +
+	"\x12_expected_revision\"Z\n" +
 	"\x1cApplyCatalogResourceResponse\x12:\n" +
-	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xed\x05\n" +
+	"\bresource\x18\x01 \x01(\v2\x1e.kagent.api.v1.CatalogResourceR\bresource\"\xc0\x06\n" +
 	"\x1cDeleteCatalogResourceRequest\x12\x81\x01\n" +
 	"\x04kind\x18\x01 \x01(\tBm\xbaHjrhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1e\n" +
 	"\x04name\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x04name:\xa8\x04\xbaH\xa4\x04\x1a\x82\x01\n" +
+	"\xbaH\ar\x05\x10\x01\x18\xfd\x01R\x04name\x12;\n" +
+	"\x11expected_revision\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@H\x00R\x10expectedRevision\x88\x01\x01:\xa8\x04\xbaH\xa4\x04\x1a\x82\x01\n" +
 	"\"delete_catalog_resource.model_name\x12'a Model's name must not hold whitespace\x1a3this.kind != 'Model' || this.name.matches(r'^\\S+$')\x1a\xe4\x01\n" +
 	"'delete_catalog_resource.mcp_server_name\x12Wan MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'\x1a`this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')\x1a\xb5\x01\n" +
-	")delete_catalog_resource.one_server_policy\x12Ja policy of one MCP server is deleted by applying the MCPServer without it\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\x1f\n" +
+	")delete_catalog_resource.one_server_policy\x12Ja policy of one MCP server is deleted by applying the MCPServer without it\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')B\x14\n" +
+	"\x12_expected_revision\"\x1f\n" +
 	"\x1dDeleteCatalogResourceResponse2\xe6\x02\n" +
 	"\x0eCatalogService\x12o\n" +
 	"\x14ListCatalogResources\x12*.kagent.api.v1.ListCatalogResourcesRequest\x1a+.kagent.api.v1.ListCatalogResourcesResponse\x12o\n" +
@@ -468,6 +498,8 @@ func file_kagent_api_v1_catalog_proto_init() {
 	if File_kagent_api_v1_catalog_proto != nil {
 		return
 	}
+	file_kagent_api_v1_catalog_proto_msgTypes[3].OneofWrappers = []any{}
+	file_kagent_api_v1_catalog_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
