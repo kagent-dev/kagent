@@ -15,7 +15,10 @@ import (
 	"github.com/kagent-dev/kagent/go/core/cli/internal/connection"
 )
 
-const dashboardURL = "http://localhost:8082"
+const (
+	dashboardURL  = "http://localhost:8082"
+	uiServiceName = "kagent-ui"
+)
 
 // NewDashboardCmd constructs the kagent dashboard command.
 func NewDashboardCmd() *cobra.Command {
@@ -44,11 +47,35 @@ func openDashboard(ctx context.Context) error {
 	}
 }
 
+// checkUIService reports whether the kagent UI Service exists in namespace.
+// Only a NotFound response from kubectl means the UI is not installed; any
+// other kubectl failure is returned as that error.
+func checkUIService(ctx context.Context, namespace string) error {
+	get := exec.CommandContext(ctx, "kubectl", "-n", namespace, "get", "service", uiServiceName)
+	var stderr bytes.Buffer
+	get.Stderr = &stderr
+	if err := get.Run(); err != nil {
+		details := strings.TrimSpace(stderr.String())
+		if strings.Contains(details, "(NotFound)") && strings.Contains(details, fmt.Sprintf("services %q not found", uiServiceName)) {
+			return fmt.Errorf("the kagent UI is not installed in namespace %s: service %s not found", namespace, uiServiceName)
+		}
+		checkErr := fmt.Errorf("check for the kagent UI service: %w", err)
+		if details != "" {
+			checkErr = fmt.Errorf("%w: %s", checkErr, details)
+		}
+		return checkErr
+	}
+	return nil
+}
+
 func runDashboard(cmd *cobra.Command, namespace string) error {
 	ctx := cmd.Context()
+	if err := checkUIService(ctx, namespace); err != nil {
+		return err
+	}
 	forwardCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	forward := exec.CommandContext(forwardCtx, "kubectl", "-n", namespace, "port-forward", "service/kagent-ui", "8082:8080")
+	forward := exec.CommandContext(forwardCtx, "kubectl", "-n", namespace, "port-forward", "service/"+uiServiceName, "8082:8080")
 	var stderr bytes.Buffer
 	forward.Stderr = &stderr
 	stdout, err := forward.StdoutPipe()
