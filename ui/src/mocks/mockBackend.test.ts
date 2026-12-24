@@ -62,6 +62,8 @@ const INPUTS = {
   "scheduledRuns.executions": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000001" },
   "models.list": {},
   "catalog.list": { kind: "Model" },
+  "catalog.apply": { kind: "Model", name: "swept-catalog-model", spec: { provider: "openAI" }, expectedRevision: "" },
+  "catalog.delete": { kind: "Model", name: "meta/Llama-4", expectedRevision: "1" },
   "models.get": { namespace: "kagent", name: "default-model-config" },
   "models.create": {
     payload: { ref: "kagent/swept-model", spec: { model: "gpt-4.1", provider: "OpenAI" } },
@@ -355,7 +357,7 @@ describe("the fixture backend", () => {
   it("lists the catalog's entries of one kind, and reports a controller without a catalog as such", async () => {
     const servers = await invoke("catalog.list", { kind: "MCPServer" });
     expect(servers.configured).toBe(true);
-    expect(servers.entries.map((entry) => entry.name)).toEqual(["github"]);
+    expect(servers.entries.map((entry) => entry.name)).toEqual(["github", "docs"]);
     expect(servers.entries[0].spec).toMatchObject({ settings: { prefixMode: "always" } });
 
     const refuse = (code: Code) =>

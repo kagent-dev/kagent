@@ -3,15 +3,18 @@ import { Alert, Button, Descriptions, Skeleton, Space, Table, Tag, Typography } 
 import type { DescriptionsProps } from "antd";
 import { useTheme } from "@emotion/react";
 import type { LucideIcon } from "lucide-react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Copy, Pencil } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   catalogModelSummary,
   catalogServerPolicies,
   catalogServers,
   catalogSourceLabel,
   findCatalogModel,
+  isFileEntry,
   useCatalogMcpServers,
   useCatalogModels,
+  useInvalidateCatalog,
   virtualModelRouting,
   type ApiResource,
   type Catalog,
@@ -20,13 +23,16 @@ import {
   type VirtualModelTarget,
 } from "@/api";
 import { CatalogProviderLabel } from "@/components/catalog/CatalogProviderLabel";
+import { catalogDelete, FILE_ENTRY_REASON } from "@/components/catalog/catalogDelete";
+import { catalogCopyPath, catalogEditPath, catalogListPage } from "@/components/catalog/catalogPaths";
+import { CATALOG_KIND_LABELS, catalogYaml, REDACTED } from "@/components/catalog/catalogYaml";
 import { ReadError } from "@/components/common/ReadError";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { CodeBlock } from "@/components/conversation/CodeBlock";
-import { CATALOG_TAB } from "@/components/catalog/useCatalogTab";
 import { ReturnBackLink } from "@/components/form/BackLink";
 import { PageFrame } from "@/components/Structure/PageFrame";
+import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { backLinkState, useGoBack } from "@/router/backLink";
 import { buildPath, paths } from "@/router/routes";
@@ -43,7 +49,7 @@ const STRATEGIES: Record<string, string> = {
 const tags = (names: string[]): ReactNode =>
   names.length ? <Space size={4} wrap>{names.map((name) => <Tag key={name}>{name}</Tag>)}</Space> : "None";
 
-/** One catalog model, read-only. The address holds the name an Agent asks for, which a wildcard entry may serve. */
+/** One catalog model. The address holds the name an Agent asks for, which a wildcard entry may serve. */
 export function CatalogModelPage() {
   const { name = "" } = useParams<{ name: string }>();
   const location = useLocation();
@@ -58,7 +64,7 @@ export function CatalogModelPage() {
       icon={resourceIcons.model}
       catalog={catalog}
       entry={entry}
-      list={{ path: paths.models, label: "Models" }}
+      list={catalogListPage("Model")}
       items={[
         ...(entry && entry.name !== name ? [{ key: "entry", label: "Served by", children: entry.name }] : []),
         ...(model
@@ -101,7 +107,7 @@ export function CatalogModelPage() {
   );
 }
 
-/** One catalog MCP server, read-only. */
+/** One catalog MCP server. */
 export function CatalogMcpServerPage() {
   const { name = "" } = useParams<{ name: string }>();
   const catalog = useCatalogMcpServers();
@@ -113,7 +119,7 @@ export function CatalogMcpServerPage() {
       icon={resourceIcons.mcpServer}
       catalog={catalog}
       entry={entry}
-      list={{ path: paths.mcpServers, label: "MCP servers" }}
+      list={catalogListPage("MCPServer")}
       items={entry ? [{ key: "policies", label: "Policies", children: tags(catalogServerPolicies(entry)) }] : []}
     >
       {entry ? (
@@ -142,13 +148,15 @@ function EntryPage({ name, kind, icon, catalog, entry, list, items, children }: 
   catalog: ApiResource<Catalog>;
   entry: CatalogEntry | undefined;
   /** The page whose catalog tab lists the entry. */
-  list: { path: string; label: string };
+  list: { to: string; label: string };
   items: NonNullable<DescriptionsProps["items"]>;
   children: ReactNode;
 }) {
   const theme = useTheme();
-  const listTo = `${list.path}?tab=${CATALOG_TAB}`;
-  const back = useGoBack({ to: listTo, label: list.label });
+  const navigate = useNavigate();
+  const invalidate = useInvalidateCatalog();
+  const back = useGoBack(list);
+  const locked = entry !== undefined && isFileEntry(entry);
   const configured = catalog.data?.configured;
   return (
     <>
@@ -157,7 +165,36 @@ function EntryPage({ name, kind, icon, catalog, entry, list, items, children }: 
         title={name}
         kind={kind}
         icon={icon}
-        actions={<RefreshButton onRefresh={catalog.refresh} what="Catalog" loading={catalog.isLoading} iconOnly />}
+        actions={
+          <Space size={8}>
+            {entry && !catalog.error ? (
+              <>
+                {locked ? null : (
+                  <DeleteResourceButton
+                    kind={CATALOG_KIND_LABELS[entry.kind]}
+                    name={entry.name}
+                    outlined
+                    label="Delete"
+                    {...catalogDelete(entry)}
+                    onDeleted={async () => {
+                      await invalidate().catch(() => {});
+                      await navigate(list.to);
+                    }}
+                  />
+                )}
+                <Link to={catalogCopyPath(entry)}>
+                  <Button icon={<Copy size={14} />} data-testid="catalog-entry-copy">Copy</Button>
+                </Link>
+                {locked ? null : (
+                  <Link to={catalogEditPath(entry)}>
+                    <Button type="primary" icon={<Pencil size={14} />} data-testid="catalog-entry-edit">Edit</Button>
+                  </Link>
+                )}
+              </>
+            ) : null}
+            <RefreshButton onRefresh={catalog.refresh} what="Catalog" loading={catalog.isLoading} iconOnly />
+          </Space>
+        }
       >
         <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
           {catalog.error ? (
@@ -170,7 +207,7 @@ function EntryPage({ name, kind, icon, catalog, entry, list, items, children }: 
               title={configured ? `"${name}" is not in the catalog` : "This installation has no catalog"}
               description={configured ? "It may have been deleted. An agent that names it cannot use it until it is added." : undefined}
               action={
-                <Link to={configured ? listTo : list.path}>
+                <Link to={list.to}>
                   <Button size="small">Back to {list.label}</Button>
                 </Link>
               }
@@ -183,9 +220,9 @@ function EntryPage({ name, kind, icon, catalog, entry, list, items, children }: 
               <div>
                 <Text strong>Configuration</Text>
                 <Text css={{ display: "block", color: theme.color.textMuted, marginBottom: theme.space(2) }}>
-                  The entry as the gateway keeps it. Secrets show as {"<redacted>"}.
+                  The gateway's own configuration. Secrets show as {REDACTED}.{locked ? ` ${FILE_ENTRY_REASON}` : ""}
                 </Text>
-                <CodeBlock code={JSON.stringify(entry.spec, null, 2) ?? ""} fence="json" testId="catalog-entry-spec" />
+                <CodeBlock code={catalogYaml(entry)} fence="yaml" testId="catalog-entry-spec" />
               </div>
             </>
           ) : !catalog.error && !catalog.data ? (

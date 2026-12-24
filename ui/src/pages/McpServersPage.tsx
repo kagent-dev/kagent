@@ -273,13 +273,13 @@ export function McpServersPage() {
       description="MCP servers agents can call. Expand a server to see its tools."
       actions={
         <Space size={8}>
-          <Link to={paths.mcpServerNew}>
+          <Link to={onCatalog ? paths.catalogMcpServerNew : paths.mcpServerNew}>
             <Button
               type="primary"
               icon={<Plus size={14} />}
-              data-testid="mcp-servers-new"
+              data-testid={onCatalog ? "catalog-mcp-servers-new" : "mcp-servers-new"}
             >
-              New MCP server
+              {onCatalog ? "New catalog MCP server" : "New MCP server"}
             </Button>
           </Link>
           <RefreshButton

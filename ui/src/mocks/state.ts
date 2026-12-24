@@ -25,11 +25,13 @@ import type { Harness } from "@/api/domain/harnesses";
 import type { AgentTemplate } from "@/api/domain/agentTemplates";
 import type { Agent } from "@/api/domain/agents";
 import type { EgressPolicy } from "@/api/domain/egressPolicies";
+import type { CatalogEntry } from "@/api/domain/catalog";
 import {
   CHART_REFS,
   mockAgentInstances,
   mockAgentTemplates,
   mockAgents,
+  mockCatalog,
   mockEgressPolicies,
   mockHarnesses,
   mockMcpServers,
@@ -48,6 +50,7 @@ const created = {
   agentTemplates: [] as AgentTemplate[],
   harnesses: [] as Harness[],
   egressPolicies: [] as EgressPolicy[],
+  catalog: [] as CatalogEntry[],
 };
 
 /** Refs deleted during this browsing session, so a delete is visible too. */
@@ -536,4 +539,31 @@ export function saveEgressPolicy(row: EgressPolicy): EgressPolicy {
 export function deleteEgressPolicy(row: EgressPolicy): void {
   created.egressPolicies = created.egressPolicies.filter((existing) => existing.ref !== row.ref);
   markDeleted(egressKey(row));
+}
+
+/** Catalog entries have no namespace, and two kinds can share a name. */
+const catalogKey = ({ kind, name }: Pick<CatalogEntry, "kind" | "name">) => `catalog/${kind}/${name}`;
+
+export function allCatalogEntries(seed: Seed = "all"): CatalogEntry[] {
+  return dedupeByRef([...seeded(mockCatalog, seed, catalogKey), ...created.catalog], catalogKey).filter((row) => isLive(catalogKey(row)));
+}
+
+/** Records a write and gives the entry its next revision, as the gateway does. */
+export function saveCatalogEntry(entry: Pick<CatalogEntry, "kind" | "name" | "spec">): CatalogEntry {
+  const key = catalogKey(entry);
+  const previous = allCatalogEntries().find((row) => catalogKey(row) === key);
+  // An MCPServer's revision is opaque, and each of its servers says where it is kept.
+  const revision = entry.kind === "MCPServer" ? `${previous?.revision ?? "0"}+` : String(Number(previous?.revision ?? 0) + 1);
+  const spec = entry.kind === "MCPServer"
+    ? { ...(entry.spec as object), servers: (entry.spec as { servers: object[] }).servers.map((server) => ({ ...server, source: "database", revision: "1" })) }
+    : entry.spec;
+  const saved: CatalogEntry = { ...entry, spec, source: entry.kind === "MCPServer" ? undefined : "database", revision };
+  deleted.delete(key);
+  created.catalog = [...created.catalog.filter((row) => catalogKey(row) !== key), saved];
+  return saved;
+}
+
+export function deleteCatalogEntry(entry: Pick<CatalogEntry, "kind" | "name">): void {
+  created.catalog = created.catalog.filter((row) => catalogKey(row) !== catalogKey(entry));
+  markDeleted(catalogKey(entry));
 }

@@ -17,7 +17,17 @@ export interface CatalogEntry {
   spec: unknown;
   /** Where the gateway keeps it. Unset for an MCPServer, whose servers can differ. */
   source?: string;
+  /** Changes whenever the entry does. An entry of the gateway's file has none. */
   revision?: string;
+}
+
+/** An entry to create or replace. */
+export interface CatalogWrite extends Pick<CatalogEntry, "kind" | "name" | "spec"> {
+  /**
+   * The revision the edit started from; the write fails as `Aborted` when the entry has
+   * another by now. `""` creates, and fails as `AlreadyExists` when the name is taken.
+   */
+  expectedRevision?: string;
 }
 
 /** One read of the catalog. `configured` is false when the controller has no catalog, which is not a failure. */
@@ -177,6 +187,10 @@ export function catalogSourceLabel(source: string | undefined): string {
   if (source === "database") return "Database";
   return source || "—";
 }
+
+/** Whether any part of the entry is in the gateway's file, which the API cannot change. */
+export const isFileEntry = (entry: CatalogEntry): boolean =>
+  entry.source === "file" || (entry.kind === "MCPServer" && catalogServers(entry).some(({ source }) => source === "file"));
 
 /** Every place an entry's parts are kept. */
 export function catalogSourceText(entry: CatalogEntry): string {

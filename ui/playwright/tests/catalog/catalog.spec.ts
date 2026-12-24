@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/test";
 import { dataRows, loadPage, rowNamed, routes } from "../../helpers/app";
 import { LIFECYCLE_TIMEOUT, optionNamed, selectOption } from "../../helpers/resource";
@@ -6,7 +7,17 @@ import { LIFECYCLE_TIMEOUT, optionNamed, selectOption } from "../../helpers/reso
 
 test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
-test("catalog: entries are listed and opened, and an agent template uses them", async ({ page }) => {
+const yamlLines = (page: Page) => page.getByTestId("catalog-form-yaml").locator(".view-lines");
+
+/** Replaces the editor's text at once, so nothing is completed or indented on the way. */
+async function writeYaml(page: Page, text: string) {
+  await yamlLines(page).click();
+  // Monaco reads the platform from the user agent, which is the Windows one of the test devices.
+  await page.keyboard.press("Control+A");
+  await page.keyboard.insertText(text);
+}
+
+test("catalog: entries are listed, opened, written and deleted, and an agent template uses them", async ({ page }) => {
   await loadPage(page, routes.models);
   await page.getByRole("tab", { name: "Catalog" }).click();
   await expect(page).toHaveURL(/tab=catalog/);
@@ -53,6 +64,65 @@ test("catalog: entries are listed and opened, and an agent template uses them", 
     const servers = page.getByTestId("catalog-mcp-server-targets");
     await expect(servers).toContainText("https://api.githubcopilot.com/mcp/");
     await expect(servers).toContainText("github-search --read-only");
+  });
+
+  await test.step("an entry with a server in the gateway's file is not editable here", async () => {
+    await expect(page.getByText("only be changed there")).toBeVisible();
+    await expect(page.getByTestId("catalog-entry-edit")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByTestId("row-actions-github")).toHaveCount(0);
+  });
+
+  await test.step("a new model starts from an example, and the schema flags a field it does not know", async () => {
+    await loadPage(page, `${routes.models}?tab=catalog`);
+    await page.getByTestId("catalog-models-new").click();
+    await page.getByRole("menuitem", { name: "Catalog model" }).click();
+    await page.getByTestId("catalog-form-name").fill("gemini-3");
+    await expect(yamlLines(page)).toContainText("provider: openAI");
+    await expect(page.getByTestId("catalog-form-hints")).toHaveCount(0);
+    await writeYaml(page, "provider: gemini\nvisibility: hidden");
+    await expect(page.getByTestId("catalog-form-hints")).toContainText("Line 2:");
+  });
+
+  await test.step("the editor offers the schema's fields and their values", async () => {
+    await writeYaml(page, "prov");
+    await page.keyboard.press("Control+Space");
+    await expect(page.locator(".suggest-widget")).toContainText("provider");
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("broken YAML holds Create back, and a refusal of the gateway is shown", async () => {
+    await writeYaml(page, "provider: [");
+    await expect(page.getByTestId("catalog-form-submit")).toHaveAttribute("aria-disabled", "true");
+    await writeYaml(page, "params: {}");
+    await page.getByTestId("catalog-form-submit").click();
+    await expect(page.getByTestId("catalog-form-error")).toContainText("missing field");
+  });
+
+  await test.step("the model is created, edited and deleted", async () => {
+    await writeYaml(page, "provider: gemini");
+    await page.getByTestId("catalog-form-submit").click();
+    await page.waitForURL(/\/catalog\/models\/gemini-3$/);
+    await expect(page.getByTestId("catalog-entry-details")).toContainText("Gemini");
+    await page.getByTestId("catalog-entry-edit").click();
+    await writeYaml(page, "provider: anthropic");
+    await page.getByTestId("catalog-form-submit").click();
+    await page.waitForURL(/\/catalog\/models\/gemini-3$/);
+    await expect(page.getByTestId("catalog-entry-details")).toContainText("Anthropic");
+    await page.getByTestId("delete-gemini-3").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await page.waitForURL(/\/models\?tab=catalog$/);
+    await expect(page.getByTestId("catalog-summary")).toHaveText("4 of 4 models");
+  });
+
+  await test.step("leaving an edited entry asks first", async () => {
+    await page.getByTestId("row-actions-smart").click();
+    await page.getByTestId("row-edit-smart").click();
+    await expect(yamlLines(page)).toContainText("failover:");
+    await writeYaml(page, "routing: {}");
+    await page.getByTestId("catalog-form-cancel").click();
+    await page.getByTestId("catalog-form-discard-modal").getByRole("button", { name: "Discard" }).click();
+    await page.waitForURL(/\/catalog\/models\/smart$/);
   });
 
   await test.step("a new template offers the catalog", async () => {

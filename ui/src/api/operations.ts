@@ -71,7 +71,7 @@ import type {
   AgentTemplateResource,
 } from "./domain/agentTemplates";
 import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
-import type { Catalog, CatalogKind } from "./domain/catalog";
+import type { Catalog, CatalogEntry, CatalogKind, CatalogWrite } from "./domain/catalog";
 import type { SandboxTemplate } from "./domain/sandboxTemplates";
 
 /** An operation that takes nothing. Written `{}` at the call site. */
@@ -345,6 +345,9 @@ export interface OperationMap {
   "egressPolicies.delete": { input: ResourceRefInput; output: void };
   /** The egress gateway's catalog entries of one kind. Its specs carry no secrets. */
   "catalog.list": { input: { kind: CatalogKind }; output: Catalog };
+  "catalog.apply": { input: CatalogWrite; output: CatalogEntry };
+  /** Fails as `Aborted` when `expectedRevision` is no longer the entry's. */
+  "catalog.delete": { input: { kind: CatalogKind; name: string; expectedRevision?: string }; output: void };
   /** Empty namespace lists every namespace the caller may read. */
   "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
 

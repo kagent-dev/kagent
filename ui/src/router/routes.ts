@@ -95,7 +95,13 @@ export const paths = {
 
   // Catalog entries have no namespace, and a model's name can hold "/" and "*".
   catalogModel: "/catalog/models/:name",
+  catalogModelEdit: "/catalog/models/:name/edit",
   catalogMcpServer: "/catalog/mcp-servers/:name",
+  catalogMcpServerEdit: "/catalog/mcp-servers/:name/edit",
+  // Apart from the entries, so none can have a name that is this page's address.
+  catalogModelNew: "/catalog/new/model",
+  catalogVirtualModelNew: "/catalog/new/virtual-model",
+  catalogMcpServerNew: "/catalog/new/mcp-server",
 
   // One page for every policy kind, with a tab per kind.
   policies: "/policies",

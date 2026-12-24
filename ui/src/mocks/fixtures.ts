@@ -260,8 +260,8 @@ export const mockCatalog: CatalogEntry[] = [
     kind: "Model",
     name: "claude-*",
     spec: { provider: "anthropic", params: { apiKey: "$ANTHROPIC_API_KEY" }, promptCaching: { cacheSystem: true } },
+    // The gateway numbers the revisions of what it stores, not those of its file.
     source: "file",
-    revision: "1",
   },
   {
     kind: "Model",
@@ -292,11 +292,20 @@ export const mockCatalog: CatalogEntry[] = [
           source: "database",
           revision: "1",
         },
-        { name: "search", spec: { stdio: { cmd: "github-search", args: ["--read-only"] } }, source: "file", revision: "1" },
+        { name: "search", spec: { stdio: { cmd: "github-search", args: ["--read-only"] } }, source: "file" },
       ],
       settings: { prefixMode: "always" },
       policies: { authorization: { rules: ["true"] } },
     },
+    revision: "5dc78d1097748d08",
+  },
+  {
+    kind: "MCPServer",
+    name: "docs",
+    spec: {
+      servers: [{ name: "docs", spec: { mcp: { host: "https://docs.example.com/mcp" } }, source: "database", revision: "1" }],
+    },
+    revision: "7228aff34c05371f",
   },
 ];
 

@@ -109,16 +109,16 @@ import type {
 } from "../domain/agentInstances";
 import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
 import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
-import type { CatalogKind } from "../domain/catalog";
+import type { CatalogEntry, CatalogKind } from "../domain/catalog";
 import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 import type {
   ApiOperations,
   OperationCallOptions,
   SubstratePageInput,
 } from "../operations";
-import { toJson } from "@bufbuild/protobuf";
+import { fromJson, toJson, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ValueSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { CatalogService } from "@/generated/kagent/api/v1/catalog_pb";
+import { CatalogService, type CatalogResourceSchema } from "@/generated/kagent/api/v1/catalog_pb";
 import { createContextValues } from "@connectrpc/connect";
 import { getConversationClient } from "../conversation";
 
@@ -1522,7 +1522,17 @@ const cluster: Pick<
 
 // region Catalog
 
-const catalog: Pick<ApiOperations, "catalog.list"> = {
+function toCatalogEntry(resource: MessageShape<typeof CatalogResourceSchema>): CatalogEntry {
+  return {
+    kind: resource.kind as CatalogKind,
+    name: resource.name,
+    spec: resource.spec ? toJson(ValueSchema, resource.spec) : undefined,
+    source: orUndefined(resource.source),
+    revision: orUndefined(resource.revision),
+  };
+}
+
+const catalog: Pick<ApiOperations, "catalog.list" | "catalog.apply" | "catalog.delete"> = {
   "catalog.list": async (input, options) => {
     const name = "CatalogService/ListCatalogResources";
     try {
@@ -1531,19 +1541,30 @@ const catalog: Pick<ApiOperations, "catalog.list"> = {
       );
       return {
         configured: true,
-        entries: list(response.resources).map((resource) => ({
-          kind: resource.kind as CatalogKind,
-          name: resource.name,
-          spec: resource.spec ? toJson(ValueSchema, resource.spec) : undefined,
-          source: orUndefined(resource.source),
-          revision: orUndefined(resource.revision),
-        })),
+        entries: list(response.resources).map(toCatalogEntry),
       };
     } catch (error) {
       // The controller has no catalog URL. That is an install without a catalog, not a failure.
       if (isApiError(error) && error.code === "FailedPrecondition") return { configured: false, entries: [] };
       throw error;
     }
+  },
+
+  "catalog.apply": async ({ kind, name, spec, expectedRevision }, options) => {
+    const rpcName = "CatalogService/ApplyCatalogResource";
+    const response = await rpc(rpcName, options.signal, () =>
+      serviceClient(CatalogService).applyCatalogResource(
+        { resource: { kind, name, spec: fromJson(ValueSchema, spec as JsonValue) }, expectedRevision },
+        call("catalog.apply", options),
+      ),
+    );
+    return toCatalogEntry(required(response.resource, rpcName, `catalog entry ${name}`));
+  },
+
+  "catalog.delete": async (input, options) => {
+    await rpc("CatalogService/DeleteCatalogResource", options.signal, () =>
+      serviceClient(CatalogService).deleteCatalogResource(input, call("catalog.delete", options)),
+    );
   },
 };
 

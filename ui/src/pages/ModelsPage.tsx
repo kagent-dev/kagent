@@ -2,7 +2,7 @@ import { ReadError } from "@/components/common/ReadError";
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Plus } from "lucide-react";
-import { Button, Space, Table, Tag, Typography } from "antd";
+import { Button, Dropdown, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useTheme } from "@emotion/react";
 import { PageFrame } from "@/components/Structure/PageFrame";
@@ -204,11 +204,27 @@ export function ModelsPage() {
               shell, and a distribution that supplies its own layout does not inherit it —
               leaving `/models/new` reachable only by typing the URL. An action on the
               list itself belongs to the page, so it survives whatever frames it. */}
-          <Link to={paths.modelNew}>
-            <Button type="primary" icon={<Plus size={14} />} data-testid="models-new">
-              New model
-            </Button>
-          </Link>
+          {onCatalog ? (
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: [
+                  { key: "Model", label: <Link to={paths.catalogModelNew}>Catalog model</Link> },
+                  { key: "VirtualModel", label: <Link to={paths.catalogVirtualModelNew}>Virtual model</Link> },
+                ],
+              }}
+            >
+              <Button type="primary" icon={<Plus size={14} />} data-testid="catalog-models-new">
+                New catalog model
+              </Button>
+            </Dropdown>
+          ) : (
+            <Link to={paths.modelNew}>
+              <Button type="primary" icon={<Plus size={14} />} data-testid="models-new">
+                New model
+              </Button>
+            </Link>
+          )}
           <RefreshButton
             onRefresh={onCatalog ? catalog.refresh : refresh}
             what="Models"

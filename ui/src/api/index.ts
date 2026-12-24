@@ -93,7 +93,7 @@ export {
   useSandboxTemplates,
 } from "./hooks/useEgressPolicies";
 
-export { useCatalogMcpServers, useCatalogModels } from "./hooks/useCatalog";
+export { useCatalogMcpServers, useCatalogModels, useInvalidateCatalog } from "./hooks/useCatalog";
 export { useMcpServers, useTools } from "./hooks/useMcpServers";
 export {
   useModel,

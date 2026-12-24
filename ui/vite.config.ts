@@ -149,7 +149,11 @@ export default defineConfig(({ mode }) => ({
     rolldownOptions: { transform: { define: { global: "globalThis" } } },
   },
   resolve: {
-    alias: { "@": path.resolve(import.meta.dirname, "./src") },
+    alias: {
+      "@": path.resolve(import.meta.dirname, "./src"),
+      // monaco-yaml's worker imports the path from before Monaco's package had `exports`.
+      "monaco-editor/esm/vs/editor/editor.worker.js": "monaco-editor/editor/editor.worker.js",
+    },
   },
   server: {
     port: Number(process.env.KAGENT_E2E_UI_LOOP_PORT ?? 8001),
