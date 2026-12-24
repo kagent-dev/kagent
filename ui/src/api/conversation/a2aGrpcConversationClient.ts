@@ -463,15 +463,29 @@ function textOf(parts: readonly ConversationPart[]): string {
     .join("");
 }
 
-/** When a status was recorded, as RFC3339. */
-function statusTime(status: TaskStatus | undefined): string {
+/** When a status was recorded, as RFC3339, or undefined when it does not say. */
+function statusTime(status: TaskStatus | undefined): string | undefined {
   const seconds = status?.timestamp?.seconds;
-  if (seconds === undefined) return new Date().toISOString();
+  if (seconds === undefined) return undefined;
   // `Timestamp.seconds` is an int64, which protobuf-es represents as a bigint —
   // and a bigint reaching a date or a JSON payload fails in ways that read as
   // something else entirely. Narrowed here, at the boundary, as every other
   // int64 in this app is.
   return new Date(Number(seconds) * 1000).toISOString();
+}
+
+/**
+ * When the control plane first archived a history message, as RFC3339, or undefined
+ * when the gateway did not say or said something unreadable.
+ *
+ * The gateway writes up to nanoseconds, and the date format JavaScript is required to
+ * read has exactly three fractional digits, so the fraction is cut or padded to three.
+ */
+export function archivedTime(metadata: JsonObject | undefined): string | undefined {
+  const value = metadataString(metadata, A2A_METADATA.messageCreatedAt);
+  if (value === undefined) return undefined;
+  const at = new Date(value.replace(/\.(\d+)/, (_, fraction: string) => `.${fraction.slice(0, 3).padEnd(3, "0")}`));
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
 export class A2AGrpcConversationClient implements ConversationClient {
@@ -776,7 +790,8 @@ export class A2AGrpcConversationClient implements ConversationClient {
             (awaiting === undefined || awaiting.kind === "unknown")
           ) {
             const role = message.role === Role.AGENT ? "agent" : "user";
-            const createdAt = statusTime(status);
+            // Live, so it was sent as it arrived.
+            const createdAt = new Date().toISOString();
 
             const id = message.messageId || nextId("message");
 
@@ -900,12 +915,14 @@ export class A2AGrpcConversationClient implements ConversationClient {
           // An artifact is shown again from every snapshot rather than once: a
           // later snapshot holds chunks that were sent while the stream was down.
           const artifactIds = new Set(task.artifacts.map((artifact) => artifact.artifactId));
+          // What the snapshot cannot date was sent as it arrived.
+          const arrivedAt = new Date().toISOString();
           for (const message of messagesFromTask(task)) {
             if (!artifactIds.has(message.id)) {
               if (delivered.has(message.id)) continue;
               delivered.add(message.id);
             }
-            yield { type: "message", message };
+            yield { type: "message", message: { ...message, createdAt: message.createdAt ?? arrivedAt } };
           }
           // A re-attached stream opens with this snapshot, and an artifact still
           // being streamed carries on with `append` chunks. Known here, the next
@@ -978,16 +995,17 @@ export class A2AGrpcConversationClient implements ConversationClient {
  *
  * ## When these messages happened
  *
- * The task's own status timestamp, not the clock now. History messages carry no
- * time of their own, so stamping them with the moment the conversation was
- * reopened reads as true — a conversation replays in order and nothing on screen
- * shows the time — and is wrong by however long ago the conversation was.
+ * A history message says when the control plane first archived it. Nothing records
+ * when an artifact was made, so an artifact — like the status message, which is not
+ * archived yet — takes the task's status timestamp: for a finished turn, when the
+ * reply finished. A message with neither has no time, never the clock now: stamping
+ * the moment the conversation was reopened is wrong by however long ago it happened.
  */
 export function messagesFromTask(task: A2ATask): ConversationMessage[] {
   const messages: ConversationMessage[] = [];
   const positioned: { message: ConversationMessage; position?: string }[] = [];
   const taken = new Set<string>();
-  const createdAt = statusTime(task.status);
+  const statusAt = statusTime(task.status);
   let pendingApproval: Extract<PendingRequest, { kind: "tool_approval" }> | undefined;
   const pendingQuestions = new Map<
     string,
@@ -996,7 +1014,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
   const hasCompleteTimeline = [...task.history, ...(task.status?.message ? [task.status.message] : []), ...task.artifacts]
     .every((entry) => timelinePosition(entry.metadata) !== undefined);
 
-  const push = (message: A2AMessage) => {
+  const push = (message: A2AMessage, fallbackTime?: string) => {
     const request = readHitlRequest(task.id, message.metadata, message.extensions);
     if (request?.kind === "tool_approval") {
       // The request's TextPart is descriptive protocol fallback. While pending the
@@ -1069,7 +1087,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
       id: message.messageId || `${task.id || "task"}-message-${messages.length}`,
       role: message.role === Role.AGENT ? "agent" : "user",
       parts,
-      createdAt,
+      createdAt: archivedTime(message.metadata) ?? fallbackTime,
       taskId: task.id || undefined,
     };
     messages.push(converted);
@@ -1091,7 +1109,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
     if (isAskUserResponse(message)) answerAt.push(messages.length);
     push(message);
   }
-  if (task.status?.message) push(task.status.message);
+  if (task.status?.message) push(task.status.message, statusAt);
 
   const fromHistory = messages.slice(openingCount);
   const answered = new Set(answerAt.map((index) => index - openingCount));
@@ -1118,7 +1136,7 @@ export function messagesFromTask(task: A2ATask): ConversationMessage[] {
       id: artifact.artifactId || `${task.id || "task"}-artifact-${messages.length + agent.length}`,
       role: "agent",
       parts,
-      createdAt,
+      createdAt: statusAt,
       taskId: task.id || undefined,
     };
     agent.push(converted);

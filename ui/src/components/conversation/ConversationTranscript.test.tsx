@@ -1,6 +1,6 @@
 import { ThemeProvider } from "@emotion/react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { themeFor } from "@/theme/theme";
 import type { ConversationController, ConversationMessage } from "@/api";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -80,5 +80,48 @@ describe("ConversationTranscript scrolling", () => {
     fireEvent.click(screen.getByTestId("conversation-approval-approve"));
     expect(conversation.answerToolApproval).toHaveBeenCalled();
     expect(view.top()).toBe(800);
+  });
+});
+
+describe("ConversationTranscript sent times", () => {
+  const sent = (id: string, role: "user" | "agent", taskId: string, createdAt?: Date): ConversationMessage =>
+    ({ id, role, taskId, parts: [{ kind: "text", text: id }], createdAt: createdAt?.toISOString() });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 20, 15, 0));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("opens each day above its first message and times each sender's label", () => {
+    const messages = [
+      sent("u1", "user", "t1", new Date(2026, 10, 19, 12, 0)),
+      sent("a1", "agent", "t1", new Date(2026, 10, 19, 12, 1)),
+      // The same sender in the same turn continues under the label above.
+      sent("a1-more", "agent", "t1", new Date(2026, 10, 19, 12, 2)),
+      sent("u2", "user", "t2", new Date(2026, 10, 20, 9, 0)),
+      sent("a2", "agent", "t2"),
+    ];
+
+    render(
+      <ThemeProvider theme={themeFor("dark")}>
+        <ConversationTranscript conversation={controller({ messages })} />
+      </ThemeProvider>,
+    );
+
+    expect(
+      screen.getAllByTestId("conversation-day-separator").map((separator) => [
+        separator.textContent,
+        separator.nextElementSibling?.getAttribute("data-message-id"),
+      ]),
+    ).toEqual([
+      ["Yesterday", "u1"],
+      ["Today", "u2"],
+    ]);
+    expect(
+      screen
+        .getAllByTestId("conversation-message-time")
+        .map((time) => time.closest("article")?.getAttribute("data-message-id")),
+    ).toEqual(["u1", "a1", "u2"]);
   });
 });

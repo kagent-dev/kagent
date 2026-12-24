@@ -10,6 +10,8 @@ const (
 	MetadataPrefix              = "kagent.dev/a2a/"
 	TimelinePositionMetadataKey = MetadataPrefix + "timeline-position"
 	TaskCreatedAtMetadataKey    = MetadataPrefix + "task-created-at"
+	// MessageCreatedAtMetadataKey records when the control plane archived a history message.
+	MessageCreatedAtMetadataKey = MetadataPrefix + "message-created-at"
 	PartTypeMetadataKey         = MetadataPrefix + "part-type"
 	UsageMetadataKey            = MetadataPrefix + "usage"
 	// ThoughtMetadataKey marks a text part that summarizes the model's reasoning, not its answer.
@@ -63,6 +65,26 @@ func TaskCreatedAt(task *a2atype.Task) (time.Time, bool) {
 	return createdAt, err == nil
 }
 
+// SetMessageCreatedAt records when the control plane archived a history message.
+func SetMessageCreatedAt(message *a2atype.Message, createdAt time.Time) {
+	if message != nil {
+		message.SetMeta(MessageCreatedAtMetadataKey, createdAt.UTC().Format(time.RFC3339Nano))
+	}
+}
+
+// MessageCreatedAt reads when the control plane archived a history message.
+func MessageCreatedAt(message *a2atype.Message) (time.Time, bool) {
+	if message == nil {
+		return time.Time{}, false
+	}
+	value, ok := message.Metadata[MessageCreatedAtMetadataKey].(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, value)
+	return createdAt, err == nil
+}
+
 // SanitizeCallerRequest removes private state and metadata owned by the gateway.
 func SanitizeCallerRequest(req *a2atype.SendMessageRequest) {
 	if req == nil || req.Message == nil {
@@ -87,4 +109,5 @@ func clearGatewayMessageMetadata(message *a2atype.Message) {
 func clearGatewayMetadata(metadata map[string]any) {
 	delete(metadata, TimelinePositionMetadataKey)
 	delete(metadata, TaskCreatedAtMetadataKey)
+	delete(metadata, MessageCreatedAtMetadataKey)
 }
