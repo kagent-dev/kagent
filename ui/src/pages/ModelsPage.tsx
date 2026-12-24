@@ -9,7 +9,10 @@ import { PageFrame } from "@/components/Structure/PageFrame";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { buildPath, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
-import { apiClient, parseRef, useModels, type ModelConfig } from "@/api";
+import { apiClient, parseRef, useCatalogModels, useModels, type ModelConfig } from "@/api";
+import { CatalogTabs } from "@/components/catalog/CatalogTabs";
+import { useCatalogTab } from "@/components/catalog/useCatalogTab";
+import { CatalogModels } from "@/pages/catalog/CatalogModels";
 import { RowActionsMenu } from "@/components/table/RowActionsMenu";
 import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
@@ -59,6 +62,8 @@ const PAGE_SIZE = 25;
 export function ModelsPage() {
   const theme = useTheme();
   const { data, isLoading, error, isEmpty, refresh } = useModels();
+  const catalog = useCatalogModels();
+  const onCatalog = useCatalogTab(catalog);
   const view = useListView(FILTER_IDS);
   const location = useLocation();
 
@@ -204,71 +209,78 @@ export function ModelsPage() {
               New model
             </Button>
           </Link>
-          <RefreshButton onRefresh={refresh} what="Models" loading={isLoading} iconOnly />
+          <RefreshButton
+            onRefresh={onCatalog ? catalog.refresh : refresh}
+            what="Models"
+            loading={onCatalog ? catalog.isLoading : isLoading}
+            iconOnly
+          />
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
-        {error ? (
-          <ReadError
-            resource="model configurations"
-            error={error}
-            testId="models-error"
-            onRetry={refresh}
+      <CatalogTabs label="Model configurations" icon={resourceIcons.model} catalog={catalog} catalogList={<CatalogModels catalog={catalog} />}>
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+          {error ? (
+            <ReadError
+              resource="model configurations"
+              error={error}
+              testId="models-error"
+              onRetry={refresh}
+            />
+          ) : null}
+
+          <FilterBar
+            testId="models-filters"
+            view={view}
+            search={{
+              label: "Search model configurations",
+              placeholder: "Search names, providers, models and secrets",
+            }}
+            filters={[
+              {
+                id: "ns",
+                label: "Namespace",
+                allLabel: "All namespaces",
+                options: namespaceOptions,
+              },
+              {
+                id: "provider",
+                label: "Provider",
+                allLabel: "All providers",
+                options: providerOptions,
+              },
+            ]}
+            trailing={
+              // Only a successful load can be counted. Saying "0 of 0" because a
+              // request failed would be a claim the page cannot support.
+              !error && !isLoading ? (
+                <Text data-testid="models-summary" css={{ color: theme.color.textMuted }}>
+                  {filtered.length} of {models.length}{" "}
+                  {models.length === 1 ? "configuration" : "configurations"}
+                </Text>
+              ) : null
+            }
           />
-        ) : null}
 
-        <FilterBar
-          testId="models-filters"
-          view={view}
-          search={{
-            label: "Search model configurations",
-            placeholder: "Search names, providers, models and secrets",
-          }}
-          filters={[
-            {
-              id: "ns",
-              label: "Namespace",
-              allLabel: "All namespaces",
-              options: namespaceOptions,
-            },
-            {
-              id: "provider",
-              label: "Provider",
-              allLabel: "All providers",
-              options: providerOptions,
-            },
-          ]}
-          trailing={
-            // Only a successful load can be counted. Saying "0 of 0" because a
-            // request failed would be a claim the page cannot support.
-            !error && !isLoading ? (
-              <Text data-testid="models-summary" css={{ color: theme.color.textMuted }}>
-                {filtered.length} of {models.length}{" "}
-                {models.length === 1 ? "configuration" : "configurations"}
-              </Text>
-            ) : null
-          }
-        />
-
-        <Table<ModelConfig>
-          data-testid="models-table"
-          rowKey={(row) => row.ref}
-          columns={columns}
-          dataSource={error ? [] : filtered}
-          loading={isLoading}
-          onChange={listTableChange<ModelConfig>(view)}
-          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-          locale={{
-            emptyText: isEmpty
-              ? "No model configurations yet."
-              : view.isNarrowed && !error
-                ? "No model configurations match those filters."
-                : " ",
-          }}
-          onRow={() => linkRow()}
-        />
-      </Space>
+          <Table<ModelConfig>
+            data-testid="models-table"
+            rowKey={(row) => row.ref}
+            columns={columns}
+            dataSource={error ? [] : filtered}
+            loading={isLoading}
+            onChange={listTableChange<ModelConfig>(view)}
+            pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+            locale={{
+              emptyText: isEmpty
+                ? "No model configurations yet."
+                : view.isNarrowed && !error
+                  ? "No model configurations match those filters."
+                  : " ",
+            }}
+            onRow={() => linkRow()}
+          />
+        </Space>
+      </CatalogTabs>
     </PageFrame>
   );
 }

@@ -1,4 +1,6 @@
 import { writeToolSearch } from "@/components/mcp/toolSearch";
+import { isCatalogReference } from "@/api/domain/catalog";
+import type { ObjectReference } from "@/api/domain/agentTemplates";
 
 /**
  * Every route path in one place, so links are never hand-written strings and a
@@ -90,6 +92,10 @@ export const paths = {
   mcpServerNew: "/mcp-servers/new",
   /** One MCP server and the tools it reports. */
   mcpServer: "/mcp-servers/:namespace/:name",
+
+  // Catalog entries have no namespace, and a model's name can hold "/" and "*".
+  catalogModel: "/catalog/models/:name",
+  catalogMcpServer: "/catalog/mcp-servers/:name",
 
   // One page for every policy kind, with a tab per kind.
   policies: "/policies",
@@ -188,6 +194,9 @@ export function conversationDetailsTo(
   return { ...to, search: `?${params}` };
 }
 
+/** The `groupKind` of a catalog MCP server. */
+const CATALOG_MCP_SERVER = "MCPServer.api.kagent.dev";
+
 /** The query parameter naming an MCP server's kind on its details page. */
 export const MCP_SERVER_KIND_PARAM = "kind";
 
@@ -196,11 +205,20 @@ export const MCP_SERVER_KIND_PARAM = "kind";
  * namespace and name. `tool` opens it searched to exactly that tool.
  */
 export function mcpServerTo(server: { namespace: string; name: string; groupKind: string }, tool?: string) {
+  // Agents do not report a catalog server's tools, so its page has none to search.
+  if (server.groupKind === CATALOG_MCP_SERVER) return { pathname: buildPath(paths.catalogMcpServer, server), search: "" };
   const search = new URLSearchParams({ [MCP_SERVER_KIND_PARAM]: server.groupKind });
   return {
     pathname: buildPath(paths.mcpServer, server),
     search: `?${tool ? writeToolSearch(search, { terms: [tool], exact: true }) : search}`,
   };
+}
+
+/** The page of the model a reference names: a catalog entry's, or a ModelConfig's. */
+export function modelTo(ref: ObjectReference, ownerNamespace: string): string {
+  return isCatalogReference(ref)
+    ? buildPath(paths.catalogModel, { name: ref.name })
+    : buildPath(paths.modelDetail, { namespace: ref.namespace || ownerNamespace, name: ref.name });
 }
 
 /** A tool server's details page, open on its Referenced by tab and searched to `template` when given. */

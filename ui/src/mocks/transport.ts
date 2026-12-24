@@ -72,15 +72,16 @@ import { ScheduledRunService, ScheduledRunSchema, ScheduledRunExecutionSchema, S
  * `publishCallCounts` at the foot of this file.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, fromJson } from "@bufbuild/protobuf";
 import type {
   DescMessage,
   DescMethodUnary,
   JsonObject,
+  JsonValue,
   MessageInitShape,
   MessageShape,
 } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { timestampFromDate, ValueSchema } from "@bufbuild/protobuf/wkt";
 import { parseSchedule } from "@/components/scheduled-runs/scheduleTiming";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { Transport, UnaryResponse } from "@connectrpc/connect";
@@ -89,6 +90,7 @@ import { AgentTemplateService } from "@/generated/kagent/api/v1/agent_templates_
 import { ModelService } from "@/generated/kagent/api/v1/models_pb";
 import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
 import { PromptTemplateService } from "@/generated/kagent/api/v1/prompts_pb";
+import { CatalogService } from "@/generated/kagent/api/v1/catalog_pb";
 import { EgressPolicyService } from "@/generated/kagent/api/v1/egress_policies_pb";
 import { SandboxTemplateService } from "@/generated/kagent/api/v1/sandbox_templates_pb";
 import {
@@ -138,6 +140,7 @@ import {
   mockProviderModels,
   mockProviders,
   mockSubstrateInventory,
+  mockCatalog,
   mockTools,
 } from "./fixtures";
 import {
@@ -1854,6 +1857,15 @@ function admittedEgressPolicy(
     },
   };
 }
+
+on(CatalogService.method.listCatalogResources, (input, call) => ({
+  // `empty` is a catalog that holds nothing, which is not the same as no catalog.
+  resources: call.scenario === "empty"
+    ? []
+    : mockCatalog
+        .filter((entry) => input.kind === "" || entry.kind === input.kind)
+        .map(({ spec, ...entry }) => ({ ...entry, spec: fromJson(ValueSchema, spec as JsonValue) })),
+}));
 
 on(EgressPolicyService.method.listEgressPolicies, (input, call) => {
   if (call.scenario === "empty") return { egressPolicies: [] };

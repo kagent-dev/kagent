@@ -72,7 +72,7 @@ import type {
   SubstrateWorkerPool as PbSubstrateWorkerPool,
 } from "@/generated/kagent/api/v1/system_pb";
 import type { StructuredObject } from "@/generated/kagent/api/v1/common_pb";
-import { ApiError, fromConnectError, rethrowIfAborted } from "../ApiError";
+import { ApiError, fromConnectError, isApiError, rethrowIfAborted } from "../ApiError";
 import { operationContext, serviceClient } from "../transport";
 import {
   KAGENT_API_VERSION,
@@ -109,13 +109,16 @@ import type {
 } from "../domain/agentInstances";
 import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
 import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+import type { CatalogKind } from "../domain/catalog";
 import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 import type {
   ApiOperations,
   OperationCallOptions,
   SubstratePageInput,
 } from "../operations";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { toJson } from "@bufbuild/protobuf";
+import { ValueSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { CatalogService } from "@/generated/kagent/api/v1/catalog_pb";
 import { createContextValues } from "@connectrpc/connect";
 import { getConversationClient } from "../conversation";
 
@@ -1517,6 +1520,35 @@ const cluster: Pick<
 
 // endregion
 
+// region Catalog
+
+const catalog: Pick<ApiOperations, "catalog.list"> = {
+  "catalog.list": async (input, options) => {
+    const name = "CatalogService/ListCatalogResources";
+    try {
+      const response = await rpc(name, options.signal, () =>
+        serviceClient(CatalogService).listCatalogResources({ kind: input.kind }, call("catalog.list", options)),
+      );
+      return {
+        configured: true,
+        entries: list(response.resources).map((resource) => ({
+          kind: resource.kind as CatalogKind,
+          name: resource.name,
+          spec: resource.spec ? toJson(ValueSchema, resource.spec) : undefined,
+          source: orUndefined(resource.source),
+          revision: orUndefined(resource.revision),
+        })),
+      };
+    } catch (error) {
+      // The controller has no catalog URL. That is an install without a catalog, not a failure.
+      if (isApiError(error) && error.code === "FailedPrecondition") return { configured: false, entries: [] };
+      throw error;
+    }
+  },
+};
+
+// endregion
+
 /** A missing single resource is an error: the caller asked for a specific thing. */
 function required<T>(value: T | undefined, rpcName: string, what: string): T {
   if (value === undefined) {
@@ -1535,6 +1567,7 @@ export const defaultOperations: ApiOperations = {
  ...agents,
   ...agentBuildingBlocks,
   ...egressPolicies,
+  ...catalog,
   ...models,
   ...toolServers,
   ...prompts,

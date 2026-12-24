@@ -46,6 +46,7 @@ import type {
   AgentTemplateResource,
 } from "./domain/agentTemplates";
 import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
+import type { Catalog, CatalogKind } from "./domain/catalog";
 import type { SandboxTemplate } from "./domain/sandboxTemplates";
 import type {
   SubstrateActorPageInput,
@@ -190,6 +191,11 @@ export interface AgentBuildingBlocksApi {
   removeAgentTemplate(namespace: string, name: string): Promise<void>;
 }
 
+/** The egress gateway's catalog of models and MCP servers. */
+export interface CatalogApi {
+  list(kind: CatalogKind, options?: ReadOptions): Promise<Catalog>;
+}
+
 /** EgressPolicy CRUD, plus the SandboxTemplates read to find a policy's users. */
 export interface EgressPoliciesApi {
   /** Every namespace the caller may read when `namespace` is omitted. */
@@ -294,6 +300,7 @@ export interface KagentApiClient {
   agentInstances: AgentInstancesApi;
   agentBuildingBlocks: AgentBuildingBlocksApi;
   egressPolicies: EgressPoliciesApi;
+  catalog: CatalogApi;
 }
 
 export function createApiClient(): KagentApiClient {
@@ -367,6 +374,9 @@ export function createApiClient(): KagentApiClient {
         invoke("agentTemplates.delete", { namespace, name }),
     },
 
+    catalog: {
+      list: (kind, options) => invoke("catalog.list", { kind }, options),
+    },
     egressPolicies: {
       list: (namespace, options) =>
         invoke("egressPolicies.list", { namespace }, options).then(sortedByRef),

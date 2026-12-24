@@ -71,6 +71,7 @@ import type {
   AgentTemplateResource,
 } from "./domain/agentTemplates";
 import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
+import type { Catalog, CatalogKind } from "./domain/catalog";
 import type { SandboxTemplate } from "./domain/sandboxTemplates";
 
 /** An operation that takes nothing. Written `{}` at the call site. */
@@ -342,6 +343,8 @@ export interface OperationMap {
     output: EgressPolicy;
   };
   "egressPolicies.delete": { input: ResourceRefInput; output: void };
+  /** The egress gateway's catalog entries of one kind. Its specs carry no secrets. */
+  "catalog.list": { input: { kind: CatalogKind }; output: Catalog };
   /** Empty namespace lists every namespace the caller may read. */
   "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
 

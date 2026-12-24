@@ -117,6 +117,10 @@ Substrate chart also admits only the controller to the API port. The gateway
 cannot tell kagent's users apart, so kagent authorizes each call with its own
 authorizer.
 
+The UI reads the same API. The Models and MCP Servers pages have a read-only Catalog tab, and the
+agent and template forms offer catalog entries beside the Kubernetes ones. The tab is hidden when
+the controller has no catalog.
+
 ## Agent status
 
 A poller reads the catalog every `gatewayCatalog.pollInterval` (15 seconds by

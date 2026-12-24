@@ -38,6 +38,7 @@ import { McpServersPage } from "@/pages/McpServersPage";
 import { McpServerNewPage } from "@/pages/McpServerNewPage";
 import { McpServerDetailsPage } from "@/pages/McpServerDetailsPage";
 import { PromptsPage } from "@/pages/PromptsPage";
+import { CatalogMcpServerPage, CatalogModelPage } from "@/pages/catalog/CatalogEntryPage";
 import { PoliciesPage } from "@/pages/policies/PoliciesPage";
 import { EgressPolicyDetailsPage } from "@/pages/policies/EgressPolicyDetailsPage";
 import { EgressPolicyNewPage, EgressPolicyEditPage } from "@/pages/policies/EgressPolicyFormPages";
@@ -98,6 +99,8 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   { key: "mcpServers", path: paths.mcpServers, element: <McpServersPage /> },
   { key: "mcpServerNew", path: paths.mcpServerNew, element: <McpServerNewPage /> },
   { key: "mcpServer", path: paths.mcpServer, element: <McpServerDetailsPage /> },
+  { key: "catalogModel", path: paths.catalogModel, element: <CatalogModelPage /> },
+  { key: "catalogMcpServer", path: paths.catalogMcpServer, element: <CatalogMcpServerPage /> },
   { key: "policies", path: paths.policies, element: <PoliciesPage /> },
   { key: "egressPolicyNew", path: paths.egressPolicyNew, element: <EgressPolicyNewPage /> },
   { key: "egressPolicyDetail", path: paths.egressPolicyDetail, element: <EgressPolicyDetailsPage /> },

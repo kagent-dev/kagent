@@ -16,6 +16,7 @@ import { resourceIcons } from "@/components/common/resourceIcons";
 import { agentPageUrl } from "@/components/agent/agentUrl";
 import {
   apiClient,
+  referenceLabel,
   templateRefName,
   useAgentsAcrossNamespaces,
   useHarnesses,
@@ -23,9 +24,10 @@ import {
   useInvalidateHarnesses,
   type Agent,
   type HarnessSpec,
+  type ObjectReference,
 } from "@/api";
 import { backLinkState } from "@/router/backLink";
-import { buildPath, harnessesTab, paths } from "@/router/routes";
+import { buildPath, harnessesTab, modelTo, paths } from "@/router/routes";
 
 const { Text } = Typography;
 
@@ -51,17 +53,17 @@ export function HarnessDetailsPage() {
   const spec = harness?.resource.spec as Partial<HarnessSpec> | undefined;
   const mono = { fontFamily: theme.font.mono, fontSize: 12 };
   const here = backLinkState(location, "Harness");
-  const modelLink = (ref: { name: string; namespace?: string } | undefined, testId: string): ReactNode =>
+  const modelLink = (ref: ObjectReference | undefined, testId: string): ReactNode =>
     ref ? (
       <ResourceLink
         mono
         css={{ fontSize: 12 }}
-        to={buildPath(paths.modelDetail, { namespace: ref.namespace || namespace || "", name: ref.name })}
+        to={modelTo(ref, namespace ?? "")}
         state={here}
         icon={resourceIcons.model}
         data-testid={testId}
       >
-        {`${ref.namespace || namespace}/${ref.name}`}
+        {referenceLabel(ref, namespace ?? "")}
       </ResourceLink>
     ) : null;
 

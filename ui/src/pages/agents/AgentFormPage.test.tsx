@@ -34,12 +34,18 @@ vi.mock("@/api", async (importOriginal) => ({
   apiClient: { agentBuildingBlocks: { createAgent: mocks.create, updateAgent: mocks.update } },
   useAgent: (namespace?: string, name?: string) =>
     namespace && name ? { data: mocks.agent, error: undefined } : { data: undefined, error: undefined },
-  useAgentTemplates: () => list([{ name: "shared-brain", modelConfigRef: "kagent/default-model-config" }, { name: "other" }]),
+  useAgentTemplates: () => list([
+    { name: "shared-brain", resource: { spec: { modelConfig: { name: "default-model-config" } } } },
+    { name: "catalog-brain", resource: { spec: { modelConfig: { kind: "Model", name: "gpt-5" } } } },
+    { name: "other", resource: { spec: {} } },
+  ]),
   useHarnesses: () => list([{ name: "kagent-default", runtime: "kagent" }, { name: "fast-lane", runtime: "codex" }]),
   useNamespaceEgressPolicies: () => list(mocks.egressPolicies),
   useInvalidateAgents: () => () => Promise.resolve(),
   useModel: () => ({ data: undefined, error: undefined }),
   useModels: () => list([]),
+  useCatalogModels: () => ({ data: { configured: false, entries: [] }, isLoading: false, error: undefined }),
+  useCatalogMcpServers: () => ({ data: { configured: false, entries: [] }, isLoading: false, error: undefined }),
   useMcpServers: () => list([]),
   useTools: () => list([]),
   useNamespaces: () => list([{ name: "kagent" }, { name: "team-a" }]),
@@ -122,6 +128,13 @@ describe("agent create form", () => {
     choose("agent-form-template-ref", "shared-brain");
     expect(submit).not.toHaveAttribute("aria-disabled");
     expect(screen.queryByTestId("agent-form-blocked")).not.toBeInTheDocument();
+  });
+
+  it("takes a template whose model is in the catalog as one that has a model", () => {
+    renderAt("/agents/new");
+    type("agent-form-name", "helper");
+    choose("agent-form-template-ref", "catalog-brain");
+    expect(screen.getByTestId("agent-form-submit")).not.toHaveAttribute("aria-disabled");
   });
 
   it("holds Create back for a chosen template with no model on a built-in harness", () => {
