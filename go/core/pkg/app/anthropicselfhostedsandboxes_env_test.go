@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ func TestCheckConfigContinuesWithInvalidAnthropicSelfHostedSandboxes(t *testing.
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	require.NoError(t, run(path, true, ""))
+	require.NoError(t, run(path, true, "", nil))
 	assert.Contains(t, logs.String(), "level=ERROR")
 	assert.Contains(t, logs.String(), "anthropic self-hosted sandboxes disabled")
 	assert.Contains(t, logs.String(), "environment ID")
