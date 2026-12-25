@@ -50,13 +50,16 @@ type Controller struct {
 	workflow     controllerWorkflow
 	gateway      a2asrv.RequestHandler
 	pollInterval time.Duration
+	// automaticRecovery mirrors sessions.automaticRecovery: whether the control
+	// plane may revert a Session whose runtime crashed without being asked.
+	automaticRecovery bool
 }
 
 var _ manager.LeaderElectionRunnable = (*Controller)(nil)
 var _ manager.Runnable = (*Controller)(nil)
 
-func NewController(store controllerStore, workflow controllerWorkflow, gateway a2asrv.RequestHandler, pollInterval time.Duration) *Controller {
-	return &Controller{store: store, workflow: workflow, gateway: gateway, pollInterval: pollInterval}
+func NewController(store controllerStore, workflow controllerWorkflow, gateway a2asrv.RequestHandler, pollInterval time.Duration, automaticRecovery bool) *Controller {
+	return &Controller{store: store, workflow: workflow, gateway: gateway, pollInterval: pollInterval, automaticRecovery: automaticRecovery}
 }
 
 func (*Controller) NeedLeaderElection() bool { return false }
@@ -180,7 +183,19 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
 		// stored outcome and never opens a stream to keep execution alive. A
 		// claimed send without a task ID remains uncertain until history appears
 		// or the deadline expires; sending again could duplicate native work.
-		return nil
+		if !leased.SharedSession || execution.GetTaskId() != "" {
+			return nil
+		}
+		// An uncertain send holds every later execution of a shared Session, so
+		// settle it as soon as it can be: once the dispatch is released and
+		// history has no such message, the runtime never accepted it. That
+		// covers a send that failed before reaching the runtime, such as an
+		// attempt that ran out while the Session recovered or a failed dial.
+		mayRun, err := c.store.ScheduledMessageMayRun(ctx, session.GetId(), scheduling.MessageIDPrefix+execution.GetId())
+		if err != nil || mayRun {
+			return err
+		}
+		return c.requeue(ctx, leased, errSendUnsent)
 	}
 	dispatchCtx, cancel := context.WithDeadline(ctx, execution.GetDeadline().AsTime())
 	defer cancel()
@@ -218,6 +233,9 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
 	}
 	return nil
 }
+
+// errSendUnsent explains a requeue after a send that failed without a refusal.
+var errSendUnsent = errors.New("the last send did not reach the runtime")
 
 // requeue returns a refused send to pending. The Session was not yet available,
 // or busy with another turn; pending executions are its queue, so this one is
@@ -279,10 +297,13 @@ func (c *Controller) expireShared(ctx context.Context, execution *apiv1.Schedule
 		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, elapsed)
 		return nil
 	}
-	if err != nil {
+	if err != nil && c.automaticRecovery {
 		// A crashed runtime cannot cancel and leaves its turn open, refusing
 		// every later send. Revert restores it only after verifying the crash,
-		// which settles this task, and leaves a live runtime alone.
+		// which settles this task, and leaves a live runtime alone. It discards
+		// the interrupted turn, so it runs only where automatic recovery is on;
+		// otherwise the execution times out after the grace and the Session
+		// waits for its owner to recover it.
 		if _, revertErr := c.workflow.Revert(ctx, session); revertErr != nil {
 			err = errors.Join(err, revertErr)
 		}

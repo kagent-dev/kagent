@@ -248,15 +248,24 @@ A ScheduledRun may target an existing Session instead of an Agent. Every
 execution then sends its prompt to that Session as its own task. Pending
 executions are the Session's queue: the scheduler leases an execution only after
 every older unfinished execution of the same Session has settled, or once its own
-deadline passes, and a send refused because the Session is busy is retried. Turns
+deadline passes, and a send refused because the Session is busy is retried. A
+send that failed without a refusal is retried too, once the Session's dispatch is
+released and its history holds no such message, which proves the runtime never
+accepted it. An occurrence that comes due while an earlier execution of the same
+schedule is unfinished is skipped rather than queued, since it could only wait
+out its deadline unsent; manual triggers and other schedules still queue. Turns
 sent by other callers are not queued and may run between executions. At its
 deadline the scheduler cancels only that execution's task; it never suspends or
 deletes a Session it did not create. If the task cannot be stopped, the scheduler
-asks for a crash-verified revert and, two minutes past the deadline, records the
-execution as timed out so later executions are not blocked behind it. Executions
-fail once the Session is deleted or its runtime is lost. A Session with a
-schedule, paused or not, is exempt from idle expiration; schedule creation and
-idle admission lock the same Session row, so neither can miss the other.
+asks for a crash-verified revert when `sessions.automaticRecovery` is on, since a
+revert discards the interrupted turn. Either way, two minutes past the deadline
+it records the execution as timed out so later executions are not blocked behind
+it. Executions fail once the Session's runtime is lost. A schedule's target never
+changes, so deleting the Session, by request or by idle expiration, deletes its
+schedules in the same transaction and keeps their execution history. A Session
+with a schedule that is not paused is exempt from idle expiration; schedule
+creation and idle admission lock the same Session row, so neither can miss the
+other.
 
 Codex and Claude reserve their native session while approval/input is pending.
 Their local executor interceptor rejects input for another task before SDK

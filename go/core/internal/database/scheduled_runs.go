@@ -301,7 +301,21 @@ func (c *Client) ReserveDueScheduledRuns(ctx context.Context, limit int) error {
 				}
 				continue
 			}
-			if now.Sub(*row.NextExecutionTime) <= 30*time.Second {
+			reserve := now.Sub(*row.NextExecutionTime) <= 30*time.Second
+			if reserve && row.SessionID != nil {
+				// Executions of one Session run one at a time, so an occurrence
+				// that comes due while an earlier one is unfinished could only
+				// wait out its deadline unsent. Skip it instead.
+				unfinished, err := queryOne(ctx, tx, `
+					SELECT EXISTS (SELECT 1 FROM scheduled_run_execution
+					    WHERE session_id = $2 AND scheduled_run_id = $1 AND completed_at IS NULL)
+				`, pgx.RowTo[bool], row.ID, row.SessionID)
+				if err != nil {
+					return err
+				}
+				reserve = !unfinished
+			}
+			if reserve {
 				_, err := reserveScheduledRunExecution(ctx, tx, schedule, row.NextExecutionTime, nil)
 				if err != nil {
 					return err

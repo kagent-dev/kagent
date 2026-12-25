@@ -195,11 +195,12 @@ function ScheduledRunDetails({ id }: { id: string }) {
   const history = useApiResource(["scheduledRuns.executions", id, page.current],
     () => invoke("scheduledRuns.executions", { scheduledRunId: id, page: { limit: 25, pageToken: page.current } }), { refreshInterval: 5000 });
   const schedule = run.data?.scheduledRun;
+  const sharedSession = Boolean(schedule?.sessionId);
   const config = schedule?.config;
   const disabled = !!busy || !!run.error || !!schedule?.deletedAt;
 
   const executions = useMemo(() => history.data?.executions ?? [], [history.data]);
-  const { rows, revealed } = useMemo(() => searchExecutions(executions, query), [executions, query]);
+  const { rows, revealed } = useMemo(() => searchExecutions(executions, query, sharedSession), [executions, query, sharedSession]);
   /* Seeded with what the search matched out of sight, so the reader can see why a row
      came back — and can still close it. */
   const expanded = useExpandedRows({ keys: revealed, when: query });
@@ -323,10 +324,14 @@ function ScheduledRunDetails({ id }: { id: string }) {
             : <span data-testid="schedule-history-no-match">Nothing on this page of the history matches that search.</span> }} columns={[
           { title: "Created", key: "created", render: (_, row) => time(row.createdAt) },
           { title: "Trigger", key: "trigger", render: (_, row) => triggerLabel(row) },
-          { title: "State", key: "state", render: (_, row) => executionStateTag(row.state) },
+          { title: "State", key: "state", render: (_, row) => <>
+            {executionStateTag(row.state)}
+            {waitingNote(row) && <Typography.Text data-testid="execution-waiting" type="secondary"
+              css={{ display: "block", fontSize: 12 }}>{waitingNote(row)}</Typography.Text>}
+          </> },
           { title: "Completed", key: "completed", render: (_, row) => time(row.completedAt) },
-          { title: "Failure reason", key: "failureReason", render: (_, row) => row.failureReason || "—" },
-          { title: "Conversation", key: "conversation", render: (_, row) => row.sessionId
+          { title: "Failure reason", key: "failureReason", render: (_, row) => failureReason(row) },
+          { title: "Conversation", key: "conversation", render: (_, row) => conversationStarted(row, sharedSession)
             ? <Link data-testid="execution-conversation" to={buildPath(paths.agentConversation, { id: row.sessionId })}
               css={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               Open conversation<ExternalLink size={14} /></Link> : "Not started" },
@@ -399,15 +404,31 @@ function executionStateTag(state: ScheduledRunExecutionState) {
   return <Tag color={STATE_COLOUR[state]}>{executionStateLabel(state)}</Tag>;
 }
 
+/* The controller reports why an unfinished execution is still waiting in
+   `failureReason`. Nothing has failed yet, so it reads as a note on the state. */
+function waitingNote(row: ScheduledRunExecution) {
+  return row.completedAt ? "" : row.failureReason;
+}
+
+function failureReason(row: ScheduledRunExecution) {
+  return (row.completedAt && row.failureReason) || "—";
+}
+
+/* An execution of a schedule that targets a conversation is linked to it from
+   the start, so only its task shows that the prompt reached the conversation. */
+function conversationStarted(row: ScheduledRunExecution, sharedSession: boolean) {
+  return row.sessionId !== "" && (!sharedSession || row.taskId !== "");
+}
+
 /** What a row shows in its columns, and what it shows only once unfolded. */
-function executionText(row: ScheduledRunExecution) {
+function executionText(row: ScheduledRunExecution, sharedSession: boolean) {
   return {
     /* Every value as it is rendered, not as it is stored: a timestamp through
        `toLocaleString` and a state through its label, so what is on screen is what
        matches. */
-    columns: [time(row.createdAt), triggerLabel(row), executionStateLabel(row.state),
-      time(row.completedAt), row.failureReason || "—",
-      row.sessionId ? "Open conversation" : "Not started"].join(" ").toLowerCase(),
+    columns: [time(row.createdAt), triggerLabel(row), executionStateLabel(row.state), waitingNote(row),
+      time(row.completedAt), failureReason(row),
+      conversationStarted(row, sharedSession) ? "Open conversation" : "Not started"].join(" ").toLowerCase(),
     panel: [row.prompt, time(row.deadline), row.taskId || "Not assigned"].join(" ").toLowerCase(),
   };
 }
@@ -419,14 +440,14 @@ function executionText(row: ScheduledRunExecution) {
  * is already loaded. `revealed` is what the caller unfolds: a row returned for a word
  * only its panel contains is a match the reader would otherwise have to guess at.
  */
-function searchExecutions(executions: ScheduledRunExecution[], query: string) {
+function searchExecutions(executions: ScheduledRunExecution[], query: string, sharedSession: boolean) {
   const needle = query.trim().toLowerCase();
   if (!needle) return { rows: executions, revealed: [] as string[] };
 
   const rows: ScheduledRunExecution[] = [];
   const revealed: string[] = [];
   for (const row of executions) {
-    const text = executionText(row);
+    const text = executionText(row, sharedSession);
     const inColumns = text.columns.includes(needle);
     if (!inColumns && !text.panel.includes(needle)) continue;
     rows.push(row);

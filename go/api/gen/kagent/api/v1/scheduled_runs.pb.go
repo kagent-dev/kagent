@@ -181,9 +181,11 @@ type ScheduledRun struct {
 	// this is that Session's Agent.
 	Agent *ResourceReference `protobuf:"bytes,11,opt,name=agent,proto3" json:"agent,omitempty"`
 	// Immutable. When set, every execution sends its prompt to this Session, one
-	// at a time in the order accepted, and the Session is exempt from idle
-	// expiration while the schedule exists. Executions fail once the Session is
-	// deleted. When empty, every execution creates a fresh Session.
+	// at a time in the order accepted. An occurrence that comes due while an
+	// earlier execution of this schedule is unfinished is skipped. The Session is
+	// exempt from idle expiration while the schedule is not paused, and deleting
+	// the Session deletes the schedule. When empty, every execution creates a
+	// fresh Session.
 	SessionId         string                 `protobuf:"bytes,12,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Config            *ScheduledRunConfig    `protobuf:"bytes,5,opt,name=config,proto3" json:"config,omitempty"`
 	Etag              string                 `protobuf:"bytes,6,opt,name=etag,proto3" json:"etag,omitempty"`

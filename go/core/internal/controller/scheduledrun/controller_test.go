@@ -127,7 +127,7 @@ func TestControllerRecoversCleanupWithoutReplacingSession(t *testing.T) {
 			execution := &apiv1.ScheduledRunExecution{Id: "execution", SessionId: "original", TaskId: "original-task", State: apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_PENDING, Deadline: timestamppb.New(deadline)}
 			store := controllerTestStore{session: &apiv1.Session{Id: "original", State: tc.state}}
 			cleanup := &controllerTestCleanup{err: errors.New("Substrate unavailable")}
-			controller := NewController(store, cleanup, cleanup, time.Second)
+			controller := NewController(store, cleanup, cleanup, time.Second, true)
 			require.Error(t, controller.reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
 			require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_PENDING, execution.State)
 			cleanup.err = nil
@@ -140,7 +140,7 @@ func TestControllerRecoversCleanupWithoutReplacingSession(t *testing.T) {
 	// No reserve method is supplied: a missing historical session must never
 	// call it, even when the execution was still PENDING when deletion happened.
 	execution := &apiv1.ScheduledRunExecution{Id: "execution", SessionId: "deleted", Deadline: timestamppb.New(time.Now().Add(time.Minute))}
-	require.NoError(t, NewController(controllerTestStore{}, nil, nil, time.Second).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
+	require.NoError(t, NewController(controllerTestStore{}, nil, nil, time.Second, true).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
 	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, execution.State)
 	require.Equal(t, "deleted", execution.SessionId)
 }
@@ -150,7 +150,7 @@ func TestControllerKeepsCompletedOutcomeAfterDeadline(t *testing.T) {
 	execution := &apiv1.ScheduledRunExecution{Id: "execution", SessionId: "original", TaskId: "original-task", Deadline: timestamppb.New(completedAt.Add(time.Minute))}
 	store := controllerTestStore{session: &apiv1.Session{Id: "original"}}
 	gateway := &controllerTestCleanup{task: &a2atype.Task{ID: "original-task", Status: a2atype.TaskStatus{State: a2atype.TaskStateCompleted, Timestamp: &completedAt}}}
-	require.NoError(t, NewController(store, nil, gateway, time.Second).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
+	require.NoError(t, NewController(store, nil, gateway, time.Second, true).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
 	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED, execution.State)
 }
 
@@ -178,7 +178,7 @@ func TestControllerDeadlineCancellationOutcome(t *testing.T) {
 				task:         &a2atype.Task{ID: "original-task", Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}},
 				canceledTask: &a2atype.Task{ID: "original-task", Status: a2atype.TaskStatus{State: tc.state, Timestamp: tc.timestamp}},
 			}
-			require.NoError(t, NewController(store, nil, gateway, time.Second).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
+			require.NoError(t, NewController(store, nil, gateway, time.Second, true).reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
 			require.Equal(t, 1, gateway.expires)
 			require.Equal(t, tc.want, execution.State)
 		})
@@ -219,7 +219,7 @@ func TestExecutionTaskUsesLinkedIdentity(t *testing.T) {
 			// No store is supplied: linked tasks, including missing ones, must
 			// never fall back to looking up a different identity.
 			execution := &apiv1.ScheduledRunExecution{Id: "execution", TaskId: string(task.ID)}
-			got, err := NewController(nil, nil, gateway, time.Second).executionTask(t.Context(), execution)
+			got, err := NewController(nil, nil, gateway, time.Second, true).executionTask(t.Context(), execution)
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Equal(t, tc.task, got)
 			require.Equal(t, 1, calls)
@@ -251,7 +251,7 @@ func TestExecutionTaskRecoversUnlinkedIdentity(t *testing.T) {
 				return task, nil
 			}}
 			execution := &apiv1.ScheduledRunExecution{Id: "execution", SessionId: "session"}
-			got, err := NewController(tc.store, nil, gateway, time.Second).executionTask(t.Context(), execution)
+			got, err := NewController(tc.store, nil, gateway, time.Second, true).executionTask(t.Context(), execution)
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.wantTaskID, execution.GetTaskId())
@@ -268,7 +268,7 @@ func TestControllerDoesNotRepeatAnUncertainDispatch(t *testing.T) {
 	store := controllerTestStore{session: readySession()}
 	// Neither dispatch nor workflow methods are supplied: even an empty history
 	// after a lost response must never trigger another send.
-	controller := NewController(store, nil, nil, time.Second)
+	controller := NewController(store, nil, nil, time.Second, true)
 	require.NoError(t, controller.reconcile(t.Context(), database.LeasedScheduledRunExecution{Execution: execution}))
 	require.Empty(t, execution.TaskId)
 	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, execution.State)
@@ -297,7 +297,7 @@ func TestSharedSessionQueuesRefusedSend(t *testing.T) {
 		store := controllerTestStore{session: readySession(), requeues: &requeues}
 		gateway := &controllerTestCleanup{sendErr: sessionsvc.ErrSendNotAccepted}
 		leased := sharedExecution(executionPending, "", time.Now().Add(time.Minute))
-		require.NoError(t, NewController(store, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+		require.NoError(t, NewController(store, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 		require.Equal(t, 1, requeues)
 		require.Equal(t, executionPending, leased.Execution.State)
 		require.Contains(t, leased.Execution.FailureReason, "Waiting for the session")
@@ -307,10 +307,32 @@ func TestSharedSessionQueuesRefusedSend(t *testing.T) {
 		store := controllerTestStore{session: readySession(), requeues: &requeues}
 		gateway := &controllerTestCleanup{sendErr: errors.New("connection reset")}
 		leased := sharedExecution(executionPending, "", time.Now().Add(time.Minute))
-		require.Error(t, NewController(store, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+		require.Error(t, NewController(store, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 		require.Zero(t, requeues)
 		require.Equal(t, executionRunning, leased.Execution.State)
 	})
+}
+
+func TestSharedSessionSettlesAnUncertainSend(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mayRun   bool
+		requeues int
+		state    apiv1.ScheduledRunExecutionState
+	}{
+		{"Given a claimed send whose dispatch was released without the message, when the controller reconciles it, assert that it returns to pending to be sent again", false, 1, executionPending},
+		{"Given a claimed send whose dispatch is still open, when the controller reconciles it, assert that it stays claimed and is not sent again", true, 0, executionRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requeues := 0
+			store := controllerTestStore{session: readySession(), mayRun: tc.mayRun, requeues: &requeues}
+			// No gateway: settling must never send.
+			leased := sharedExecution(executionRunning, "", time.Now().Add(time.Minute))
+			require.NoError(t, NewController(store, nil, nil, time.Second, true).reconcile(t.Context(), leased))
+			require.Equal(t, tc.requeues, requeues)
+			require.Equal(t, tc.state, leased.Execution.State)
+		})
+	}
 }
 
 func TestSharedSessionDeadline(t *testing.T) {
@@ -320,7 +342,7 @@ func TestSharedSessionDeadline(t *testing.T) {
 		t.Run("Given a shared session running an execution's "+string(task.Status.State)+" task, when its deadline passes, assert that only that task is cancelled", func(t *testing.T) {
 			gateway := &controllerTestCleanup{task: task, canceledTask: &a2atype.Task{ID: "task", Status: a2atype.TaskStatus{State: a2atype.TaskStateCanceled}}}
 			leased := sharedExecution(executionRunning, "task", time.Now().Add(-time.Second))
-			require.NoError(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+			require.NoError(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 			require.Equal(t, executionTimedOut, leased.Execution.State)
 			require.Equal(t, 1, gateway.cancels)
 			// Suspend also counts as an expiry; the shared session must not see one.
@@ -331,14 +353,29 @@ func TestSharedSessionDeadline(t *testing.T) {
 	t.Run("Given a shared session whose runtime cannot cancel, when an execution's deadline passes, assert that crash recovery is tried and the execution keeps waiting", func(t *testing.T) {
 		gateway := &controllerTestCleanup{task: working, err: errors.New("actor unreachable")}
 		leased := sharedExecution(executionRunning, "task", time.Now().Add(-time.Second))
-		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 		require.Equal(t, 1, gateway.reverts)
 		require.Equal(t, executionRunning, leased.Execution.State)
+	})
+	t.Run("Given automatic recovery is off and a shared session whose runtime cannot cancel, when an execution's deadline passes, assert that the session is not reverted and the execution keeps waiting", func(t *testing.T) {
+		gateway := &controllerTestCleanup{task: working, err: errors.New("actor unreachable")}
+		leased := sharedExecution(executionRunning, "task", time.Now().Add(-time.Second))
+		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second, false).reconcile(t.Context(), leased))
+		require.Zero(t, gateway.reverts)
+		require.Equal(t, executionRunning, leased.Execution.State)
+	})
+	t.Run("Given automatic recovery is off and a shared session whose runtime cannot cancel, when the cancellation grace passes, assert that the execution times out without a revert", func(t *testing.T) {
+		gateway := &controllerTestCleanup{task: working, err: errors.New("actor unreachable")}
+		leased := sharedExecution(executionRunning, "task", time.Now().Add(-cancellationGrace-time.Second))
+		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second, false).reconcile(t.Context(), leased))
+		require.Zero(t, gateway.reverts)
+		require.Equal(t, executionTimedOut, leased.Execution.State)
+		require.Contains(t, leased.Execution.FailureReason, "may need recovery")
 	})
 	t.Run("Given a shared session whose runtime cannot cancel, when the cancellation grace passes, assert that the execution times out so later ones can run", func(t *testing.T) {
 		gateway := &controllerTestCleanup{task: working, err: errors.New("actor unreachable")}
 		leased := sharedExecution(executionRunning, "task", time.Now().Add(-cancellationGrace-time.Second))
-		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+		require.Error(t, NewController(controllerTestStore{session: readySession()}, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 		require.Equal(t, executionTimedOut, leased.Execution.State)
 		require.Contains(t, leased.Execution.FailureReason, "could not be stopped")
 	})
@@ -355,7 +392,7 @@ func TestSharedSessionDeadline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gateway := &controllerTestCleanup{}
 			leased := sharedExecution(tc.state, "", time.Now().Add(-time.Second))
-			require.NoError(t, NewController(controllerTestStore{session: readySession(), mayRun: tc.mayRun}, gateway, gateway, time.Second).reconcile(t.Context(), leased))
+			require.NoError(t, NewController(controllerTestStore{session: readySession(), mayRun: tc.mayRun}, gateway, gateway, time.Second, true).reconcile(t.Context(), leased))
 			require.Equal(t, tc.want, leased.Execution.State)
 			require.Zero(t, gateway.expires+gateway.deletes+gateway.reverts)
 		})
@@ -373,7 +410,7 @@ func TestSharedSessionGone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			leased := sharedExecution(executionPending, "", time.Now().Add(time.Minute))
-			require.NoError(t, NewController(controllerTestStore{session: session}, nil, nil, time.Second).reconcile(t.Context(), leased))
+			require.NoError(t, NewController(controllerTestStore{session: session}, nil, nil, time.Second, true).reconcile(t.Context(), leased))
 			require.Equal(t, executionFailed, leased.Execution.State)
 		})
 	}
@@ -463,7 +500,7 @@ func TestControllerDispatchUsesBoundedInProcessAuthority(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	gateway := scopedControllerGateway{interactions: interactions, cancel: cancel, agent: types.NamespacedName{Namespace: "team", Name: "assistant"}}
-	controller := NewController(store, nil, gateway, time.Millisecond)
+	controller := NewController(store, nil, gateway, time.Millisecond, true)
 	require.NoError(t, controller.Start(ctx))
 	require.True(t, store.reserved)
 	// The task lookup reads the execution's own history from the store, so the

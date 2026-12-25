@@ -92,9 +92,11 @@ export type ScheduledRun = Message<"kagent.api.v1.ScheduledRun"> & {
 
   /**
    * Immutable. When set, every execution sends its prompt to this Session, one
-   * at a time in the order accepted, and the Session is exempt from idle
-   * expiration while the schedule exists. Executions fail once the Session is
-   * deleted. When empty, every execution creates a fresh Session.
+   * at a time in the order accepted. An occurrence that comes due while an
+   * earlier execution of this schedule is unfinished is skipped. The Session is
+   * exempt from idle expiration while the schedule is not paused, and deleting
+   * the Session deletes the schedule. When empty, every execution creates a
+   * fresh Session.
    *
    * @generated from field: string session_id = 12;
    */

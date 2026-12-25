@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/scheduledrun"
@@ -158,12 +159,88 @@ func TestScheduledSessionIsExemptFromIdleExpiration(t *testing.T) {
 		_, err = client.BeginIdleSessionDeletion(t.Context(), session.Id, before)
 		require.ErrorIs(t, err, ErrConflict)
 	})
-	t.Run("Given the schedule was deleted, when idle sessions are swept, assert that its session is listed again", func(t *testing.T) {
-		_, err := client.DeleteScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator)
+	t.Run("Given the schedule was paused, when idle sessions are swept, assert that its session is listed and admitted, and the schedule is deleted with it", func(t *testing.T) {
+		config := proto.Clone(schedule.Config).(*apiv1.ScheduledRunConfig)
+		config.Paused = true
+		_, err := client.UpdateScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator, schedule.Etag, config)
 		require.NoError(t, err)
 		ids, err := client.ListIdleSessions(t.Context(), before, "", 100)
 		require.NoError(t, err)
 		require.Contains(t, ids, session.Id)
+		_, err = client.BeginIdleSessionDeletion(t.Context(), session.Id, before)
+		require.NoError(t, err)
+		stored, err := client.GetScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator)
+		require.NoError(t, err)
+		require.NotNil(t, stored.DeletedAt)
+	})
+}
+
+func TestDeletingSessionDeletesItsSchedules(t *testing.T) {
+	client, session, schedule := sessionScheduleFixture(t)
+	other, _, err := client.CreateSession(t.Context(), newSessionRequest(uuid.NewString(), "assistant", "kagent", ""), uuid.NewString())
+	require.NoError(t, err)
+	other, err = markSessionReady(t.Context(), client, other.Id, "agent.example")
+	require.NoError(t, err)
+	unrelated := createSessionSchedule(t, client, other, "unrelated")
+	execution, err := client.TriggerScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator, "manual")
+	require.NoError(t, err)
+
+	_, err = client.BeginSessionOperation(t.Context(), session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
+	require.NoError(t, err)
+
+	t.Run("Given a schedule that targets a session, when the session is deleted, assert that the schedule is deleted and never comes due", func(t *testing.T) {
+		stored, err := client.GetScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator)
+		require.NoError(t, err)
+		require.NotNil(t, stored.DeletedAt)
+		require.Nil(t, stored.NextExecutionTime)
+	})
+	t.Run("Given that deleted schedule, when its history is read, assert that its executions are kept", func(t *testing.T) {
+		executions, err := client.ListScheduledRunExecutions(t.Context(), ScheduledRunExecutionQuery{
+			ScheduledRunQuery: ScheduledRunQuery{Creator: schedule.Creator, Limit: 10}, ScheduledRunID: uuid.MustParse(schedule.Id),
+		})
+		require.NoError(t, err)
+		require.Len(t, executions, 1)
+		require.Equal(t, execution.Id, executions[0].Id)
+	})
+	t.Run("Given a schedule that targets another session, when the first session is deleted, assert that it is left alone", func(t *testing.T) {
+		stored, err := client.GetScheduledRun(t.Context(), uuid.MustParse(unrelated.Id), unrelated.Creator)
+		require.NoError(t, err)
+		require.Nil(t, stored.DeletedAt)
+		require.NotNil(t, stored.NextExecutionTime)
+	})
+}
+
+func TestSessionScheduleSkipsAnOccurrenceBehindAnUnfinishedOne(t *testing.T) {
+	client, _, schedule := sessionScheduleFixture(t)
+	id := uuid.MustParse(schedule.Id)
+	due := func(t *testing.T) []*apiv1.ScheduledRunExecution {
+		t.Helper()
+		_, err := client.db.Exec(t.Context(), `UPDATE scheduled_run SET next_execution_time = clock_timestamp() - interval '1 second' WHERE id = $1`, id)
+		require.NoError(t, err)
+		require.NoError(t, client.ReserveDueScheduledRuns(t.Context(), 100))
+		executions, err := client.ListScheduledRunExecutions(t.Context(), ScheduledRunExecutionQuery{
+			ScheduledRunQuery: ScheduledRunQuery{Creator: schedule.Creator, Limit: 10}, ScheduledRunID: id,
+		})
+		require.NoError(t, err)
+		return executions
+	}
+	t.Run("Given no unfinished execution, when an occurrence comes due, assert that it is reserved", func(t *testing.T) {
+		require.Len(t, due(t), 1)
+	})
+	t.Run("Given an unfinished execution, when the next occurrence comes due, assert that it is skipped and the schedule still advances", func(t *testing.T) {
+		require.Len(t, due(t), 1)
+		stored, err := client.GetScheduledRun(t.Context(), id, schedule.Creator)
+		require.NoError(t, err)
+		require.True(t, stored.NextExecutionTime.AsTime().After(time.Now()))
+	})
+	t.Run("Given the execution finished, when the next occurrence comes due, assert that it is reserved", func(t *testing.T) {
+		leases, err := client.LeaseScheduledRunExecutions(t.Context(), 8)
+		require.NoError(t, err)
+		require.Len(t, leases, 1)
+		require.NoError(t, client.UpdateScheduledRunExecution(t.Context(), leases[0].Lease, ScheduledRunExecutionProgress{
+			State: apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, FailureReason: "done",
+		}))
+		require.Len(t, due(t), 2)
 	})
 }
 
