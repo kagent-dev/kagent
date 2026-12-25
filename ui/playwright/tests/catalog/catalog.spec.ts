@@ -9,12 +9,30 @@ test.describe.configure({ timeout: LIFECYCLE_TIMEOUT });
 
 const yamlLines = (page: Page) => page.getByTestId("catalog-form-yaml").locator(".view-lines");
 
-/** Replaces the editor's text at once, so nothing is completed or indented on the way. */
+/** Replaces the editor's text at once, so nothing is completed on the way. One line only: Firefox repeats part of a text with more. */
 async function writeYaml(page: Page, text: string) {
   await yamlLines(page).click();
   // Monaco reads the platform from the user agent, which is the Windows one of the test devices.
   await page.keyboard.press("Control+A");
   await page.keyboard.insertText(text);
+  // The form gets the text a moment after the keyboard sends it.
+  await expect(yamlLines(page)).toHaveText(text);
+}
+
+/** Replaces the editor's text with a pasted one, which can have several lines. */
+async function pasteYaml(page: Page, text: string) {
+  await page.evaluate((copied) => {
+    const source = document.body.appendChild(document.createElement("textarea"));
+    source.id = "paste-source";
+    source.value = copied;
+    source.select();
+  }, text);
+  // The browser's own shortcuts follow the machine's platform, unlike Monaco's.
+  await page.keyboard.press("ControlOrMeta+C");
+  await page.evaluate(() => document.getElementById("paste-source")?.remove());
+  await yamlLines(page).click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+V");
 }
 
 test("catalog: entries are listed, opened, written and deleted, and an agent template uses them", async ({ page }) => {
@@ -80,7 +98,7 @@ test("catalog: entries are listed, opened, written and deleted, and an agent tem
     await page.getByTestId("catalog-form-name").fill("gemini-3");
     await expect(yamlLines(page)).toContainText("provider: openAI");
     await expect(page.getByTestId("catalog-form-hints")).toHaveCount(0);
-    await writeYaml(page, "provider: gemini\nvisibility: hidden");
+    await pasteYaml(page, "provider: gemini\nvisibility: hidden");
     await expect(page.getByTestId("catalog-form-hints")).toContainText("Line 2:");
   });
 
@@ -92,7 +110,7 @@ test("catalog: entries are listed, opened, written and deleted, and an agent tem
   });
 
   await test.step("broken YAML holds Create back, and a refusal of the gateway is shown", async () => {
-    await writeYaml(page, "provider: [");
+    await writeYaml(page, "provider: ]");
     await expect(page.getByTestId("catalog-form-submit")).toHaveAttribute("aria-disabled", "true");
     await writeYaml(page, "params: {}");
     await page.getByTestId("catalog-form-submit").click();
@@ -100,6 +118,8 @@ test("catalog: entries are listed, opened, written and deleted, and an agent tem
   });
 
   await test.step("the model is created, edited and deleted", async () => {
+    // A notice opens over the form's buttons, and stays while the mouse is on it.
+    await page.addStyleTag({ content: "[data-rht-toaster] * { pointer-events: none !important; }" });
     await writeYaml(page, "provider: gemini");
     await page.getByTestId("catalog-form-submit").click();
     await page.waitForURL(/\/catalog\/models\/gemini-3$/);
