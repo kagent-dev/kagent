@@ -234,16 +234,17 @@ func createInlineHelmValuesFile(values *structpb.Struct) (string, error) {
 
 // printInstallNextSteps tells a new user how to reach kagent after install.
 func printInstallNextSteps(out io.Writer, namespace string, uiInstalled bool) error {
-	uiStep := ""
+	uiStep, createAgent := "", "with kagent apply -f agent.yaml"
 	if uiInstalled {
 		uiStep = "  Open the UI:       kagent dashboard\n"
+		createAgent = "in the UI, or with kagent apply -f agent.yaml"
 	}
 	_, err := fmt.Fprintf(out, `
 Next steps:
-%s  Create an agent:   in the UI, or with kagent apply -f agent.yaml
+%s  Create an agent:   %s
   The kagent-default, codex-default and claude-default Harnesses are ready
   to use in the %s namespace.
-`, uiStep, namespace)
+`, uiStep, createAgent, namespace)
 	return err
 }
 

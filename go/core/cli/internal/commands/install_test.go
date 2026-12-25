@@ -109,22 +109,22 @@ func TestUIServiceInstalled(t *testing.T) {
 		wantWarning bool
 	}{
 		{
-			name:     "UI Service present",
+			name:     "Given the UI Service in the install namespace, when install prints next steps, assert that the dashboard hint is shown",
 			client:   fake.NewClientset(uiService),
 			wantHint: true,
 		},
 		{
-			name:   "UI Service missing",
+			name:   "Given no UI Service, when install prints next steps, assert that the dashboard hint and the UI are left out",
 			client: fake.NewClientset(),
 		},
 		{
-			name: "UI Service only in another namespace",
+			name: "Given a UI Service only in another namespace, when install prints next steps, assert that the dashboard hint is left out",
 			client: fake.NewClientset(&corev1.Service{
 				ObjectMeta: metav1.ObjectMeta{Name: "kagent-ui", Namespace: "other"},
 			}),
 		},
 		{
-			name: "lookup fails",
+			name: "Given a forbidden Service lookup, when install prints next steps, assert that it warns and keeps the dashboard hint",
 			client: func() kubernetes.Interface {
 				client := fake.NewClientset()
 				client.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -142,9 +142,11 @@ func TestUIServiceInstalled(t *testing.T) {
 			require.NoError(t, printInstallNextSteps(&out, "team-ai", uiInstalled))
 			if tc.wantHint {
 				require.Contains(t, out.String(), "Open the UI:       kagent dashboard")
+				require.Contains(t, out.String(), "Create an agent:   in the UI, or with kagent apply -f agent.yaml")
 			} else {
 				require.NotContains(t, out.String(), "kagent dashboard")
-				require.Contains(t, out.String(), "kagent apply -f agent.yaml")
+				require.NotContains(t, out.String(), "in the UI")
+				require.Contains(t, out.String(), "Create an agent:   with kagent apply -f agent.yaml")
 			}
 			if tc.wantWarning {
 				require.Contains(t, errOut.String(), "Warning: could not check whether the kagent UI is installed")

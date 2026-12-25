@@ -26,28 +26,28 @@ func TestDashboardPortForward(t *testing.T) {
 		wantErr     string
 	}{
 		{
-			name:        "opens the browser once forwarding is ready",
+			name:        "Given the UI Service, when kagent dashboard runs and forwarding is ready, assert that it opens the browser",
 			portForward: ready,
 		},
 		{
-			name:        "reports kubectl failure without opening a browser",
+			name:        "Given the UI Service, when the port-forward fails, assert that it reports the kubectl error without opening a browser",
 			portForward: "echo 'service not found' >&2\nexit 1\n",
 			wantErr:     "kubectl port-forward: exit status 1: service not found",
 		},
 		{
-			name:        "reports a missing UI service without port-forwarding",
+			name:        "Given no UI Service, when kagent dashboard runs, assert that it says the UI is not installed without port-forwarding",
 			getService:  `echo 'Error from server (NotFound): services "kagent-ui" not found' >&2` + "\nexit 1\n",
 			portForward: ready,
 			wantErr:     "the kagent UI is not installed in namespace kagent: service kagent-ui not found",
 		},
 		{
-			name:        "reports a missing namespace as a lookup failure",
+			name:        "Given a missing namespace, when kagent dashboard runs, assert that it reports a lookup failure",
 			getService:  `echo 'Error from server (NotFound): namespaces "kagent" not found' >&2` + "\nexit 1\n",
 			portForward: ready,
 			wantErr:     `check for the kagent UI service: exit status 1: Error from server (NotFound): namespaces "kagent" not found`,
 		},
 		{
-			name:        "reports a cluster error without port-forwarding",
+			name:        "Given an unreachable cluster, when kagent dashboard runs, assert that it reports the cluster error without port-forwarding",
 			getService:  "echo 'Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused' >&2\nexit 1\n",
 			portForward: ready,
 			wantErr:     "check for the kagent UI service: exit status 1: Unable to connect to the server",
