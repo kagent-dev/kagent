@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
@@ -171,7 +174,44 @@ func runInstall(cmd *cobra.Command, options connection.Options, cfg *InstallCfg)
 		return fmt.Errorf("start port-forward: %w", err)
 	}
 	pf.Stop()
-	return printInstallNextSteps(cmd.OutOrStdout(), options.Namespace)
+	var clientset kubernetes.Interface
+	restConfig, err := config.GetConfig()
+	if err == nil {
+		clientset, err = kubernetes.NewForConfig(restConfig)
+	}
+	if err != nil {
+		// The install itself succeeded, so a client failure only warns and keeps the UI hint.
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not check whether the kagent UI is installed: %v\n", err)
+		return printInstallNextSteps(cmd.OutOrStdout(), options.Namespace, true)
+	}
+	uiInstalled := uiInstalledForNextSteps(cmd.Context(), clientset, options.Namespace, cmd.ErrOrStderr())
+	return printInstallNextSteps(cmd.OutOrStdout(), options.Namespace, uiInstalled)
+}
+
+// uiInstalledForNextSteps decides whether the next steps include the dashboard
+// hint. The install itself succeeded, so a failed lookup only warns. The hint
+// stays in that case, which is what install printed before this check existed.
+func uiInstalledForNextSteps(ctx context.Context, client kubernetes.Interface, namespace string, errOut io.Writer) bool {
+	installed, err := uiServiceInstalled(ctx, client, namespace)
+	if err != nil {
+		fmt.Fprintf(errOut, "Warning: could not check whether the kagent UI is installed: %v\n", err)
+		return true
+	}
+	return installed
+}
+
+// uiServiceInstalled reports whether the kagent UI Service exists in namespace.
+// A missing Service returns false with no error; any other lookup failure is
+// returned as that error.
+func uiServiceInstalled(ctx context.Context, client kubernetes.Interface, namespace string) (bool, error) {
+	_, err := client.CoreV1().Services(namespace).Get(ctx, uiServiceName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func createInlineHelmValuesFile(values *structpb.Struct) (string, error) {
@@ -193,14 +233,18 @@ func createInlineHelmValuesFile(values *structpb.Struct) (string, error) {
 }
 
 // printInstallNextSteps tells a new user how to reach kagent after install.
-func printInstallNextSteps(out io.Writer, namespace string) error {
+func printInstallNextSteps(out io.Writer, namespace string, uiInstalled bool) error {
+	uiStep, createAgent := "", "with kagent apply -f agent.yaml"
+	if uiInstalled {
+		uiStep = "  Open the UI:       kagent dashboard\n"
+		createAgent = "in the UI, or with kagent apply -f agent.yaml"
+	}
 	_, err := fmt.Fprintf(out, `
 Next steps:
-  Open the UI:       kagent dashboard
-  Create an agent:   in the UI, or with kagent apply -f agent.yaml
+%s  Create an agent:   %s
   The kagent-default, codex-default and claude-default Harnesses are ready
   to use in the %s namespace.
-`, namespace)
+`, uiStep, createAgent, namespace)
 	return err
 }
 
