@@ -1780,15 +1780,25 @@ on(ScheduledRunService.method.listScheduledRuns, (input, call) => {
   return { scheduledRuns: page.rows, page: page.page };
 });
 on(ScheduledRunService.method.getScheduledRun, (input, call) => ({ scheduledRun: scheduledRunFor(input.scheduledRunId, call) }));
-on(ScheduledRunService.method.createScheduledRun, (input) => {
+on(ScheduledRunService.method.createScheduledRun, (input, call) => {
   const prior = scheduleRequests.get(input.requestId);
   if (prior) return { scheduledRun: prior };
-  if (!input.requestId || !input.config?.prompt.trim() || !input.agent?.name || !input.agent.namespace) {
-    throw new ConnectError("A prompt, request ID and an agent in one namespace are required", Code.InvalidArgument);
+  if (!input.requestId || !input.config?.prompt.trim()) {
+    throw new ConnectError("A prompt and request ID are required", Code.InvalidArgument);
+  }
+  if (Boolean(input.agent) === Boolean(input.sessionId)) {
+    throw new ConnectError("exactly one of agent or session_id is required", Code.InvalidArgument);
+  }
+  // A conversation fixes its agent, as the control plane records it.
+  const agent = input.sessionId
+    ? agentInstanceMessage(instanceFor(requireInstanceId(input.sessionId), call)).agent?.ref
+    : input.agent;
+  if (!agent?.name || !agent.namespace) {
+    throw new ConnectError("An agent in one namespace is required", Code.InvalidArgument);
   }
   const schedule = create(ScheduledRunSchema, {
     id: randomId(), etag: randomId(), creator: MOCK_INSTANCE_CREATOR,
-    agent: input.agent, config: input.config,
+    agent, sessionId: input.sessionId, config: input.config,
     createdAt: timestampFromDate(new Date()), nextExecutionTime: mockNextExecution(input.config),
   });
   scheduledRuns.unshift(schedule);

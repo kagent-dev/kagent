@@ -582,7 +582,9 @@ Template behavior may be inline or referenced. The Harness is always referenced;
 no synthetic Kubernetes object is created for an inline template.
 
 Create a session with `kagent agent session create --agent assistant -n kagent`.
-The gRPC create request and ScheduledRun target one `agent` resource reference.
+The gRPC create request targets one `agent` resource reference. A ScheduledRun
+targets either an `agent`, creating a Session per execution, or an existing
+Session by `session_id`, whose pinned Agent it records.
 The store selects that Agent's latest successful revision, including while an
 edit is pending or failed. Deleting an Agent
 retires its definition; sessions and checkpoints retain their pinned revisions.

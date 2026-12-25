@@ -73,6 +73,31 @@ it("reuses a manual run request ID after a lost response, then gives the next fi
   await waitFor(() => expect(run).toBeEnabled());
 });
 
+it("shows an execution waiting on its conversation as waiting, not failed or started", async () => {
+  const session = "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44";
+  const at = { seconds: 1788253200n };
+  setApiTransport(createRouterTransport(({ service }) => service(ScheduledRunService, {
+    getScheduledRun: () => ({ scheduledRun: { ...schedule, sessionId: session } }),
+    listScheduledRunExecutions: () => ({ executions: [
+      { id: "waiting", sessionId: session, state: ScheduledRunExecutionState.PENDING, createdAt: at,
+        failureReason: "Waiting for the session: turn active" },
+      { id: "sent", sessionId: session, taskId: "task", state: ScheduledRunExecutionState.TIMED_OUT, createdAt: at,
+        completedAt: at, failureReason: "Execution deadline elapsed" },
+    ] }),
+  })));
+  renderSchedule();
+  const waiting = (await screen.findByText("Waiting for the session: turn active")).closest("tr")!;
+  // The note sits with the state; the failure column stays empty until it ends.
+  expect(screen.getByTestId("execution-waiting")).toHaveTextContent("Waiting for the session");
+  expect(waiting).toHaveTextContent("Pending");
+  expect(waiting).toHaveTextContent("Not started");
+  expect(waiting.querySelector('[data-testid="execution-conversation"]')).toBeNull();
+
+  const sent = screen.getByText("Execution deadline elapsed").closest("tr")!;
+  expect(sent.querySelector('[data-testid="execution-waiting"]')).toBeNull();
+  expect(sent.querySelector('[data-testid="execution-conversation"]')).not.toBeNull();
+});
+
 it("keeps unsaved edits after a conflict and preserves the exact timeout on the wire", async () => {
   let attempted = false;
   setApiTransport(createRouterTransport(({ service }) => {

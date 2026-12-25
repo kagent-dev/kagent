@@ -17,7 +17,7 @@ type scheduledRunServer struct {
 }
 
 func (s *scheduledRunServer) CreateScheduledRun(ctx context.Context, request *apiv1.CreateScheduledRunRequest) (*apiv1.CreateScheduledRunResponse, error) {
-	result, err := s.service.Create(ctx, scheduledrun.CreateRequest{Agent: request.Agent, RequestID: request.RequestId, Config: request.Config})
+	result, err := s.service.Create(ctx, scheduledrun.CreateRequest{Agent: request.Agent, SessionID: request.SessionId, RequestID: request.RequestId, Config: request.Config})
 	if err != nil {
 		return nil, err
 	}

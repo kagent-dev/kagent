@@ -114,6 +114,54 @@ func TestScheduledRunTimeout(t *testing.T) {
 	})
 }
 
+func TestScheduledRunTargetsSession(t *testing.T) {
+	t.Parallel()
+	forEachHarness(t, func(t *testing.T, harness testHarness) {
+		t.Parallel()
+		t.Run("Given a session with a conversation, when its schedule is triggered twice at once, assert that both prompts run in that session one after the other", func(t *testing.T) {
+			target := interactionTarget(t)
+			conversation := newInteractionFixture(t, harness, target, startInteractionMock(t))
+			_, _, opening := conversation.send(t, "What is 2+2?")
+			f := &scheduledFixture{ctx: conversation.ctx, schedules: apiv1.NewScheduledRunServiceClient(e2efixture.Conn(t, target)), sessions: conversation.sessions, system: conversation.system, tasks: conversation.client}
+			created, err := f.schedules.CreateScheduledRun(f.ctx, &apiv1.CreateScheduledRunRequest{
+				RequestId: uuid.NewString(), SessionId: conversation.sessionID,
+				Config: &apiv1.ScheduledRunConfig{Name: harness.name, Schedule: "* * * * *", TimeZone: "UTC", Prompt: "What is 2+2?", Paused: true, ExecutionTimeout: durationpb.New(2 * time.Minute)},
+			})
+			require.NoError(t, err)
+			f.schedule = created.GetScheduledRun()
+			t.Cleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", e2efixture.UserID), time.Minute)
+				defer cancel()
+				if _, err := f.schedules.DeleteScheduledRun(cleanupCtx, &apiv1.DeleteScheduledRunRequest{ScheduledRunId: f.schedule.GetId()}); err != nil {
+					t.Errorf("delete schedule: %v", err)
+				}
+			})
+			require.Equal(t, conversation.sessionID, f.schedule.GetSessionId())
+			require.Equal(t, conversation.tenant, f.schedule.GetAgent().GetNamespace()+"/"+f.schedule.GetAgent().GetName())
+
+			// The second firing arrives while the first is pending or running, so
+			// it has to wait its turn rather than be refused.
+			first, second := f.trigger(t), f.trigger(t)
+			first = f.waitExecution(t, first.GetId(), apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
+			second = f.waitExecution(t, second.GetId(), apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED)
+
+			require.Equal(t, conversation.sessionID, first.GetSessionId())
+			require.Equal(t, conversation.sessionID, second.GetSessionId())
+			require.NotEqual(t, first.GetTaskId(), second.GetTaskId())
+			require.NotContains(t, []string{first.GetTaskId(), second.GetTaskId()}, string(opening.ID))
+			require.False(t, second.GetCompletedAt().AsTime().Before(first.GetCompletedAt().AsTime()))
+			for _, execution := range []*apiv1.ScheduledRunExecution{first, second} {
+				task := f.task(t, execution)
+				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
+				require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
+			}
+			// The owner can keep using the conversation afterwards.
+			_, _, followUp := conversation.send(t, "What is 2+2?")
+			require.Equal(t, a2atype.TaskStateCompleted, followUp.Status.State)
+		})
+	})
+}
+
 type scheduledFixture struct {
 	ctx       context.Context
 	schedules apiv1.ScheduledRunServiceClient

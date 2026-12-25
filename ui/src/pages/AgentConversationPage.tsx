@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useHref, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Button, Tooltip } from "antd";
-import { FileText, Share2 } from "lucide-react";
+import { CalendarClock, FileText, Share2 } from "lucide-react";
 import { useTheme } from "@emotion/react";
 import toast from "react-hot-toast";
 import { ConversationComposer, type ConversationComposerHandle } from "@/components/conversation/ConversationComposer";
@@ -790,6 +790,17 @@ export function AgentConversationPage() {
                     css={iconControlStyles(theme)}
                   />
                 </Tooltip>
+                {id && <Tooltip title="Schedule a prompt in this conversation" placement="right">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CalendarClock size={16} aria-hidden />}
+                    onClick={() => navigate(`${paths.scheduledRunNew}?session=${encodeURIComponent(id)}`)}
+                    aria-label="Schedule a prompt in this conversation"
+                    data-testid="conversation-schedule"
+                    css={iconControlStyles(theme)}
+                  />
+                </Tooltip>}
                 </>
               ) : null
             }
