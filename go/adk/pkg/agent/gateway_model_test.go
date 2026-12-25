@@ -1,14 +1,13 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 	adkmodel "google.golang.org/adk/v2/model"
@@ -59,12 +58,27 @@ func TestCatalogModelClient(t *testing.T) {
 			answer: gatewayAnswer(http.StatusNotFound, `{"error":{"message":"The model does not exist"},"preferred_endpoints":["/messages"]}`),
 		},
 		{
-			given:  "a gateway that fails with a server error",
-			answer: gatewayAnswer(http.StatusInternalServerError, `{"preferred_endpoints":["/messages"]}`),
-		},
-		{
 			given:  "a gateway that answers with something other than a model",
 			answer: gatewayAnswer(http.StatusOK, `<html>not a model</html>`),
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run("Given "+scenario.given+", when the runtime builds its model client, assert that it keeps the chat completions client and asked the gateway once", func(t *testing.T) {
+			newGatewayFixture(t).
+				GivenGatewayAnswers(scenario.answer).
+				WhenModelClientIsBuilt(openAIModelAt("http://llm.internal/v1", "gpt-5.5")).
+				AssertThatClientSpeaksChatCompletionsTo("http://llm.internal/v1", "gpt-5.5").
+				AssertThatGatewayWasAskedOnce("http://llm.internal/v1/models/gpt-5.5")
+		})
+	}
+
+	unavailable := []struct {
+		given  string
+		answer gatewayAnswerFunc
+	}{
+		{
+			given:  "a gateway that fails with a server error",
+			answer: gatewayAnswer(http.StatusInternalServerError, `{"preferred_endpoints":["/messages"]}`),
 		},
 		{
 			given: "a gateway that cannot be reached",
@@ -80,13 +94,24 @@ func TestCatalogModelClient(t *testing.T) {
 			},
 		},
 	}
-	for _, scenario := range scenarios {
-		t.Run("Given "+scenario.given+", when the runtime builds its model client, assert that it keeps the chat completions client and asked the gateway once", func(t *testing.T) {
-			newGatewayFixture(t).
-				GivenGatewayAnswers(scenario.answer).
-				WhenModelClientIsBuilt(openAIModelAt("http://llm.internal/v1", "gpt-5.5")).
-				AssertThatClientSpeaksChatCompletionsTo("http://llm.internal/v1", "gpt-5.5").
-				AssertThatGatewayWasAskedOnce("http://llm.internal/v1/models/gpt-5.5")
+	for _, scenario := range unavailable {
+		t.Run("Given "+scenario.given+", when the runtime builds its model client, assert that it keeps the chat completions client after asking the gateway three times", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				newGatewayFixture(t).
+					GivenGatewayAnswers(scenario.answer).
+					WhenModelClientIsBuilt(openAIModelAt("http://llm.internal/v1", "gpt-5.5")).
+					AssertThatClientSpeaksChatCompletionsTo("http://llm.internal/v1", "gpt-5.5").
+					AssertThatGatewayWasAsked(3, "http://llm.internal/v1/models/gpt-5.5")
+			})
+		})
+		t.Run("Given "+scenario.given+" at first and then takes the model only in the Messages format, when the runtime builds its model client, assert that it is an Anthropic client", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				newGatewayFixture(t).
+					GivenGatewayAnswers(scenario.answer, gatewayAnswer(http.StatusOK, `{"id":"claude-sonnet-4-6","preferred_endpoints":["/messages"]}`)).
+					WhenModelClientIsBuilt(openAIModelAt("http://llm.internal/v1", "claude-sonnet-4-6")).
+					AssertThatClientSpeaksMessagesToGateway("claude-sonnet-4-6").
+					AssertThatGatewayWasAsked(2, "http://llm.internal/v1/models/claude-sonnet-4-6")
+			})
 		})
 	}
 
@@ -138,7 +163,7 @@ func openAIModelAt(baseURL, model string) *configv1.ADKModelConfig {
 // for the egress gateway and records what the runtime asks it.
 type gatewayFixture struct {
 	t        *testing.T
-	answer   gatewayAnswerFunc
+	answers  []gatewayAnswerFunc
 	requests []*http.Request
 	client   adkmodel.LLM
 }
@@ -150,8 +175,9 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 	return &gatewayFixture{t: t}
 }
 
-func (f *gatewayFixture) GivenGatewayAnswers(answer gatewayAnswerFunc) *gatewayFixture {
-	f.answer = answer
+// GivenGatewayAnswers gives one answer to each question in turn, and the last to the rest.
+func (f *gatewayFixture) GivenGatewayAnswers(answers ...gatewayAnswerFunc) *gatewayFixture {
+	f.answers = answers
 	return f
 }
 
@@ -162,12 +188,10 @@ func (f *gatewayFixture) GivenNoOpenAIKey() *gatewayFixture {
 
 func (f *gatewayFixture) WhenModelClientIsBuilt(model *configv1.ADKModelConfig) *gatewayFixture {
 	f.t.Helper()
-	// The runtime gives up on the gateway long before this, unless the gateway never answers.
-	ctx, cancel := context.WithTimeout(logging.IntoContext(f.t.Context(), slog.New(slog.DiscardHandler)), 200*time.Millisecond)
-	defer cancel()
+	ctx := logging.IntoContext(f.t.Context(), slog.New(slog.DiscardHandler))
 	client, err := createLLM(ctx, model, gatewayAnswerFunc(func(request *http.Request) (*http.Response, error) {
 		f.requests = append(f.requests, request)
-		return f.answer(request)
+		return f.answers[min(len(f.requests), len(f.answers))-1](request)
 	}))
 	require.NoError(f.t, err)
 	f.client = client
@@ -196,10 +220,17 @@ func (f *gatewayFixture) AssertThatClientSpeaksChatCompletionsTo(baseURL, model 
 
 func (f *gatewayFixture) AssertThatGatewayWasAskedOnce(url string) {
 	f.t.Helper()
-	require.Len(f.t, f.requests, 1)
-	require.Equal(f.t, http.MethodGet, f.requests[0].Method)
-	require.Equal(f.t, url, f.requests[0].URL.String())
-	require.Equal(f.t, "Bearer "+gatewayPlaceholderKey, f.requests[0].Header.Get("Authorization"))
+	f.AssertThatGatewayWasAsked(1, url)
+}
+
+func (f *gatewayFixture) AssertThatGatewayWasAsked(times int, url string) {
+	f.t.Helper()
+	require.Len(f.t, f.requests, times)
+	for _, request := range f.requests {
+		require.Equal(f.t, http.MethodGet, request.Method)
+		require.Equal(f.t, url, request.URL.String())
+		require.Equal(f.t, "Bearer "+gatewayPlaceholderKey, request.Header.Get("Authorization"))
+	}
 }
 
 func (f *gatewayFixture) AssertThatGatewayWasNotAsked() {

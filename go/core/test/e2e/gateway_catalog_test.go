@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
@@ -173,6 +174,47 @@ func TestGatewayCatalogRevisions(t *testing.T) {
 			require.Nil(t, read())
 		})
 	}
+}
+
+// TestGatewayCatalogModelID covers a model stored as the gateway's own UI stores one,
+// under an id that is not its name: only the installed gateway says what a write does to it.
+func TestGatewayCatalogModelID(t *testing.T) {
+	t.Parallel()
+	target := interactionTarget(t)
+	client := apiv1.NewCatalogServiceClient(e2efixture.Conn(t, target))
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e")
+	t.Run("Given a model whose gateway id is not its name, when it is applied without the id and deleted by name, assert that it is replaced under its id and then gone", func(t *testing.T) {
+		name, id := "e2e-"+uuid.NewString()[:8], uuid.NewString()
+		apply := func(fields map[string]any) {
+			spec, err := structpb.NewValue(fields)
+			require.NoError(t, err)
+			_, err = client.ApplyCatalogResource(ctx, &apiv1.ApplyCatalogResourceRequest{Resource: &apiv1.CatalogResource{Kind: "Model", Name: name, Spec: spec}})
+			require.NoError(t, err)
+		}
+		read := func() []*apiv1.CatalogResource {
+			listed, err := client.ListCatalogResources(ctx, &apiv1.ListCatalogResourcesRequest{Kind: "Model"})
+			require.NoError(t, err)
+			return slices.DeleteFunc(listed.GetResources(), func(resource *apiv1.CatalogResource) bool { return resource.GetName() != name })
+		}
+		remove := func(ctx context.Context) error {
+			_, err := client.DeleteCatalogResource(ctx, &apiv1.DeleteCatalogResourceRequest{Kind: "Model", Name: name})
+			return err
+		}
+		t.Cleanup(func() {
+			_ = remove(metadata.AppendToOutgoingContext(context.Background(), "x-user-id", "e2e"))
+		})
+		apply(map[string]any{"id": id, "provider": "openAI", "params": map[string]any{"apiKey": "e2e"}})
+
+		apply(map[string]any{"provider": "anthropic", "params": map[string]any{"apiKey": "e2e"}})
+
+		models := read()
+		require.Len(t, models, 1)
+		fields := models[0].GetSpec().GetStructValue().GetFields()
+		require.Equal(t, id, fields["id"].GetStringValue())
+		require.Equal(t, "anthropic", fields["provider"].GetStringValue())
+		require.NoError(t, remove(ctx))
+		require.Empty(t, read())
+	})
 }
 
 // gatewayCatalogTemplate describes an Agent that names a catalog model and a

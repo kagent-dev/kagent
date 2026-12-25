@@ -32,8 +32,9 @@ MESSAGES: GatewayRequestFormat = "messages"
 _PATH_SEGMENT_SAFE = "$&+,:;=@"
 
 # This runtime builds its agent, and so its model client, for every request. The
-# format is chosen the first time and kept for the life of the process, so the
-# gateway is asked once for each model, whatever it answered.
+# format is kept for the life of the process once the gateway has described the
+# model. A failed question is not kept: the next request asks again. The Go runtime
+# builds its client once, so it retries at that point instead.
 _chosen_formats: dict[str, GatewayRequestFormat] = {}
 
 
@@ -84,9 +85,9 @@ def gateway_request_format(
     api_key_passthrough: bool = False,
     transport: Optional[httpx.BaseTransport] = None,
 ) -> GatewayRequestFormat:
-    """Return the request format to speak to a catalog model, asking the gateway at most once.
+    """Return the request format to speak to a catalog model, asking the gateway until it has answered once.
 
-    No answer keeps chat completions. The Anthropic client cannot be built without
+    No answer means chat completions for this request. The Anthropic client cannot be built without
     a key, so without one there is nothing to ask.
     """
     if not api_key and not api_key_passthrough:
@@ -98,13 +99,17 @@ def gateway_request_format(
         return CHAT_COMPLETIONS
     chosen = _chosen_formats.get(model)
     if chosen is None:
-        chosen = _chosen_formats[model] = _ask_gateway_request_format(model, api_key, transport)
+        chosen = _ask_gateway_request_format(model, api_key, transport)
+        if chosen is None:
+            return CHAT_COMPLETIONS
+        _chosen_formats[model] = chosen
     return chosen
 
 
 def _ask_gateway_request_format(
     model: str, api_key: Optional[str], transport: Optional[httpx.BaseTransport]
-) -> GatewayRequestFormat:
+) -> Optional[GatewayRequestFormat]:
+    """Return the format the gateway's answer calls for, or None when it did not describe the model."""
     try:
         preferred_endpoints = gateway_preferred_endpoints(model, api_key, transport=transport)
     except (httpx.HTTPError, ValueError) as error:
@@ -115,7 +120,7 @@ def _ask_gateway_request_format(
             CHAT_COMPLETIONS,
             error,
         )
-        return CHAT_COMPLETIONS
+        return None
     chosen = gateway_request_format_for(preferred_endpoints)
     if not preferred_endpoints:
         logger.info(

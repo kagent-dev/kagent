@@ -415,15 +415,15 @@ var File_kagent_api_v1_catalog_proto protoreflect.FileDescriptor
 
 const file_kagent_api_v1_catalog_proto_rawDesc = "" +
 	"\n" +
-	"\x1bkagent/api/v1/catalog.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xd8\b\n" +
+	"\x1bkagent/api/v1/catalog.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x80\t\n" +
 	"\x0fCatalogResource\x12\x81\x01\n" +
 	"\x04kind\x18\x01 \x01(\tBm\xbaHjrhR\x05ModelR\fVirtualModelR\tMCPServerR\rModelProviderR\vModelPolicyR\vModelAPIKeyR\x0fMCPServerPolicyR\fModelCatalogR\x04kind\x12\x1c\n" +
 	"\x04name\x18\x02 \x01(\tB\b\xbaH\x05r\x03\x18\xfd\x01R\x04name\x122\n" +
 	"\x04spec\x18\x03 \x01(\v2\x16.google.protobuf.ValueB\x06\xbaH\x03\xc8\x01\x01R\x04spec\x12\x16\n" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\tR\brevision:\xba\x06\xbaH\xb6\x06\x1a\xa1\x01\n" +
-	"\x15catalog_resource.name\x12Gname is required, except for a new ModelAPIKey and the one ModelCatalog\x1a?this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''\x1a{\n" +
-	"\x1bcatalog_resource.model_name\x12'a Model's name must not hold whitespace\x1a3this.kind != 'Model' || this.name.matches(r'^\\S+$')\x1a\xdd\x01\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision:\xe2\x06\xbaH\xde\x06\x1a\xa1\x01\n" +
+	"\x15catalog_resource.name\x12Gname is required, except for a new ModelAPIKey and the one ModelCatalog\x1a?this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''\x1a\xa2\x01\n" +
+	"\x1bcatalog_resource.model_name\x129a Model's or VirtualModel's name must not hold whitespace\x1aH!(this.kind in ['Model', 'VirtualModel']) || this.name.matches(r'^\\S+$')\x1a\xdd\x01\n" +
 	" catalog_resource.mcp_server_name\x12Wan MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'\x1a`this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')\x1a\x8c\x01\n" +
 	"#catalog_resource.model_catalog_name\x12(there is one ModelCatalog, named default\x1a;this.kind != 'ModelCatalog' || this.name in ['', 'default']\x1a\xa3\x01\n" +
 	"\"catalog_resource.one_server_policy\x12?a policy of one MCP server belongs in that MCPServer's policies\x1a<this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')\"\xa4\x01\n" +

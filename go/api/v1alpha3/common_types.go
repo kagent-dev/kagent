@@ -30,6 +30,7 @@ import (
 
 // ModelConfigReference identifies a model.
 // +kubebuilder:validation:XValidation:rule="!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')",message="a group other than api.kagent.dev requires its own kind"
+// +kubebuilder:validation:XValidation:rule="(has(self.kind) && self.kind != 'ModelConfig') || self.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')",message="the name of a ModelConfig must be a lowercase DNS subdomain"
 type ModelConfigReference struct {
 	// Group is the referenced API group. It defaults to api.kagent.dev.
 	// +kubebuilder:validation:MaxLength=253
@@ -42,10 +43,11 @@ type ModelConfigReference struct {
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$`
 	// +optional
 	Kind *string `json:"kind,omitempty"`
-	// Name is the referenced model's name.
+	// Name is the referenced model's name. A catalog model's name, such as
+	// Qwen/Qwen3-32B, need not be a Kubernetes name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:Pattern=`^[^\s*]+$`
 	// +required
 	Name string `json:"name"`
 	// Namespace is the referenced model's namespace. Empty means the owner's namespace.

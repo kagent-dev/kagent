@@ -132,6 +132,25 @@ func TestConfigurationCRDValidation(t *testing.T) {
 		require.Equal(t, model, *stored.Spec.ModelConfig)
 		require.Equal(t, server, stored.Spec.Tools[0].MCP.Server)
 	})
+	t.Run("Given catalog models whose names are not Kubernetes names, when an AgentTemplate references each, assert that admission stores the name unchanged", func(t *testing.T) {
+		for _, name := range []string{"Qwen/Qwen3-32B", "llama3.2:3b", "anthropic.claude-sonnet-4-6-v1:0", "GPT_5"} {
+			ref := ModelConfigReference{Kind: new(ModelGroupKind.Kind), Name: name}
+			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "catalog-name-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}
+			require.NoError(t, cl.Create(ctx, template), "catalog model %q", name)
+			stored := &AgentTemplate{}
+			require.NoError(t, cl.Get(ctx, ctrlclient.ObjectKeyFromObject(template), stored))
+			require.Equal(t, ref, *stored.Spec.ModelConfig)
+		}
+	})
+	t.Run("Given names that no model can be asked for by, when an AgentTemplate references each, assert that admission rejects it", func(t *testing.T) {
+		for _, ref := range []ModelConfigReference{
+			{Kind: new(ModelGroupKind.Kind), Name: "claude-*"}, {Kind: new(ModelGroupKind.Kind), Name: "gpt 5"},
+			{Name: "Qwen3"}, {Kind: new("ModelConfig"), Name: "llama3.2:3b"},
+		} {
+			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "invalid-model-name-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}
+			require.True(t, apierrors.IsInvalid(cl.Create(ctx, template)), "invalid reference: %+v", ref)
+		}
+	})
 	t.Run("Given a model reference to another group, when it omits kind or names ModelConfig, assert that admission rejects it", func(t *testing.T) {
 		for _, ref := range []ModelConfigReference{{Group: new("example.com"), Name: "model"}, {Group: new("example.com"), Kind: new("ModelConfig"), Name: "model"}} {
 			template := &AgentTemplate{ObjectMeta: metav1.ObjectMeta{GenerateName: "foreign-group-model-ref-", Namespace: namespace}, Spec: AgentTemplateSpec{ModelConfig: &ref}}

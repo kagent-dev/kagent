@@ -18,6 +18,7 @@ import (
 // without them.
 const (
 	nameKey     = "name"
+	idKey       = "id"
 	endpointKey = "endpoint"
 )
 
@@ -159,23 +160,44 @@ func Entries(kind string, resources []Resource) ([]Entry, error) {
 	return entries, nil
 }
 
-// FindResource returns the resource behind the entry with the name. The gateway's id of
-// a model can differ from its name.
-func FindResource(kind, name string, resources []Resource) (Resource, bool) {
-	found, err := lookupEntryKind(kind)
+// FindResource returns the resource behind the entry, or none when there is none. The
+// gateway's id of a model can differ from its name, and two models can share a name: the
+// entry's spec then says which one it is with its id, and without one FindResource fails.
+func FindResource(entry Entry, resources []Resource) (*Resource, error) {
+	kind, err := lookupEntryKind(entry.Kind)
 	if err != nil {
-		return Resource{}, false
+		return nil, err
 	}
-	at := slices.IndexFunc(resources, func(resource Resource) bool {
-		if found.named {
-			return ResourceName(resource) == name
+	var found []Resource
+	for _, resource := range resources {
+		if kind.named && ResourceName(resource) == entry.Name || !kind.named && resource.ID == entry.Name {
+			found = append(found, resource)
 		}
-		return resource.ID == name
-	})
-	if at < 0 {
-		return Resource{}, false
 	}
-	return resources[at], true
+	if len(found) > 1 {
+		spec, _ := entry.Spec.(map[string]any)
+		at := slices.IndexFunc(found, func(resource Resource) bool { return resource.ID == spec[idKey] })
+		if at < 0 {
+			return nil, fmt.Errorf("the catalog has %d entries of kind %s named %q", len(found), entry.Kind, entry.Name)
+		}
+		found = found[at:]
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	return &found[0], nil
+}
+
+// WithModelID returns the model's value with the id the gateway stored it under, unless
+// the value sets one. Without it the gateway would give the model its name as a new id.
+func WithModelID(value any, stored Resource) any {
+	fields, ok := value.(map[string]any)
+	if _, set := fields[idKey]; !ok || set || stored.Kind != KindModel || stored.ID == ResourceName(stored) {
+		return value
+	}
+	fields = maps.Clone(fields)
+	fields[idKey] = stored.ID
+	return fields
 }
 
 func withName(spec map[string]any, name string) map[string]any {

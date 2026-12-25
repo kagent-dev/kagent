@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,9 +23,20 @@ import (
 // runtime asks the gateway which formats the model takes when it builds the model
 // client. The Python runtime applies the same rule in kagent.adk.models._gateway.
 
-// gatewayModelLookupTimeout bounds the one question the runtime asks the gateway
-// when it builds a model client.
+// gatewayModelLookupTimeout bounds each question the runtime asks the gateway when
+// it builds a model client.
 const gatewayModelLookupTimeout = 5 * time.Second
+
+// This runtime builds its model client once and keeps it, so it asks a gateway that
+// cannot answer a few times before it settles for chat completions. The Python runtime
+// builds one for every request, and so asks again with the next.
+const (
+	gatewayModelLookupAttempts = 3
+	gatewayModelLookupBackoff  = 250 * time.Millisecond
+)
+
+// errGatewayUnavailable marks a failure that asking again may resolve.
+var errGatewayUnavailable = errors.New("gateway unavailable")
 
 // gatewayModelResponseLimit bounds how much of the gateway's answer is read.
 const gatewayModelResponseLimit = 1 << 20
@@ -65,9 +77,12 @@ func gatewayPreferredEndpoints(ctx context.Context, transport http.RoundTripper,
 	}
 	response, err := (&http.Client{Transport: transport}).Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get catalog model %s: %w", model, err)
+		return nil, fmt.Errorf("failed to get catalog model %s: %w: %w", model, errGatewayUnavailable, err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= http.StatusInternalServerError || response.StatusCode == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("failed to get catalog model %s: %w: %s", model, errGatewayUnavailable, response.Status)
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("failed to get catalog model %s: gateway answered %s", model, response.Status)
 	}
@@ -80,10 +95,26 @@ func gatewayPreferredEndpoints(ctx context.Context, transport http.RoundTripper,
 	return described.PreferredEndpoints, nil
 }
 
+// lookUpGatewayPreferredEndpoints asks until the gateway answers, up to
+// gatewayModelLookupAttempts times.
+func lookUpGatewayPreferredEndpoints(ctx context.Context, transport http.RoundTripper, model, apiKey string) ([]string, error) {
+	for attempt := 1; ; attempt++ {
+		preferredEndpoints, err := gatewayPreferredEndpoints(ctx, transport, model, apiKey)
+		if !errors.Is(err, errGatewayUnavailable) || attempt == gatewayModelLookupAttempts {
+			return preferredEndpoints, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(gatewayModelLookupBackoff << (attempt - 1)):
+		}
+	}
+}
+
 // gatewayMessagesConfig returns the Anthropic client configuration for a gateway
 // model that takes only the Messages format, and nil for every other model, which
-// keeps its OpenAI client. It asks the gateway at most once, and only about a
-// catalog model. No answer keeps chat completions.
+// keeps its OpenAI client. It asks the gateway only about a catalog model. No answer
+// keeps chat completions.
 //
 // The controller gives a sandbox one credential for a catalog model, the
 // placeholder in OPENAI_API_KEY, so the Anthropic client sends that one too.
@@ -98,7 +129,7 @@ func gatewayMessagesConfig(ctx context.Context, m *configv1.ADKModelConfig, open
 		log.InfoContext(ctx, "chose catalog model request format", "format", gatewayChatCompletions, "reason", env.OpenAIAPIKey.Name()+" is not set")
 		return nil
 	}
-	preferredEndpoints, err := gatewayPreferredEndpoints(ctx, transport, m.Model, apiKey)
+	preferredEndpoints, err := lookUpGatewayPreferredEndpoints(ctx, transport, m.Model, apiKey)
 	format := gatewayRequestFormatFor(preferredEndpoints)
 	switch {
 	case err != nil:

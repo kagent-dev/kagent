@@ -680,11 +680,12 @@ func (x *ControllerConfig) GetGatewayCatalog() *GatewayCatalogConfig {
 type GatewayCatalogConfig struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Base URL of the configuration API, such as
-	// https://atenet-egress.ate-system.svc:15000. Empty turns the catalog API and
-	// the Agent catalog warnings off.
+	// https://atenet-egress.ate-system.svc:15000. It must be https, because catalog
+	// entries carry provider keys. Empty turns the catalog API and the Agent catalog
+	// warnings off.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// How often the controller reads the catalog to warn about Agents that name
-	// an entry the gateway does not have. Defaults to 15s.
+	// an entry the gateway does not have. Defaults to 60s.
 	PollInterval  *durationpb.Duration `protobuf:"bytes,2,opt,name=poll_interval,json=pollInterval,proto3" json:"poll_interval,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2440,9 +2441,9 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x04push\x18\x0f \x01(\v2\x1c.kagent.config.v1.PushConfigR\x04push\x12O\n" +
 	"\x0fgateway_catalog\x18\x10 \x01(\v2&.kagent.config.v1.GatewayCatalogConfigR\x0egatewayCatalog:\xd9\x03\xbaH\xd5\x03\x1a\xce\x01\n" +
 	"\x1econtroller.database_read_write\x12Fdatabase.read_write.url_file and database.read_write.role are required\x1adhas(this.database) && this.database.read_write.url_file != '' && this.database.read_write.role != ''\x1a\x81\x02\n" +
-	"\x19controller.database_owner\x12ddatabase.owner.url_file and database.owner.role are required unless database.skip_migrations is true\x1a~!has(this.database) || this.database.skip_migrations || (this.database.owner.url_file != '' && this.database.owner.role != '')\"\x9a\x01\n" +
-	"\x14GatewayCatalogConfig\x120\n" +
-	"\x03url\x18\x01 \x01(\tB\x1e\xbaH\x1b\xd8\x01\x01r\x162\x11^https?://[^/?#]+\x88\x01\x01R\x03url\x12P\n" +
+	"\x19controller.database_owner\x12ddatabase.owner.url_file and database.owner.role are required unless database.skip_migrations is true\x1a~!has(this.database) || this.database.skip_migrations || (this.database.owner.url_file != '' && this.database.owner.role != '')\"\x99\x01\n" +
+	"\x14GatewayCatalogConfig\x12/\n" +
+	"\x03url\x18\x01 \x01(\tB\x1d\xbaH\x1a\xd8\x01\x01r\x152\x10^https://[^/?#]+\x88\x01\x01R\x03url\x12P\n" +
 	"\rpoll_interval\x18\x02 \x01(\v2\x19.google.protobuf.DurationB\x10\xbaH\r\xaa\x01\n" +
 	"\"\x06\b\x84\xfa\x85\xae\"*\x00R\fpollInterval\"\xf0\x01\n" +
 	"\x13HarnessImagesConfig\x12\x18\n" +

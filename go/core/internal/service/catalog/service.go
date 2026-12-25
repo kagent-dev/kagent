@@ -88,14 +88,25 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry, expected 
 	if err != nil {
 		return nil, err
 	}
-	var replaced catalog.Resource
-	if expected != nil {
-		if replaced, err = checkRevision(ctx, gateway, gatewayKind, entry.Kind, entry.Name, *expected); err != nil {
-			return nil, err
+	if entry.Kind != catalog.MCPServerKind {
+		// Refuse an invalid entry before the gateway is asked about it.
+		if _, _, err := catalog.EntryValue(entry); err != nil {
+			return nil, serviceerrors.NewInvalidArgument(err.Error(), err)
 		}
 	}
+	var replaced *catalog.Resource
+	switch {
+	case expected != nil:
+		replaced, err = checkRevision(ctx, gateway, gatewayKind, entry, *expected)
+	case gatewayKind == catalog.KindModel:
+		// Only a model's id can differ from its name, so any other kind needs no lookup.
+		replaced, err = findResource(ctx, gateway, gatewayKind, entry)
+	}
+	if err != nil {
+		return nil, err
+	}
 	if catalog.HoldsRedacted(entry.Spec) {
-		if entry, err = restoreSecrets(ctx, gateway, gatewayKind, entry); err != nil {
+		if entry, err = restoreSecrets(ctx, gateway, gatewayKind, entry, replaced); err != nil {
 			return nil, err
 		}
 	}
@@ -120,8 +131,8 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry, expected 
 	}
 	var stored []catalog.Resource
 	switch {
-	case replaced.ID != "":
-		stored, err = gateway.PutID(ctx, gatewayKind, replaced.ID, replaced.Revision, value)
+	case replaced != nil:
+		stored, err = gateway.PutID(ctx, gatewayKind, replaced.ID, writeRevision(replaced, expected), catalog.WithModelID(value, *replaced))
 	case id != "":
 		stored, err = gateway.PutID(ctx, gatewayKind, id, "", value)
 	case expected != nil:
@@ -154,14 +165,15 @@ func (s *Service) ApplyEntry(ctx context.Context, entry catalog.Entry, expected 
 // checkRevision fails unless the entry has the expected revision, or does not exist when
 // that is empty. It returns the gateway's resource behind the entry, whose revision the
 // write must repeat; an MCPServer has several, so it returns none for one.
-func checkRevision(ctx context.Context, gateway Gateway, gatewayKind, kind, name, expected string) (catalog.Resource, error) {
-	var resource catalog.Resource
+func checkRevision(ctx context.Context, gateway Gateway, gatewayKind string, entry catalog.Entry, expected string) (*catalog.Resource, error) {
+	kind, name := entry.Kind, entry.Name
+	var resource *catalog.Resource
 	var revision string
 	found := false
 	if kind == catalog.MCPServerKind {
 		servers, err := listMCPServers(ctx, gateway)
 		if err != nil {
-			return resource, err
+			return nil, err
 		}
 		for _, server := range servers {
 			if server.Name == name {
@@ -169,27 +181,58 @@ func checkRevision(ctx context.Context, gateway Gateway, gatewayKind, kind, name
 			}
 		}
 	} else {
-		resources, err := gateway.List(ctx, gatewayKind)
-		if err != nil {
-			return resource, gatewayError(fmt.Sprintf("read catalog %s %q", kind, name), err)
+		var err error
+		if resource, err = findResource(ctx, gateway, gatewayKind, entry); err != nil {
+			return nil, err
 		}
-		resource, found = catalog.FindResource(kind, name, resources)
-		revision = resource.Revision
+		if resource != nil {
+			found, revision = true, resource.Revision
+		}
 	}
 	switch {
 	case expected == "" && found:
-		return resource, serviceerrors.NewAlreadyExists(fmt.Sprintf("The catalog already has a %s named %q", kind, name), nil)
+		return nil, serviceerrors.NewAlreadyExists(fmt.Sprintf("The catalog already has a %s named %q", kind, name), nil)
 	case expected != "" && !found:
-		return resource, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q was deleted since it was read", kind, name), nil)
+		return nil, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q was deleted since it was read", kind, name), nil)
 	case expected != revision:
-		return resource, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q changed since it was read", kind, name), nil)
+		return nil, serviceerrors.NewAborted(fmt.Sprintf("The catalog's %s %q changed since it was read", kind, name), nil)
 	}
 	return resource, nil
 }
 
-// restoreSecrets fills the entry's redacted secrets from the entry it replaces.
-func restoreSecrets(ctx context.Context, gateway Gateway, gatewayKind string, entry catalog.Entry) (catalog.Entry, error) {
-	entries, err := listEntries(ctx, gateway, entry.Kind, gatewayKind)
+// findResource returns the gateway's resource behind an entry of any kind but MCPServer,
+// or nil when the catalog has none.
+func findResource(ctx context.Context, gateway Gateway, gatewayKind string, entry catalog.Entry) (*catalog.Resource, error) {
+	resources, err := gateway.List(ctx, gatewayKind)
+	if err != nil {
+		return nil, gatewayError(fmt.Sprintf("read catalog %s %q", entry.Kind, entry.Name), err)
+	}
+	resource, err := catalog.FindResource(entry, resources)
+	if err != nil {
+		return nil, serviceerrors.NewFailedPrecondition(fmt.Sprintf("Failed to find catalog %s %q: %s", entry.Kind, entry.Name, err), err)
+	}
+	return resource, nil
+}
+
+// writeRevision is the revision a write of the resource depends on: none unless the
+// caller expects one, so that otherwise the last write wins.
+func writeRevision(resource *catalog.Resource, expected *string) string {
+	if expected == nil {
+		return ""
+	}
+	return resource.Revision
+}
+
+// restoreSecrets fills the entry's redacted secrets from the entry it replaces, which is
+// the one behind replaced when that is known.
+func restoreSecrets(ctx context.Context, gateway Gateway, gatewayKind string, entry catalog.Entry, replaced *catalog.Resource) (catalog.Entry, error) {
+	var entries []catalog.Entry
+	var err error
+	if replaced != nil {
+		entries, err = catalog.Entries(entry.Kind, []catalog.Resource{*replaced})
+	} else {
+		entries, err = listEntries(ctx, gateway, entry.Kind, gatewayKind)
+	}
 	if err != nil {
 		return entry, err
 	}
@@ -218,17 +261,24 @@ func (s *Service) DeleteEntry(ctx context.Context, kind, name string, expected *
 	if err != nil {
 		return err
 	}
-	// The gateway's id of an entry is its name, unless a model sets another.
-	target := catalog.Resource{ID: name}
-	if expected != nil {
-		if target, err = checkRevision(ctx, gateway, gatewayKind, kind, name, *expected); err != nil {
-			return err
-		}
+	entry := catalog.Entry{Kind: kind, Name: name}
+	var target *catalog.Resource
+	switch {
+	case expected != nil:
+		target, err = checkRevision(ctx, gateway, gatewayKind, entry, *expected)
+	case kind != catalog.MCPServerKind:
+		target, err = findResource(ctx, gateway, gatewayKind, entry)
+	}
+	if err != nil {
+		return err
 	}
 	if kind == catalog.MCPServerKind {
 		return deleteMCPServer(ctx, gateway, name)
 	}
-	return gatewayError(fmt.Sprintf("delete catalog %s %q", kind, name), gateway.Delete(ctx, gatewayKind, target.ID, target.Revision))
+	if target == nil {
+		return serviceerrors.NewNotFound(fmt.Sprintf("Catalog %s %q not found", kind, name), nil)
+	}
+	return gatewayError(fmt.Sprintf("delete catalog %s %q", kind, name), gateway.Delete(ctx, gatewayKind, target.ID, writeRevision(target, expected)))
 }
 
 // authorizedEntry returns the gateway, and its kind for the entry's, for a caller that

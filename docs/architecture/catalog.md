@@ -3,12 +3,34 @@
 An Agent can call a model or an MCP server that Substrate's egress gateway
 serves, instead of a provider or server it reaches itself. The gateway keeps the
 catalog of these entries and the credentials they need, so the Agent names an
-entry and holds no key. Use it to decide where a change belongs.
+entry and holds no key. Use this page to decide where a change belongs.
+
+## Catalog entries
+
+An entry has a `kind`, a `name` and a `spec`. It looks like a Kubernetes object
+but is not one: `kagent catalog apply -f` sends it to the gateway, not to the
+cluster. This file adds a model and an MCP server:
+
+```yaml
+kind: Model
+name: gpt-5
+spec:
+  provider: openAI
+  params: {apiKey: $OPENAI_API_KEY}
+---
+kind: MCPServer
+name: github
+spec:
+  servers:
+    - name: github
+      spec: {mcp: {host: https://api.githubcopilot.com/mcp}}
+```
+
+[The catalog API](#the-catalog-api) lists the other kinds.
 
 ## How an Agent names an entry
 
-A catalog entry is not a Kubernetes object. An Agent names one with a kind on the
-existing references:
+An Agent names an entry with a kind on the existing references:
 
 ```yaml
 modelConfig:
@@ -22,9 +44,10 @@ tools:
 ```
 
 `Model` works wherever a `ModelConfigReference` does, including the kagent
-harness's summarizer and memory models. The name is the gateway's own and has
-no namespace. Admission stores both references as written; the translator
-resolves them (`fetchModel` and `fetchMCPServer`).
+harness's summarizer and memory models. The name is the gateway's own, such as
+`Qwen/Qwen3-32B`, and has no namespace. For a wildcard entry like `claude-*`, an
+Agent gives the full name of a model it covers. Admission stores both references
+as written; the translator resolves them (`fetchModel` and `fetchMCPServer`).
 
 | Entry | Sandbox calls | Compiled as |
 | --- | --- | --- |
@@ -34,9 +57,11 @@ resolves them (`fetchModel` and `fetchMCPServer`).
 Each harness speaks to the gateway in its own format. Claude Code uses the
 Messages API at `http://llm.internal`, Codex the Responses API at
 `http://llm.internal/v1`, and the kagent runtimes chat completions. A kagent
-runtime asks the gateway once which endpoints a model prefers
+runtime asks the gateway which endpoints a model prefers
 (`GET /v1/models/<name>`) and switches to the Messages API when the model takes
-only that. The Go and Python runtimes apply the same rule.
+only that. The Go and Python runtimes apply the same rule. Without an answer they
+use chat completions: Go asks up to three times when it builds its model client,
+and Python asks again with the next request.
 
 The compiled addresses become the sandbox's egress destinations, like any other
 model or MCP URL. Substrate's DNS relay answers `llm.internal` and
@@ -47,15 +72,17 @@ egress gateway serves the request itself with the catalog's credentials.
 
 A sandbox allowed `llm.internal` or `mcp.internal` can call every entry unless
 the gateway's configuration says otherwise. An authorization rule limits an
-entry, and can read the calling sandbox's identity from its certificate:
+entry, and can read the calling sandbox's identity from its certificate. This is
+the `github` entry again, limited to Agents in the `team-a` namespace. Apply it
+with `kagent catalog apply -f`:
 
 ```yaml
 kind: MCPServer
-name: tools
+name: github
 spec:
   servers:
-    - name: weather
-      spec: {mcp: {host: http://weather.tools.svc/mcp}}
+    - name: github
+      spec: {mcp: {host: https://api.githubcopilot.com/mcp}}
   policies:
     authorization:
       rules:
@@ -77,8 +104,8 @@ which passes each command through to the gateway's configuration API
 (`/api/config/resources`). kagent stores nothing: the gateway owns the catalog
 and keeps it in PostgreSQL.
 
-Every entry has a `kind`, a `name` and a `spec`, and the `spec` is the gateway's
-own configuration. One file can hold several, applied in order:
+An entry's `spec` is the gateway's own configuration. One file can hold several
+entries, applied in order:
 
 | Kind | Holds | Gateway resources |
 | --- | --- | --- |
@@ -102,6 +129,10 @@ applied again. The one exception is a ModelAPIKey the gateway generates: its key
 is in the response to that apply, and never again. kagent finds secrets by field
 name, so a literal inside a CEL expression is shown as written. Anyone who may
 update an entry can also point its stored key at another address.
+
+kagent finds an entry by its name. The gateway can store a model under an id that is
+not its name, as its own UI does, and applying the entry keeps that id. If two models
+share a name, a delete is refused, and an apply must set the `id` in the spec.
 
 A listed entry has a `revision` that changes whenever the entry does. An apply or
 delete can send it back as `expected_revision`, and fails with `ABORTED` when the
@@ -137,7 +168,7 @@ hidden when the controller has no catalog.
 
 ## Agent status
 
-A poller reads the catalog every `gatewayCatalog.pollInterval` (15 seconds by
+A poller reads the catalog every `gatewayCatalog.pollInterval` (60 seconds by
 default) and keeps the last complete read. An Agent that names an entry the
 catalog does not have gets a warning in its status, such as
 `model "gpt-6" is not in the catalog`. The Agent is not

@@ -347,6 +347,80 @@ func TestGatewayFailuresMapToServiceErrors(t *testing.T) {
 	})
 }
 
+func TestModelsAreFoundByName(t *testing.T) {
+	expect := func(revision string) *string { return &revision }
+	apply := func(f fixture, spec map[string]any, expected *string) error {
+		_, err := f.service.ApplyEntry(f.ctx, catalog.Entry{Kind: "Model", Name: "gpt-5", Spec: spec}, expected)
+		return err
+	}
+	for _, scenario := range []struct {
+		name     string
+		expected *string
+	}{{"without a revision", nil}, {"with its revision", expect("1")}} {
+		t.Run("Given a model whose gateway id is not its name, when it is deleted "+scenario.name+", assert that the model is gone", func(t *testing.T) {
+			f := newFixture(t)
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"id": "model_01", "name": "gpt-5"})
+
+			require.NoError(t, f.service.DeleteEntry(f.ctx, "Model", "gpt-5", scenario.expected))
+
+			require.Empty(t, f.gateway.ids(catalog.KindModel))
+		})
+
+		t.Run("Given a model whose gateway id is not its name, when a spec without the id is applied "+scenario.name+", assert that the model is replaced under its id", func(t *testing.T) {
+			f := newFixture(t)
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"id": "model_01", "name": "gpt-5", "params": map[string]any{"apiKey": "sk-stored"}})
+
+			require.NoError(t, apply(f, map[string]any{"provider": "openAI", "params": map[string]any{"apiKey": catalog.Redacted}}, scenario.expected))
+
+			require.Equal(t, map[string]map[string]any{
+				"model_01": {"id": "model_01", "name": "gpt-5", "provider": "openAI", "params": map[string]any{"apiKey": "sk-stored"}},
+			}, f.gateway.values(catalog.KindModel))
+		})
+	}
+
+	t.Run("Given a model that changed after it was read, when it is applied and deleted without a revision, assert that the last write wins", func(t *testing.T) {
+		f := newFixture(t)
+		f.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5"})
+		f.gateway.beforeWrite = func() {
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"name": "gpt-5", "provider": "newer"})
+		}
+
+		require.NoError(t, apply(f, map[string]any{"provider": "mine"}, nil))
+		require.Equal(t, "mine", f.gateway.values(catalog.KindModel)["gpt-5"]["provider"])
+		require.NoError(t, f.service.DeleteEntry(f.ctx, "Model", "gpt-5", nil))
+	})
+
+	twoModels := func(t *testing.T) fixture {
+		f := newFixture(t)
+		for _, id := range []string{"model_01", "model_02"} {
+			f.gateway.store(catalog.KindModel, "database", map[string]any{"id": id, "name": "gpt-5", "params": map[string]any{"apiKey": "sk-" + id}})
+		}
+		return f
+	}
+
+	t.Run("Given two models with one name, when the name is deleted or applied without an id, assert that both are refused and neither model changes", func(t *testing.T) {
+		f := twoModels(t)
+		before := f.gateway.values(catalog.KindModel)
+
+		for _, err := range []error{f.service.DeleteEntry(f.ctx, "Model", "gpt-5", nil), apply(f, map[string]any{"provider": "openAI"}, nil)} {
+			require.Equal(t, serviceerrors.CodeFailedPrecondition, serviceerrors.CodeOf(err))
+			require.Contains(t, serviceerrors.MessageOf(err), "2 entries of kind Model named \"gpt-5\"")
+		}
+		require.Equal(t, before, f.gateway.values(catalog.KindModel))
+	})
+
+	t.Run("Given two models with one name, when the second is applied as listed with its id, assert that only it changes and it keeps its own key", func(t *testing.T) {
+		f := twoModels(t)
+
+		require.NoError(t, apply(f, map[string]any{"id": "model_02", "provider": "openAI", "params": map[string]any{"apiKey": catalog.Redacted}}, nil))
+
+		require.Equal(t, map[string]map[string]any{
+			"model_01": {"id": "model_01", "name": "gpt-5", "params": map[string]any{"apiKey": "sk-model_01"}},
+			"model_02": {"id": "model_02", "name": "gpt-5", "provider": "openAI", "params": map[string]any{"apiKey": "sk-model_02"}},
+		}, f.gateway.values(catalog.KindModel))
+	})
+}
+
 func TestCatalogRequiresAGatewayAndAnAuthorizedCaller(t *testing.T) {
 	type operation struct {
 		name string
@@ -556,15 +630,6 @@ func TestExpectedRevision(t *testing.T) {
 		require.Equal(t, serviceerrors.CodeAlreadyExists, serviceerrors.CodeOf(err))
 		require.Equal(t, "newer", f.gateway.values(catalog.KindModel)["gpt-5"]["provider"])
 	})
-
-	t.Run("Given a model whose gateway id is not its name, when it is deleted with its revision, assert that the model is found and deleted", func(t *testing.T) {
-		f := newFixture(t)
-		f.gateway.storeID(catalog.KindModel, "model_01", "database", map[string]any{"id": "model_01", "name": "gpt-5"})
-
-		require.NoError(t, f.service.DeleteEntry(f.ctx, "Model", "gpt-5", expect("1")))
-
-		require.Empty(t, f.gateway.ids(catalog.KindModel))
-	})
 }
 
 type fixture struct {
@@ -639,6 +704,10 @@ func resourceID(kind string, value map[string]any) string {
 		return endpoint + ":" + name
 	case catalog.KindMCPSettings:
 		return endpoint
+	case catalog.KindModel:
+		if id, _ := value["id"].(string); id != "" {
+			return id
+		}
 	case catalog.KindAPIKey:
 		return "generated-id"
 	case catalog.KindModelCatalog:

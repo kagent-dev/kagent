@@ -151,10 +151,11 @@ func TestGatewayCatalogConfig(t *testing.T) {
 		wantInterval time.Duration
 		invalid      bool
 	}{
-		{name: "Given no gateway catalog settings, when the controller config is defaulted, assert that the catalog is off and would be polled every 15s", input: "{}", wantInterval: 15 * time.Second},
-		{name: "Given a gateway catalog URL, when the controller config is defaulted, assert that the URL is kept and polled every 15s", input: "gatewayCatalog: {url: 'http://atenet-egress.ate-system.svc:15000'}", wantURL: "http://atenet-egress.ate-system.svc:15000", wantInterval: 15 * time.Second},
-		{name: "Given a gateway catalog poll interval, when the controller config is defaulted, assert that the interval is kept", input: "gatewayCatalog: {url: 'https://gateway.example', pollInterval: 60s}", wantURL: "https://gateway.example", wantInterval: time.Minute},
-		{name: "Given an empty gateway catalog URL, when the controller config is validated, assert that the catalog is off", input: "gatewayCatalog: {url: ''}", wantInterval: 15 * time.Second},
+		{name: "Given no gateway catalog settings, when the controller config is defaulted, assert that the catalog is off and would be polled every 60s", input: "{}", wantInterval: time.Minute},
+		{name: "Given a gateway catalog URL, when the controller config is defaulted, assert that the URL is kept and polled every 60s", input: "gatewayCatalog: {url: 'https://atenet-egress.ate-system.svc:15000'}", wantURL: "https://atenet-egress.ate-system.svc:15000", wantInterval: time.Minute},
+		{name: "Given a gateway catalog poll interval, when the controller config is defaulted, assert that the interval is kept", input: "gatewayCatalog: {url: 'https://gateway.example', pollInterval: 30s}", wantURL: "https://gateway.example", wantInterval: 30 * time.Second},
+		{name: "Given an empty gateway catalog URL, when the controller config is validated, assert that the catalog is off", input: "gatewayCatalog: {url: ''}", wantInterval: time.Minute},
+		{name: "Given a gateway catalog URL without TLS, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {url: 'http://atenet-egress.ate-system.svc:15000'}", invalid: true},
 		{name: "Given a gateway catalog URL without a scheme, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {url: 'atenet-egress.ate-system.svc:15000'}", invalid: true},
 		{name: "Given a gateway catalog URL of another scheme, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {url: 'dns:///atenet-egress.ate-system.svc:15000'}", invalid: true},
 		{name: "Given a zero gateway catalog poll interval, when the controller config is validated, assert that it is rejected", input: "gatewayCatalog: {pollInterval: 0s}", invalid: true},

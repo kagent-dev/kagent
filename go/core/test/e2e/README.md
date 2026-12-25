@@ -25,7 +25,8 @@ KAGENT_E2E_RUNTIME_IMAGE=<digest-pinned-go-adk-image> \
 gateway's catalog through the CLI, runs an Agent that names both in each harness,
 and removes them. `TestGatewayCatalogPolicies` limits an MCP server to one namespace
 and calls it through a virtual model. `TestGatewayCatalogRevisions` checks that an edit of an
-entry that changed since it was read is refused. All need an install with the catalog enabled,
+entry that changed since it was read is refused. `TestGatewayCatalogModelID` checks that a model
+stored under another id is still found by its name. All need an install with the catalog enabled,
 which is what `kagent install` does.
 
 `TestWorkerPoolInAnotherNamespace` copies the `kagent` Harness's WorkerPool into

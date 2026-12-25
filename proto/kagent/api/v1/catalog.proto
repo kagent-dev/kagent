@@ -34,8 +34,8 @@ message CatalogResource {
   };
   option (buf.validate.message).cel = {
     id: "catalog_resource.model_name"
-    message: "a Model's name must not hold whitespace"
-    expression: "this.kind != 'Model' || this.name.matches(r'^\\S+$')"
+    message: "a Model's or VirtualModel's name must not hold whitespace"
+    expression: "!(this.kind in ['Model', 'VirtualModel']) || this.name.matches(r'^\\S+$')"
   };
   option (buf.validate.message).cel = {
     id: "catalog_resource.mcp_server_name"

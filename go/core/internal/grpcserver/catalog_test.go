@@ -216,6 +216,7 @@ func TestCatalogRequestValidation(t *testing.T) {
 		{"a policy without a name", applyResource("ModelPolicy", ""), false},
 		{"a policy of one MCP server as an entry of its own", applyResource("MCPServerPolicy", "/tools/mcp:authorization"), false},
 		{"a virtual model with a name", applyResource("VirtualModel", "smart"), true},
+		{"a virtual model whose name has a space", applyResource("VirtualModel", "smart one"), false},
 		{"a virtual model without a name", applyResource("VirtualModel", ""), false},
 		{"a key without a name", applyResource("ModelAPIKey", ""), true},
 		{"the model catalog without a name", applyResource("ModelCatalog", ""), true},

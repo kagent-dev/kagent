@@ -128,15 +128,15 @@ def test_gateway_model_without_an_openai_key_keeps_its_client_without_asking_the
 
 
 @pytest.mark.parametrize(
-    ("gateway_answer", "client"),
+    ("described", "client"),
     [
-        pytest.param(answer(200, json=ONLY_MESSAGES), KAgentAnthropicLlm, id="messages"),
-        pytest.param(raises(httpx.ConnectError), OpenAINative, id="unreachable"),
+        pytest.param(ONLY_MESSAGES, KAgentAnthropicLlm, id="messages"),
+        pytest.param({"id": "claude-sonnet-4-6"}, OpenAINative, id="no-preference"),
     ],
 )
-def test_gateway_is_asked_once_however_often_the_model_client_is_built(gateway_answer, client):
+def test_gateway_that_described_the_model_is_not_asked_again(described, client):
     """This runtime builds its model client for every request."""
-    gateway = Gateway(gateway_answer)
+    gateway = Gateway(answer(200, json=described))
     model = openai_model_at("http://llm.internal/v1", "claude-sonnet-4-6")
 
     first = _create_llm_from_model_config(model, gateway_transport=gateway.transport)
@@ -145,6 +145,24 @@ def test_gateway_is_asked_once_however_often_the_model_client_is_built(gateway_a
     assert isinstance(first, client)
     assert isinstance(second, client)
     assert len(gateway.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(raises(httpx.ReadTimeout), id="timeout"),
+        pytest.param(answer(503), id="server-error"),
+        pytest.param(answer(404), id="model-not-found"),
+    ],
+)
+def test_gateway_that_failed_is_asked_again_for_the_next_request(failure):
+    model = openai_model_at("http://llm.internal/v1", "claude-sonnet-4-6")
+
+    first = _create_llm_from_model_config(model, gateway_transport=Gateway(failure).transport)
+    second = _create_llm_from_model_config(model, gateway_transport=Gateway(answer(200, json=ONLY_MESSAGES)).transport)
+
+    assert isinstance(first, OpenAINative)
+    assert isinstance(second, KAgentAnthropicLlm)
 
 
 def assert_chat_completions_client(llm, base_url: str, model: str) -> None:
