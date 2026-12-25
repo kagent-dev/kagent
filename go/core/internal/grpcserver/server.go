@@ -92,6 +92,9 @@ type Config struct {
 	// by the server with the configured key pair.
 	TLSListener net.Listener
 	HTTPHandler http.Handler
+	// HTTPMiddleware wraps the whole handler on every listener, ahead of gRPC,
+	// gRPC-Web and HTTPHandler. Nil leaves core's handler unchanged.
+	HTTPMiddleware func(http.Handler) http.Handler
 }
 
 type Server struct {
@@ -258,6 +261,10 @@ func (s *Server) listen() (_ []servingListener, err error) {
 			}
 		}
 	}()
+	handler := s.HandlerOr(s.config.HTTPHandler)
+	if s.config.HTTPMiddleware != nil {
+		handler = s.config.HTTPMiddleware(handler)
+	}
 	add := func(listener net.Listener, address string, tlsConfig *tls.Config) error {
 		if listener == nil {
 			var err error
@@ -274,7 +281,7 @@ func (s *Server) listen() (_ []servingListener, err error) {
 			listener = tls.NewListener(listener, tlsConfig)
 		}
 		server := &http.Server{
-			Handler:   s.HandlerOr(s.config.HTTPHandler),
+			Handler:   handler,
 			TLSConfig: tlsConfig,
 			Protocols: protocols,
 		}
