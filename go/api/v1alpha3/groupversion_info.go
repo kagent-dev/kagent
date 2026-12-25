@@ -41,7 +41,13 @@ var (
 	AddToScheme = SchemeBuilder.AddToScheme
 
 	// The kinds that model, MCP server, and egress policy references resolve.
-	ModelConfigGroupKind     = GroupVersion.WithKind("ModelConfig").GroupKind()
+	ModelConfigGroupKind = GroupVersion.WithKind("ModelConfig").GroupKind()
+	// ModelGroupKind names a model in the egress gateway's catalog. It is not a
+	// Kubernetes object.
+	ModelGroupKind           = GroupVersion.WithKind("Model").GroupKind()
 	RemoteMCPServerGroupKind = GroupVersion.WithKind("RemoteMCPServer").GroupKind()
-	EgressPolicyGroupKind    = GroupVersion.WithKind(EgressPolicyKind).GroupKind()
+	// MCPServerGroupKind names an MCP server in the egress gateway's catalog. It
+	// is not a Kubernetes object.
+	MCPServerGroupKind    = GroupVersion.WithKind("MCPServer").GroupKind()
+	EgressPolicyGroupKind = GroupVersion.WithKind(EgressPolicyKind).GroupKind()
 )

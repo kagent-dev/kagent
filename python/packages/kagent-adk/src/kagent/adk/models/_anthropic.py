@@ -11,6 +11,7 @@ from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 from anthropic.resources.messages import AsyncMessages
 from anthropic.types import CacheControlEphemeralParam
 from google.adk.models.anthropic_llm import AnthropicLlm
+from pydantic import Field
 
 from ._azure import (
     build_foundry_anthropic_client,
@@ -110,6 +111,8 @@ class KAgentAnthropicLlm(KAgentTLSMixin, AnthropicLlm):
 
     api_key_passthrough: Optional[bool] = None
 
+    # Overrides ANTHROPIC_API_KEY. A passthrough token overrides both.
+    api_key: Optional[str] = Field(default=None, exclude=True)
     _api_key: Optional[str] = None
     base_url: Optional[str] = None
     extra_headers: Optional[dict[str, str]] = None
@@ -142,7 +145,7 @@ class KAgentAnthropicLlm(KAgentTLSMixin, AnthropicLlm):
 
     @cached_property
     def _anthropic_client(self) -> AsyncAnthropic:
-        api_key = self._api_key or os.environ.get("ANTHROPIC_API_KEY")
+        api_key = self._api_key or self.api_key or os.environ.get("ANTHROPIC_API_KEY")
         kwargs = {}
         if api_key:
             kwargs["api_key"] = api_key

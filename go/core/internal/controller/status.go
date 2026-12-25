@@ -11,13 +11,18 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
 )
 
-func newAgentStatuses(agents krt.Collection[*kagentv1alpha3.Agent], states krt.Collection[AgentReconciliation], opts krt.OptionsBuilder) krt.StatusCollection[*kagentv1alpha3.Agent, kagentv1alpha3.AgentStatus] {
+func newAgentStatuses(agents krt.Collection[*kagentv1alpha3.Agent], states krt.Collection[AgentReconciliation], catalogSnapshots krt.Collection[CatalogSnapshot], opts krt.OptionsBuilder) krt.StatusCollection[*kagentv1alpha3.Agent, kagentv1alpha3.AgentStatus] {
 	statuses, _ := krt.NewStatusManyCollection(agents, func(ctx krt.HandlerContext, agent *kagentv1alpha3.Agent) (*kagentv1alpha3.AgentStatus, []AgentReconciliation) {
 		state := krt.FetchOne(ctx, states, krt.FilterKey(agent.Namespace+"/"+agent.Name))
 		if state == nil {
 			return nil, nil
 		}
 		status := statusForAgent(*state, agent.Generation, agent.Status.LatestSuccessfulRevision)
+		// The catalog is an input of status only, so a catalog change rewrites the
+		// warnings without recompiling the Agent or changing its revision.
+		catalog := krt.FetchOne(ctx, catalogSnapshots, krt.FilterKey(catalogSnapshotName))
+		missing := catalogWarnings(state.CatalogReferences, catalog)
+		status.Warnings = append(status.Warnings, missing[:min(len(missing), max(0, maxAgentWarnings-len(status.Warnings)))]...)
 		return &status, nil
 	}, opts.WithName("AgentStatuses")...)
 	return statuses

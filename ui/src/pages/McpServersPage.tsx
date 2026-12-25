@@ -18,12 +18,16 @@ import { RowLink } from "@/components/table/RowLink";
 import {
   apiClient,
   parseRef,
+  useCatalogMcpServers,
   useInvalidateMcpServers,
   useMcpServers,
   useTools,
   type DiscoveredTool,
   type ToolServerResponse,
 } from "@/api";
+import { CatalogTabs } from "@/components/catalog/CatalogTabs";
+import { useCatalogTab } from "@/components/catalog/useCatalogTab";
+import { CatalogMcpServers } from "@/pages/catalog/CatalogMcpServers";
 import { RefreshButton } from "@/components/table/RefreshButton";
 import { clickableRow, useExpandedRows } from "@/components/table/rowClick";
 import { FilterBar } from "@/components/table/FilterBar";
@@ -117,6 +121,8 @@ export function McpServersPage() {
   // Swept rather than `refresh()`: the registry count beside the rows is a second read,
   // so refreshing the list alone leaves it counting a deregistered server's tools.
   const invalidateServers = useInvalidateMcpServers();
+  const catalog = useCatalogMcpServers();
+  const onCatalog = useCatalogTab(catalog);
   const view = useListView(FILTER_IDS);
   const location = useLocation();
 
@@ -267,150 +273,152 @@ export function McpServersPage() {
       description="MCP servers agents can call. Expand a server to see its tools."
       actions={
         <Space size={8}>
-          <Link to={paths.mcpServerNew}>
+          <Link to={onCatalog ? paths.catalogMcpServerNew : paths.mcpServerNew}>
             <Button
               type="primary"
               icon={<Plus size={14} />}
-              data-testid="mcp-servers-new"
+              data-testid={onCatalog ? "catalog-mcp-servers-new" : "mcp-servers-new"}
             >
-              New MCP server
+              {onCatalog ? "New catalog MCP server" : "New MCP server"}
             </Button>
           </Link>
           <RefreshButton
-            onRefresh={refresh}
+            onRefresh={onCatalog ? catalog.refresh : refresh}
             what="MCP servers"
-            loading={isLoading}
+            loading={onCatalog ? catalog.isLoading : isLoading}
             iconOnly
           />
         </Space>
       }
     >
-      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
-        {error ? (
-          <ReadError
-            resource="MCP servers"
-            error={error}
-            testId="mcp-servers-error"
-            onRetry={refresh}
+      <CatalogTabs label="MCP servers" icon={resourceIcons.mcpServer} catalog={catalog} catalogList={<CatalogMcpServers catalog={catalog} />}>
+        <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
+          {error ? (
+            <ReadError
+              resource="MCP servers"
+              error={error}
+              testId="mcp-servers-error"
+              onRetry={refresh}
+            />
+          ) : null}
+
+          <FilterBar
+            testId="mcp-servers-filters"
+            view={view}
+            search={{
+              label: "Search servers and tools",
+              placeholder: "Search servers, tools and descriptions",
+            }}
+            filters={[
+              {
+                id: "ns",
+                label: "Namespace",
+                allLabel: "All namespaces",
+                options: namespaceOptions,
+              },
+              {
+                id: "kind",
+                label: "Kind",
+                allLabel: "All kinds",
+                options: kindOptions,
+                minWidth: 240,
+              },
+            ]}
+            afterFilters={
+              <Tooltip title={expandLabel}>
+                <Button
+                  aria-label={expandLabel}
+                  data-testid="mcp-servers-expand-all"
+                  disabled={visibleKeys.length === 0}
+                  icon={allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
+                  onClick={() => (allExpanded ? expanded.collapseAll() : expanded.expandAll(visibleKeys))}
+                />
+              </Tooltip>
+            }
+            trailing={
+              /* Only a successful load can be counted. Saying "0 servers" because a
+                 request failed would be a claim the page cannot support. */
+              !error && !isLoading ? (
+                <Text
+                  data-testid="mcp-servers-summary"
+                  css={{ color: theme.color.textMuted }}
+                >
+                  {filtered.length} of {servers.length}{" "}
+                  {servers.length === 1 ? "server" : "servers"} · {toolTotal}{" "}
+                  {toolTotal === 1 ? "tool" : "tools"}
+                  {tools.data && tools.data.length !== toolTotal
+                    ? ` · ${tools.data.length} in the tool registry`
+                    : ""}
+                </Text>
+              ) : null
+            }
           />
-        ) : null}
 
-        <FilterBar
-          testId="mcp-servers-filters"
-          view={view}
-          search={{
-            label: "Search servers and tools",
-            placeholder: "Search servers, tools and descriptions",
-          }}
-          filters={[
-            {
-              id: "ns",
-              label: "Namespace",
-              allLabel: "All namespaces",
-              options: namespaceOptions,
-            },
-            {
-              id: "kind",
-              label: "Kind",
-              allLabel: "All kinds",
-              options: kindOptions,
-              minWidth: 240,
-            },
-          ]}
-          afterFilters={
-            <Tooltip title={expandLabel}>
-              <Button
-                aria-label={expandLabel}
-                data-testid="mcp-servers-expand-all"
-                disabled={visibleKeys.length === 0}
-                icon={allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
-                onClick={() => (allExpanded ? expanded.collapseAll() : expanded.expandAll(visibleKeys))}
-              />
-            </Tooltip>
-          }
-          trailing={
-            /* Only a successful load can be counted. Saying "0 servers" because a
-               request failed would be a claim the page cannot support. */
-            !error && !isLoading ? (
-              <Text
-                data-testid="mcp-servers-summary"
-                css={{ color: theme.color.textMuted }}
-              >
-                {filtered.length} of {servers.length}{" "}
-                {servers.length === 1 ? "server" : "servers"} · {toolTotal}{" "}
-                {toolTotal === 1 ? "tool" : "tools"}
-                {tools.data && tools.data.length !== toolTotal
-                  ? ` · ${tools.data.length} in the tool registry`
-                  : ""}
-              </Text>
-            ) : null
-          }
-        />
-
-        <Table<FilteredServer>
-          data-testid="mcp-servers-table"
-          // The open row's tool list runs edge to edge, its text lined up with the Name column.
-          css={{ "& .ant-table-expanded-row > .ant-table-cell": { padding: 0, "--tool-list-inset": `${NAME_INSET}px` } }}
-          rowKey={(row) => row.server.ref}
-          columns={columns}
-          // A failure already has its own message above. Leaving rows out of the
-          // table as well keeps it from claiming "there are no servers", which is
-          // a different thing from "we could not find out".
-          dataSource={error ? [] : filtered}
-          loading={isLoading}
-          onChange={listTableChange<FilteredServer>(view)}
-          pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
-          expandable={{
-            // Keying the panel on the query remounts it when the filter changes,
-            // so an already-open row re-renders against the tools that matched.
-            // Keyed on the query, so an open row's clamped descriptions measure again.
-            expandedRowRender: (row) => (
-              <div
-                data-testid="mcp-server-expanded"
-              >
-                <div css={{ minHeight: 0, overflow: "hidden" }}>
-                  <Link
-                    to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
-                    state={backLinkState(location, "MCP servers")}
-                    css={{ display: "inline-block", margin: `${theme.space(4)} 0 ${theme.space(4)} ${NAME_INSET}px` }}
-                  >
-                    <Button icon={<ArrowRight size={16} />} iconPlacement="end" data-testid="mcp-server-open-details">
-                      View details
-                    </Button>
-                  </Link>
-                  {row.tools.length ? (
-                    <ToolList
-                      key={view.query}
-                      tools={row.tools}
-                      highlight={[view.query]}
-                      toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
-                      linkState={backLinkState(location, "MCP servers")}
-                      columns
-                    />
-                  ) : (
-                    <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      data-testid="tool-server-no-tools"
-                      description="This server has not reported any tools yet."
-                    />
-                  )}
+          <Table<FilteredServer>
+            data-testid="mcp-servers-table"
+            // The open row's tool list runs edge to edge, its text lined up with the Name column.
+            css={{ "& .ant-table-expanded-row > .ant-table-cell": { padding: 0, "--tool-list-inset": `${NAME_INSET}px` } }}
+            rowKey={(row) => row.server.ref}
+            columns={columns}
+            // A failure already has its own message above. Leaving rows out of the
+            // table as well keeps it from claiming "there are no servers", which is
+            // a different thing from "we could not find out".
+            dataSource={error ? [] : filtered}
+            loading={isLoading}
+            onChange={listTableChange<FilteredServer>(view)}
+            pagination={paginationFor(view, filtered.length, PAGE_SIZE)}
+            expandable={{
+              // Keying the panel on the query remounts it when the filter changes,
+              // so an already-open row re-renders against the tools that matched.
+              // Keyed on the query, so an open row's clamped descriptions measure again.
+              expandedRowRender: (row) => (
+                <div
+                  data-testid="mcp-server-expanded"
+                >
+                  <div css={{ minHeight: 0, overflow: "hidden" }}>
+                    <Link
+                      to={mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind })}
+                      state={backLinkState(location, "MCP servers")}
+                      css={{ display: "inline-block", margin: `${theme.space(4)} 0 ${theme.space(4)} ${NAME_INSET}px` }}
+                    >
+                      <Button icon={<ArrowRight size={16} />} iconPlacement="end" data-testid="mcp-server-open-details">
+                        View details
+                      </Button>
+                    </Link>
+                    {row.tools.length ? (
+                      <ToolList
+                        key={view.query}
+                        tools={row.tools}
+                        highlight={[view.query]}
+                        toolTo={(tool) => mcpServerTo({ ...parseRef(row.server.ref), groupKind: row.server.groupKind }, tool.name)}
+                        linkState={backLinkState(location, "MCP servers")}
+                        columns
+                      />
+                    ) : (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        data-testid="tool-server-no-tools"
+                        description="This server has not reported any tools yet."
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-            ),
-            expandedRowKeys: expanded.keys,
-            onExpand: (open, row) => expanded.set(row.server.ref, open),
-          }}
-          // The row unfolds its tools; its name and the panel link open the server.
-          onRow={(row) => clickableRow(() => expanded.toggle(row.server.ref))}
-          locale={{
-            emptyText: isEmpty
-              ? "No MCP servers yet."
-              : view.isNarrowed && !error
-                ? "No servers or tools match those filters."
-                : " ",
-          }}
-        />
-      </Space>
+              ),
+              expandedRowKeys: expanded.keys,
+              onExpand: (open, row) => expanded.set(row.server.ref, open),
+            }}
+            // The row unfolds its tools; its name and the panel link open the server.
+            onRow={(row) => clickableRow(() => expanded.toggle(row.server.ref))}
+            locale={{
+              emptyText: isEmpty
+                ? "No MCP servers yet."
+                : view.isNarrowed && !error
+                  ? "No servers or tools match those filters."
+                  : " ",
+            }}
+          />
+        </Space>
+      </CatalogTabs>
     </PageFrame>
   );
 }

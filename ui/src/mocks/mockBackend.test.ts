@@ -17,6 +17,7 @@ import { saveAgent } from "./state";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "@/api/ApiError";
 import { clearApiExtensions } from "@/api/extensionPoints";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { invoke, operationIds } from "@/api/operations";
 import type { OperationId, OperationInput } from "@/api/operations";
 import { setApiTransport } from "@/api/transport";
@@ -66,6 +67,9 @@ const INPUTS = {
   "scheduledRuns.trigger": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000001", requestId: "sweep-trigger" },
   "scheduledRuns.executions": { scheduledRunId: "c686bd1d-9124-4e96-8df7-000000000001" },
   "models.list": {},
+  "catalog.list": { kind: "Model" },
+  "catalog.apply": { kind: "Model", name: "swept-catalog-model", spec: { provider: "openAI" }, expectedRevision: "" },
+  "catalog.delete": { kind: "Model", name: "meta/Llama-4", expectedRevision: "1" },
   "models.get": { namespace: "kagent", name: "default-model-config" },
   "models.create": {
     payload: { ref: "kagent/swept-model", spec: { model: "gpt-4.1", provider: "OpenAI" } },
@@ -355,6 +359,24 @@ describe("the fixture backend", () => {
 
     // The stock RPC must not also report it, or the picker shows it twice.
     expect(stock.map((provider) => provider.name)).not.toContain(configured[0].name);
+  });
+
+  it("lists the catalog's entries of one kind, and reports a controller without a catalog as such", async () => {
+    const servers = await invoke("catalog.list", { kind: "MCPServer" });
+    expect(servers.configured).toBe(true);
+    expect(servers.entries.map((entry) => entry.name)).toEqual(["github", "docs"]);
+    expect(servers.entries[0].spec).toMatchObject({ settings: { prefixMode: "always" } });
+
+    const refuse = (code: Code) =>
+      setApiTransport({ ...mockTransport, unary: () => Promise.reject(new ConnectError("no catalog", code)) });
+    try {
+      refuse(Code.FailedPrecondition);
+      expect(await invoke("catalog.list", { kind: "Model" })).toEqual({ configured: false, entries: [] });
+      refuse(Code.Unavailable);
+      await expect(invoke("catalog.list", { kind: "Model" })).rejects.toBeInstanceOf(ApiError);
+    } finally {
+      setApiTransport(mockTransport);
+    }
   });
 
   it("lists only the prompt libraries in the namespace asked about", async () => {

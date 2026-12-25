@@ -55,7 +55,7 @@ describe("groupMcpTools", () => {
   it("keeps same-named servers of different kinds apart", () => {
     const local: McpToolBinding = { server: { kind: "MCPServer", name: "tools" }, tools: ["z"] };
     const groups = groupMcpTools([binding(["a"]), local], "ns");
-    expect(groups.map((g) => g.server)).toEqual(["ns/tools", "ns/tools"]);
+    expect(groups.map((g) => g.server)).toEqual(["ns/tools", "tools"]);
     expect(new Set(groups.map((g) => g.key)).size).toBe(2);
   });
 

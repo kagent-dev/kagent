@@ -1,4 +1,15 @@
-import { useAgentTemplates, useMcpServers, useModels, useTools } from "@/api";
+import {
+  catalogModelSummary,
+  findCatalogModel,
+  isCatalogReference,
+  useAgentTemplates,
+  useCatalogMcpServers,
+  useCatalogModels,
+  useMcpServers,
+  useModels,
+  useTools,
+  type CatalogEntry,
+} from "@/api";
 import { DataPill, DataPillList } from "@/components/form/DataPill";
 import { FieldRow } from "@/components/form/FieldRow";
 import { FormField } from "@/components/form/FormField";
@@ -8,27 +19,58 @@ import { NameInput } from "@/components/form/NameInput";
 import { ResourceSelect } from "@/components/form/ResourceSelect";
 import { noValidation, type FieldValidation } from "@/components/form/useSubmitValidation";
 import { useTheme } from "@emotion/react";
-import { Alert, Checkbox, Form, Input, Select, Space, Typography } from "antd";
-import { useMemo, type ReactNode } from "react";
+import { Alert, Checkbox, Form, Input, Select, Space, Typography, type SelectProps } from "antd";
+import { useMemo, useState, type ReactNode } from "react";
 import type { AgentTemplateDraft, OutputSource, TemplateField } from "./agentTemplateDraft";
+import { catalogOptions, pickerValue, referenceFromPicker, type CatalogOption } from "./catalogPicker";
 import { SkillsField } from "./SkillsField";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { backLinkState } from "@/router/backLink";
-import { buildPath, paths } from "@/router/routes";
+import { modelTo } from "@/router/routes";
 
 import { referenceLabel, type ObjectReference } from "@/api/domain/agentTemplates";
 
 const { Text } = Typography;
 
-/** Picker values are strings; keep that representation at the form boundary. */
-function referenceFromPicker(value: string): ObjectReference {
-  const slash = value.indexOf("/");
-  return slash < 0
-    ? { name: value }
-    : { name: value.slice(slash + 1), namespace: value.slice(0, slash) };
+/** What a catalog model runs as: the provider's own model, or that it is a virtual one. */
+function catalogModelDetail(entry: CatalogEntry | undefined): string | undefined {
+  if (!entry) return undefined;
+  return entry.kind === "VirtualModel" ? "virtual model" : catalogModelSummary(entry).upstreamModel;
+}
+
+interface PickerOption {
+  value: string;
+  title: string;
+  label: ReactNode;
+  disabled?: boolean;
+}
+
+function selectOption({ value, title, disabled }: CatalogOption, detail?: string): PickerOption {
+  return {
+    value,
+    title,
+    label: <OptionLabel name={title} detail={disabled ?? detail} />,
+    disabled: disabled !== undefined,
+  };
+}
+
+function OptionLabel({ name, detail }: { name: string; detail?: string }) {
+  const theme = useTheme();
+  return (
+    <Space size={8}>
+      <span>{name}</span>
+      {detail ? <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>{detail}</Text> : null}
+    </Space>
+  );
+}
+
+/** The picker's options, grouped only when the catalog adds some. */
+function withCatalog(label: string, options: PickerOption[], catalog: PickerOption[]): SelectProps["options"] {
+  if (catalog.length === 0) return options;
+  return [{ label: "Catalog", options: catalog }, ...(options.length ? [{ label, options }] : [])];
 }
 
 /**
@@ -110,6 +152,9 @@ export function AgentTemplateForm({
   const theme = useTheme();
   const location = useLocation();
   const models = useModels();
+  const catalogModels = useCatalogModels();
+  const catalogServers = useCatalogMcpServers();
+  const [modelSearch, setModelSearch] = useState("");
   const servers = useMcpServers();
   const tools = useTools();
   const templates = useAgentTemplates(namespace || undefined);
@@ -140,25 +185,27 @@ export function AgentTemplateForm({
       value: name,
       // `title` carries the label verbatim, which is what a spec locates an option by.
       title: name,
-      label: (
-        <Space size={8}>
-          <span>{name}</span>
-          <Text css={{ color: theme.color.textMuted, fontSize: 12 }}>
-            {model.spec.model}
-          </Text>
-        </Space>
-      ),
+      label: <OptionLabel name={name} detail={model.spec.model} />,
     };
   });
 
-  const selectedModel = models.data?.find((model) => model.ref === referenceLabel(draft.modelConfig, namespace));
+  const catalogModelEntries = catalogModels.data?.entries ?? [];
+  const catalogModelOptions = catalogOptions(catalogModelEntries, { selected: draft.modelConfig, search: modelSearch })
+    .map((option) => selectOption(option, catalogModelDetail(option.entry)));
+  const catalogServerOptions = (selected?: ObjectReference) =>
+    catalogOptions(catalogServers.data?.entries ?? [], { selected }).map((option) => selectOption(option));
+
+  /** What the chosen model runs as, where that says more than its name. */
+  const selectedModelDetail = draft.modelConfig && isCatalogReference(draft.modelConfig)
+    ? catalogModelDetail(findCatalogModel(catalogModelEntries, draft.modelConfig.name))
+    : models.data?.find((model) => model.ref === referenceLabel(draft.modelConfig, namespace))?.spec.model;
 
   // A load error shows only when it leaves nothing to choose from. An empty list
   // may mean none exist or access hides them, so the hint names both.
   const modelHelp =
-    !readOnly && models.error && (!models.data || modelOptions.length === 0) ? (
+    !readOnly && models.error && (!models.data || modelOptions.length === 0) && catalogModelOptions.length === 0 ? (
     "Model configurations could not be loaded. BYO harnesses bring their own. If you need one, refresh the page."
-  ) : !readOnly && !models.isLoading && modelOptions.length === 0 ? (
+  ) : !readOnly && !models.isLoading && modelOptions.length === 0 && catalogModelOptions.length === 0 ? (
     <span data-testid="template-form-model-availability">
       No accessible model configurations found.{" "}
       BYO harnesses bring their own.{" "}
@@ -245,10 +292,7 @@ export function AgentTemplateForm({
           {readOnly && !asInputs && draft.modelConfig?.name ? (
             <div data-testid="template-form-model" css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
               <ResourceLink
-                to={buildPath(paths.modelDetail, {
-                  namespace: draft.modelConfig.namespace || namespace,
-                  name: draft.modelConfig.name,
-                })}
+                to={modelTo(draft.modelConfig, namespace)}
                 state={backLinkState(location, "Template")}
                 icon={resourceIcons.model}
                 data-testid="template-form-model-link"
@@ -256,9 +300,9 @@ export function AgentTemplateForm({
               >
                 {referenceLabel(draft.modelConfig, namespace)}
               </ResourceLink>
-              {selectedModel ? (
+              {selectedModelDetail ? (
                 <Text data-testid="template-form-model-type" css={{ color: theme.color.textMuted, fontSize: 12 }}>
-                  {selectedModel.spec.model}
+                  {selectedModelDetail}
                 </Text>
               ) : null}
             </div>
@@ -266,14 +310,19 @@ export function AgentTemplateForm({
             <Select
               data-testid="template-form-model"
               css={{ minWidth: 320 }}
-              value={referenceLabel(draft.modelConfig, namespace) || undefined}
+              value={pickerValue(draft.modelConfig, namespace)}
               loading={models.isLoading}
-              placeholder={placeholder("Choose a model configuration")}
+              placeholder={placeholder("Choose a model")}
               popupMatchSelectWidth={false}
               autoComplete="off"
-              showSearch={!readOnly && { optionFilterProp: "title" }}
-              onChange={(value: string) => set("modelConfig", referenceFromPicker(value))}
-              options={modelOptions}
+              // A wildcard entry of the catalog offers the model name typed here.
+              showSearch={!readOnly && { optionFilterProp: "title", onSearch: setModelSearch }}
+              onChange={(value: string) => {
+                // antd clears its search on select without calling onSearch.
+                setModelSearch("");
+                set("modelConfig", referenceFromPicker(value, "Model"));
+              }}
+              options={withCatalog("Model configurations", modelOptions, catalogModelOptions)}
               {...readOnlySelect}
             />
           )}
@@ -494,7 +543,7 @@ export function AgentTemplateForm({
                     <Select
                       css={{ minWidth: 220 }}
                       data-testid={`template-form-mcp-server-${index}`}
-                      value={referenceLabel(tool.serverRef, namespace) || undefined}
+                      value={pickerValue(tool.serverRef, namespace)}
                       loading={servers.isLoading}
                       placeholder={placeholder("Choose an MCP server")}
                       popupMatchSelectWidth={false}
@@ -502,9 +551,9 @@ export function AgentTemplateForm({
                       showSearch={!readOnly && { optionFilterProp: "title" }}
                       // The tools belong to the server, so changing it clears them.
                       onChange={(value: string) =>
-                        updateMcp(index, { serverRef: referenceFromPicker(value), tools: [] })
+                        updateMcp(index, { serverRef: referenceFromPicker(value, "MCPServer"), tools: [] })
                       }
-                      options={(servers.data ?? []).map((server) => {
+                      options={withCatalog("MCP servers", (servers.data ?? []).map((server) => {
                         const bindable = server.groupKind.startsWith("RemoteMCPServer");
                         return {
                           value: server.ref,
@@ -512,14 +561,15 @@ export function AgentTemplateForm({
                           label: bindable ? server.ref : `${server.ref} (unsupported)`,
                           disabled: !bindable,
                         };
-                      })}
+                      }), catalogServerOptions(tool.serverRef))}
                       {...readOnlySelect}
                     />
                   </Field>
                   <Field readOnly={readOnly} label="Tools" required={false} css={rowField}>
                     <Select
                       autoComplete="off"
-                      mode="multiple"
+                      // The tools behind a catalog server are not known here, so their names are typed.
+                      mode={isCatalogReference(tool.serverRef) ? "tags" : "multiple"}
                       css={{ minWidth: 320 }}
                       // Read-only pills carry no remove button, since nothing can be removed.
                       {...(readOnly
@@ -527,7 +577,7 @@ export function AgentTemplateForm({
                         : {})}
                       value={tool.tools}
                       loading={tools.isLoading}
-                      placeholder={placeholder("All tools")}
+                      placeholder={placeholder(isCatalogReference(tool.serverRef) ? "All tools, or type names" : "All tools")}
                       popupMatchSelectWidth={false}
                       onChange={(value: string[]) => updateMcp(index, { tools: value })}
                       options={(toolsByServer.get(referenceLabel(tool.serverRef, namespace)) ?? []).map((name) => ({

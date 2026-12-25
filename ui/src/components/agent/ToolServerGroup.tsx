@@ -5,6 +5,7 @@ import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { mcpServerTo } from "@/router/routes";
+import { parseRef } from "@/api";
 import { backLinkState } from "@/router/backLink";
 import { DEFAULT_SERVER_KIND, type ToolRow, type ToolServerGroup as Group } from "./groupMcpTools";
 
@@ -64,8 +65,7 @@ export function ToolServerGroup({ group }: { group: Group }) {
   const iconLabel = serverIconLabel(group);
   const location = useLocation();
   const back = backLinkState(location, "Agent");
-  const [namespace, ...nameParts] = group.server.split("/");
-  const serverRef = { namespace, name: nameParts.join("/"), groupKind: group.groupKind };
+  const serverRef = { ...parseRef(group.server), groupKind: group.groupKind };
   const serverTo = mcpServerTo(serverRef);
   const toggleCss = {
     display: "flex",

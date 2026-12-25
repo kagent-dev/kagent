@@ -38,6 +38,8 @@ import { McpServersPage } from "@/pages/McpServersPage";
 import { McpServerNewPage } from "@/pages/McpServerNewPage";
 import { McpServerDetailsPage } from "@/pages/McpServerDetailsPage";
 import { PromptsPage } from "@/pages/PromptsPage";
+import { CatalogMcpServerPage, CatalogModelPage } from "@/pages/catalog/CatalogEntryPage";
+import { CatalogEntryEditPage, CatalogEntryNewPage } from "@/pages/catalog/CatalogEntryFormPages";
 import { PoliciesPage } from "@/pages/policies/PoliciesPage";
 import { EgressPolicyDetailsPage } from "@/pages/policies/EgressPolicyDetailsPage";
 import { EgressPolicyNewPage, EgressPolicyEditPage } from "@/pages/policies/EgressPolicyFormPages";
@@ -98,6 +100,13 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
   { key: "mcpServers", path: paths.mcpServers, element: <McpServersPage /> },
   { key: "mcpServerNew", path: paths.mcpServerNew, element: <McpServerNewPage /> },
   { key: "mcpServer", path: paths.mcpServer, element: <McpServerDetailsPage /> },
+  { key: "catalogModel", path: paths.catalogModel, element: <CatalogModelPage /> },
+  { key: "catalogModelEdit", path: paths.catalogModelEdit, element: <CatalogEntryEditPage list="models" /> },
+  { key: "catalogMcpServer", path: paths.catalogMcpServer, element: <CatalogMcpServerPage /> },
+  { key: "catalogMcpServerEdit", path: paths.catalogMcpServerEdit, element: <CatalogEntryEditPage list="mcpServers" /> },
+  { key: "catalogModelNew", path: paths.catalogModelNew, element: <CatalogEntryNewPage key="Model" kind="Model" /> },
+  { key: "catalogVirtualModelNew", path: paths.catalogVirtualModelNew, element: <CatalogEntryNewPage key="VirtualModel" kind="VirtualModel" /> },
+  { key: "catalogMcpServerNew", path: paths.catalogMcpServerNew, element: <CatalogEntryNewPage key="MCPServer" kind="MCPServer" /> },
   { key: "policies", path: paths.policies, element: <PoliciesPage /> },
   { key: "egressPolicyNew", path: paths.egressPolicyNew, element: <EgressPolicyNewPage /> },
   { key: "egressPolicyDetail", path: paths.egressPolicyDetail, element: <EgressPolicyDetailsPage /> },

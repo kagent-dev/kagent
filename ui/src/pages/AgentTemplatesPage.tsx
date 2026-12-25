@@ -26,13 +26,13 @@ import { actionsColumnTitle } from "@/components/table/actionsColumnTitle";
 import { copyPath } from "@/components/table/copyFrom";
 import { linkRow } from "@/components/table/rowClick";
 import { RowLink } from "@/components/table/RowLink";
-import { buildPath, mcpServerReferencesTo, paths } from "@/router/routes";
+import { buildPath, mcpServerReferencesTo, modelTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import {
   apiClient,
-  parseRef,
+  referenceLabel,
   useAgentTemplatesAcrossNamespaces,
   countTemplateTools,
   groupToolsByServer,
@@ -49,6 +49,9 @@ const { Text } = Typography;
 
 const FILTER_IDS: readonly string[] = ["ns"];
 const PAGE_SIZE = 25;
+
+/** Read from the spec: the response's `modelConfigRef` leaves out a model from the catalog. */
+const modelLabel = (row: AgentTemplate): string => referenceLabel(row.resource.spec.modelConfig, row.namespace);
 
 /**
  * The templates, as a tab of the agents page.
@@ -106,7 +109,7 @@ export function AgentTemplatesTab() {
           row.name,
           row.namespace,
           row.description ?? "",
-          row.modelConfigRef,
+          modelLabel(row),
         ]),
       ),
     [namespaceDenied, rows, selectedNamespaces, view.query],
@@ -156,21 +159,21 @@ export function AgentTemplatesTab() {
         title: "Model",
         key: "model",
         width: "20%",
-        sorter: byText<AgentTemplate>((row) => row.modelConfigRef ?? ""),
+        sorter: byText<AgentTemplate>(modelLabel),
         sortOrder: sortOrderFor(view, "model"),
         render: (_, row) => {
-          const model = parseRef(row.modelConfigRef);
-          return model.name ? (
+          const model = row.resource.spec.modelConfig;
+          return model?.name ? (
             <ResourceLink
               mono
-              to={buildPath(paths.modelDetail, { namespace: model.namespace || row.namespace, name: model.name })}
+              to={modelTo(model, row.namespace)}
               state={backLinkState(location, "Templates")}
               icon={resourceIcons.model}
               data-testid={`template-model-${row.name}`}
-              title={row.modelConfigRef}
+              title={modelLabel(row)}
               css={{ ...shrinkingLink, fontSize: 12 }}
             >
-              {row.modelConfigRef}
+              {modelLabel(row)}
             </ResourceLink>
           ) : (
             <Text css={{ fontFamily: theme.font.mono, fontSize: 12 }}>—</Text>

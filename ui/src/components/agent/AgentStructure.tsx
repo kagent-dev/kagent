@@ -4,6 +4,7 @@ import { useTheme, type Theme } from "@emotion/react";
 import { ChevronRight, ScrollText, Wrench, type LucideIcon } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import {
+  isCatalogReference,
   referenceLabel,
   useAgentTemplate,
   useAgentsAcrossNamespaces,
@@ -18,7 +19,7 @@ import { ToolServerGroup } from "./ToolServerGroup";
 import { linkInk } from "@/components/common/linkStyles";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { buildPath, paths } from "@/router/routes";
+import { buildPath, modelTo, paths } from "@/router/routes";
 import { backLinkState } from "@/router/backLink";
 
 const { Text } = Typography;
@@ -186,12 +187,14 @@ function TemplateParts({
           spec.modelConfig?.name ? (
             <ResourceLink
               mono
-              to={buildPath(paths.modelEdit, {
-                namespace: spec.modelConfig.namespace || namespace,
-                name: spec.modelConfig.name,
-              })}
+              to={isCatalogReference(spec.modelConfig)
+                ? modelTo(spec.modelConfig, namespace)
+                : buildPath(paths.modelEdit, {
+                    namespace: spec.modelConfig.namespace || namespace,
+                    name: spec.modelConfig.name,
+                  })}
               state={backLinkState(location, "Agent")}
-              tooltip="The ModelConfig that determines which LLM provider and model to use."
+              tooltip={isCatalogReference(spec.modelConfig) ? "The catalog entry that serves this model." : "The ModelConfig that determines which LLM provider and model to use."}
               data-testid="agent-structure-model-link"
               css={{ fontSize: 12.5 }}
             >

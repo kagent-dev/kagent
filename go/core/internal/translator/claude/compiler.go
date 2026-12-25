@@ -138,7 +138,8 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},
-		Warnings: mcp.warnings,
+		Warnings:          mcp.warnings,
+		CatalogReferences: translator.CatalogReferencesOf(input.Root),
 	}, nil
 }
 
@@ -184,6 +185,9 @@ func sameProviderConfiguration(root, child v1alpha3.ModelConfigSpec) bool {
 }
 
 func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedModelConfig) ([]corev1.EnvVar, []string, error) {
+	if resolved.CatalogModel != "" {
+		return gatewayProvider()
+	}
 	model := resolved.Config
 	var credential corev1.EnvVar
 	if translator.ModelGatewayCredential(model.Spec) != "" {
@@ -285,6 +289,20 @@ func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedMo
 	default:
 		return nil, nil, translator.NewValidationError("Claude does not support ModelConfig provider %q", model.Spec.Provider)
 	}
+}
+
+// gatewayProvider points Claude Code at the egress gateway, which holds the provider
+// key and serves the Messages API that Claude Code speaks. Claude Code appends
+// /v1/messages to the base URL and requires a key, so it is given the placeholder.
+func gatewayProvider() ([]corev1.EnvVar, []string, error) {
+	origin, err := anthropicBaseURLOrigin(translator.GatewayModelOrigin)
+	if err != nil {
+		return nil, nil, err
+	}
+	return []corev1.EnvVar{
+		{Name: claudeconfig.AnthropicAPIKeyEnvName, Value: translator.CredentialPlaceholder},
+		{Name: claudeconfig.AnthropicBaseURLEnvName, Value: translator.GatewayModelOrigin},
+	}, []string{origin}, nil
 }
 
 func anthropicBaseURLOrigin(raw string) (string, error) {

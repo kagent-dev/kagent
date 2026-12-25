@@ -2,10 +2,13 @@ package translator
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
@@ -37,6 +40,59 @@ type ResolvedModelConfig struct {
 	ReferenceFailures []ModelConfigFailure
 	// FoundryEndpoint is the effective inline or ConfigMap-backed endpoint.
 	FoundryEndpoint string
+	// CatalogModel is the name of a model in the egress gateway's catalog. When set,
+	// Config is synthesized: no ModelConfig object exists and the gateway holds the key.
+	CatalogModel string
+}
+
+// The gateway's addresses resolve only inside a sandbox whose egress policy has a rule
+// for the host, and the egress gateway answers them.
+const (
+	// GatewayModelOrigin is where a sandbox reaches catalog models. Clients that append
+	// their own versioned path, such as Claude Code, take this address.
+	GatewayModelOrigin = env.GatewayModelOrigin
+	// GatewayModelBaseURL is the gateway's OpenAI-compatible base URL.
+	GatewayModelBaseURL = env.GatewayModelBaseURL
+	// GatewayMCPBaseURL is where a sandbox reaches catalog MCP servers, one path per server.
+	GatewayMCPBaseURL = "http://mcp.internal"
+)
+
+// GatewayMCPServerURL is the Streamable HTTP endpoint of one catalog MCP server.
+func GatewayMCPServerURL(name string) string {
+	return GatewayMCPBaseURL + "/" + url.PathEscape(name) + "/mcp"
+}
+
+// catalogModel describes a catalog model as the OpenAI-compatible endpoint the gateway
+// serves. The reference is client configuration only: it says what the sandbox calls,
+// not what it may call. Reconciling never calls the gateway: the name alone is enough,
+// and a name the gateway does not have is refused there.
+func catalogModel(namespace, name string) *ResolvedModelConfig {
+	return &ResolvedModelConfig{
+		CatalogModel: name,
+		Config: &v1alpha3.ModelConfig{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+			Spec: v1alpha3.ModelConfigSpec{
+				Provider: v1alpha3.ModelProviderOpenAI, Model: name,
+				OpenAI: &v1alpha3.OpenAIConfig{BaseURL: GatewayModelBaseURL},
+			},
+		},
+	}
+}
+
+// catalogMCPServer describes a catalog MCP server as the endpoint the gateway serves.
+// Like a catalog model it is client configuration only, and the gateway holds whatever
+// credential the server behind it needs, so the description carries none.
+func catalogMCPServer(namespace, name string) (*v1alpha3.RemoteMCPServer, error) {
+	// The name is one path segment of the gateway's address.
+	if strings.Contains(name, "/") || name == "." || name == ".." {
+		return nil, fmt.Errorf("resolve MCP server %q: a catalog MCP server name must be a single path segment", name)
+	}
+	return &v1alpha3.RemoteMCPServer{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Spec: v1alpha3.RemoteMCPServerSpec{
+			URL: GatewayMCPServerURL(name), Protocol: v1alpha3.RemoteMCPServerProtocolStreamableHttp,
+		},
+	}, nil
 }
 
 func (r ResolvedModelConfig) ResourceName() string {

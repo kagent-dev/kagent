@@ -157,7 +157,7 @@ for local or prerelease testing:
 ```shell
 make kagent-cli-install \
   SUBSTRATE_REPO=oci://example.com/substrate/helm \
-  SUBSTRATE_VERSION=1.1.0
+  SUBSTRATE_VERSION=0.0.0-alpha.20261222-818c7c082
 ```
 
 The Atelet and PodCertificate charts inherit those values. Override the

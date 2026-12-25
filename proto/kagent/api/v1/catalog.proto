@@ -1,0 +1,142 @@
+syntax = "proto3";
+
+package kagent.api.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
+
+// CatalogService manages the egress gateway's catalog of models and MCP
+// servers. The gateway owns the catalog: each call passes through to the
+// gateway's configuration API, and kagent keeps no copy. Entries carry the
+// gateway's own configuration; kagent validates only what it addresses them by.
+// Every call fails with FAILED_PRECONDITION when the controller has no gateway
+// catalog URL.
+service CatalogService {
+  // ListCatalogResources lists the entries of one kind, or of every kind.
+  rpc ListCatalogResources(ListCatalogResourcesRequest) returns (ListCatalogResourcesResponse);
+  // ApplyCatalogResource creates the entry or replaces the one with the same name.
+  // An MCPServer is replaced as a whole: servers, settings and policies that the
+  // request leaves out are deleted.
+  rpc ApplyCatalogResource(ApplyCatalogResourceRequest) returns (ApplyCatalogResourceResponse);
+  rpc DeleteCatalogResource(DeleteCatalogResourceRequest) returns (DeleteCatalogResourceResponse);
+}
+
+// CatalogResource is one entry of the gateway's model and MCP configuration.
+// Sandboxes reach a Model or VirtualModel at http://llm.internal, and an MCPServer
+// at http://mcp.internal/<name>/mcp. The other kinds configure how those are served.
+message CatalogResource {
+  option (buf.validate.message).cel = {
+    id: "catalog_resource.name"
+    message: "name is required, except for a new ModelAPIKey and the one ModelCatalog"
+    expression: "this.kind in ['ModelAPIKey', 'ModelCatalog'] || this.name != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "catalog_resource.model_name"
+    message: "a Model's or VirtualModel's name must not hold whitespace"
+    expression: "!(this.kind in ['Model', 'VirtualModel']) || this.name.matches(r'^\\S+$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "catalog_resource.mcp_server_name"
+    message: "an MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'"
+    expression: "this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "catalog_resource.model_catalog_name"
+    message: "there is one ModelCatalog, named default"
+    expression: "this.kind != 'ModelCatalog' || this.name in ['', 'default']"
+  };
+  option (buf.validate.message).cel = {
+    id: "catalog_resource.one_server_policy"
+    message: "a policy of one MCP server belongs in that MCPServer's policies"
+    expression: "this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')"
+  };
+  string kind = 1 [(buf.validate.field).string = {
+    in: ["Model", "VirtualModel", "MCPServer", "ModelProvider", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
+  }];
+  // The name of the entry. A policy's name says what the policy does, such as
+  // authorization. A Model's name can have a "*" at one end, such as "gpt-*". The
+  // gateway names a new ModelAPIKey. In a response it is always set.
+  string name = 2 [(buf.validate.field).string.max_len = 253];
+  // The gateway's own configuration for the entry, without the name. A policy may
+  // be a list; any other kind is an object. An MCPServer's holds:
+  //   servers: a list of {name, spec}, where spec is the gateway's mcp.target
+  //     without its name and endpoint. In a list each also has source and revision.
+  //   settings: optional, the gateway's mcp.settings, such as prefixMode.
+  //   policies: optional, the gateway's mcp.policy values by policy name.
+  // In a response each secret, such as a provider's key, is "<redacted>". In an
+  // entry to apply, "<redacted>" keeps the secret the catalog holds in that place.
+  google.protobuf.Value spec = 3 [(buf.validate.field).required = true];
+  // Output only. Where the gateway keeps the entry: "file" or "database".
+  // Not set for an MCPServer, whose servers can differ.
+  string source = 4;
+  // Output only. Changes whenever the entry does. An entry of the gateway's file has
+  // none, and neither does an MCPServer in the response to its apply.
+  string revision = 5;
+}
+
+message ListCatalogResourcesRequest {
+  // The kind to list. Empty lists every kind.
+  string kind = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string = {
+      in: ["Model", "VirtualModel", "MCPServer", "ModelProvider", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
+    }
+  ];
+}
+
+message ListCatalogResourcesResponse {
+  repeated CatalogResource resources = 1;
+}
+
+message ApplyCatalogResourceRequest {
+  CatalogResource resource = 1 [(buf.validate.field).required = true];
+  // The revision of the entry this one was edited from. The call fails with ABORTED
+  // when the entry has changed since, or was deleted. Empty means that the entry must
+  // not exist yet: the call fails with ALREADY_EXISTS when it does. When not set, the
+  // entry is created or replaced whatever it holds.
+  // The gateway checks it together with the write, except for a new policy and for an
+  // MCPServer, which is several gateway resources: kagent checks those just before it
+  // writes them.
+  optional string expected_revision = 2 [(buf.validate.field).string.max_len = 64];
+}
+
+message ApplyCatalogResourceResponse {
+  // The entry as applied, with its secrets redacted. The one exception is a key the
+  // gateway generated: its spec carries the key here and in no later response.
+  CatalogResource resource = 1;
+}
+
+message DeleteCatalogResourceRequest {
+  option (buf.validate.message).cel = {
+    id: "delete_catalog_resource.model_name"
+    message: "a Model's name must not hold whitespace"
+    expression: "this.kind != 'Model' || this.name.matches(r'^\\S+$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "delete_catalog_resource.mcp_server_name"
+    message: "an MCPServer's name is one path segment of at most 63 letters, digits, '-', '_' and '.'"
+    expression: "this.kind != 'MCPServer' || this.name.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "delete_catalog_resource.one_server_policy"
+    message: "a policy of one MCP server is deleted by applying the MCPServer without it"
+    expression: "this.kind != 'MCPServerPolicy' || !this.name.startsWith('/')"
+  };
+  string kind = 1 [(buf.validate.field).string = {
+    in: ["Model", "VirtualModel", "MCPServer", "ModelProvider", "ModelPolicy", "ModelAPIKey", "MCPServerPolicy", "ModelCatalog"]
+  }];
+  string name = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 253
+  }];
+  // The revision the caller read. The call fails with ABORTED when the entry has
+  // changed since. When not set, the entry is deleted whatever it holds.
+  optional string expected_revision = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+}
+
+message DeleteCatalogResourceResponse {}

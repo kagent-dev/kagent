@@ -46,6 +46,7 @@ type AgentReconciliation struct {
 	EgressConflict     string
 	Target             *compiledTarget
 	Warnings           []string
+	CatalogReferences  translator.CatalogReferences // Catalog entries the compiled Agent calls.
 	CompilationFailure *ReconciliationFailure
 	Golden             goldenProgress
 	PreparationFailure *ReconciliationFailure
@@ -111,7 +112,7 @@ func newAgentReconciliations(
 		}
 		resolution := translator.CompileEgressPolicies(ctx, collections, agent.Namespace, agent.Spec.EgressPolicyRefs)
 		state.EgressGrant, state.EgressIssues = resolution.Access, resolution.Issues
-		state.Target, state.Warnings, state.CompilationFailure = compileAgentTarget(ctx, collections, agent, settings, images)
+		state.Target, state.Warnings, state.CatalogReferences, state.CompilationFailure = compileAgentTarget(ctx, collections, agent, settings, images)
 		var err error
 		if state.Target == nil {
 			// Unrelated compilation failures must not freeze grant updates.
@@ -137,7 +138,7 @@ func newAgentReconciliations(
 	}, opts.WithName("AgentReconciliations")...)
 }
 
-func compileAgentTarget(ctx krt.HandlerContext, collections translator.Collections, agent *kagentv1alpha3.Agent, settings *configv1.RuntimeDefaultsConfig, images *configv1.HarnessImagesConfig) (*compiledTarget, []string, *ReconciliationFailure) {
+func compileAgentTarget(ctx krt.HandlerContext, collections translator.Collections, agent *kagentv1alpha3.Agent, settings *configv1.RuntimeDefaultsConfig, images *configv1.HarnessImagesConfig) (*compiledTarget, []string, translator.CatalogReferences, *ReconciliationFailure) {
 	compilation, err := translator.NewCompiler(ctx, collections, map[translator.HarnessType]translator.HarnessCompiler{
 		translator.HarnessTypeKagent: kagenttranslator.NewCompiler(ctx, collections, settings),
 		translator.HarnessTypeCodex:  codextranslator.NewCompiler(ctx, collections, settings),
@@ -145,23 +146,23 @@ func compileAgentTarget(ctx krt.HandlerContext, collections translator.Collectio
 		translator.HarnessTypeBYO:    byotranslator.NewCompiler(ctx, collections, settings),
 	}, images, settings).CompileAgent(context.Background(), agent)
 	if err != nil {
-		return nil, nil, compilationFailure(err)
+		return nil, nil, translator.CatalogReferences{}, compilationFailure(err)
 	}
 	revision := &compilation.Revision
-	warnings := slices.Clone(compilation.Warnings)
+	warnings, gateway := slices.Clone(compilation.Warnings), compilation.CatalogReferences
 	revisionID, err := revision.Digest()
 	if err != nil {
-		return nil, warnings, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "RevisionInvalid", Message: err.Error()}
+		return nil, warnings, gateway, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "RevisionInvalid", Message: err.Error()}
 	}
 	bundle, err := revision.BootstrapBundle(revisionID)
 	if err != nil {
-		return nil, warnings, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "RevisionInvalid", Message: err.Error()}
+		return nil, warnings, gateway, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "RevisionInvalid", Message: err.Error()}
 	}
 	actorTemplate, err := substrate.ActorTemplateForRevision(revision, revisionID, bundle, settings.GetClusterDomain())
 	if err != nil {
-		return nil, warnings, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "ActorTemplateInvalid", Message: err.Error()}
+		return nil, warnings, gateway, &ReconciliationFailure{Condition: kagentv1alpha3.AgentConditionCompatible, Reason: "ActorTemplateInvalid", Message: err.Error()}
 	}
-	return &compiledTarget{Revision: *revision, RevisionID: revisionID, ActorTemplate: actorTemplate, Bootstrap: bundle}, warnings, nil
+	return &compiledTarget{Revision: *revision, RevisionID: revisionID, ActorTemplate: actorTemplate, Bootstrap: bundle}, warnings, gateway, nil
 }
 
 func compilationFailure(err error) *ReconciliationFailure {

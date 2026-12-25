@@ -12,6 +12,7 @@
     "build": "yarn typecheck && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
+    "generate:catalog-schema": "node scripts/generateCatalogSchema.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -31,6 +32,7 @@
     "lucide-react": "^1.94.0",
     "mermaid": "12.4.1",
     "monaco-editor": "^0.58.0",
+    "monaco-yaml": "5.5.1",
     "react": "^19.3.1",
     "react-chartjs-2": "^5.3.1",
     "react-dom": "^19.3.1",
@@ -42,7 +44,8 @@
     "remark-parse": "^11.0.0",
     "swr": "^2.5.1",
     "unified": "^11.0.0",
-    "unist-util-visit": "^5.2.0"
+    "unist-util-visit": "^5.2.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

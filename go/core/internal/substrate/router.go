@@ -21,7 +21,7 @@ func RouterTransport(cfg *configv1.SubstrateConfig) (string, credentials.Transpo
 	case "http":
 		return router.Host, insecure.NewCredentials(), nil
 	case "https":
-		tlsConfig, err := clientTLSConfig(cfg.GetCaFile(), cfg.GetClientCertFile())
+		tlsConfig, err := ClientTLSConfig(cfg.GetCaFile(), cfg.GetClientCertFile())
 		if err != nil {
 			return "", nil, err
 		}
