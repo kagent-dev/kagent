@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -6,11 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kagent-dev/kagent/go/core/pkg/app"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 )
 
-func loadAnthropicSelfHostedSandboxesConfig(getenv func(string) string) (*app.AnthropicSelfHostedSandboxesConfig, error) {
+func loadAnthropicSelfHostedSandboxesConfig(getenv func(string) string) (*AnthropicSelfHostedSandboxesConfig, error) {
 	enabled := strings.TrimSpace(getenv(env.AnthropicSelfHostedSandboxesEnabled.Name()))
 	if enabled == "" {
 		return nil, nil
@@ -22,7 +21,7 @@ func loadAnthropicSelfHostedSandboxesConfig(getenv func(string) string) (*app.An
 	if !on {
 		return nil, nil
 	}
-	cfg := &app.AnthropicSelfHostedSandboxesConfig{
+	cfg := &AnthropicSelfHostedSandboxesConfig{
 		EnvironmentID:     getenv(env.AnthropicSelfHostedSandboxesEnvironmentID.Name()),
 		EnvironmentKey:    getenv(env.AnthropicSelfHostedSandboxesEnvironmentKey.Name()),
 		BaseURL:           getenv(env.AnthropicSelfHostedSandboxesBaseURL.Name()),
