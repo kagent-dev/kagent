@@ -270,6 +270,7 @@ func TestSandboxMCP(t *testing.T) {
 		require.Nil(t, result["structuredContent"], "content tools must not return structured output")
 		return mcpResultText(result)
 	}
+	require.Equal(t, "1\tfrom [line cut at 4 bytes; retry with offset=1 and a larger max_line_bytes]\n", text("read_sandbox_file", map[string]any{"sandbox_id": sandbox.Id, "path": "mcp.txt", "max_line_bytes": 4}))
 	require.Equal(t, "1\tfrom MCP\n", text("read_sandbox_file", map[string]any{"sandbox_id": sandbox.Id, "path": "mcp.txt"}))
 	var process struct {
 		ID string `json:"process_id"`
