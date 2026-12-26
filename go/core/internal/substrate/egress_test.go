@@ -105,8 +105,38 @@ func TestEnsureActorEgressPolicyDeniesWhenExtensionFails(t *testing.T) {
 	require.Empty(t, fake.policy.GetRules(), "a failed extension denies all egress instead of restoring the built-in policy")
 }
 
+func TestEnsureActorEgressPolicyDeniesWhenSubstrateRejectsThePolicy(t *testing.T) {
+	const kept, removed = "https://api.example.com:443", "https://removed.example.com:443"
+	fake := &egressPolicyFake{}
+	access := egress.Access{Destinations: []string{kept, removed}}
+	client := &Client{ControlClient: fake, cfg: Config{ControlPlaneURL: testControlPlaneURL, EgressPolicies: egressPolicyStoreFunc(func(context.Context, string) (egress.Access, error) { return access, nil })}}
+	reconcile := func() error { return client.EnsureActorEgressPolicy(t.Context(), "team-a", "actor", "revision") }
+	require.NoError(t, reconcile())
+	require.Len(t, fake.policy.GetRules(), 2)
+
+	t.Run("Given an Actor with an applied policy, when Substrate rejects its replacement as invalid, assert that the Actor is denied all egress and the rejection is returned", func(t *testing.T) {
+		access = egress.Access{Destinations: []string{kept}}
+		fake.rejectRules = status.Error(codes.InvalidArgument, "token_exchange.resources: Invalid value")
+
+		err := reconcile()
+
+		require.ErrorContains(t, err, "token_exchange.resources: Invalid value")
+		require.Empty(t, fake.policy.GetRules(), "the Actor must not keep the destination the new policy removed")
+	})
+	t.Run("Given a denied Actor, when Substrate accepts the policy again, assert that the policy is applied", func(t *testing.T) {
+		fake.rejectRules = nil
+
+		require.NoError(t, reconcile())
+
+		require.Len(t, fake.policy.GetRules(), 1)
+	})
+}
+
 type egressPolicyFake struct {
 	ateapipb.ControlClient
+	// rejectRules is returned for any policy that has rules, as Substrate does
+	// for a policy it finds invalid.
+	rejectRules       error
 	policy            *ateapipb.EgressPolicy
 	actor             *ateapipb.ObjectRef
 	createErr, getErr error
@@ -119,6 +149,9 @@ func (f *egressPolicyFake) CreateActorEgressPolicy(_ context.Context, req *ateap
 	f.actor = req.Actor
 	if f.policy != nil {
 		return nil, status.Error(codes.AlreadyExists, "exists")
+	}
+	if f.rejectRules != nil && len(req.EgressPolicy.GetRules()) > 0 {
+		return nil, f.rejectRules
 	}
 	f.policy = proto.CloneOf(req.EgressPolicy)
 	f.policy.Metadata.Uid = "policy-uid"
@@ -151,6 +184,9 @@ func (f *egressPolicyFake) UpdateActorEgressPolicy(_ context.Context, req *ateap
 	}
 	if req.EgressPolicy.Metadata.Version != f.policy.Metadata.Version || req.EgressPolicy.Metadata.Uid != f.policy.Metadata.Uid {
 		return nil, status.Error(codes.Aborted, "version conflict")
+	}
+	if f.rejectRules != nil && len(req.EgressPolicy.GetRules()) > 0 {
+		return nil, f.rejectRules
 	}
 	f.policy = proto.CloneOf(req.EgressPolicy)
 	f.policy.Metadata.Version++

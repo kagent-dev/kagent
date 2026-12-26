@@ -2,6 +2,8 @@ import { useId, type Ref } from "react";
 import { Form, Input, Radio, Typography, type InputRef } from "antd";
 import { useTheme } from "@emotion/react";
 import { EGRESS_LIMITS, isWildcardOrigin } from "@/api";
+import { DurationInput } from "@/components/form/DurationInput";
+import { secondsFromText, secondsText } from "@/components/form/duration";
 import { FieldLabel, FormField } from "@/components/form/FormField";
 import { FormRow, FormRowList } from "@/components/form/FormRowList";
 import { ListInput } from "@/components/form/ListInput";
@@ -154,6 +156,8 @@ function RuleEditor({
   const field = (name: RuleField) => fieldFor(ruleFieldKey(rowId, rule.id, name));
   const error = (name: RuleField) => field(name).error;
   const mono = { fontFamily: theme.font.mono };
+  // A token exchange shares the Actor JWT fields: they describe its subject token.
+  const exchange = rule.auth === "tokenExchange";
 
   return (
     <>
@@ -174,6 +178,11 @@ function RuleEditor({
               value: "credentialProvider",
               label: egressCopy.auth.credentialProvider,
               disabled: wildcard && rule.auth !== "credentialProvider",
+            },
+            {
+              value: "tokenExchange",
+              label: egressCopy.auth.tokenExchange,
+              disabled: wildcard && rule.auth !== "tokenExchange",
             },
           ]}
         />
@@ -300,13 +309,33 @@ function RuleEditor({
             </>
           ) : (
             <div css={{ gridColumn: "1 / -1" }}>
+              {exchange ? (
+                <FormField
+                  htmlFor={fieldId("token-url")}
+                  label={egressCopy.form.tokenUrl}
+                  required
+                  {...field("tokenUrl")}
+                  help={egressCopy.form.tokenUrlHelp}
+                >
+                  <Input
+                    id={fieldId("token-url")}
+                    data-testid={testId("token-url")}
+                    value={rule.tokenUrl}
+                    placeholder="https://sts.example.com/token"
+                    disabled={disabled}
+                    status={error("tokenUrl") ? "error" : undefined}
+                    onChange={(event) => update({ tokenUrl: event.target.value })}
+                    css={mono}
+                  />
+                </FormField>
+              ) : null}
               <FieldRow columns="minmax(0, 2fr) minmax(0, 1fr)">
                 <FormField
                   htmlFor={fieldId("audiences")}
-                  label={egressCopy.form.audiences}
+                  label={exchange ? egressCopy.form.subjectAudiences : egressCopy.form.audiences}
                   required
                   {...field("audiences")}
-                  help={egressCopy.form.audiencesHelp}
+                  help={exchange ? egressCopy.form.subjectAudiencesHelp : egressCopy.form.audiencesHelp}
                 >
                   <ListInput
                     id={fieldId("audiences")}
@@ -326,18 +355,100 @@ function RuleEditor({
                   {...field("lifetime")}
                   help={egressCopy.form.lifetimeHelp}
                 >
-                  <Input
+                  <DurationInput
                     id={fieldId("lifetime")}
                     data-testid={testId("lifetime")}
-                    value={rule.expirationSeconds}
-                    inputMode="numeric"
-                    placeholder="900"
+                    value={secondsFromText(rule.expirationSeconds)}
+                    placeholder={900}
                     disabled={disabled}
                     status={error("lifetime") ? "error" : undefined}
-                    onChange={(event) => update({ expirationSeconds: event.target.value })}
+                    onChange={(seconds) => update({ expirationSeconds: secondsText(seconds === null ? null : Math.round(seconds)) })}
                   />
                 </FormField>
               </FieldRow>
+              {exchange ? (
+                <>
+                  <FieldRow columns="minmax(0, 1fr) minmax(0, 1fr)">
+                    <FormField
+                      htmlFor={fieldId("target-audiences")}
+                      label={egressCopy.form.targetAudiences}
+                      required={false}
+                      {...field("targetAudiences")}
+                      help={egressCopy.form.targetAudiencesHelp}
+                    >
+                      <ListInput
+                        id={fieldId("target-audiences")}
+                        data-testid={testId("target-audiences")}
+                        split="commasAndSpaces"
+                        unique
+                        value={rule.targetAudiences}
+                        disabled={disabled}
+                        onChange={(targetAudiences) => update({ targetAudiences })}
+                      />
+                    </FormField>
+                    <FormField
+                      htmlFor={fieldId("resources")}
+                      label={egressCopy.form.resources}
+                      required={false}
+                      {...field("resources")}
+                      help={egressCopy.form.resourcesHelp}
+                    >
+                      <ListInput
+                        id={fieldId("resources")}
+                        data-testid={testId("resources")}
+                        split="spaces"
+                        unique
+                        value={rule.resources}
+                        disabled={disabled}
+                        placeholder="https://api.example.com"
+                        onChange={(resources) => update({ resources })}
+                      />
+                    </FormField>
+                  </FieldRow>
+                  <FieldRow columns="minmax(0, 1fr) minmax(0, 1fr)">
+                    <FormField
+                      htmlFor={fieldId("scopes")}
+                      label={egressCopy.form.scopes}
+                      required={false}
+                      {...field("scopes")}
+                      help={egressCopy.form.scopesHelp}
+                    >
+                      <ListInput
+                        id={fieldId("scopes")}
+                        data-testid={testId("scopes")}
+                        split="commasAndSpaces"
+                        unique
+                        value={rule.scopes}
+                        disabled={disabled}
+                        onChange={(scopes) => update({ scopes })}
+                      />
+                    </FormField>
+                    <FormField
+                      htmlFor={fieldId("token-type")}
+                      label={egressCopy.form.requestedTokenType}
+                      required={false}
+                      {...field("requestedTokenType")}
+                      help={egressCopy.form.requestedTokenTypeHelp}
+                    >
+                      <Input
+                        id={fieldId("token-type")}
+                        data-testid={testId("token-type")}
+                        value={rule.requestedTokenType}
+                        placeholder="urn:ietf:params:oauth:token-type:access_token"
+                        disabled={disabled}
+                        status={error("requestedTokenType") ? "error" : undefined}
+                        onChange={(event) => update({ requestedTokenType: event.target.value })}
+                        css={mono}
+                      />
+                    </FormField>
+                  </FieldRow>
+                  {rule.additionalParameters.length > 0 ? (
+                    <Text type="secondary" data-testid={testId("additional-parameters")}>
+                      {egressCopy.form.additionalParametersKept(rule.additionalParameters.length)}
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
             </div>
           )}
         </OptionPanel>

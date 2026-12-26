@@ -34,8 +34,7 @@ export function cardStateStyles(theme: Theme, surface?: string) {
  * and lightens on the dark one.
  */
 export function rowStyles(theme: Theme, isActive: boolean) {
-  const selected = `${theme.color.primary}24`;
-  const states = rowStateStyles(theme, isActive ? selected : undefined);
+  const states = rowStateStyles(theme);
   return {
     display: "flex",
     alignItems: "center",
@@ -45,7 +44,7 @@ export function rowStyles(theme: Theme, isActive: boolean) {
     // it: two rounded rectangles side by side with different corners read as a mistake.
     borderRadius: theme.radius.sm,
     minWidth: 0,
-    color: isActive ? theme.color.text : theme.color.textMuted,
+    color: isActive ? theme.color.navActiveText : theme.color.textMuted,
     /*
      * The open row is a tint and a weight, not an outlined pill.
      *
@@ -54,13 +53,15 @@ export function rowStyles(theme: Theme, isActive: boolean) {
      * none. Its purple differs from the greyed hover tint, and the heavier text carries
      * it when a row is scrolled past at speed.
      */
-    background: isActive ? selected : "transparent",
+    background: isActive ? theme.color.navActiveBg : "transparent",
     border: "1px solid transparent",
-    fontWeight: isActive ? 600 : 400,
+    fontWeight: isActive ? 500 : 400,
     // A translucent tint, so it shows inside the bgElevated switcher panel as well as on the page.
     transition: states.transition,
-    "&:hover": { ...states["&:hover"], color: theme.color.text },
-    "&:active": { ...states["&:active"], color: theme.color.text },
+    "&:hover": isActive ? { background: theme.color.navActiveHoverBg, color: theme.color.navActiveText } : { ...states["&:hover"], color: theme.color.text },
+    "&:active": isActive ? { background: theme.color.navActivePressBg, color: theme.color.navActiveText } : { ...states["&:active"], color: theme.color.text },
+    // The open row matches the app sidebar's selected item.
+    ...(isActive && { "& svg": { color: theme.color.navActiveIcon } }),
   } as const;
 }
 

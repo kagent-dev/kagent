@@ -103,6 +103,7 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 		}}
 		require.Error(t, cl.Create(t.Context(), resource))
 	})
+	testEgressPolicyTLSPassthroughValidation(t, cl, namespace)
 	for _, kind := range []string{"Agent", "SandboxTemplate", "AgentTemplate", "Harness"} {
 		t.Run(kind+" attachment", func(t *testing.T) {
 			var object ctrlclient.Object
@@ -171,6 +172,95 @@ func testEgressPolicyValidation(t *testing.T, cl ctrlclient.Client, namespace st
 			err := cl.Create(t.Context(), withRefs(EgressPolicyReference{Name: "tickets"}, EgressPolicyReference{Group: new("example.com"), Kind: new("Grant"), Name: "tickets"}))
 			require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
 			require.ErrorContains(t, err, "Duplicate value")
+		})
+	}
+}
+
+func testEgressPolicyTLSPassthroughValidation(t *testing.T, cl ctrlclient.Client, namespace string) {
+	passthrough := func(hostnames []string, ports ...int32) EgressTLSPassthrough {
+		return EgressTLSPassthrough{Hostnames: hostnames, Ports: EgressPorts{Numbers: ports}}
+	}
+	destinations := func(count int) []EgressDestination {
+		var result []EgressDestination
+		for i := range count {
+			result = append(result, EgressDestination{Origin: fmt.Sprintf("https://api%d.example.com", i)})
+		}
+		return result
+	}
+	hostnames := func(count int) []string {
+		var result []string
+		for i := range count {
+			result = append(result, fmt.Sprintf("cache%d.example.com", i))
+		}
+		return result
+	}
+	ports := func(count int) []int32 {
+		var result []int32
+		for i := range count {
+			result = append(result, int32(8000+i))
+		}
+		return result
+	}
+	create := func(t *testing.T, spec EgressPolicySpec) (*EgressPolicy, error) {
+		t.Helper()
+		policy := &EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, GenerateName: "passthrough-"}, Spec: spec}
+		return policy, cl.Create(t.Context(), policy)
+	}
+	for name, spec := range map[string]EgressPolicySpec{
+		"only a passthrough entry":                   {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443)}},
+		"a wildcard hostname on two ports":           {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"*.example.com", "cache.example.net"}, 443, 8443)}},
+		"a destination and a passthrough entry":      {Destinations: destinations(1), TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 65535)}},
+		"64 destinations and no passthrough entries": {Destinations: destinations(64)},
+		"64 hostname and port pairs in total":        {Destinations: destinations(16), TLSPassthrough: []EgressTLSPassthrough{passthrough(hostnames(4), ports(8)...), passthrough(hostnames(16), 443)}},
+	} {
+		t.Run("Given an EgressPolicy with "+name+", when it is created, assert that it is stored unchanged", func(t *testing.T) {
+			policy, err := create(t, spec)
+			require.NoError(t, err)
+			require.NoError(t, cl.Get(t.Context(), ctrlclient.ObjectKeyFromObject(policy), policy))
+			require.Equal(t, spec, policy.Spec)
+		})
+	}
+	for name, spec := range map[string]EgressPolicySpec{
+		"neither destinations nor passthrough entries": {},
+		"a passthrough entry without hostnames":        {TLSPassthrough: []EgressTLSPassthrough{passthrough(nil, 443)}},
+		"a passthrough entry without port numbers":     {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"})}},
+		"passthrough on port zero":                     {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 0)}},
+		"passthrough on a port above 65535":            {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 65536)}},
+		"passthrough on more than 16 ports":            {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, ports(17)...)}},
+		"a repeated passthrough port":                  {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443, 443)}},
+		"a repeated passthrough hostname":              {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com", "cache.example.com"}, 443)}},
+		"a passthrough hostname with a scheme":         {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"https://cache.example.com"}, 443)}},
+		"a passthrough hostname with a port":           {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com:443"}, 443)}},
+		"a passthrough hostname with a path":           {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com/v1"}, 443)}},
+		"a passthrough IP address":                     {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"192.0.2.1"}, 443)}},
+		"passthrough to every host":                    {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"*"}, 443)}},
+		"passthrough to a top-level wildcard":          {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"*.com"}, 443)}},
+		"an interior passthrough wildcard":             {TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.*.com"}, 443)}},
+		"64 destinations and one passthrough pair":     {Destinations: destinations(64), TLSPassthrough: []EgressTLSPassthrough{passthrough([]string{"cache.example.com"}, 443)}},
+		"one passthrough entry of 72 pairs":            {TLSPassthrough: []EgressTLSPassthrough{passthrough(hostnames(9), ports(8)...)}},
+	} {
+		t.Run("Given an EgressPolicy with "+name+", when it is created, assert that the API server rejects it", func(t *testing.T) {
+			_, err := create(t, spec)
+			require.True(t, apierrors.IsInvalid(err), "want Invalid, got %v", err)
+		})
+	}
+	for name, spec := range map[string]map[string]any{
+		"empty destinations and no passthrough entries": {"destinations": []any{}},
+		"an empty passthrough list":                     {"tlsPassthrough": []any{}},
+		"a passthrough entry without ports":             {"tlsPassthrough": []any{map[string]any{"hostnames": []any{"cache.example.com"}}}},
+		"passthrough on all ports":                      {"tlsPassthrough": []any{map[string]any{"hostnames": []any{"cache.example.com"}, "ports": map[string]any{"all": map[string]any{}}}}},
+		"credential rules on a passthrough entry": {"tlsPassthrough": []any{map[string]any{
+			"hostnames": []any{"cache.example.com"}, "ports": map[string]any{"numbers": []any{int64(443)}},
+			"rules": []any{map[string]any{"header": "Authorization", "actorJwt": map[string]any{"audiences": []any{"service"}}}},
+		}}},
+	} {
+		t.Run("Given an EgressPolicy with "+name+", when it is created with strict validation, assert that the API server rejects it", func(t *testing.T) {
+			resource := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": GroupVersion.String(), "kind": EgressPolicyKind,
+				"metadata": map[string]any{"namespace": namespace, "generateName": "passthrough-"},
+				"spec":     spec,
+			}}
+			require.Error(t, cl.Create(t.Context(), resource, &ctrlclient.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
 		})
 	}
 }

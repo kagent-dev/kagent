@@ -62,7 +62,7 @@ export function DashboardCard({
           width: 40,
           height: 40,
           borderRadius: "50%",
-          border: `1px solid ${color.accentBorder}`,
+          border: `1px solid color-mix(in srgb, ${color.accentBorder} 45%, transparent)`,
           background: color.accentBg,
           color: color.accentText,
         }}
@@ -84,7 +84,7 @@ export function DashboardCard({
                 transition: "opacity 120ms ease-out",
               }}
             >
-              {stat.value ?? "—"}
+              {stat.value?.toLocaleString() ?? "—"}
             </span>
             {/* A blank line while loading keeps the card's height steady. */}
             <span css={{ color: color.textMuted, fontSize: 12, minHeight: 18 }}>{stat.hint}</span>

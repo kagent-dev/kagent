@@ -106,7 +106,10 @@ func TestCompilerPreservesSharedRuntimeTelemetry(t *testing.T) {
 	want := config.RuntimeTelemetry(cfg)
 	want.Runtime, want.AgentName, want.AgentNamespace = tracing.RuntimeADKGo, "assistant", "team"
 	want.Provider, want.Model = "openai", "gpt-4"
-	actual := compiled.RuntimeTelemetry(tracing.RuntimeADKGo, "assistant", "team", v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4"})
+	want.ServerAddress, want.ServerPort = "api.openai.com", 443
+	actual := compiled.RuntimeTelemetry(tracing.RuntimeADKGo, "assistant", "team", &translator.ResolvedModelConfig{
+		Config: &v1alpha3.ModelConfig{Spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4"}},
+	})
 	require.Equal(t, want, actual)
 }
 
@@ -119,7 +122,7 @@ func TestRuntimesReceiveTheLogBridgeSwitch(t *testing.T) {
 
 		compiled, err := translator.TelemetryConfigFromSettings(cfg.GetRuntimeDefaults().GetTelemetry())
 		require.NoError(t, err)
-		runtimeJSON, err := json.Marshal(compiled.RuntimeTelemetry(tracing.RuntimeClaude, "assistant", "team", v1alpha3.ModelConfigSpec{}))
+		runtimeJSON, err := json.Marshal(compiled.RuntimeTelemetry(tracing.RuntimeClaude, "assistant", "team", &translator.ResolvedModelConfig{Config: &v1alpha3.ModelConfig{}}))
 		require.NoError(t, err)
 		var harness tracing.RuntimeTelemetry
 		require.NoError(t, json.Unmarshal(runtimeJSON, &harness))

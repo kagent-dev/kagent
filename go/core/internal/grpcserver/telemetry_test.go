@@ -97,7 +97,7 @@ func TestServerTelemetryShape(t *testing.T) {
 	}
 	want := telemetrytest.MetricShape{
 		Name: "rpc.server.call.duration", Kind: "histogram", Unit: "s",
-		AttributeKeys: []string{"rpc.method", "rpc.response.status_code", "rpc.system.name"},
+		AttributeKeys: []string{"rpc.method", "rpc.status_code", "rpc.system.name"},
 	}
 	if shape.Name != want.Name || shape.Kind != want.Kind || shape.Unit != want.Unit || !slices.Equal(shape.AttributeKeys, want.AttributeKeys) {
 		t.Fatalf("rpc.server.call.duration = %+v, want %+v", shape, want)

@@ -97,10 +97,28 @@ func compileEgressPolicies(namespace string, refs []v1alpha3.EgressPolicyReferen
 
 // compileEgressPolicy resolves one policy.
 func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSecret func(string) (*corev1.Secret, error)) (egress.Access, error) {
-	if len(policy.Spec.Destinations) == 0 || len(policy.Spec.Destinations) > 64 {
-		return egress.Access{}, NewValidationError("requires 1 to 64 destinations")
+	grants := len(policy.Spec.Destinations)
+	for _, passthrough := range policy.Spec.TLSPassthrough {
+		if len(passthrough.Hostnames) == 0 || len(passthrough.Ports.Numbers) == 0 {
+			return egress.Access{}, NewValidationError("a tlsPassthrough entry requires hostnames and port numbers")
+		}
+		grants += len(passthrough.Hostnames) * len(passthrough.Ports.Numbers)
+	}
+	if grants == 0 || grants > 64 {
+		return egress.Access{}, NewValidationError("requires 1 to 64 destinations, counting each tlsPassthrough hostname and port")
 	}
 	var destinations []string
+	for _, passthrough := range policy.Spec.TLSPassthrough {
+		for _, hostname := range passthrough.Hostnames {
+			for _, port := range passthrough.Ports.Numbers {
+				grant, err := egress.ParseDestination(egress.TLSPassthroughDestination(hostname, port))
+				if err != nil {
+					return egress.Access{}, err
+				}
+				destinations = append(destinations, grant.String())
+			}
+		}
+	}
 	var credentials []egress.Credential
 	for _, destination := range policy.Spec.Destinations {
 		origin, err := egress.ParseOrigin(destination.Origin)
@@ -120,13 +138,13 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 		}
 		for _, rule := range rules {
 			sources := 0
-			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil} {
+			for _, set := range []bool{rule.SecretKeyRef != nil, rule.ActorJWT != nil, rule.CredentialProvider != nil, rule.TokenExchange != nil} {
 				if set {
 					sources++
 				}
 			}
 			if sources != 1 {
-				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt or credentialProvider")
+				return egress.Access{}, NewValidationError("a rule requires exactly one secretKeyRef, actorJwt, credentialProvider or tokenExchange")
 			}
 			binding := egress.Credential{Origin: origin.String(), Header: rule.Header}
 			if rule.Prefix != nil {
@@ -134,6 +152,11 @@ func compileEgressPolicy(namespace string, policy *v1alpha3.EgressPolicy, getSec
 			}
 			if rule.ActorJWT != nil {
 				binding.ActorJWT = actorJWTSource(rule.ActorJWT)
+				credentials = append(credentials, binding)
+				continue
+			}
+			if rule.TokenExchange != nil {
+				binding.TokenExchange = tokenExchangeSource(rule.TokenExchange)
 				credentials = append(credentials, binding)
 				continue
 			}

@@ -3,6 +3,7 @@ import { Alert, Button, Space, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Link } from "react-router-dom";
 import { useTheme } from "@emotion/react";
+import { linkInk } from "@/components/common/linkStyles";
 import { PageFrame } from "@/components/Structure/PageFrame";
 import { resourceIcons } from "@/components/common/resourceIcons";
 import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
@@ -81,6 +82,7 @@ export function UnmappedConversationsPage() {
         <Link
           to={agentUrl.conversation({ id: row.id })}
           data-testid={`unmapped-link-${row.id}`}
+          css={linkInk(theme)}
         >
           {conversationTitle(row)}
         </Link>
@@ -101,7 +103,7 @@ export function UnmappedConversationsPage() {
       title: "Last active",
       key: "updated",
       render: (_, row) => (
-        <Text css={{ color: theme.color.textMuted }}>
+        <Text css={{ color: theme.color.textMuted, whiteSpace: "nowrap" }}>
           {row.updatedAt ? relativeAge(row.updatedAt) : "not reported"}
         </Text>
       ),

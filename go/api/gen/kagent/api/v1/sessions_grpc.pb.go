@@ -27,6 +27,7 @@ const (
 	SessionService_UpgradeSession_FullMethodName     = "/kagent.api.v1.SessionService/UpgradeSession"
 	SessionService_DeleteSession_FullMethodName      = "/kagent.api.v1.SessionService/DeleteSession"
 	SessionService_CreateSessionShare_FullMethodName = "/kagent.api.v1.SessionService/CreateSessionShare"
+	SessionService_UpdateSessionShare_FullMethodName = "/kagent.api.v1.SessionService/UpdateSessionShare"
 	SessionService_ListSessionShares_FullMethodName  = "/kagent.api.v1.SessionService/ListSessionShares"
 	SessionService_RevokeSessionShare_FullMethodName = "/kagent.api.v1.SessionService/RevokeSessionShare"
 )
@@ -52,6 +53,7 @@ type SessionServiceClient interface {
 	UpgradeSession(ctx context.Context, in *UpgradeSessionRequest, opts ...grpc.CallOption) (*UpgradeSessionResponse, error)
 	DeleteSession(ctx context.Context, in *DeleteSessionRequest, opts ...grpc.CallOption) (*DeleteSessionResponse, error)
 	CreateSessionShare(ctx context.Context, in *CreateSessionShareRequest, opts ...grpc.CallOption) (*CreateSessionShareResponse, error)
+	UpdateSessionShare(ctx context.Context, in *UpdateSessionShareRequest, opts ...grpc.CallOption) (*UpdateSessionShareResponse, error)
 	ListSessionShares(ctx context.Context, in *ListSessionSharesRequest, opts ...grpc.CallOption) (*ListSessionSharesResponse, error)
 	RevokeSessionShare(ctx context.Context, in *RevokeSessionShareRequest, opts ...grpc.CallOption) (*RevokeSessionShareResponse, error)
 }
@@ -144,6 +146,16 @@ func (c *sessionServiceClient) CreateSessionShare(ctx context.Context, in *Creat
 	return out, nil
 }
 
+func (c *sessionServiceClient) UpdateSessionShare(ctx context.Context, in *UpdateSessionShareRequest, opts ...grpc.CallOption) (*UpdateSessionShareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateSessionShareResponse)
+	err := c.cc.Invoke(ctx, SessionService_UpdateSessionShare_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sessionServiceClient) ListSessionShares(ctx context.Context, in *ListSessionSharesRequest, opts ...grpc.CallOption) (*ListSessionSharesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListSessionSharesResponse)
@@ -185,6 +197,7 @@ type SessionServiceServer interface {
 	UpgradeSession(context.Context, *UpgradeSessionRequest) (*UpgradeSessionResponse, error)
 	DeleteSession(context.Context, *DeleteSessionRequest) (*DeleteSessionResponse, error)
 	CreateSessionShare(context.Context, *CreateSessionShareRequest) (*CreateSessionShareResponse, error)
+	UpdateSessionShare(context.Context, *UpdateSessionShareRequest) (*UpdateSessionShareResponse, error)
 	ListSessionShares(context.Context, *ListSessionSharesRequest) (*ListSessionSharesResponse, error)
 	RevokeSessionShare(context.Context, *RevokeSessionShareRequest) (*RevokeSessionShareResponse, error)
 	mustEmbedUnimplementedSessionServiceServer()
@@ -220,6 +233,9 @@ func (UnimplementedSessionServiceServer) DeleteSession(context.Context, *DeleteS
 }
 func (UnimplementedSessionServiceServer) CreateSessionShare(context.Context, *CreateSessionShareRequest) (*CreateSessionShareResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateSessionShare not implemented")
+}
+func (UnimplementedSessionServiceServer) UpdateSessionShare(context.Context, *UpdateSessionShareRequest) (*UpdateSessionShareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSessionShare not implemented")
 }
 func (UnimplementedSessionServiceServer) ListSessionShares(context.Context, *ListSessionSharesRequest) (*ListSessionSharesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSessionShares not implemented")
@@ -392,6 +408,24 @@ func _SessionService_CreateSessionShare_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SessionService_UpdateSessionShare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSessionShareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).UpdateSessionShare(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_UpdateSessionShare_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).UpdateSessionShare(ctx, req.(*UpdateSessionShareRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SessionService_ListSessionShares_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListSessionSharesRequest)
 	if err := dec(in); err != nil {
@@ -466,6 +500,10 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateSessionShare",
 			Handler:    _SessionService_CreateSessionShare_Handler,
+		},
+		{
+			MethodName: "UpdateSessionShare",
+			Handler:    _SessionService_UpdateSessionShare_Handler,
 		},
 		{
 			MethodName: "ListSessionShares",

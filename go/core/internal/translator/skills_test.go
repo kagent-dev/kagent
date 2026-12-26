@@ -78,7 +78,7 @@ func TestCompileSkillImageVolumes(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := result.BootstrapBundle(id)
 			require.NoError(t, err)
-			actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle)
+			actor, err := substrate.ActorTemplateForRevision(&result.Revision, id, bundle, "")
 			require.NoError(t, err)
 			require.Len(t, actor.Volumes, 4)
 			require.Equal(t, image, actor.Volumes[3].Image.Reference)

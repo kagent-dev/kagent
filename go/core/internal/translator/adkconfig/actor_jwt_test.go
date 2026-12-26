@@ -71,3 +71,36 @@ func TestActorJWTMCPPlaceholder(t *testing.T) {
 		require.NotContains(t, original, "Authorization")
 	}
 }
+
+func TestTokenExchangePlaceholders(t *testing.T) {
+	exchange := &v1alpha3.TokenExchange{TokenURL: "https://sts.example.com/token", SubjectActorJWT: v1alpha3.ActorJWT{Audiences: []string{"pool"}}}
+
+	t.Run("Given a model with tokenExchange, when the ADK model is translated, assert that the SDK key is a placeholder and no Secret is referenced", func(t *testing.T) {
+		resolved := &translator.ResolvedModelConfig{Config: &v1alpha3.ModelConfig{Spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "test", TokenExchange: exchange}}}
+
+		model, data, err := translateModel(resolved)
+
+		require.NoError(t, err)
+		require.False(t, model.ApiKeyPassthrough)
+		require.Equal(t, []corev1.EnvVar{{Name: "OPENAI_API_KEY", Value: translator.CredentialPlaceholder}}, data.EnvVars)
+	})
+
+	t.Run("Given a Bedrock model with tokenExchange, when the ADK model is translated, assert that it is rejected", func(t *testing.T) {
+		resolved := &translator.ResolvedModelConfig{Config: &v1alpha3.ModelConfig{Spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderBedrock, Model: "test", Bedrock: &v1alpha3.BedrockConfig{Region: "us-east-1"}, TokenExchange: exchange}}}
+
+		_, _, err := translateModel(resolved)
+
+		require.ErrorContains(t, err, "does not support tokenExchange")
+	})
+
+	t.Run("Given an MCP server with tokenExchange, when it is added to the ADK config, assert that Authorization is a placeholder and the caller's headers are unchanged", func(t *testing.T) {
+		config := &configv1.ADKAgentConfig{}
+		server := &v1alpha3.RemoteMCPServer{Spec: v1alpha3.RemoteMCPServerSpec{URL: "https://mcp.example.com", Protocol: v1alpha3.RemoteMCPServerProtocolStreamableHttp, TokenExchange: exchange}}
+		original := map[string]string{"X-Other": "value"}
+
+		require.NoError(t, (&Builder{}).addRemoteMCPServer(config, server, nil, false, original))
+
+		require.Equal(t, map[string]string{"Authorization": "Bearer " + translator.CredentialPlaceholder, "X-Other": "value"}, config.HttpTools[0].Params.Headers)
+		require.NotContains(t, original, "Authorization")
+	})
+}

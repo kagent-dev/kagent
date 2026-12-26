@@ -68,6 +68,8 @@ func TestAgentIdentityGeneratedClient(t *testing.T) {
 	require.Equal(t, session.Id, response.SessionId)
 	require.Equal(t, session.PreparedRevision, response.RuntimeRevision)
 	require.NotEmpty(t, response.RuntimeRevision)
+	require.Equal(t, session.Creator, response.SessionCreator)
+	require.NotEmpty(t, response.SessionCreator)
 	encoded, err := protojson.Marshal(response)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "spec")

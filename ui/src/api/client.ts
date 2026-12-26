@@ -55,7 +55,6 @@ import type {
 import type {
   AgentInstance,
   AgentInstanceShare,
-  CreatedAgentInstanceShare,
 } from "./domain/agentInstances";
 import type { Checkpoint } from "./domain/checkpoints";
 
@@ -278,10 +277,19 @@ export interface AgentInstancesApi {
 
   shares: {
     list(id: string, options?: ReadOptions): Promise<AgentInstanceShare[]>;
-    create(id: string): Promise<CreatedAgentInstanceShare>;
-
-    /** By share id, not by token: the token is not stored to match on. */
+    /** Shares the conversation as it stands. With `allowFork` the reader may continue it. */
+    create(id: string, options?: { allowFork?: boolean }): Promise<AgentInstanceShare>;
+    /** Changes a share and keeps its link. */
+    update(
+      shareId: string,
+      change: { refresh?: boolean; allowFork?: boolean },
+    ): Promise<AgentInstanceShare>;
+    /** Stops sharing. */
     revoke(shareId: string): Promise<void>;
+    /** The conversation a share link opens. */
+    resolve(token: string, options?: ReadOptions): Promise<AgentInstance>;
+    /** Continues a shared conversation in a fork the caller owns. */
+    fork(token: string, requestId: string): Promise<AgentInstance>;
   };
 }
 
@@ -421,9 +429,16 @@ export function createApiClient(): KagentApiClient {
       shares: {
         list: (id, options) =>
           invoke("agentInstances.shares.list", { id }, options),
-        create: (id) => invoke("agentInstances.shares.create", { id }),
+        create: (id, options) =>
+          invoke("agentInstances.shares.create", { id, allowFork: options?.allowFork }),
+        update: (shareId, change) =>
+          invoke("agentInstances.shares.update", { shareId, ...change }),
         revoke: (shareId) =>
           invoke("agentInstances.shares.revoke", { shareId }),
+        resolve: (token, options) =>
+          invoke("agentInstances.shares.resolve", { token }, options),
+        fork: (token, requestId) =>
+          invoke("agentInstances.shares.fork", { token, requestId }),
       },
     },
   };

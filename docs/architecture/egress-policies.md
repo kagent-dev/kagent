@@ -1,9 +1,10 @@
 # Egress policies
 
-`EgressPolicy` grants additional HTTP(S) access to an Agent or standalone
-sandbox. An Agent selects policies through `spec.egressPolicyRefs`; a
-SandboxTemplate selects them through the same field. References resolve in the
-workload's namespace. Policies are managed through the Kubernetes API.
+`EgressPolicy` grants an Agent or standalone sandbox additional network access:
+HTTP(S) origins the gateway intercepts, and TLS it forwards without decrypting.
+An Agent selects policies through `spec.egressPolicyRefs`; a SandboxTemplate
+selects them through the same field. References resolve in the workload's
+namespace. Policies are managed through the Kubernetes API.
 
 A reference may also set `kind`, and `group` with it. Omitted values select an
 EgressPolicy; any other kind grants nothing and reports reason `InvalidKind`.
@@ -78,6 +79,8 @@ spec:
 ```
 
 Each workload can select up to 16 policies, each containing 1–64 destinations.
+Every hostname and port of a [`tlsPassthrough`](#pass-tls-through-the-gateway)
+entry counts as one destination toward that limit, repeats included.
 Grant admission combines them with inferred integration access, removes equivalent
 origins, and orders the result deterministically. The final Actor policy is
 limited to 256 rules. References are additive; they cannot restrict inferred
@@ -88,7 +91,8 @@ access. A standalone sandbox with no references has no allowed egress.
 
 Each destination can list `rules`. A rule names a header, an optional prefix,
 and a credential source: a Secret in the same namespace, an
-[Actor JWT](credential-injection.md#actor-jwt-authentication), or an
+[Actor JWT](credential-injection.md#actor-jwt-authentication), a
+[token exchange](credential-injection.md#token-exchange), or an
 [external credential provider](#use-an-external-credential-provider). A rule
 applies to every request to the destination's origin. Rules require an exact
 HTTP(S) origin. HTTP supports in-cluster services whose transport is secured by
@@ -183,7 +187,8 @@ Kagent compiles this to `ate-secret://<name>/<policy namespace>/<path>`; the
 policy above in `team-a` yields
 `ate-secret://github-app.example.com/team-a/my-org/token`. The gateway sets the
 header to `prefix + value`, where the value is what the provider returns.
-`secretKeyRef`, `actorJwt`, and `credentialProvider` are mutually exclusive.
+`secretKeyRef`, `actorJwt`, `credentialProvider`, and `tokenExchange` are
+mutually exclusive.
 
 The administrator registers providers with the Substrate egress gateway. Kagent
 keeps no list of its own: any namespace can name a registered provider, and
@@ -223,6 +228,65 @@ An exact credential-bearing rule wins over a matching wildcard rule. Credentials
 are never attached to wildcard rules or implicitly copied to other ports or
 schemes. HTTP and HTTPS cannot both use the same hostname pattern and port,
 because Substrate cannot distinguish that rule selection.
+
+## Pass TLS through the gateway
+
+The gateway intercepts every HTTPS destination: it ends the client's TLS
+connection with its own certificate so that it can authorize each request and
+inject credentials. A client that pins its server's certificate authority
+rejects that certificate, and a protocol over TLS that is not HTTP has nothing
+for the gateway to read. For these, list the server under `tlsPassthrough`:
+
+```yaml
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: build-cache
+  namespace: team-a
+spec:
+  destinations:
+    - origin: https://registry.npmjs.org
+  tlsPassthrough:
+    - hostnames:
+        - cache.example.com
+      ports:
+        numbers:
+          - 443
+```
+
+An entry grants each hostname on each port. Hostnames follow the rules of an
+origin's DNS name, including the leftmost-label wildcard. `ports.numbers` is
+required and lists 1–16 ports; there is no default port. `destinations` is
+optional when a policy has a `tlsPassthrough` entry.
+
+The gateway matches a connection once, on the server name and port of its TLS
+handshake, and forwards the bytes unchanged. Passthrough therefore gives up
+what interception provides:
+
+- The gateway cannot authorize, record, or change individual requests. Any
+  path on the server, and any protocol inside the connection, is reachable.
+- An entry has no `rules`. No credential is injected, so a credential the
+  client needs must already be in the runtime.
+- A connection that sends no server name, or that starts in cleartext and
+  upgrades to TLS, does not match.
+- Removing a grant stops new connections only. A connection that is already
+  open continues until either side closes it or the actor is suspended.
+- The server name is the only name the gateway sees. Where several sites
+  share an address, as behind a content delivery network, a client can name a
+  granted host in the handshake and another site in the request inside it.
+
+One hostname and port has one protocol. The API server accepts a policy that
+passes through a hostname and port it also lists as an HTTP(S) destination,
+but the policy grants nothing: an Agent or SandboxTemplate that selects it
+reports `InvalidEgressPolicy`. Across policies, or against an inferred model,
+MCP, artifact, or control-plane origin, the same clash is an
+`EgressGrantConflict`.
+
+A wildcard and an exact hostname it covers do not conflict. Substrate applies
+the more specific rule, whichever of the two is passed through.
+
+Prefer an intercepted destination whenever the client can trust the gateway's
+certificate authority.
 
 ## Preparation and lifecycle
 

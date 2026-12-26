@@ -109,16 +109,18 @@ export const paths = {
 
   substrate: "/substrate",
 
+  settings: "/settings",
+
   appDetail: "/apps/:appName",
 
   /*
    * A conversation opened through a share link.
    *
-   * Addressed by the instance, because the instance *is* the conversation. The
-   * token is in the path because it is the whole credential, and one a reader
-   * forwards by copying the address bar.
+   * Addressed by the share's token alone: it is the whole credential, one a
+   * reader forwards by copying the address bar, and the controller says which
+   * conversation it opens.
    */
-  sharedAgent: "/shared/agent/:id/:token",
+  sharedAgent: "/shared/:token",
 } as const;
 
 /**
@@ -134,6 +136,9 @@ export const agentTemplatesTab = `${paths.agents}?tab=templates`;
 
 /** The harnesses tab of the agents page. */
 export const harnessesTab = `${paths.agents}?tab=harnesses`;
+
+/** The About tab of the settings page. */
+export const aboutTab = `${paths.settings}?tab=about`;
 
 /** The egress tab of the policies page. */
 export const egressPoliciesTab = `${paths.policies}?tab=egress`;

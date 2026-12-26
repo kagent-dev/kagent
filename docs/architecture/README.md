@@ -80,7 +80,7 @@ revision; the controller applies it through ate-api. At runtime, the public A2A
 gateway exposes each Agent and resolves context IDs to Sessions before routing
 authorized callers to Actors through the private runtime network.
 Runtimes persist A2A state through TaskStore and publish completion after native
-cleanup. Session lifecycle workers independently pause/suspend idle Actors.
+cleanup. Session lifecycle workers independently suspend idle Actors.
 
 ## Component boundaries
 

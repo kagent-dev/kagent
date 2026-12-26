@@ -70,6 +70,14 @@ new revision; create a new Session to use it. A2A task events remain streamable
 when model streaming is disabled. This setting does not configure
 the Codex or Claude harnesses.
 
+### Codex reasoning effort
+
+For an OpenAI ModelConfig on the Codex harness, set
+`spec.openAI.reasoningEffort` with `spec.openAI.apiFormat: responses`. Codex
+uses the selected model's default effort when the field is omitted. Supported
+effort levels depend on the model. Shared Codex agents must use the same
+provider configuration as the root, including this setting.
+
 ### Default Harnesses
 
 `kagent install` creates the release WorkerPool and three Harnesses in the
@@ -491,8 +499,9 @@ load these skills; the Go ADK BYO fixture does so.
 - **kagent** emits configuration for the Go or Python ADK, the Harness's memory and context
   compaction policy, Shared native subagents, and the kagent HITL extension.
 - **Codex** emits native App Server configuration, OpenAI or Bedrock model setup,
-  Streamable HTTP MCP servers, Shared agents, and skills. Approvals are currently
-  disabled by policy.
+  Streamable HTTP MCP servers, Shared agents, and skills. Codex's own sandbox,
+  rule, and skill approval prompts are disabled; MCP tools on a binding with
+  `requireApproval` prompt for approval.
 - **Claude** emits Anthropic, Bedrock, or Vertex model setup, HTTP/SSE MCP
   servers, Shared agents, and skills.
 - **BYO** runs a digest-pinned user image that implements private A2A gRPC and

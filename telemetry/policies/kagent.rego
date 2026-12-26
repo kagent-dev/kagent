@@ -11,11 +11,10 @@ unit_suffix := `(_total|\.total|_seconds|_milliseconds|_ms|\.ms|_bytes)$`
 deny contains finding if {
 	some attr in input.registry.attributes
 	not startswith(attr.key, "kagent.")
-	not startswith(attr.key, "a2a.")
 	finding := {
 		"id": "kagent_owned_namespace",
 		"context": {"attribute": attr.key},
-		"message": sprintf("Attribute '%s' is defined by kagent but is not in the kagent. or a2a. namespace. Reference the upstream attribute instead.", [attr.key]),
+		"message": sprintf("Attribute '%s' is defined by kagent but is not in the kagent. namespace. Reference the upstream attribute instead.", [attr.key]),
 		"level": "violation",
 	}
 }

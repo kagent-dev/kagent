@@ -19,18 +19,24 @@ export function useHarnesses(namespace?: string, enabled = true): ApiResource<Ha
   );
 }
 
-/** An Agent's (`namespace/name`) harness runtime; undefined until known, null when it can't be read. */
-export function useAgentRuntime(ref?: string): string | null | undefined {
+/** An Agent's (`namespace/name`) Harness; undefined until known, null when it can't be read. */
+export function useAgentHarness(ref?: string): Harness | null | undefined {
   const [namespace, name] = ref?.split("/") ?? [];
   const agent = useAgent(namespace, name);
   const refName = agent.data?.resource.spec?.harnessRef.name;
   const harnesses = useApiResource(refName ? ["harnesses.list", namespace] : null, () =>
     apiClient.agentBuildingBlocks.harnesses(namespace),
   );
-  // Known as soon as a read fails or the list lacks the harness, so the composer never loads for good.
+  // Known as soon as a read fails or the list lacks the harness, so a caller never loads for good.
   if (agent.error || harnesses.error) return null;
   if (!harnesses.data) return undefined;
-  return harnesses.data.find((candidate) => candidate.ref === `${namespace}/${refName}`)?.runtime ?? null;
+  return harnesses.data.find((candidate) => candidate.ref === `${namespace}/${refName}`) ?? null;
+}
+
+/** An Agent's (`namespace/name`) harness runtime; undefined until known, null when it can't be read. */
+export function useAgentRuntime(ref?: string): string | null | undefined {
+  const harness = useAgentHarness(ref);
+  return harness ? harness.runtime : harness;
 }
 
 /** Whether an Agent (`namespace/name`) takes files; undefined until known. Only the kagent harness does. */

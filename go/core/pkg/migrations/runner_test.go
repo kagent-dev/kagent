@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -149,6 +150,21 @@ func testColumnExists(t *testing.T, dsn, table, column string) bool {
 		t.Fatal(err)
 	}
 	return exists
+}
+
+// testRowCount counts the rows of a table the test names itself.
+func testRowCount(t *testing.T, dsn, table string) int {
+	t.Helper()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 func testVersions(t *testing.T, dsn, table string) []int64 {
@@ -322,7 +338,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6, 7)
+			expected = append(expected, 2, 3, 4, 5, 6, 7, 8)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -397,6 +413,41 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	}
 	if err := VerifyMigrated(context.Background(), config, sources); err != nil {
 		t.Fatalf("second VerifyMigrated: %v", err)
+	}
+}
+
+func TestUpgradeRemovesSharesOfTheLiveConversation(t *testing.T) {
+	// Given a share made before shares held a copy of the conversation.
+	const lastVersionWithLiveShares = 7
+	dsn, config := startTestDB(t)
+	sources := BuiltinSourcesInSchema(false, "public", "public")
+	core := sources[slices.IndexFunc(sources, func(source Source) bool { return source.Name == "core" })]
+	if err := WithProvider(context.Background(), config, core, func(provider *goose.Provider) error {
+		_, err := provider.UpTo(context.Background(), lastVersionWithLiveShares)
+		return err
+	}); err != nil {
+		t.Fatalf("migrate to version %d: %v", lastVersionWithLiveShares, err)
+	}
+	sessionID := "00000000-0000-0000-0000-000000000002"
+	historyID := "00000000-0000-0000-0000-000000000003"
+	execSQL(t, dsn, "INSERT INTO a2a_context (id, context_id) VALUES ($1, $2)", historyID, sessionID)
+	execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
+        VALUES ($1, 'agent', 'user', 'request', 'RUNTIME_STATE_READY', 'RUNTIME_OPERATION_NONE') RETURNING id)
+        INSERT INTO session (id, data, context_id, history_id) SELECT id, $2, $3, $4 FROM created`, sessionID, []byte{}, sessionID, historyID)
+	execSQL(t, dsn, `INSERT INTO session_share (id, session_id, token_hash, data) VALUES ($1, $2, $3, $4)`,
+		"00000000-0000-0000-0000-000000000004", sessionID, []byte("digest"), []byte{})
+
+	// When the database is upgraded.
+	if err := RunUp(context.Background(), config, sources); err != nil {
+		t.Fatalf("RunUp: %v", err)
+	}
+
+	// Assert that the share is removed and its Session is kept.
+	if shares := testRowCount(t, dsn, "session_share"); shares != 0 {
+		t.Fatalf("session_share rows = %d, want 0", shares)
+	}
+	if sessions := testRowCount(t, dsn, "session"); sessions != 1 {
+		t.Fatalf("session rows = %d, want 1", sessions)
 	}
 }
 

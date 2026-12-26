@@ -25,7 +25,7 @@ export function HarnessNewPage() {
     <>
       <BackLink to={harnessesTab} resource="Harnesses" />
       <PageFrame title="New harness" icon={resourceIcons.harness}>
-        <div css={{ maxWidth: 720 }}>
+        <div css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
           <HarnessIntro />
           {/* A source that cannot be had still leaves a form to fill in: the alert says why it is blank. */}
           {from && <CopyNotice kind="harness" from={from} error={source.error?.message} notFound={Boolean(source.data) && !copyOf} loaded={Boolean(copyOf)} mountedBlank={mountedBlank} testId="harness-copy" />}
@@ -81,7 +81,7 @@ export function HarnessEditPage() {
             data-testid="harness-edit-not-found"
           />
         ) : harness ? (
-          <div css={{ maxWidth: 720 }}>
+          <div css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
             <HarnessForm
               // Remounts on a reloaded resource, so the draft never edits a stale copy.
               key={harness.resource.metadata.resourceVersion ?? ""}
@@ -91,7 +91,7 @@ export function HarnessEditPage() {
             />
           </div>
         ) : (
-          <div css={{ maxWidth: 720 }}>
+          <div css={(theme) => ({ maxWidth: theme.layout.formWidth })}>
             <Skeleton active paragraph={{ rows: 8 }} />
           </div>
         )}

@@ -71,6 +71,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth/providers"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
@@ -88,7 +89,7 @@ import (
 // every service that takes one — so a library consumer cannot narrow where
 // its own policy applies.
 type Options struct {
-	// Authenticator identifies the caller. Nil selects InsecureAuthenticator,
+	// Authenticator identifies the caller. Nil selects providers.NewInsecure,
 	// which admits every request.
 	Authenticator auth.AuthProvider
 	// Authorizer decides what an identified caller may do and which collection
@@ -141,7 +142,7 @@ type Options struct {
 func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
 	authenticator := o.Authenticator
 	if authenticator == nil {
-		authenticator = &authimpl.InsecureAuthenticator{}
+		authenticator = providers.NewInsecure()
 	}
 	authorizer := o.Authorizer
 	if authorizer == nil {
@@ -315,6 +316,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		EgressPolicies:        store,
 		EgressPolicyCompilers: opts.EgressPolicyCompilers,
 		ControlPlaneURL:       cfg.GetRuntimeDefaults().GetControlPlaneUrl(),
+		ClusterDomain:         cfg.GetRuntimeDefaults().GetClusterDomain(),
 		AteAPIEndpoint:        cfg.GetSubstrate().GetApiEndpoint(),
 		CAFile:                cfg.GetSubstrate().GetCaFile(),
 		ClientCertFile:        cfg.GetSubstrate().GetClientCertFile(),
@@ -393,8 +395,16 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		}
 	}
 	shareMaxTTL := cfg.GetSessions().GetShareMaxTtl().AsDuration()
-	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionsvc.WithShareMaxTTL(shareMaxTTL))
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
+	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow,
+		sessionsvc.WithShareMaxTTL(shareMaxTTL), sessionsvc.WithShareSnapshots(checkpoints))
+	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, otel.GetMeterProvider())
+	if err != nil {
+		return err
+	}
+	if err := manager.Add(checkpointCleanup); err != nil {
+		return fmt.Errorf("register checkpoint cleanup worker: %w", err)
+	}
 	gatewayDialer, err := a2agateway.NewRuntimeDialer(
 		cfg.GetSubstrate(),
 		authenticator,
@@ -489,6 +499,9 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		MethodPolicies:        policies,
 		RegisterServices:      opts.GRPCServices,
 		BindAddress:           cfg.GetServer().GetBindAddress(),
+		TLSBindAddress:        cfg.GetServer().GetTls().GetBindAddress(),
+		TLSCertFile:           cfg.GetServer().GetTls().GetCertFile(),
+		TLSKeyFile:            cfg.GetServer().GetTls().GetKeyFile(),
 		Reflection:            cfg.GetServer().GetGrpcReflection(),
 		Authenticator:         authenticator,
 		ShareStore:            store,

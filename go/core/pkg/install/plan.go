@@ -240,11 +240,13 @@ ateApi:
 atenetRouter:
   ingressAllowedSPIFFEIDs:
     - %s
+atenetEgress:
+  serviceDNSHostname: %s
 credentialProvider:
   namespacePolicies:
     - atespace: %s
       allowedNamespaces: [%s]
-`, controllerIdentity, controllerIdentity, strconv.Quote(namespace), strconv.Quote(namespace))
+`, controllerIdentity, controllerIdentity, strconv.Quote("*."+namespace+".svc"), strconv.Quote(namespace), strconv.Quote(namespace))
 }
 
 func clonePostgres(p Postgres) Postgres {

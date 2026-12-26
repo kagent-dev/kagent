@@ -69,11 +69,16 @@ func (c TelemetryConfig) Destinations(environment []corev1.EnvVar) []string {
 // RuntimeTelemetry is the compiler-owned telemetry contract for one compiled
 // agent. Identity is what the runtime reports on every invocation span and on
 // its resource, including the model the agent is bound to, so usage a native
-// runtime reports without naming the model can still be attributed.
-func (c TelemetryConfig) RuntimeTelemetry(runtime tracing.Runtime, agentName, namespace string, model v1alpha3.ModelConfigSpec) tracing.RuntimeTelemetry {
+// runtime reports without naming the model can still be attributed. The
+// model's endpoint rides along, so model-call spans and metrics name it too.
+func (c TelemetryConfig) RuntimeTelemetry(runtime tracing.Runtime, agentName, namespace string, resolved *ResolvedModelConfig) tracing.RuntimeTelemetry {
 	result := c.Runtime
 	result.Runtime, result.AgentName, result.AgentNamespace = runtime, agentName, namespace
-	result.Provider, result.Model = ProviderName(model.Provider), strings.TrimSpace(model.Model)
+	if resolved != nil && resolved.Config != nil {
+		model := resolved.Config.Spec
+		result.Provider, result.Model = ProviderName(model.Provider), strings.TrimSpace(model.Model)
+	}
+	result.ServerAddress, result.ServerPort = ModelEndpoint(resolved)
 	return result
 }
 
@@ -97,7 +102,7 @@ func ProviderName(provider v1alpha3.ModelProvider) string {
 	case v1alpha3.ModelProviderFoundry:
 		return conv.GenAIProviderNameAzureAIInference
 	case v1alpha3.ModelProviderOllama:
-		return "ollama"
+		return conv.GenAIProviderNameOllama
 	case v1alpha3.ModelProviderSAPAICore:
 		return "sap.ai_core"
 	default:

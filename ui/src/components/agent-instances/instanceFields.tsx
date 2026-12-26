@@ -2,7 +2,8 @@ import { Button, Space, Tooltip, Typography } from "antd";
 import type { DescriptionsProps } from "antd";
 import type { Theme } from "@emotion/react";
 import { Pencil } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ResourceLink } from "@/components/common/ResourceLink";
+import { resourceIcons } from "@/components/common/resourceIcons";
 import { ValueOrNotReported } from "@/components/agent-instances/InstanceTags";
 import {
   conversationHeading,
@@ -33,6 +34,8 @@ export function instanceFields(
   onRename?: () => void,
   /** The title derived from its first message, as the rail shows it. */
   autoTitle?: string,
+  /** Runs when a link here is followed, so a dialog showing these fields can close. */
+  onNavigate?: () => void,
 ): DescriptionsProps["items"] {
   return [
   {
@@ -90,13 +93,9 @@ export function instanceFields(
     // therefore a test failure rather than a cosmetic one.
     span: 2,
     children: agentHref ? (
-      <Link
-        to={agentHref}
-        data-testid="instance-agent-link"
-        css={{ fontFamily: theme.font.mono, color: theme.color.primaryText }}
-      >
+      <ResourceLink mono to={agentHref} icon={resourceIcons.agent} onClick={onNavigate} data-testid="instance-agent-link">
         {data.agent}
-      </Link>
+      </ResourceLink>
     ) : (
       // Not a link and not a blank cell: an instance with no prepared revision
       // belongs to no Agent, which is a fact about the record rather than a

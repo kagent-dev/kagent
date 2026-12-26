@@ -121,6 +121,14 @@ spec:
               keyType: ECDSAP384
               credentialBundlePath: credential-bundle.pem
       {{- end }}
+      # Serving certificate for the TLS listener on controller.tls.port.
+      - name: controller-tls
+        projected:
+          sources:
+          - podCertificate:
+              signerName: servicedns.podcert.ate.dev/identity
+              keyType: ECDSAP384
+              credentialBundlePath: credential-bundle.pem
       {{- with .Values.controller.volumes }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
@@ -169,6 +177,9 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.controller.service.ports.targetPort }}
+              protocol: TCP
+            - name: https
+              containerPort: {{ .Values.controller.tls.port }}
               protocol: TCP
             {{- if include "kagent.controller.metricsEnabled" . }}
             - name: metrics
@@ -223,6 +234,9 @@ spec:
               mountPath: /run/substrate-podidentity
               readOnly: true
             {{- end }}
+            - name: controller-tls
+              mountPath: /run/kagent-controller-tls
+              readOnly: true
             {{- with .Values.controller.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

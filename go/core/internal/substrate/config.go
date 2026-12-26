@@ -14,6 +14,9 @@ type Config struct {
 	EgressPolicyCompilers []egresspolicy.Compiler
 	// ControlPlaneURL is the runtime endpoint whose egress rule injects Actor JWTs.
 	ControlPlaneURL string
+	// ClusterDomain is the cluster DNS domain. Egress rules for
+	// <service>.<namespace>.svc also allow the name under this domain.
+	ClusterDomain string
 	// AteAPIEndpoint is a gRPC target (e.g. dns:///api.ate-system.svc:443).
 	AteAPIEndpoint string
 	// CAFile contains the CA certificates used to verify ate-api.

@@ -38,6 +38,7 @@ import {
 import {
   SessionService,
 } from "@/generated/kagent/api/v1/sessions_pb";
+import { CheckpointService } from "@/generated/kagent/api/v1/checkpoints_pb";
 import { isNotFound } from "./ApiError";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import { apiClient } from "./client";
@@ -1013,25 +1014,51 @@ describe("agent instances", () => {
 });
 
 describe("session shares", () => {
-  it("creates a read-only share", async () => {
+  it("creates a share that allows forking and reads back its link", async () => {
     serve(({ service }) => {
       service(SessionService, {
         createSessionShare: (request) => {
           expect(request.sessionId).toBe("session");
+          expect(request.allowFork).toBe(true);
           return {
-            share: { id: "share", sessionId: request.sessionId },
+            share: { id: "share", sessionId: request.sessionId, token: "token", allowFork: true },
             token: "token",
           };
         },
       });
     });
 
-    const created = await apiClient.agentInstances.shares.create("session");
-    expect(created.share).toEqual({
+    const created = await apiClient.agentInstances.shares.create("session", { allowFork: true });
+    expect(created).toEqual({
       id: "share",
       agentInstanceId: "session",
+      token: "token",
+      allowFork: true,
+      outOfDate: false,
+      sharedAt: "",
       createdAt: "",
     });
-    expect(created.token).toBe("token");
+  });
+
+  it("resolves a link and forks through it by sending only the link", async () => {
+    serve(({ service }) => {
+      service(SessionService, {
+        listSessions: (_request, context) => {
+          expect(context.requestHeader.get("X-Share-Token")).toBe("token");
+          return { sessions: [{ id: "session" }] };
+        },
+      });
+      service(CheckpointService, {
+        forkSession: (request, context) => {
+          expect(context.requestHeader.get("X-Share-Token")).toBe("token");
+          expect(request.checkpointId).toBe("");
+          expect(request.requestId).toBe("request");
+          return { session: { id: "fork" } };
+        },
+      });
+    });
+
+    expect((await apiClient.agentInstances.shares.resolve("token")).id).toBe("session");
+    expect((await apiClient.agentInstances.shares.fork("token", "request")).id).toBe("fork");
   });
 });

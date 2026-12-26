@@ -558,6 +558,9 @@ The named route is dropped and the contribution serves the path instead. Naming
 the route rather than matching its path means the replacement survives a path
 change, and that a genuine collision is still caught.
 
+`/settings` (route key `settings`) is a core route, so an extension that adds its
+own `/settings` route must set `replaces: "settings"`.
+
 Reach for this only when the destination **belongs to the product** rather than
 being a variant of the application's page. Replacing a page the application
 maintains means its improvements stop arriving. Adding a point to the page is

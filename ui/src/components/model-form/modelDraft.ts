@@ -27,9 +27,11 @@ import {
  *  - `apiKey`      — a key typed here, materialised into a Secret the backend owns
  *  - `secret`      — an existing Kubernetes Secret referenced by name and key
  *  - `passthrough` — the caller's own credential is forwarded; nothing is stored
+ *  - `tokenExchange` — the gateway exchanges the Actor's JWT for the credential.
+ *    The form keeps an existing exchange but does not create or edit one.
  *  - `none`        — no credential (a local or unauthenticated endpoint)
  */
-export type ModelAuthType = "apiKey" | "secret" | "passthrough" | "actorJwt" | "none";
+export type ModelAuthType = "apiKey" | "secret" | "passthrough" | "actorJwt" | "tokenExchange" | "none";
 
 /** One editable default-header row; `id` keeps rows stable across edits. */
 export interface HeaderRow {
@@ -61,6 +63,8 @@ export interface ModelDraft {
   apiKeySecretKey: string;
   actorAudiences: string[];
   actorExpirationSeconds: number;
+  /** The loaded token exchange (auth `tokenExchange`), written back unchanged. */
+  tokenExchange?: ModelConfigSpec["tokenExchange"];
   /** Provider parameter values, keyed by the parameter name the provider reports. */
   params: Record<string, string>;
   /** Headers injected into every request to the provider (advanced). */
@@ -122,6 +126,8 @@ const NUMERIC_PARAM_KEYS = new Set([
   "seed",
   "n",
   "timeout",
+  "readTimeout",
+  "connectTimeout",
   "candidateCount",
 ]);
 
@@ -191,6 +197,7 @@ export function modelDraftFrom(config: ModelConfig): ModelDraft {
     apiKeySecretKey: config.spec.apiKeySecretKey ?? "",
     actorAudiences: config.spec.actorJwt?.audiences ?? [],
     actorExpirationSeconds: config.spec.actorJwt?.expirationSeconds ?? 900,
+    tokenExchange: config.spec.tokenExchange,
     params: paramsFromSpec(config.spec),
     defaultHeaders: Object.entries(config.spec.defaultHeaders ?? {}).map(
       ([key, value]) => ({ ...newHeaderRow(), key, value }),
@@ -209,6 +216,7 @@ export function modelDraftFrom(config: ModelConfig): ModelDraft {
  */
 function authTypeFrom(spec: ModelConfigSpec): ModelAuthType {
   if (spec.actorJwt) return "actorJwt";
+  if (spec.tokenExchange) return "tokenExchange";
   if (spec.provider === OLLAMA_PROVIDER) {
     return spec.apiKeySecret ? "secret" : "none";
   }
@@ -230,7 +238,8 @@ export function authTypeForProvider(
   provider: string | undefined,
   current: ModelAuthType,
 ): ModelAuthType {
-  if (current === "actorJwt") return supportsActorJWT(provider) ? current : "none";
+  // Both gateway credentials are refused by the same providers.
+  if (current === "actorJwt" || current === "tokenExchange") return supportsActorJWT(provider) ? current : "none";
   if (provider === OLLAMA_PROVIDER) {
     return current === "secret" || current === "none" ? current : "none";
   }
@@ -291,6 +300,8 @@ export function buildModelPayload(draft: ModelDraft): CreateModelConfigRequest {
   let inlineKey = "";
   if (draft.authType === "actorJwt") {
     spec.actorJwt = { audiences: draft.actorAudiences, expirationSeconds: draft.actorExpirationSeconds };
+  } else if (draft.authType === "tokenExchange") {
+    if (draft.tokenExchange) spec.tokenExchange = draft.tokenExchange;
   } else if (!isOllama) {
     if (draft.authType === "apiKey") {
       inlineKey = draft.apiKey.trim();
@@ -430,7 +441,7 @@ export function modelDraftIssues(
     if (draft.actorAudiences.length < 1 || draft.actorAudiences.length > 16 || draft.actorAudiences.some(a => !a || a.length > 512 || a === "kagent-runtime") || new Set(draft.actorAudiences).size !== draft.actorAudiences.length) {
       add("actorAudiences", "Specify 1–16 unique audiences; kagent-runtime is reserved.");
     }
-    if (!Number.isInteger(draft.actorExpirationSeconds) || draft.actorExpirationSeconds < 300 || draft.actorExpirationSeconds > 3600) add("actorExpirationSeconds", "Token lifetime must be 300–3600 seconds.");
+    if (!Number.isInteger(draft.actorExpirationSeconds) || draft.actorExpirationSeconds < 300 || draft.actorExpirationSeconds > 3600) add("actorExpirationSeconds", "Token lifetime must be 5 to 60 minutes.");
   }
   return issues;
 }

@@ -33,13 +33,19 @@ const (
 //
 // +kubebuilder:validation:XValidation:message="spec.tls must be unset when spec.url has http:// scheme: a TLS opinion contradicts a plaintext URL. Either drop spec.tls, or use https:// / a scheme-less URL.",rule="!self.url.startsWith('http://') || !has(self.tls)"
 // +kubebuilder:validation:XValidation:message="headersFrom cannot set Authorization when tokenPassthrough is enabled",rule="!(has(self.tokenPassthrough) && self.tokenPassthrough) || !has(self.headersFrom) || !self.headersFrom.exists(h, h.name.lowerAscii() == 'authorization')"
-// +kubebuilder:validation:AtMostOneOf=actorJwt;tokenPassthrough
+// +kubebuilder:validation:AtMostOneOf=actorJwt;tokenExchange;tokenPassthrough
+// +kubebuilder:validation:XValidation:message="headersFrom cannot set Authorization when tokenExchange is enabled",rule="!has(self.tokenExchange) || !has(self.headersFrom) || !self.headersFrom.exists(h, h.name.lowerAscii() == 'authorization')"
 // +kubebuilder:validation:XValidation:message="headersFrom cannot set Authorization when actorJwt is enabled",rule="!has(self.actorJwt) || !has(self.headersFrom) || !self.headersFrom.exists(h, h.name.lowerAscii() == 'authorization')"
 type RemoteMCPServerSpec struct {
 	// ActorJWT authenticates as the executing Actor with Authorization: Bearer.
 	// Substrate injects the token; tool discovery runs inside the Actor.
 	// +optional
 	ActorJWT *ActorJWT `json:"actorJwt,omitempty"`
+	// TokenExchange authenticates with Authorization: Bearer and a token the
+	// gateway obtains by exchanging the executing Actor's JWT. Tool discovery
+	// runs inside the Actor.
+	// +optional
+	TokenExchange *TokenExchange `json:"tokenExchange,omitempty"`
 
 	// +required
 	Description string `json:"description"`

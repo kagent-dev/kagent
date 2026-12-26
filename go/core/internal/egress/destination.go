@@ -33,21 +33,47 @@ func Origin(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
 }
 
+// TLSPassthroughScheme marks a grant for TLS that the gateway forwards without
+// decrypting. It is internal to compiled grants and never part of an API origin.
+const TLSPassthroughScheme = "tls"
+
+// TLSPassthroughDestination returns the grant for TLS passed through to one
+// hostname and port.
+func TLSPassthroughDestination(hostname string, port int32) string {
+	return TLSPassthroughScheme + "://" + net.JoinHostPort(hostname, strconv.Itoa(int(port)))
+}
+
 // ParseOrigin validates an HTTP(S) DNS origin and makes its port explicit.
 // Wildcards replace one leftmost label and cannot cover an entire top-level domain.
 func ParseOrigin(raw string) (*url.URL, error) {
+	return parseDestination(raw, false)
+}
+
+// ParseDestination validates a compiled grant: an HTTP(S) origin, or a TLS
+// passthrough hostname and port, which has no default port.
+func ParseDestination(raw string) (*url.URL, error) {
+	return parseDestination(raw, true)
+}
+
+func parseDestination(raw string, allowPassthrough bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || strings.HasSuffix(u.Host, ":") {
-		return nil, fmt.Errorf("invalid egress origin %q: expected scheme, DNS hostname and optional port", raw)
+	passthrough := err == nil && allowPassthrough && u.Scheme == TLSPassthroughScheme
+	// Errors name what the user wrote, which for passthrough has no scheme.
+	subject, expected := fmt.Sprintf("egress origin %q", raw), "scheme, DNS hostname and optional port"
+	if passthrough {
+		subject, expected = fmt.Sprintf("TLS passthrough destination %q", strings.TrimPrefix(raw, TLSPassthroughScheme+"://")), "DNS hostname and port"
+	}
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https" && !passthrough) || u.User != nil || u.Hostname() == "" || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || strings.HasSuffix(u.Host, ":") {
+		return nil, fmt.Errorf("invalid %s: expected %s", subject, expected)
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	dns := strings.TrimPrefix(host, "*.")
 	_, ipErr := netip.ParseAddr(dns)
 	if ipErr == nil || len(validation.IsDNS1123Subdomain(dns)) != 0 || (strings.HasPrefix(host, "*.") && !strings.Contains(dns, ".")) {
-		return nil, fmt.Errorf("invalid egress origin %q: expected a DNS name or leftmost-label wildcard", raw)
+		return nil, fmt.Errorf("invalid %s: expected a DNS name or leftmost-label wildcard", subject)
 	}
 	portText := u.Port()
-	if portText == "" {
+	if portText == "" && !passthrough {
 		portText = "80"
 		if u.Scheme == "https" {
 			portText = "443"
@@ -55,7 +81,7 @@ func ParseOrigin(raw string) (*url.URL, error) {
 	}
 	port, err := strconv.ParseUint(portText, 10, 16)
 	if err != nil || port == 0 {
-		return nil, fmt.Errorf("invalid egress port in %q", raw)
+		return nil, fmt.Errorf("invalid port in %s", subject)
 	}
 	u.Host = net.JoinHostPort(host, strconv.FormatUint(port, 10))
 	return u, nil
@@ -64,6 +90,9 @@ func ParseOrigin(raw string) (*url.URL, error) {
 // Access is a compiled network grant. It contains references,
 // never Secret values.
 type Access struct {
+	// Destinations holds HTTP(S) origins the gateway intercepts and
+	// tls://host:port grants it forwards undecrypted; ParseDestination reads
+	// either. Credentials and tokenPassthrough targets name intercepted origins only.
 	Destinations []string     `json:"destinations,omitempty"`
 	Credentials  []Credential `json:"credentials,omitempty"`
 	// TokenPassthroughTargets come from the revision; live grants never set them.
@@ -72,16 +101,20 @@ type Access struct {
 
 // CanonicalAccess merges equivalent origins and validates destinations,
 // credentials and tokenPassthrough targets. Credentials cannot use a target's origin.
+// One host and port is either intercepted or passed through.
 func CanonicalAccess(destinations []string, credentials []Credential, targets []egresspolicy.GatewayTarget) (Access, error) {
 	result := Access{}
 	protocols := map[string]string{}
 	allowed := map[string]bool{}
 	for _, raw := range destinations {
-		u, err := ParseOrigin(raw)
+		u, err := ParseDestination(raw)
 		if err != nil {
 			return Access{}, err
 		}
 		if scheme, exists := protocols[u.Host]; exists && scheme != u.Scheme {
+			if scheme == TLSPassthroughScheme || u.Scheme == TLSPassthroughScheme {
+				return Access{}, fmt.Errorf("egress destination %q is both intercepted and passed through on the same port", u.Host)
+			}
 			return Access{}, fmt.Errorf("egress destination %q uses both HTTP and HTTPS on the same port", u.Host)
 		}
 		protocols[u.Host] = u.Scheme

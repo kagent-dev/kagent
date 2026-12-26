@@ -107,10 +107,10 @@ func TestServerTelemetryShape(t *testing.T) {
 
 	data := telemetrytest.Collect(t, reader)
 	for _, want := range []telemetrytest.MetricShape{
-		{Name: "rpc.server.call.duration", Kind: "histogram", Unit: "s", AttributeKeys: []string{"rpc.method", "rpc.response.status_code", "rpc.system.name"}},
+		{Name: "rpc.server.call.duration", Kind: "histogram", Unit: "s", AttributeKeys: []string{"rpc.method", "rpc.status_code", "rpc.system.name"}},
 		{Name: "http.server.request.duration", Kind: "histogram", Unit: "s", AttributeKeys: []string{
 			"http.request.method", "http.response.status_code", "http.route",
-			"network.protocol.name", "network.protocol.version", "server.address", "server.port", "url.scheme",
+			"network.protocol.name", "network.protocol.version", "url.scheme",
 		}},
 	} {
 		got, ok := telemetrytest.FindMetric(data, want.Name)

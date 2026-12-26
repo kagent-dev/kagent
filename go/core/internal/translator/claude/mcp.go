@@ -72,8 +72,8 @@ func (c *Compiler) compileMCP(
 		if err != nil {
 			return mcpCompilation{}, fmt.Errorf("compile RemoteMCPServer %q headers: %w", server.Name, err)
 		}
-		if server.Spec.ActorJWT != nil {
-			headers = translator.MCPActorJWTHeaders(headers)
+		if translator.MCPGatewayCredential(server.Spec) != "" {
+			headers = translator.MCPGatewayCredentialHeaders(headers)
 		}
 
 		result.servers[name] = claudeconfig.MCPServer{

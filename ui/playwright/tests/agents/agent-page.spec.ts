@@ -651,13 +651,17 @@ test.describe(() => {
       await expect(list).toContainText("Daily cluster report");
       await expect(list).toContainText("Every day at 09:00");
       // The same columns the schedules page carries; the next run names the reader's zone.
-      for (const column of ["Name", "Schedule", "Time zone", "Status", "Next run (GMT+9)", "Prompt"]) {
+      for (const column of ["Name", "Schedule", "Status", "Next run (GMT+9)", "Prompt"]) {
         await expect(list.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
       }
-      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(5)");
-      for (let row = 0; row < 3; row++) {
+      // The zone sits under the cadence, abbreviated.
+      await expect(list.getByTestId("schedule-zone").first()).toHaveText("UTC");
+      const nextRuns = list.locator("tbody tr.ant-table-row td:nth-child(4)");
+      // Row 2 is the yearly schedule, Jan 1 at 06:00 UTC.
+      for (const row of [0, 2]) {
         await expect(nextRuns.nth(row)).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, 6:00:00\sPM$/);
       }
+      await expect(nextRuns.nth(1)).toHaveText(/^1\/1\/\d{4}, 3:00:00\sPM$/);
     });
 
     await test.step("2. each row leads to that schedule's page", async () => {
@@ -934,7 +938,7 @@ test("agents: the header puts New conversation last, and keeps Delete well apart
   await test.step("2. Delete still asks first", async () => {
     await remove.click();
     await expect(dialog(page)).toContainText("Existing conversations keep their prepared revisions");
-    await dialog(page).getByRole("button", { name: "Keep" }).click();
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
     await expect(dialog(page)).toBeHidden();
     await expect(remove).toBeVisible();
   });

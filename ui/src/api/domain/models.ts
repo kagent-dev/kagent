@@ -1,6 +1,6 @@
 /** ModelConfig domain models, mirroring the `api.kagent.dev/v1alpha3` ModelConfig CRD. */
 
-import type { ActorJWT, TLSConfig } from "./common";
+import type { ActorJWT, TLSConfig, TokenExchange } from "./common";
 
 export interface OpenAIConfig {
   baseUrl?: string;
@@ -108,6 +108,7 @@ export interface ModelConfigSpec {
   apiKeySecretKey?: string;
   tokenPassthrough?: boolean;
   actorJwt?: ActorJWT;
+  tokenExchange?: TokenExchange;
   defaultHeaders?: Record<string, string>;
   tls?: TLSConfig;
   openAI?: OpenAIConfig;

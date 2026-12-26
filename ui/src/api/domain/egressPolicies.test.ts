@@ -104,6 +104,10 @@ describe("destinationProblems with rules", () => {
     ["too many rules", { origin, rules: tooMany }, true],
     ["protected header in list", { origin, rules: [apiKey, { header: "Host", secretKeyRef: secret }] }, true],
     ["two credentials in one entry", { origin, rules: [{ ...apiKey, actorJwt: { audiences: ["service"] } }] }, true],
+    ["a token exchange", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, false],
+    ["a token exchange beside an Actor JWT", { origin, rules: [{ header: "Authorization", actorJwt: { audiences: ["api"] }, tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, true],
+    ["a token exchange over plain HTTP", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "http://sts.example.com/token", subjectActorJwt: { audiences: ["sts"] } } }] }, true],
+    ["a token exchange whose subject uses the reserved audience", { origin, rules: [{ header: "Authorization", tokenExchange: { tokenUrl: "https://sts.example.com/token", subjectActorJwt: { audiences: ["kagent-runtime"] } } }] }, true],
     ["empty list", { origin, rules: [] }, true],
   ])("%s", (_name, destination, reject) => {
     expect(destinationProblems(destination).length > 0).toBe(reject);
@@ -148,6 +152,19 @@ describe("specProblems", () => {
     expect(specProblems({ destinations: Array.from({ length: 64 }, (_, n) => origin(n)) })).toEqual([]);
     expect(specProblems({ destinations: Array.from({ length: 65 }, (_, n) => origin(n)) })).not.toEqual([]);
     expect(specProblems({ destinations: [origin(1), origin(1)] })).toEqual(["https://h1.example.com is listed twice."]);
+  });
+
+  it("counts each passed-through hostname and port as a destination", () => {
+    const origin = (n: number) => ({ origin: `https://h${n}.example.com` });
+    const entry = (hosts: number, ports: number) => ({
+      hostnames: Array.from({ length: hosts }, (_, n) => `t${n}.example.com`),
+      ports: { numbers: Array.from({ length: ports }, (_, n) => 8000 + n) },
+    });
+    expect(specProblems({ destinations: [], tlsPassthrough: [entry(1, 1)] })).toEqual([]);
+    expect(specProblems({ destinations: [], tlsPassthrough: [] })).not.toEqual([]);
+    const sixty = Array.from({ length: 60 }, (_, n) => origin(n));
+    expect(specProblems({ destinations: sixty, tlsPassthrough: [entry(2, 2)] })).toEqual([]);
+    expect(specProblems({ destinations: sixty, tlsPassthrough: [entry(2, 2), entry(1, 1)] })).not.toEqual([]);
   });
 });
 

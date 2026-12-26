@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const signInURL = "https://gateway.example/oauth/proxy/start?s=1"
@@ -68,8 +69,8 @@ func TestURLElicitationSurvivesSuspension(t *testing.T) {
 			completed, ok := response.(*a2atype.Task)
 			require.True(t, ok, "resumed A2A response = %T, want Task", response)
 			require.Equal(t, waiting.ID, completed.ID)
-			require.Equal(t, a2atype.TaskStateCompleted, completed.Status.State, taskText(completed))
-			require.Contains(t, taskText(completed), scenario.wantText)
+			require.Equal(t, a2atype.TaskStateCompleted, completed.Status.State, e2efixture.TaskText(completed))
+			require.Contains(t, e2efixture.TaskText(completed), scenario.wantText)
 			require.Equal(t, scenario.wantCalls, server.received())
 		})
 	}
@@ -79,7 +80,7 @@ func TestURLElicitationSurvivesSuspension(t *testing.T) {
 // returns it.
 func requireURLElicitationPause(t *testing.T, task *a2atype.Task) *kagenta2a.URLElicitationRequest {
 	t.Helper()
-	require.Equal(t, a2atype.TaskStateAuthRequired, task.Status.State, taskText(task))
+	require.Equal(t, a2atype.TaskStateAuthRequired, task.Status.State, e2efixture.TaskText(task))
 	request, err := kagenta2a.ParseURLElicitationRequest(task.Status.Message)
 	require.NoError(t, err)
 	require.NotNil(t, request, "the paused task carries no URL elicitation request")
@@ -120,7 +121,7 @@ func (s *signInMCPServer) start(t *testing.T) string {
 	// Docker Desktop forwards the cluster's connection to a loopback address.
 	// Accept the advertised fixture host on that connection.
 	mux := http.NewServeMux()
-	endpoint := reachableServerURL(t, startMCPDiscoveryHTTP(t, mux), "/mcp")
+	endpoint := e2efixture.ReachableServerURL(t, startMCPDiscoveryHTTP(t, mux), "/mcp")
 	advertised, err := url.Parse(endpoint)
 	require.NoError(t, err)
 	mux.Handle(advertised.Hostname()+"/mcp", mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server {

@@ -10,7 +10,7 @@ default ignore := false
 # Keep this exception tied to the reviewed module version.
 ignore if {
 	input.PkgName == "istio.io/istio"
-	input.InstalledVersion == "v0.0.0-20260820015531-47320ba1a73b"
+	input.InstalledVersion == "v0.0.0-20261203004201-f36614deb086"
 	input.VulnerabilityID in {
 		"CVE-2019-14993", # Envoy regex handling: https://github.com/advisories/GHSA-qcvw-82hh-gq38
 		"CVE-2021-39155", # Host authorization: https://github.com/advisories/GHSA-7774-7vr3-cc8j

@@ -80,6 +80,9 @@ func (s *Service) Resolve(ctx context.Context) (*apiv1.ResolveAgentIdentityRespo
 	if session.GetA2AAuthority() != substrate.ActorHost(identity.Atespace, identity.ActorName, "") {
 		return nil, serviceerrors.NewPermissionDenied("Actor does not belong to this Session", nil)
 	}
+	if session.GetCreator() == "" {
+		return nil, serviceerrors.NewInternal("Session has no creator", nil)
+	}
 	revision, err := s.store.GetRuntimeRevision(ctx, session.GetPreparedRevision())
 	if err != nil {
 		return nil, serviceerrors.NewInternal("Failed to resolve Agent identity", err)
@@ -110,5 +113,6 @@ func (s *Service) Resolve(ctx context.Context) (*apiv1.ResolveAgentIdentityRespo
 		},
 		SessionId:       session.GetId(),
 		RuntimeRevision: session.GetPreparedRevision(),
+		SessionCreator:  session.GetCreator(),
 	}, nil
 }

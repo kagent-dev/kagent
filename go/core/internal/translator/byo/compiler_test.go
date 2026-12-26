@@ -116,13 +116,13 @@ func TestCompiledTelemetryFitsTheActorEnvironmentBudget(t *testing.T) {
 	require.NoError(t, err)
 	bundle, err := revision.BootstrapBundle(id)
 	require.NoError(t, err)
-	actor, err := substrate.ActorTemplateForRevision(&revision.Revision, id, bundle)
+	actor, err := substrate.ActorTemplateForRevision(&revision.Revision, id, bundle, "")
 	require.NoError(t, err)
 	require.Len(t, actor.GetContainers()[0].GetEnv(), 32)
 	require.Contains(t, revision.EgressDestinations, "http://collector:4317")
 	// Keep the actual Substrate boundary enforced after compaction.
 	revision.Environment = append(revision.Environment, corev1.EnvVar{Name: "ONE_MORE", Value: "value"})
-	_, err = substrate.ActorTemplateForRevision(&revision.Revision, id, bundle)
+	_, err = substrate.ActorTemplateForRevision(&revision.Revision, id, bundle, "")
 	require.ErrorContains(t, err, "Substrate supports at most 32")
 }
 

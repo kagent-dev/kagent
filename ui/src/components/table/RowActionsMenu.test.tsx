@@ -171,8 +171,8 @@ describe("RowActionsMenu", () => {
   it("deletes nothing when the confirmation is dismissed", async () => {
     const onDelete = renderMenu();
     fireEvent.click(await screen.findByTestId("row-delete-ns/web"));
-    fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Keep" })).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument());
     expect(onDelete).not.toHaveBeenCalled();
   });
 });

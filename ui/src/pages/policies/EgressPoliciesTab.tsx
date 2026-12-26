@@ -63,7 +63,13 @@ export function EgressPoliciesTab() {
         return {
           policy,
           key: policy.ref,
-          origins: policy.resource.spec.destinations.map((entry) => entry.origin),
+          // A passed-through hostname and port counts and searches as an origin does.
+          origins: [
+            ...policy.resource.spec.destinations.map((entry) => entry.origin),
+            ...(policy.resource.spec.tlsPassthrough ?? []).flatMap((entry) =>
+              entry.hostnames.flatMap((hostname) => entry.ports.numbers.map((port) => `${hostname}:${port}`)),
+            ),
+          ],
           auth: sources.length ? sources.map((source) => egressCopy.auth[source]).join(", ") : egressCopy.auth.none,
           usedBy:
             agents.data && sandboxTemplates.data

@@ -166,10 +166,10 @@ export function TaskPushNotificationsModal({
           />
         </FormField>
         <Space>
+          {editing ? <Button onClick={resetForm}>Cancel edit</Button> : null}
           <Button type="primary" onClick={() => void save()} loading={saving || stateLoading}>
             {editing ? "Save changes" : "Add callback"}
           </Button>
-          {editing ? <Button onClick={resetForm}>Cancel edit</Button> : null}
         </Space>
         </> : null}
       </Space>

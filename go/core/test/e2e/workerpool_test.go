@@ -14,6 +14,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 var workerPoolGVK = schema.GroupVersionKind{Group: "ate.dev", Version: "v1", Kind: "WorkerPool"}
@@ -21,7 +22,7 @@ var workerPoolGVK = schema.GroupVersionKind{Group: "ate.dev", Version: "v1", Kin
 func TestWorkerPoolInAnotherNamespace(t *testing.T) {
 	t.Parallel()
 	t.Run("Given a Harness whose WorkerPool is in another namespace, when an Agent on it is asked, assert that it answers", func(t *testing.T) {
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		harness := testHarness{name: "kagent", runtimeLabel: "kagent"}
 		pool := createWorkerPoolInNewNamespace(t, kube, harness.name)
 		shared := createHarnessOnPool(t, kube, harness.name, v1alpha3.WorkerPoolReference{Name: pool.GetName(), Namespace: pool.GetNamespace()})
@@ -31,7 +32,7 @@ func TestWorkerPoolInAnotherNamespace(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "shared-pool-", Namespace: "kagent", Labels: map[string]string{"kagent.dev/harness": shared.Name}},
 			Spec:       v1alpha3.AgentTemplateSpec{ModelConfig: &v1alpha3.ModelConfigReference{Name: model.Name}, SystemPrompt: "Reply briefly."},
 		}
-		createAndWaitInteractionTemplateForHarness(t, kube, template, shared.Name)
+		e2efixture.CreateAgent(t, kube, template, shared.Name)
 		fixture := newInteractionFixtureForHarnessTemplate(t, interactionTarget(t), shared.Name, template.Name)
 		_, _, task := fixture.send(t, "What is 2+2?")
 		require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)

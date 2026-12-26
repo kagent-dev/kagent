@@ -114,3 +114,8 @@ func MessageOf(err error) string {
 func IsCode(err error, code Code) bool {
 	return CodeOf(err) == code
 }
+
+// ReasonCheckpointSnapshotPending is the ErrorInfo reason of a checkpoint
+// refused because the runtime has not finished suspending after its last turn.
+// The caller retries with the same request.
+const ReasonCheckpointSnapshotPending = "KAGENT_CHECKPOINT_SNAPSHOT_PENDING"

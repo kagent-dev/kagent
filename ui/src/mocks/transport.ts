@@ -116,7 +116,6 @@ import type {
 } from "@/api/domain/agentInstances";
 import type { Harness } from "@/api/domain/harnesses";
 import type { AgentTemplate } from "@/api/domain/agentTemplates";
-import type { AgentInstanceShare } from "@/api/domain/agentInstances";
 import type {
   SubstrateActorEntry,
   SubstrateActorTemplateEntry,
@@ -160,8 +159,11 @@ import {
   saveAgentInstance,
   saveAgentTemplate,
   createInstanceShare,
+  instanceShareForToken,
   readInstanceShares,
   revokeInstanceShare,
+  updateInstanceShare,
+  type MockInstanceShare,
   saveModel,
   savePrompt,
   saveToolServer,
@@ -819,6 +821,12 @@ function instanceFor(id: string, call: MockCall): AgentInstance {
 }
 
 on(SessionService.method.listSessions, (input, call) => {
+  // With a share link, the one conversation the link opens: how a page that
+  // holds only the link learns which conversation it is.
+  const share = shareFor(call);
+  if (share) {
+    return { sessions: [sharedInstanceMessage(instanceFor(share.agentInstanceId, call))], page: {} };
+  }
   if (call.scenario === "empty") return { sessions: [], page: {} };
 
   const pageSize = input.page?.limit ? input.page.limit : INSTANCE_DEFAULT_PAGE_SIZE;
@@ -857,14 +865,43 @@ on(SessionService.method.listSessions, (input, call) => {
   };
 });
 
-on(SessionService.method.getSession, (input, call) => ({
-  session: agentInstanceMessage(
-    instanceFor(
-      requireInstanceId(input.sessionId),
-      call,
-    ),
-  ),
-}));
+/**
+ * The share a call's `X-Share-Token` names, or `undefined` when it carries none.
+ *
+ * A token that resolves to nothing is refused rather than ignored, as the
+ * controller's interceptor refuses it before any handler runs.
+ */
+/**
+ * What a share link's holder learns of the conversation behind it: which one it
+ * is and which agent serves it. Its runtime state and activity since it was
+ * shared are its owner's, and the controller leaves them out.
+ */
+function sharedInstanceMessage(row: AgentInstance): MessageInitShape<typeof SessionSchema> {
+  const { id, name, agent, createdAt } = agentInstanceMessage(row);
+  return { id, name, agent, createdAt };
+}
+
+function shareFor(call: MockCall): MockInstanceShare | undefined {
+  const token = call.headers["x-share-token"];
+  if (!token) return undefined;
+  const share = instanceShareForToken(token);
+  if (!share) throw new ConnectError("invalid or expired share token", Code.PermissionDenied);
+  return share;
+}
+
+on(SessionService.method.getSession, (input, call) => {
+  const id = requireInstanceId(input.sessionId);
+  const share = shareFor(call);
+  if (share && share.agentInstanceId !== id) {
+    throw new ConnectError("share link does not grant access to this conversation", Code.PermissionDenied);
+  }
+  const instance = instanceFor(id, call);
+  // Present even when it grants only reading, which is what tells a page the
+  // record was read through a link.
+  return share
+    ? { session: sharedInstanceMessage(instance), share: { allowFork: share.allowFork } }
+    : { session: agentInstanceMessage(instance) };
+});
 
 // Fixture runtimes never crash, so a revert returns the Session unchanged.
 on(SessionService.method.revertSession, (input, call) => ({
@@ -989,23 +1026,51 @@ on(CheckpointService.method.listCheckpoints, (input, call) => {
  * transcript up to the checkpoint's turn, which is what makes forking an earlier
  * boundary mean anything.
  */
+/** Forks by request id, so a retry answers with the fork it began, as the controller does. */
+const forkRequests = new Map<string, { checkpointId: string; instanceId: string }>();
+
 on(CheckpointService.method.forkSession, (input, call) => {
-  const checkpoint = checkpointById(input.checkpointId);
-  if (!checkpoint) throw notFound(`Checkpoint ${input.checkpointId}`);
-  const source = instanceFor(checkpoint.agentInstanceId, call);
+  // A token that names no share is refused here, as everywhere else.
+  const share = shareFor(call);
+  // Through a link the reader names no snapshot: the link says where to start.
+  const source = share
+    ? { id: share.agentInstanceId, headTaskId: share.headTaskId, name: "" }
+    : forkSourceOf(input.checkpointId);
+  if (share && (!share.allowFork || input.checkpointId)) {
+    throw new ConnectError("This share link does not allow continuing the conversation", Code.PermissionDenied);
+  }
+  const key = share ? `share:${share.id}` : input.checkpointId;
+  // A retry continues the fork it began, even once its snapshot is gone.
+  const begun = forkRequests.get(input.requestId);
+  if (begun) {
+    if (begun.checkpointId !== key) {
+      throw new ConnectError("request_id was already used for a different Session", Code.AlreadyExists);
+    }
+    return { session: agentInstanceMessage(instanceFor(begun.instanceId, call)) };
+  }
+  if (!source) throw notFound(`Checkpoint ${input.checkpointId}`);
+  const original = instanceFor(source.id, call);
   const now = new Date().toISOString();
   const forked = saveAgentInstance({
-    ...source,
+    ...original,
     id: randomId(),
-    name: checkpoint.name,
+    name: source.name || original.name,
+    creator: MOCK_INSTANCE_CREATOR,
     state: "ready",
     operation: "unspecified",
     createdAt: now,
     updatedAt: now,
   });
-  mockForkTranscript(source.id, forked.id, checkpoint.headTaskId);
+  mockForkTranscript(original.id, forked.id, source.headTaskId);
+  forkRequests.set(input.requestId, { checkpointId: key, instanceId: forked.id });
   return { session: agentInstanceMessage(forked) };
 });
+
+/** The conversation and turn a snapshot forks from, while the snapshot exists. */
+function forkSourceOf(checkpointId: string) {
+  const checkpoint = checkpointById(checkpointId);
+  return checkpoint && { id: checkpoint.agentInstanceId, headTaskId: checkpoint.headTaskId, name: checkpoint.name };
+}
 
 on(SessionService.method.deleteSession, (input, call) => {
   const instance = instanceFor(
@@ -1031,13 +1096,41 @@ on(SessionService.method.listSessionShares, (input, call) => {
   };
 });
 
+/** The controller's refusal to share a conversation with no finished turn. */
+const SHARE_EMPTY_MESSAGE = "There is nothing to share yet: wait for the first reply";
+
 on(SessionService.method.createSessionShare, (input, call) => {
   const instance = instanceFor(
     requireInstanceId(input.sessionId),
     call,
   );
-  const { share, token } = createInstanceShare(instance.id);
-  return { share: instanceShareMessage(share), token };
+  const headTaskId = mockLatestTaskId(instance.id);
+  // A conversation nobody has spoken in has nothing to show or continue from.
+  if (!headTaskId) {
+    throw new ConnectError(SHARE_EMPTY_MESSAGE, Code.FailedPrecondition);
+  }
+  const share = createInstanceShare(instance.id, headTaskId, input.allowFork);
+  if (!share) throw new ConnectError("This Session is already shared", Code.AlreadyExists);
+  return { share: instanceShareMessage(share), token: share.token };
+});
+
+on(SessionService.method.updateSessionShare, (input) => {
+  const current = readInstanceShares().find((share) => share.id === input.shareId);
+  if (!current) throw new ConnectError(`share ${input.shareId} not found`, Code.NotFound);
+  const headTaskId = mockLatestTaskId(current.agentInstanceId) ?? current.headTaskId;
+  const allowFork = input.allowFork ?? current.allowFork;
+  // Allowing it saves the agent's state where the share stands.
+  if (allowFork && !current.allowFork && !input.refresh && headTaskId !== current.headTaskId) {
+    throw new ConnectError(
+      "Update the shared conversation before allowing people to continue it",
+      Code.FailedPrecondition,
+    );
+  }
+  const share = updateInstanceShare(current.id, {
+    allowFork,
+    ...(input.refresh ? { headTaskId, sharedAt: new Date().toISOString() } : {}),
+  });
+  return { share: instanceShareMessage(share ?? current) };
 });
 
 on(SessionService.method.revokeSessionShare, (input) => {
@@ -1047,9 +1140,14 @@ on(SessionService.method.revokeSessionShare, (input) => {
   return {};
 });
 
-const instanceShareMessage = (share: AgentInstanceShare) => ({
+const instanceShareMessage = (share: MockInstanceShare) => ({
   id: share.id,
   sessionId: share.agentInstanceId,
+  token: share.token,
+  allowFork: share.allowFork,
+  // The fixture's transcript is live, so "moved on" is read off its latest turn.
+  outOfDate: mockLatestTaskId(share.agentInstanceId) !== share.headTaskId,
+  sharedAt: timestampFromDate(new Date(share.sharedAt)),
   createdAt: timestampFromDate(new Date(share.createdAt)),
 });
 
@@ -1634,10 +1732,12 @@ const scheduledRuns = [1, 2, 3].map((n) => create(ScheduledRunSchema, {
   etag: `d686bd1d-9124-4e96-8df7-00000000000${n}`,
   creator: MOCK_INSTANCE_CREATOR,
   agent: { namespace: "kagent", name: "k8s-agent-7f3a91c" },
-  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
+  config: { name: n === 1 ? "Daily cluster report" : `Schedule ${n}`, schedule: n === 2 ? "0 6 1 1 *" : "0 9 * * *", timeZone: "UTC", prompt: "Summarize cluster health.", executionTimeout: { seconds: 900n } },
   createdAt: stamp("2026-09-01T09:00:00Z"),
+  // The yearly one; the daily ones get theirs below.
+  nextExecutionTime: n === 2 ? timestampFromDate(new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1, 6))) : undefined,
 }));
-for (const schedule of scheduledRuns) schedule.nextExecutionTime = mockNextExecution(schedule.config);
+for (const schedule of scheduledRuns) schedule.nextExecutionTime ??= mockNextExecution(schedule.config);
 /*
  * One already deleted, because a delete now leaves the detail page and a reload resets
  * these fixtures — so the state a held link lands on had no way to be read otherwise.
@@ -1835,7 +1935,7 @@ function admittedEgressPolicy(
   const name = requireOptionalName("egress policy", ref?.name);
   if (!name) throw new ConnectError("EgressPolicy name is required", Code.InvalidArgument);
   const resource = value as unknown as EgressPolicyResource | undefined;
-  const spec = { destinations: resource?.spec?.destinations ?? [] };
+  const spec = { ...resource?.spec, destinations: resource?.spec?.destinations ?? [] };
   const problems = [...specProblems(spec), ...spec.destinations.flatMap(destinationProblems)];
   if (problems.length > 0) {
     throw new ConnectError(`EgressPolicy.api.kagent.dev "${name}" is invalid: ${problems.join(" ")}`, Code.InvalidArgument);

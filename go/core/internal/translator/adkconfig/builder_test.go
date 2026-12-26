@@ -440,3 +440,58 @@ func TestBuildModelRequirements(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderBaseURLEgress(t *testing.T) {
+	scenarios := []struct {
+		name string
+		spec v1alpha3.ModelConfigSpec
+		want string
+	}{
+		{
+			name: "Given an OpenAI model without a baseUrl, when the agent is built, assert that only the public OpenAI host is allowed",
+			spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4"},
+			want: "https://api.openai.com:443",
+		},
+		{
+			name: "Given an OpenAI model with a baseUrl, when the agent is built, assert that only the baseUrl origin is allowed",
+			spec: v1alpha3.ModelConfigSpec{
+				Provider: v1alpha3.ModelProviderOpenAI, Model: "gpt-4",
+				OpenAI: &v1alpha3.OpenAIConfig{BaseURL: "https://litellm.internal:8000/v1"},
+			},
+			want: "https://litellm.internal:8000",
+		},
+		{
+			name: "Given an Anthropic model without a baseUrl, when the agent is built, assert that only the public Anthropic host is allowed",
+			spec: v1alpha3.ModelConfigSpec{Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-3-7-sonnet"},
+			want: "https://api.anthropic.com:443",
+		},
+		{
+			name: "Given an Anthropic model with a baseUrl, when the agent is built, assert that only the baseUrl origin is allowed",
+			spec: v1alpha3.ModelConfigSpec{
+				Provider: v1alpha3.ModelProviderAnthropic, Model: "claude-3-7-sonnet",
+				Anthropic: &v1alpha3.AnthropicConfig{BaseURL: "https://proxy.internal:8080"},
+			},
+			want: "https://proxy.internal:8080",
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			model := &v1alpha3.ModelConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: "model", Namespace: "test"},
+				Spec:       scenario.spec,
+			}
+			collections := contextTestCollections(t, model)
+
+			result, err := NewBuilder(krt.TestingDummyContext{}, collections).Build(context.Background(),
+				&translator.HarnessInput{
+					Harness: &translator.HarnessConfiguration{Spec: v1alpha3.HarnessSpec{Kagent: &v1alpha3.KagentHarness{}}},
+					Root: &translator.AgentInput{
+						Template:            &translator.TemplateConfiguration{Name: "agent", Namespace: "test"},
+						ResolvedModelConfig: resolvedModel(t, collections, "model"),
+					}})
+
+			require.NoError(t, err)
+			require.Equal(t, []string{scenario.want}, result.Egress)
+		})
+	}
+}

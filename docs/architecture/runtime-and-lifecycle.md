@@ -83,7 +83,9 @@ Explicit deletion retains an indefinitely kept DELETED session tombstone with it
 creation request identity, and final operation UUID. It clears runtime routing,
 releases the revision and checkpoint pins, and revokes shares atomically. A fork's
 source checkpoint UUID remains as request identity; a generated foreign-key column
-pins that checkpoint only while the session is live. Ordinary session/task/share
+pins that checkpoint only while the session is live. Deleting a pinned checkpoint
+hides it, and its snapshot is removed once the last fork that starts from it is
+deleted. Ordinary session/task/share
 access excludes deleted sessions. Create/Fork request IDs remain reserved after explicit
 deletion and cannot recreate compute. Public Delete still returns NotFound for a
 fresh request after deletion; already-authorized joined Delete callers can observe

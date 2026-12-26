@@ -13,7 +13,7 @@ import { themeFor } from "@/theme/theme";
 import { AgentsTab } from "./AgentsPage";
 import { UnmappedConversationsPage } from "./UnmappedConversationsPage";
 
-function renderPage(page: "agents" | "unmapped", { empty = false, denyNamespaces = false } = {}) {
+function renderPage(page: "agents" | "unmapped", { empty = false, denyNamespaces = false, holdSessions = false } = {}) {
   setApiTransport(createRouterTransport(({ service }) => {
     service(SystemService, { listNamespaces: () => {
       if (denyNamespaces) throw new ConnectError("Namespace discovery refused", Code.PermissionDenied);
@@ -36,6 +36,7 @@ function renderPage(page: "agents" | "unmapped", { empty = false, denyNamespaces
       },
     });
     service(SessionService, { listSessions: (request) => {
+      if (holdSessions) return new Promise<never>(() => {});
       if (request.allCreators) throw new ConnectError("Broad refused", Code.PermissionDenied);
       if (empty) return { sessions: [] };
       const sessions = [{ id: "owned", creator: "alice", agent: { ref: { namespace: "team-a", name: page === "agents" ? "assistant" : "deleted" }, uid: "agent-uid" } }];
@@ -63,6 +64,12 @@ it("labels Agents counts as owned after a refused broad read", async () => {
   expect(await screen.findByTestId("agent-conversations-team-a/assistant")).toHaveTextContent("1 conversation");
   expect(screen.getByRole("columnheader", { name: /Your conversations/ })).toBeInTheDocument();
   expect(screen.queryByTestId("agents-counts-error")).not.toBeInTheDocument();
+});
+
+it("shows a placeholder, not \"Not counted\", while counts load", async () => {
+  renderPage("agents", { holdSessions: true });
+  expect(await screen.findByTestId("agent-conversations-loading-team-a/assistant")).toBeInTheDocument();
+  expect(screen.queryByText("Not counted")).not.toBeInTheDocument();
 });
 
 it("keeps a zero owned count scoped to the caller", async () => {

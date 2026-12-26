@@ -56,7 +56,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 	// The runtime reports this identity on every invocation span and on its
 	// resource, so a user-supplied resource marker is never required.
 	runtimeTelemetry := telemetryConfig.RuntimeTelemetry(
-		tracing.RuntimeClaude, input.AgentName, template.Namespace, model.Spec)
+		tracing.RuntimeClaude, input.AgentName, template.Namespace, input.Root.ResolvedModelConfig)
 
 	providerEnvironment, egress, err := c.provider(ctx, input.Root.ResolvedModelConfig)
 	if err != nil {
@@ -186,9 +186,9 @@ func sameProviderConfiguration(root, child v1alpha3.ModelConfigSpec) bool {
 func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedModelConfig) ([]corev1.EnvVar, []string, error) {
 	model := resolved.Config
 	var credential corev1.EnvVar
-	if model.Spec.ActorJWT != nil {
+	if translator.ModelGatewayCredential(model.Spec) != "" {
 		var err error
-		credential, err = translator.ActorJWTEnvironment(resolved)
+		credential, err = translator.GatewayCredentialEnvironment(resolved)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -208,7 +208,7 @@ func (c *Compiler) provider(ctx context.Context, resolved *translator.ResolvedMo
 				return nil, nil, translator.NewValidationError("Claude does not support Anthropic provider options beyond baseUrl yet")
 			}
 		}
-		if model.Spec.ActorJWT == nil {
+		if translator.ModelGatewayCredential(model.Spec) == "" {
 			if err := c.requireSecretKey(ctx, model, model.Spec.APIKeySecret, model.Spec.APIKeySecretKey, false); err != nil {
 				return nil, nil, err
 			}

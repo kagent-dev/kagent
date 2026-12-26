@@ -41,11 +41,12 @@ export function BackLink({ to, resource, onClick, "data-testid": testId = "form-
  * list: it names and returns to that page, stepping back through history, and falls
  * back to the list when the form was visited directly.
  */
-export function ReturnBackLink({ back }: { back: ReturnType<typeof useGoBack> }) {
+export function ReturnBackLink({ back, testId }: { back: ReturnType<typeof useGoBack>; testId?: string }) {
   return (
     <BackLink
       to={back.to}
       resource={back.label}
+      data-testid={testId}
       onClick={(event) => {
         if (!back.isReturn) return;
         event.preventDefault();

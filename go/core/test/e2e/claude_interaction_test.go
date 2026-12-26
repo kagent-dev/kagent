@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/json"
 	"strings"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/kagent-dev/mockllm"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,17 +15,18 @@ import (
 
 	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 const claudeE2EHarness = "claude-e2e"
 
-//go:embed mocks/invoke_claude_builtin_tools.json mocks/invoke_claude_local_subagent.json mocks/invoke_claude_resources.json
+//go:embed mocks/invoke_claude_builtin_tools.json mocks/invoke_claude_local_subagent.json
 var claudeInteractionMocks embed.FS
 
 func TestE2EClaudeMockBuiltinToolEvents(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	modelURL := reachableServerURL(t, startMockLLMServer(t, claudeInteractionMocks, "mocks/invoke_claude_builtin_tools.json"), "")
+	modelURL := e2efixture.ReachableServerURL(t, startMockLLMServer(t, claudeInteractionMocks, "mocks/invoke_claude_builtin_tools.json"), "")
 	template := createClaudeMockTemplate(t, modelURL)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, claudeE2EHarness, template)
 
@@ -43,9 +42,9 @@ func TestE2EClaudeMockBuiltinToolEvents(t *testing.T) {
 func TestE2EClaudeMockLocalSubagentRouting(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	modelURL := reachableServerURL(t, startMockLLMServer(t, claudeInteractionMocks, "mocks/invoke_claude_local_subagent.json"), "")
-	kube := interactionKubeClient(t)
-	model := createClaudeMockModel(t, kube, modelURL)
+	modelURL := e2efixture.ReachableServerURL(t, startMockLLMServer(t, claudeInteractionMocks, "mocks/invoke_claude_local_subagent.json"), "")
+	kube := e2efixture.KubeClient(t)
+	model := e2efixture.CreateClaudeModel(t, kube, modelURL)
 	rootTemplate, childTemplate := createClaudeLocalAgentTemplates(t, kube, model, "CLAUDE_LOCAL_SPECIALIST_INSTRUCTION")
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, claudeE2EHarness, rootTemplate)
 
@@ -63,43 +62,9 @@ func TestE2EClaudeMockLocalSubagentRouting(t *testing.T) {
 
 func createClaudeMockTemplate(t *testing.T, baseURL string) string {
 	t.Helper()
-	kube := interactionKubeClient(t)
-	model := createClaudeMockModel(t, kube, baseURL)
+	kube := e2efixture.KubeClient(t)
+	model := e2efixture.CreateClaudeModel(t, kube, baseURL)
 	return createClaudeTemplate(t, kube, model.Name, "Claude mockLLM interaction fixture")
-}
-
-func createClaudeMockModel(t *testing.T, kube ctrlclient.Client, baseURL string) *v1alpha3.ModelConfig {
-	t.Helper()
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "claude-mock-", Namespace: "kagent"},
-		Data:       map[string][]byte{"ANTHROPIC_API_KEY": []byte("mock-key")},
-	}
-	if err := kube.Create(t.Context(), secret); err != nil {
-		t.Fatalf("create Claude mock Secret: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), secret); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete Claude mock Secret: %v", err)
-		}
-	})
-	model := &v1alpha3.ModelConfig{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "claude-mock-", Namespace: "kagent"},
-		Spec: v1alpha3.ModelConfigSpec{
-			Provider:     v1alpha3.ModelProviderAnthropic,
-			Model:        "claude-sonnet-4-5",
-			APIKeySecret: secret.Name, APIKeySecretKey: "ANTHROPIC_API_KEY",
-			Anthropic: &v1alpha3.AnthropicConfig{BaseURL: baseURL},
-		},
-	}
-	if err := kube.Create(t.Context(), model); err != nil {
-		t.Fatalf("create Claude mock ModelConfig: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kube.Delete(context.Background(), model); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete Claude mock ModelConfig: %v", err)
-		}
-	})
-	return model
 }
 
 func createClaudeTemplate(t *testing.T, kube ctrlclient.Client, modelConfig, description string) string {
@@ -114,7 +79,7 @@ func createClaudeTemplate(t *testing.T, kube ctrlclient.Client, modelConfig, des
 			Description: description, SystemPrompt: "Reply concisely and follow the requested output format exactly.",
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, claudeE2EHarness)
+	e2efixture.CreateAgent(t, kube, template, claudeE2EHarness)
 	return template.Name
 }
 
@@ -147,7 +112,7 @@ func createClaudeLocalAgentTemplates(t *testing.T, kube ctrlclient.Client, model
 			}}},
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, root, claudeE2EHarness)
+	e2efixture.CreateAgent(t, kube, root, claudeE2EHarness)
 	return root.Name, child.Name
 }
 
@@ -167,13 +132,13 @@ func assertNoClaudeChildSession(t *testing.T, fixture *interactionFixture, child
 func TestE2EClaudeMockWholeServerMCP(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	mcpURL, mcpMock := startMCPMock(t)
+	mcpURL, mcpMock := e2efixture.StartMCPMock(t)
 
-	kube := interactionKubeClient(t)
+	kube := e2efixture.KubeClient(t)
 	mcpServer := createClaudeMCPServer(t, kube, mcpURL)
 	toolName := "mcp__" + mcpServer.Name + "__add_numbers"
-	llmURL := startClaudeResourceMockLLM(t, toolName)
-	model := createClaudeMockModel(t, kube, llmURL)
+	llmURL := e2efixture.StartClaudeMCPModelMock(t, toolName)
+	model := e2efixture.CreateClaudeModel(t, kube, llmURL)
 	template := createClaudeMCPTemplate(t, kube, model.Name, mcpServer.Name, false)
 	fixture := newInteractionFixtureForHarnessTemplate(t, target, claudeE2EHarness, template)
 
@@ -231,20 +196,6 @@ func createClaudeMCPTemplate(t *testing.T, kube ctrlclient.Client, modelConfig, 
 			}}},
 		},
 	}
-	createAndWaitInteractionTemplateForHarness(t, kube, template, claudeE2EHarness)
+	e2efixture.CreateAgent(t, kube, template, claudeE2EHarness)
 	return template.Name
-}
-
-func startClaudeResourceMockLLM(t *testing.T, toolName string) string {
-	t.Helper()
-	raw, err := claudeInteractionMocks.ReadFile("mocks/invoke_claude_resources.json")
-	if err != nil {
-		t.Fatalf("read Claude resource mock fixture: %v", err)
-	}
-	raw = bytes.ReplaceAll(raw, []byte("MCP_TOOL_NAME"), []byte(toolName))
-	var cfg mockllm.Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatalf("decode Claude resource mock fixture: %v", err)
-	}
-	return reachableServerURL(t, startMockLLMConfig(t, cfg), "")
 }

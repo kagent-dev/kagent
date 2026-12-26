@@ -15,6 +15,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 // TestSubAgentModeValidation covers the controller's judgment of an AsTool
@@ -44,7 +45,7 @@ func TestSubAgentModeValidation(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			kube := interactionKubeClient(t)
+			kube := e2efixture.KubeClient(t)
 
 			server := &v1alpha3.RemoteMCPServer{
 				ObjectMeta: metav1.ObjectMeta{GenerateName: "mode-mcp-", Namespace: "kagent"},
@@ -135,5 +136,5 @@ func TestCalledSubagentReturnsToParent(t *testing.T) {
 	fixture := newInteractionFixtureForTemplate(t, harness, target, root)
 	_, _, task := fixture.send(t, "Ask the specialist")
 	require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-	require.Contains(t, taskText(task), "Coordinator received the amber assessment.")
+	require.Contains(t, e2efixture.TaskText(task), "Coordinator received the amber assessment.")
 }

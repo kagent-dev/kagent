@@ -93,7 +93,7 @@ func TestCompileAgentPreservesWorkloadOverrides(t *testing.T) {
 			}
 			bundle, err := result.BootstrapBundle(revisionID)
 			require.NoError(t, err)
-			actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle)
+			actorTemplate, err := substrate.ActorTemplateForRevision(&result.Revision, revisionID, bundle, "")
 			require.NoError(t, err)
 			require.Len(t, actorTemplate.Containers, 1)
 			container := actorTemplate.Containers[0]

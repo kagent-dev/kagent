@@ -60,16 +60,20 @@ func (*testAuthenticator) UpstreamAuth(*http.Request, pkgauth.Session, string) e
 }
 
 type testShareStore struct {
-	sessionShare    *apiv1.SessionShare
-	sessionShareErr error
-	ownerUserID     string
+	sessionShare     *apiv1.SessionShare
+	sessionShareErr  error
+	ownerUserID      string
+	forkCheckpointID string
 }
 
-func (s *testShareStore) GetSessionShareByTokenHash(context.Context, []byte) (*apiv1.SessionShare, string, error) {
+func (s *testShareStore) GetSessionShareByTokenHash(context.Context, []byte) (*database.ResolvedSessionShare, error) {
 	if s.sessionShare == nil && s.sessionShareErr == nil {
-		return nil, "", database.ErrNotFound
+		return nil, database.ErrNotFound
 	}
-	return s.sessionShare, s.ownerUserID, s.sessionShareErr
+	if s.sessionShareErr != nil {
+		return nil, s.sessionShareErr
+	}
+	return &database.ResolvedSessionShare{Share: s.sessionShare, OwnerUserID: s.ownerUserID, ForkCheckpointID: s.forkCheckpointID}, nil
 }
 
 func TestAuthenticationUnaryInterceptor(t *testing.T) {

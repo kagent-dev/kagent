@@ -16,6 +16,8 @@ case "$1 $2" in
     printf '%s\n' \
       'a refs/heads/release/v0.9.x' \
       'b refs/heads/release/v0.10.x'
+    # A line cut from main before its first tag.
+    [ "${BRANCH_SET:-}" != cut ] || echo 'c refs/heads/release/v0.11.x'
     ;;
   "ls-remote --tags")
     printf '%s\n' \
@@ -49,3 +51,4 @@ check 0.10.0-rc1 env CURRENT_REF=main "$root/scripts/prev-stable-version.sh"
 check 0.10.0 env TAG_SET=ga CURRENT_REF=main "$root/scripts/prev-stable-version.sh"
 check 0.10.1-beta1 env TAG_SET=next_patch CURRENT_REF=main "$root/scripts/prev-stable-version.sh"
 check 0.9.12 env CURRENT_REF=release/v0.10.x "$root/scripts/prev-stable-version.sh"
+check 0.10.0-rc1 env BRANCH_SET=cut CURRENT_REF=main "$root/scripts/prev-stable-version.sh"

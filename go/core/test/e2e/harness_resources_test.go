@@ -14,16 +14,17 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestHarnessResources(t *testing.T) {
 	t.Parallel()
 	interactionTarget(t)
 	t.Run("Given an Agent ready on a Harness with a CPU limit, when the Harness drops the limit, assert that the Agent becomes ready on a new revision", func(t *testing.T) {
-		kube := interactionKubeClient(t)
+		kube := e2efixture.KubeClient(t)
 		source := &v1alpha3.Harness{}
 		require.NoError(t, kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: "kagent"}, source))
-		model := createInteractionModel(t, kube, startInteractionMock(t), nil)
+		model := e2efixture.CreateOpenAIModel(t, kube, startInteractionMock(t), nil)
 		harness := &v1alpha3.Harness{ObjectMeta: metav1.ObjectMeta{GenerateName: "harness-resources-", Namespace: source.Namespace}, Spec: *source.Spec.DeepCopy()}
 		harness.Spec.Resources = &v1alpha3.HarnessResources{CPU: new(resource.MustParse("500m"))}
 		require.NoError(t, kube.Create(t.Context(), harness))

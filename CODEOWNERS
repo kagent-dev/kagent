@@ -7,3 +7,7 @@ helm/   @kagent-dev/maintainers @kagent-dev/developers
 go/adk/ @kagent-dev/maintainers @supreme-gg-gg @dimetron
 go/core/ @kagent-dev/maintainers @kagent-dev/developers
 go/api/ @kagent-dev/maintainers @kagent-dev/developers
+# Approves each migration backport to a release/ branch, and changes to its check.
+/.github/migration-backports @kagent-dev/db-maintainers
+/.github/workflows/migration-immutability.yaml @kagent-dev/db-maintainers
+/scripts/check-migration-backports*.sh @kagent-dev/db-maintainers

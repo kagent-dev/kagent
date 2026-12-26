@@ -219,7 +219,7 @@ describe("AgentContextPanel", () => {
       }],
     );
     expect(screen.getAllByTestId("conversation-agent-context-server")).toHaveLength(1);
-    expect(screen.getByTestId("conversation-agent-context-server-count").textContent).toBe("2 of 3");
+    expect(screen.getByTestId("conversation-agent-context-server-count").textContent).toBe("2 of 3 tools");
 
     const toggle = screen.getByTestId("conversation-agent-context-server-toggle");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");

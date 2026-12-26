@@ -55,7 +55,9 @@ var egressTrustEnvironment = map[string]struct{}{
 // compiled revision and its immutable bootstrap bundle.
 // It performs no reads or writes, which makes it safe to use
 // inside a KRT transformation.
-func ActorTemplateForRevision(spec *translator.Revision, revisionID translator.RevisionID, bundle *runtimev1.BootstrapBundle) (*ateapipb.ActorTemplate, error) {
+// clusterDomain is the cluster DNS domain; preparation egress allows the
+// control plane's name under it.
+func ActorTemplateForRevision(spec *translator.Revision, revisionID translator.RevisionID, bundle *runtimev1.BootstrapBundle, clusterDomain string) (*ateapipb.ActorTemplate, error) {
 	if revisionID.IsZero() {
 		return nil, fmt.Errorf("runtime revision ID is required")
 	}
@@ -75,7 +77,7 @@ func ActorTemplateForRevision(spec *translator.Revision, revisionID translator.R
 	if err != nil {
 		return nil, fmt.Errorf("encode bootstrap descriptor: %w", err)
 	}
-	goldenPolicy, err := bootstrapEgressPolicy(spec.Namespace, spec.ControlPlaneURL, spec.GoldenAccess)
+	goldenPolicy, err := bootstrapEgressPolicy(spec.Namespace, spec.ControlPlaneURL, clusterDomain, spec.GoldenAccess)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
+	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
 
 func TestAgentInlineAndReferencedTemplates(t *testing.T) {
@@ -26,7 +27,7 @@ func TestAgentInlineAndReferencedTemplates(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				target := interactionTarget(t)
-				kube := interactionKubeClient(t)
+				kube := e2efixture.KubeClient(t)
 				agentName := createInteractionTemplate(t, harness, startInteractionMock(t))
 				key := ctrlclient.ObjectKey{Namespace: "kagent", Name: agentName}
 				agent := &v1alpha3.Agent{}
@@ -52,7 +53,7 @@ func TestAgentInlineAndReferencedTemplates(t *testing.T) {
 				fixture := newInteractionFixtureForTemplate(t, harness, target, agentName)
 				_, _, task := fixture.send(t, "What is 2+2?")
 				require.Equal(t, a2atype.TaskStateCompleted, task.Status.State)
-				require.Contains(t, taskText(task), "The answer is 4.")
+				require.Contains(t, e2efixture.TaskText(task), "The answer is 4.")
 			})
 		}
 	})

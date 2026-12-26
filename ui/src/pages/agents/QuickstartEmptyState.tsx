@@ -115,7 +115,7 @@ export function QuickstartEmptyState({
           width: 56,
           height: 56,
           borderRadius: "50%",
-          border: `1px solid ${theme.color.accentBorder}`,
+          border: `1px solid color-mix(in srgb, ${theme.color.accentBorder} 45%, transparent)`,
           background: theme.color.accentBg,
           color: theme.color.accentText,
         }}

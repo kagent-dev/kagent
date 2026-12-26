@@ -59,6 +59,14 @@ The repository [style guide](../../../../STYLE.md) also applies.
   [migration 1](../../pkg/migrations/core/000001_initial.sql); the required
   `migration-immutability` check rejects any change to them. Add each schema
   change as a new migration. Keep both Up and Down valid.
+- Release branches take no new migrations. Fix the bug on the release branch
+  without a schema change, and fix the schema on `main`. `@kagent-dev/db-maintainers`
+  may approve an exception: the backport PR lists each migration's path in
+  `.github/migration-backports` on the release branch, one per line, and that
+  team owns the file. The `migration-immutability` check rejects an unlisted
+  migration, a listed one that differs from or is missing on `main`, and a skipped
+  version, so backport every migration up to the one you need. Review checks that
+  each backported migration only expands the schema.
 
 ## Atomicity and performance
 

@@ -117,7 +117,9 @@ run: fmt vet ## Run a controller from your host.
 	go run ./core/cmd/controller
 
 GO_TEST_FLAGS ?= -race
-GO_TEST_PACKAGES ?= $(shell go list ./... | grep -vE "/test/")
+# Packages under test/ need a cluster, except the shared fixture and scenario
+# libraries, whose unit tests run here.
+GO_TEST_PACKAGES ?= $(shell go list ./... | grep -vE "/test/") ./core/test/e2efixture ./core/test/upgradetest
 
 .PHONY: test
 test: setup-envtest ## Run all unit tests.

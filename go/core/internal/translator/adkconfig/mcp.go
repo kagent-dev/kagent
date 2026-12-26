@@ -13,8 +13,8 @@ import (
 // This path intentionally has no proxy URL or egress-gateway indirection.
 func (c *Builder) addRemoteMCPServer(config *configv1.ADKAgentConfig, server *v1alpha3.RemoteMCPServer, tools []string, requireApproval bool, headers map[string]string) error {
 	targetURL := server.Spec.URL
-	if server.Spec.ActorJWT != nil {
-		headers = translator.MCPActorJWTHeaders(headers)
+	if translator.MCPGatewayCredential(server.Spec) != "" {
+		headers = translator.MCPGatewayCredentialHeaders(headers)
 	}
 
 	switch server.Spec.Protocol {

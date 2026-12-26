@@ -26,6 +26,9 @@ func TestSubstrateInstallValues(t *testing.T) {
 				AtenetRouter struct {
 					IngressAllowedSPIFFEIDs []string `json:"ingressAllowedSPIFFEIDs"`
 				} `json:"atenetRouter"`
+				AtenetEgress struct {
+					ServiceDNSHostname string `json:"serviceDNSHostname"`
+				} `json:"atenetEgress"`
 				CredentialProvider struct {
 					NamespacePolicies []struct {
 						Atespace          string   `json:"atespace"`
@@ -43,6 +46,7 @@ func TestSubstrateInstallValues(t *testing.T) {
 			require.Equal(t, []string{
 				"spiffe://cluster.local/ns/" + test.namespace + "/sa/" + test.serviceAccount,
 			}, values.AtenetRouter.IngressAllowedSPIFFEIDs)
+			require.Equal(t, "*."+test.namespace+".svc", values.AtenetEgress.ServiceDNSHostname)
 			require.Len(t, values.CredentialProvider.NamespacePolicies, 1)
 			require.Equal(t, test.namespace, values.CredentialProvider.NamespacePolicies[0].Atespace)
 			require.Equal(t, []string{test.namespace}, values.CredentialProvider.NamespacePolicies[0].AllowedNamespaces)

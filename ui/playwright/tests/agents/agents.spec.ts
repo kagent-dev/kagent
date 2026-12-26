@@ -26,7 +26,7 @@ test("agents: an empty Harness selector offers Harness creation in place", async
   await expect(dialog(page).getByTestId("harness-blocked")).toBeVisible();
   await dialog(page).getByTestId("harness-name").focus();
   await dialog(page).getByTestId("harness-name").blur();
-  await expect(dialog(page).getByText("A name is required.")).toBeVisible();
+  await expect(dialog(page).locator(".ant-form-item-explain-error").getByText("A name is required.")).toBeVisible();
 });
 
 test("agents: a harness made from the agent form is selected for the agent", async ({ page }) => {

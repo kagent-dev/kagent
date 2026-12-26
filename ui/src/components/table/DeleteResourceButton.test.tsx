@@ -52,7 +52,7 @@ describe("deletion confirmation", () => {
     fireEvent.click(screen.getByTestId("delete-test"));
     fireEvent.click(await screen.findByRole("checkbox", { name: "Stop active turns and delete" }));
     expect(screen.getByRole("checkbox")).toBeChecked();
-    fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId("delete-test"));
@@ -70,7 +70,7 @@ it("keeps the modal mounted while it closes, then unmounts it and reopens with f
 
   fireEvent.click(screen.getByTestId("delete-test"));
   fireEvent.click(await screen.findByRole("checkbox", { name: "Stop active turns and delete" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   const dialog = screen.getByRole("dialog");
   expect(dialog).toBeInTheDocument();
   await waitFor(() => {

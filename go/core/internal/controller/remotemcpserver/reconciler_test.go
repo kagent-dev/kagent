@@ -268,3 +268,30 @@ func TestActorJWTDisablesGlobalDiscovery(t *testing.T) {
 		t.Fatal("stale tools must be cleared")
 	}
 }
+
+func TestTokenExchangeDisablesGlobalDiscovery(t *testing.T) {
+	server := testServer()
+	server.Spec.TokenExchange = &v1alpha3.TokenExchange{TokenURL: "https://sts.example.com/token", SubjectActorJWT: v1alpha3.ActorJWT{Audiences: []string{"pool"}}}
+	server.Status.DiscoveredTools = []*v1alpha3.MCPTool{{Name: "stale", Description: "stale"}}
+	kube := testClient(t, server)
+	discoverer := &fakeDiscoverer{err: errors.New("controller must not contact an Actor-authenticated server")}
+	catalog := &fakeCatalog{}
+	_, err := New(kube, discoverer, catalog).Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(server)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.calls != 0 {
+		t.Fatal("unexpected global discovery")
+	}
+	updated := getServer(t, kube, server)
+	condition := apiMeta.FindStatusCondition(updated.Status.Conditions, conditionAccepted)
+	if condition == nil || condition.Status != metav1.ConditionTrue || condition.Reason != "DiscoveryDisabled" || condition.Message != "Global tool discovery requires an executing Actor because tokenExchange is enabled; agents resolve the tool list at run time" {
+		t.Fatalf("Accepted condition = %#v", condition)
+	}
+	if len(updated.Status.DiscoveredTools) != 0 {
+		t.Fatal("stale discovery status must be cleared")
+	}
+	if len(catalog.tools) != 0 {
+		t.Fatal("stale tools must be cleared")
+	}
+}

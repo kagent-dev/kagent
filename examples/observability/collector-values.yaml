@@ -155,6 +155,7 @@ config:
           conditions:
             - span.attributes["gen_ai.operation.name"] == "invoke_agent" and instrumentation_scope.name != "github.com/kagent-dev/kagent/go/adk/pkg/a2a/server" and instrumentation_scope.name != "kagent.core.a2a"
           attributes:
+            - key: gen_ai.operation.name
             - key: gen_ai.agent.name
               optional: true
             - key: gen_ai.request.model

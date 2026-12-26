@@ -77,7 +77,7 @@ export function PromptEditPage() {
       <Space
         orientation="vertical"
         size="middle"
-        css={{ display: "flex", maxWidth: 720 }}
+        css={(theme) => ({ display: "flex", maxWidth: theme.layout.formWidth })}
       >
         {missing ? (
           <Alert

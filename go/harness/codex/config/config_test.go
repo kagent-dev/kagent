@@ -43,6 +43,11 @@ func TestParseRejectsUnsafeConfiguration(t *testing.T) {
 		{"version", func(c *Config) { c.Version++ }, "unsupported config version"},
 		{"provider", func(c *Config) { c.Provider.Name = "other" }, "unsupported Codex provider"},
 		{"URL", func(c *Config) { c.Provider.BaseURL = "https://user:pass@example.com" }, "invalid provider base URL"},
+		{"invalid reasoning effort", func(c *Config) { c.ReasoningEffort = "turbo" }, "unsupported Codex reasoning effort"},
+		{"reasoning effort on Bedrock", func(c *Config) {
+			c.Provider.Name = "amazon-bedrock"
+			c.ReasoningEffort = "medium"
+		}, "reasoning effort is supported only for the OpenAI provider"},
 		{"agent name", func(c *Config) {
 			c.Agents = map[string]Agent{"../bad": {Description: "x", Instruction: "x", Model: "x"}}
 		}, "agent name"},

@@ -1,5 +1,5 @@
 import { Fragment, cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
-import { Checkbox, Form, Radio, Segmented, type FormItemProps } from "antd";
+import { Checkbox, Form, Radio, Segmented, Switch, type FormItemProps } from "antd";
 import { useTheme } from "@emotion/react";
 
 import { visuallyHidden } from "@/theme/visuallyHidden";
@@ -8,11 +8,13 @@ interface FieldLabelProps {
   children: ReactNode;
   /** Required shows a red asterisk; optional shows "(optional)". */
   required: boolean;
+  /** False for a control that always holds a value, such as a switch. */
+  markOptional?: boolean;
   id?: string;
 }
 
-/** A field label that always says whether the field is required. */
-export function FieldLabel({ children, required, id }: FieldLabelProps) {
+/** A field label that says whether the field is required. */
+export function FieldLabel({ children, required, markOptional = true, id }: FieldLabelProps) {
   const theme = useTheme();
   return (
     <span id={id} css={{ display: "inline-flex", alignItems: "baseline", gap: theme.space(1) }}>
@@ -22,7 +24,7 @@ export function FieldLabel({ children, required, id }: FieldLabelProps) {
           <span aria-hidden css={{ color: theme.color.dangerText }}>*</span>
           <span css={visuallyHidden}>(required)</span>
         </span>
-      ) : (
+      ) : !markOptional ? null : (
         <span data-testid="field-optional" css={{ color: theme.color.textMuted, fontWeight: "normal" }}>
           (optional)
         </span>
@@ -51,6 +53,8 @@ type ControlProps = {
 
 // antd puts these groups' id on a div, which a label's htmlFor cannot name.
 const GROUP_TYPES: unknown[] = [Radio.Group, Checkbox.Group, Segmented];
+// These always hold a value, so "(optional)" says nothing.
+const ALWAYS_SET_TYPES: unknown[] = [Switch, Checkbox, Segmented];
 
 function isControl(child: ReactElement<ControlProps>, htmlFor: string | undefined): boolean {
   if (child.type === Fragment) return false;
@@ -123,7 +127,11 @@ export function FormField({
       // antd's own mark is replaced by FieldLabel's.
       required={false}
       label={
-        <FieldLabel required={required} id={isGroup ? labelId : undefined}>
+        <FieldLabel
+          required={required}
+          markOptional={!ALWAYS_SET_TYPES.includes(control?.type)}
+          id={isGroup ? labelId : undefined}
+        >
           {label}
         </FieldLabel>
       }
