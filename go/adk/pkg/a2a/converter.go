@@ -62,6 +62,12 @@ func keepFileName(p *genai.Part) {
 // genAIPartConverter lets the upstream executor own artifact construction
 // while preserving kagent's part filtering and long-running-tool metadata.
 func genAIPartConverter(ctx context.Context, event *adksession.Event, part *genai.Part) (*a2atype.Part, error) {
+	// Omit thoughts with no visible text (for example signature-only thinking
+	// or redacted_thinking blocks) so opaque signatures and encrypted blobs
+	// do not fall through into an A2A DataPart sent to clients.
+	if part != nil && part.Thought && part.Text == "" {
+		return nil, nil
+	}
 	converted, err := adka2a.ToA2APart(part, event.LongRunningToolIDs)
 	if err != nil {
 		return nil, err
