@@ -1,5 +1,6 @@
 """Tests for KAgentBedrockLlm."""
 
+import json
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -7,10 +8,12 @@ import pytest
 from google.genai import types
 
 from kagent.adk.models._bedrock import (
+    _EMPTY_TOOL_RESULT_TEXT,
     KAgentBedrockLlm,
     _cache_point_block,
     _convert_content_to_converse_messages,
     _convert_tools_to_converse,
+    _extract_tool_result_content,
     _get_bedrock_client,
     _sanitize_tool_name,
 )
@@ -459,3 +462,317 @@ class TestPromptCachingInsertion:
         )
         kwargs = await self._run_converse(llm, self._request_with_system())
         assert kwargs["system"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+
+
+class _BlankStr:
+    def __str__(self) -> str:
+        return "   "
+
+
+class TestExtractToolResultContent:
+    def test_non_empty_string_preserved(self):
+        assert _extract_tool_result_content("hello") == [{"text": "hello"}]
+        assert _extract_tool_result_content("  indented  ") == [{"text": "  indented  "}]
+
+    @pytest.mark.parametrize("value", ["", "   ", "\n\t  ", None])
+    def test_empty_or_blank_string_and_none_return_placeholder(self, value):
+        assert _extract_tool_result_content(value) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    def test_mcp_text_content_joined(self):
+        response = {
+            "content": [
+                {"type": "text", "text": "line 1"},
+                {"type": "text", "text": "line 2"},
+            ]
+        }
+        assert _extract_tool_result_content(response) == [{"text": "line 1\nline 2"}]
+
+    def test_mcp_skips_blank_text_items_when_other_text_present(self):
+        response = {
+            "content": [
+                {"type": "text", "text": "line 1"},
+                {"type": "text", "text": ""},
+                {"type": "text", "text": "   "},
+                {"type": "text", "text": "line 2"},
+            ]
+        }
+        assert _extract_tool_result_content(response) == [{"text": "line 1\nline 2"}]
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"content": []},
+            {"content": [], "isError": False},
+            {"content": [{"type": "text", "text": ""}]},
+            {"content": [{"type": "text", "text": "  \n\t  "}]},
+            {"content": [{"type": "text", "text": None}]},
+        ],
+    )
+    def test_empty_or_blank_content_list_returns_placeholder(self, response):
+        assert _extract_tool_result_content(response) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    def test_image_only_content_returns_omitted_note(self):
+        response = {"content": [{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]}
+        assert _extract_tool_result_content(response) == [{"text": "[non-text tool result omitted: image (image/png)]"}]
+
+    def test_multiple_omitted_non_text_items_summarized(self):
+        response = {
+            "content": [
+                {"type": "image", "data": "a", "mimeType": "image/png"},
+                {"type": "image", "data": "b", "mimeType": "image/png"},
+                {"type": "audio", "data": "c", "mimeType": "audio/wav"},
+            ]
+        }
+        assert _extract_tool_result_content(response) == [
+            {"text": "[non-text tool result omitted: 2x image (image/png), audio (audio/wav)]"}
+        ]
+
+    def test_image_without_mime_type_returns_omitted_note(self):
+        response = {"content": [{"type": "image", "data": "abc"}]}
+        assert _extract_tool_result_content(response) == [{"text": "[non-text tool result omitted: image]"}]
+
+    def test_mixed_text_and_image_prefers_text(self):
+        response = {
+            "content": [
+                {"type": "text", "text": "Screenshot saved"},
+                {"type": "image", "data": "abc", "mimeType": "image/png"},
+            ]
+        }
+        assert _extract_tool_result_content(response) == [{"text": "Screenshot saved"}]
+
+    def test_embedded_text_resource_extracted(self):
+        response = {
+            "content": [
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "repo://owner/repo/README.md",
+                        "mimeType": "text/markdown",
+                        "text": "# Hello",
+                    },
+                }
+            ]
+        }
+        assert _extract_tool_result_content(response) == [{"text": "# Hello"}]
+
+    def test_embedded_binary_resource_returns_omitted_note(self):
+        response = {
+            "content": [
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "repo://owner/repo/logo.png",
+                        "mimeType": "image/png",
+                        "blob": "AAAA",
+                    },
+                }
+            ]
+        }
+        assert _extract_tool_result_content(response) == [
+            {"text": "[non-text tool result omitted: resource (image/png)]"}
+        ]
+
+    def test_structured_content_used_when_content_empty(self):
+        response = {"content": [], "structuredContent": {"temperature": 36, "conditions": "Rain"}}
+        blocks = _extract_tool_result_content(response)
+        assert len(blocks) == 1
+        assert json.loads(blocks[0]["text"]) == {"temperature": 36, "conditions": "Rain"}
+
+    def test_structured_content_only_without_content_key(self):
+        response = {"structuredContent": {"issues": [{"key": "K-1"}]}}
+        blocks = _extract_tool_result_content(response)
+        assert len(blocks) == 1
+        assert json.loads(blocks[0]["text"]) == {"issues": [{"key": "K-1"}]}
+
+    def test_structured_content_preferred_over_omitted_note(self):
+        response = {
+            "content": [{"type": "image", "data": "abc", "mimeType": "image/png"}],
+            "structuredContent": {"width": 800, "height": 600},
+        }
+        blocks = _extract_tool_result_content(response)
+        assert len(blocks) == 1
+        assert json.loads(blocks[0]["text"]) == {"width": 800, "height": 600}
+
+    def test_text_content_preferred_over_structured_content(self):
+        response = {
+            "content": [{"type": "text", "text": "36F and raining"}],
+            "structuredContent": {"temperature": 36},
+        }
+        assert _extract_tool_result_content(response) == [{"text": "36F and raining"}]
+
+    def test_none_or_blank_structured_content_ignored(self):
+        assert _extract_tool_result_content({"content": [], "structuredContent": None}) == [
+            {"text": _EMPTY_TOOL_RESULT_TEXT}
+        ]
+        assert _extract_tool_result_content({"content": [], "structuredContent": "   "}) == [
+            {"text": _EMPTY_TOOL_RESULT_TEXT}
+        ]
+        assert _extract_tool_result_content(
+            {
+                "content": [{"type": "image", "data": "abc", "mimeType": "image/png"}],
+                "structuredContent": None,
+            }
+        ) == [{"text": "[non-text tool result omitted: image (image/png)]"}]
+
+    @pytest.mark.parametrize(
+        ("structured", "expected"),
+        [
+            ([], "[]"),
+            ({}, "{}"),
+            (0, "0"),
+            (False, "false"),
+        ],
+    )
+    def test_falsy_json_structured_content_preserved(self, structured, expected):
+        assert _extract_tool_result_content({"content": [], "structuredContent": structured}) == [{"text": expected}]
+
+    def test_string_content_field_not_iterated_by_char(self):
+        assert _extract_tool_result_content({"content": "file deleted"}) == [{"text": "file deleted"}]
+        assert _extract_tool_result_content({"content": ""}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+        assert _extract_tool_result_content({"content": "   "}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    def test_none_content_field_does_not_raise_type_error(self):
+        assert _extract_tool_result_content({"content": None}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+        assert _extract_tool_result_content({"content": None, "structuredContent": {"ok": True}}) == [
+            {"text": '{"ok": true}'}
+        ]
+        assert _extract_tool_result_content({"content": None, "result": "done"}) == [{"text": "done"}]
+
+    def test_non_list_and_malformed_content_handled_safely(self):
+        assert _extract_tool_result_content({"content": 42}) == [{"text": "42"}]
+        assert _extract_tool_result_content({"content": {"status": "ok"}}) == [{"text": '{"status": "ok"}'}]
+        assert _extract_tool_result_content({"content": ["plain item"]}) == [{"text": "plain item"}]
+        assert _extract_tool_result_content({"content": [None, 123]}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    def test_result_field_handling(self):
+        assert _extract_tool_result_content({"result": "pod-a"}) == [{"text": "pod-a"}]
+        assert _extract_tool_result_content({"result": 0}) == [{"text": "0"}]
+        assert _extract_tool_result_content({"result": False}) == [{"text": "false"}]
+        assert _extract_tool_result_content({"result": ""}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+        assert _extract_tool_result_content({"result": "  \n "}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+        assert _extract_tool_result_content({"result": None}) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    def test_arbitrary_dict_and_non_dict_fallbacks(self):
+        assert json.loads(_extract_tool_result_content({"status": "ok", "count": 2})[0]["text"]) == {
+            "status": "ok",
+            "count": 2,
+        }
+        assert _extract_tool_result_content({}) == [{"text": "{}"}]
+        assert _extract_tool_result_content(42) == [{"text": "42"}]
+        assert _extract_tool_result_content(_BlankStr()) == [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "",
+            "   \n\t",
+            None,
+            {},
+            {"content": []},
+            {"content": ""},
+            {"content": "   "},
+            {"content": None},
+            {"content": [{"type": "text", "text": ""}]},
+            {"content": [{"type": "text", "text": "   "}]},
+            {"content": [{"type": "image", "data": "...", "mimeType": "image/png"}]},
+            {"content": [], "structuredContent": None},
+            {"content": [], "structuredContent": ""},
+            {"content": [], "structuredContent": {"ok": True}},
+            {"structuredContent": {"ok": True}},
+            {"result": ""},
+            {"result": "   "},
+            {"result": None},
+            _BlankStr(),
+        ],
+    )
+    def test_never_emits_blank_text_block(self, payload):
+        blocks = _extract_tool_result_content(payload)
+        assert len(blocks) >= 1
+        for block in blocks:
+            if "text" in block:
+                assert isinstance(block["text"], str)
+                assert block["text"].strip() != ""
+
+    @pytest.mark.asyncio
+    async def test_converse_history_replay_has_no_blank_tool_result_text_blocks(self):
+        """Replaying a session with empty/image-only/None MCP results passes Converse validation."""
+        llm = KAgentBedrockLlm(model="us.anthropic.claude-sonnet-4-20250514-v1:0")
+
+        def strict_converse(**kwargs):
+            for msg in kwargs.get("messages", []):
+                for block in msg.get("content", []):
+                    if "text" in block and not str(block["text"]).strip():
+                        raise ValueError("ValidationException: text field is blank")
+                    if "toolResult" in block:
+                        tr_content = block["toolResult"].get("content", [])
+                        assert tr_content, "toolResult.content must be non-empty"
+                        for tr_block in tr_content:
+                            if "text" in tr_block and not str(tr_block["text"]).strip():
+                                raise ValueError("ValidationException: toolResult text field is blank")
+            return {
+                "output": {"message": {"role": "assistant", "content": [{"text": "done"}]}},
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+            }
+
+        mock_client = mock.MagicMock()
+        mock_client.converse.side_effect = strict_converse
+
+        async def fake_to_thread(fn, **kwargs):
+            return fn(**kwargs)
+
+        def _call(call_id: str, name: str) -> types.Part:
+            part = types.Part.from_function_call(name=name, args={})
+            assert part.function_call is not None
+            part.function_call.id = call_id
+            return part
+
+        def _resp(call_id: str, name: str, response: dict) -> types.Part:
+            part = types.Part.from_function_response(name=name, response=response)
+            assert part.function_response is not None
+            part.function_response.id = call_id
+            return part
+
+        contents = [
+            types.Content(role="user", parts=[types.Part.from_text(text="run tools")]),
+            types.Content(
+                role="model",
+                parts=[
+                    _call("c1", "delete_item"),
+                    _call("c2", "screenshot"),
+                    _call("c3", "weather"),
+                    _call("c4", "void_fn"),
+                    _call("c5", "null_content"),
+                ],
+            ),
+            types.Content(
+                role="user",
+                parts=[
+                    _resp("c1", "delete_item", {"content": []}),
+                    _resp(
+                        "c2",
+                        "screenshot",
+                        {"content": [{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]},
+                    ),
+                    _resp("c3", "weather", {"content": [], "structuredContent": {"temp": 22}}),
+                    _resp("c4", "void_fn", {"result": ""}),
+                    _resp("c5", "null_content", {"content": None}),
+                ],
+            ),
+            types.Content(role="user", parts=[types.Part.from_text(text="follow up")]),
+        ]
+
+        request = mock.MagicMock()
+        request.model = "us.anthropic.claude-sonnet-4-20250514-v1:0"
+        request.contents = contents
+        request.config = None
+
+        with (
+            mock.patch("kagent.adk.models._bedrock._get_bedrock_client", return_value=mock_client),
+            mock.patch("kagent.adk.models._bedrock.asyncio.to_thread", side_effect=fake_to_thread),
+        ):
+            responses = [r async for r in llm.generate_content_async(request)]
+
+        assert len(responses) == 1
+        assert responses[0].error_code is None
+        assert responses[0].content.parts[0].text == "done"
