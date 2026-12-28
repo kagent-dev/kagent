@@ -1674,8 +1674,8 @@ sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.0 h1:NWrO5vJ1Dw7gy
 sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.0/go.mod h1:x/fWe7nc0XDKUqK5XZ5nqmWKdQxvouWB7OmEAsxltiI=
 sigs.k8s.io/controller-runtime v0.25.1-0.20261119155835-be0153ca8953 h1:3j3rz67r1TL1qGhj3Ggqu2nnSHu4L8veMpWb8RYPlcI=
 sigs.k8s.io/controller-runtime v0.25.1-0.20261119155835-be0153ca8953/go.mod h1:+379h8hDyh4bi7ugWDjWMqxLMcJRZHgN1fsJJcxDnE0=
-sigs.k8s.io/controller-runtime/tools/setup-envtest v0.25.3-0.20261012174806-32759fab3119 h1:wJ5yMzSEZGb3+dtD1MvICFbmEzDF8yL9LP/AusUOeg8=
-sigs.k8s.io/controller-runtime/tools/setup-envtest v0.25.3-0.20261012174806-32759fab3119/go.mod h1:q4i4kLTq6J6o29RUAQieHH8LS5knNkpgalnBhvrLp/8=
+sigs.k8s.io/controller-runtime/tools/setup-envtest v0.25.3 h1:6SzrgDmf8YueQ3IbX2cNQsg2Jkmy8FzP9dwWYYE7Vb8=
+sigs.k8s.io/controller-runtime/tools/setup-envtest v0.25.3/go.mod h1:q4i4kLTq6J6o29RUAQieHH8LS5knNkpgalnBhvrLp/8=
 sigs.k8s.io/controller-tools v0.23.0 h1:GFmPTaHSyje/kZv/4XOdR1v3rWz0/OJixwpPnGyV4Sw=
 sigs.k8s.io/controller-tools v0.23.0/go.mod h1:JJRl1h3BoHJWtCVgwGsITk+dusn8LatINcIBhO8aP9A=
 sigs.k8s.io/gateway-api v1.7.0 h1:duVnm7nO6oXfMMUWfcDoBph47CYR/ME3NGxccOVglaY=
