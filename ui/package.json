@@ -64,6 +64,10 @@
     "vite": "^8.3.5",
     "vitest": "^4.1.12"
   },
+  "resolutions": {
+    "minimatch": "^11.0.1",
+    "dompurify": "^3.5.0"
+  },
   "msw": {
     "workerDirectory": [
       "public"
