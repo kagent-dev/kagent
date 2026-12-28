@@ -12,7 +12,7 @@ import type { ApiRequestContext } from "./extensionPoints";
  * gRPC-Web carries metadata as HTTP headers, so setting the header is what puts it
  * in the metadata.
  */
-const SHARE_HEADER = "X-Share-Token";
+export const SHARE_HEADER = "X-Share-Token";
 
 /*
  * AgentInstance sharing.

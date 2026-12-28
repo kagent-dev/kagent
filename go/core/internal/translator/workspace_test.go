@@ -56,12 +56,14 @@ func TestWorkspaceSelectionAndPreparationAccess(t *testing.T) {
 					}
 					objects := []any{model, template, harness, modelSecret}
 					wantURL := agent.Spec.Workspace.Repositories[0].URL
+					var wantDepth *int32
 					switch selection {
 					case "referenced", "inline":
 						objects = append(objects, secret)
 					case "public":
-						wantURL = "https://git.example.com/other/repo.git"
-						agent.Spec.Workspace = &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{URL: wantURL, Ref: "release"}}}
+						// An explicit zero must stay distinct from an omitted depth.
+						wantURL, wantDepth = "https://git.example.com/other/repo.git", new(int32(0))
+						agent.Spec.Workspace = &v1alpha3.WorkspaceSpec{Repositories: []v1alpha3.GitWorkspaceSource{{URL: wantURL, Ref: "release", Depth: wantDepth}}}
 					case "omitted":
 						wantURL = ""
 						agent.Spec.Workspace = nil
@@ -81,6 +83,11 @@ func TestWorkspaceSelectionAndPreparationAccess(t *testing.T) {
 					}
 					require.NoError(t, json.Unmarshal(result.ConfigJSON, &compiled))
 					require.Equal(t, wantURL, compiled.Workspace.GetUrl())
+					var gotDepth *int32
+					if compiled.Workspace != nil {
+						gotDepth = compiled.Workspace.Depth
+					}
+					require.Equal(t, wantDepth, gotDepth)
 					require.NotContains(t, result.EgressDestinations, "https://github.com:443")
 					for _, credential := range result.Credentials {
 						require.NotEqual(t, "https://github.com:443", credential.Origin)
@@ -151,6 +158,12 @@ func TestWorkspaceRevisionIdentity(t *testing.T) {
 	agent.Spec.Workspace.Repositories[0].CredentialRef.Key = "other"
 	secret.Data["other"] = secret.Data["authorization"]
 	require.NotEqual(t, pinned, compile(), "the reference, not its value, is immutable input")
+	omitted := compile()
+	agent.Spec.Workspace.Repositories[0].Depth = new(int32(0))
+	fullHistory := compile()
+	require.NotEqual(t, omitted, fullHistory, "an explicit zero depth is not an omitted depth")
+	agent.Spec.Workspace.Repositories[0].Depth = new(int32(1))
+	require.NotEqual(t, fullHistory, compile())
 }
 
 func TestAgentsChooseRepositoriesIndependentlyOfTemplate(t *testing.T) {

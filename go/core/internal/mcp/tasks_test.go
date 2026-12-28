@@ -608,16 +608,28 @@ func (*fakeSessionStore) UpdateSessionName(context.Context, string, string, stri
 	return nil, database.ErrNotFound
 }
 
-func (*fakeSessionStore) CreateSessionShare(context.Context, *apiv1.SessionShare, []byte, string) (*apiv1.SessionShare, error) {
+func (*fakeSessionStore) CreateSessionShare(context.Context, *apiv1.SessionShare, string, []byte, string, string) (*apiv1.SessionShare, error) {
 	return nil, database.ErrNotFound
 }
 
-func (*fakeSessionStore) ListSessionShares(context.Context, string, string, string, int) ([]*apiv1.SessionShare, error) {
+func (*fakeSessionStore) GetSessionShare(context.Context, string, string) (*apiv1.SessionShare, error) {
+	return nil, database.ErrNotFound
+}
+
+func (*fakeSessionStore) UpdateSessionShare(context.Context, string, string, database.SessionShareChange) (*apiv1.SessionShare, error) {
+	return nil, database.ErrNotFound
+}
+
+func (*fakeSessionStore) ListSessionShares(context.Context, string, string) ([]*apiv1.SessionShare, error) {
 	return nil, nil
 }
 
 func (*fakeSessionStore) DeleteSessionShare(context.Context, string, string) error {
 	return nil
+}
+
+func (*fakeSessionStore) SessionShareHead(context.Context, string, string) (string, error) {
+	return "", database.ErrNotFound
 }
 
 type fakeSessionWorkflow struct{}

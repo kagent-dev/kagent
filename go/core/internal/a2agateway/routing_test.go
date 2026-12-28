@@ -162,10 +162,12 @@ func TestInitialStreamingRetrySubscribesWithoutRedispatch(t *testing.T) {
 func TestListWithoutContextRestrictsShareToOneConversation(t *testing.T) {
 	store := &gatewayTestStore{session: gatewayTestSession()}
 	gateway := newTestGateway(store, &gatewayTestAuthorizer{}, &gatewayTestDialer{}, "")
-	ctx := auth.ShareContextTo(gatewayTestContext(), &auth.ShareContext{SessionID: gatewayTestID, UserID: "alice"})
+	ctx := auth.ShareContextTo(gatewayTestContext(), &auth.ShareContext{SessionID: gatewayTestID, UserID: "alice", HistoryID: gatewayTestShareHistoryID})
 	_, err := gateway.ListTasks(ctx, &a2a.ListTasksRequest{Tenant: gatewayTestAgent})
 	require.NoError(t, err)
-	require.Equal(t, []string{gatewayTestID}, store.listedIDs)
+	require.Equal(t, gatewayTestID, store.id, "the share is checked against its own Session")
+	require.Equal(t, gatewayTestShareHistoryID, store.shareHistoryID)
+	require.Nil(t, store.listedIDs, "a share's holder reads no live conversation")
 }
 
 func TestSendRecoveryDisabled(t *testing.T) {

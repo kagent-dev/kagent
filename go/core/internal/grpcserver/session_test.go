@@ -144,7 +144,8 @@ func TestSessionPermissionsAndOwnershipThroughGeneratedClient(t *testing.T) {
 
 	shared, err := client.GetSession(caller("bob", true), &apiv1.GetSessionRequest{SessionId: aliceID})
 	require.NoError(t, err)
-	require.Equal(t, "alice", shared.GetSession().Creator)
+	require.Equal(t, aliceID, shared.GetSession().GetId())
+	require.Empty(t, shared.GetSession().GetCreator(), "a share shows the conversation, not its owner's record of it")
 	before = store.reads.Load()
 	_, err = client.GetSession(caller("blocked", true), &apiv1.GetSessionRequest{SessionId: aliceID})
 	assertGRPCCode(t, err, codes.PermissionDenied)

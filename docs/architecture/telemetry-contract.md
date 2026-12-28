@@ -11,7 +11,7 @@ This page lists what the [registry](../../telemetry/registry) defines.
 | --- | --- | --- | --- |
 | `kagent.capture.input_truncated` | boolean |  | Whether the captured input messages or tool arguments were shortened to the capture budget. |
 | `kagent.capture.output_truncated` | boolean |  | Whether the captured output messages or tool result were shortened to the capture budget. |
-| `kagent.gc.stage` | enum | `discovery`, `collection` | The stage of a runtime revision garbage collection attempt. |
+| `kagent.gc.stage` | enum | `discovery`, `collection` | The stage of a garbage collection attempt. |
 | `kagent.genai.producer` | enum | `runtime` | The component that writes the GenAI model and tool spans of an agent. Set on the resource of a native harness process. With the value `runtime`, the kagent harness runtime writes the model and tool spans of this process. Its native spans repeat the same calls, so the reference collector removes their GenAI operation, model, finish reason and token usage attributes. Each call is then counted once. A standalone Claude request keeps them, since the runtime writes no span for it. Absent when the image writes its own native GenAI spans. |
 | `kagent.inference.request_id` | string |  | The provider's request ID of a model call. Lets a backend join the call with the provider's logs. Claude only. A call canceled early can lack it. |
 | `kagent.inference.retry.count` | int |  | How many times the harness retried a model call after a transient error. Set only when the call was retried. The chat span covers all attempts. Codex counts its reported retries, not the HTTP retries inside each one. Over a WebSocket, Codex does not report its first retry. Claude also counts a new stream that replaces one cut off mid-response. |
@@ -25,6 +25,22 @@ This page lists what the [registry](../../telemetry/registry) defines.
 | `kagent.worker.trigger` | enum | `signal`, `recovery`, `startup`, `retry`, `backlog` | What prompted a work claim, either initial discovery or continued backlog processing. |
 
 ## Metrics
+
+### `kagent.checkpoint.gc.duration`
+
+Instrument: histogram. Unit: `s`. Duration of a deleted checkpoint cleanup attempt. Records each discovery page and each collection attempt, including the Substrate tag read and deletion and the database deletion. Parent cancellation is excluded; an operation deadline while the parent remains active is recorded as a failure. Explicit bucket boundaries in seconds are 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, and 60.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
+| `error.type` | conditionally required: The attempt failed. | The gRPC status code name of the failure, or `_OTHER` when it has none. Absent on success. Never raw error text or checkpoint, tag, UID, or namespace identity. |
+| `kagent.gc.stage` | required |  |
+
+### `kagent.checkpoint.gc.pending`
+
+Instrument: gauge. Unit: `{checkpoint}`. Number of deleted checkpoints still awaiting cleanup after the last completed pass. An observable integer gauge over a cached count, without collection-time database or network access. Counts checkpoints no fork starts from whose snapshot tag or record a pass failed to remove; a checkpoint a fork still starts from is not counted. Absent before the first completed pass and while inactive; zero means the pass removed everything it found. A pass whose discovery fails retains the previous count.
+
+| Attribute | Requirement | Note |
+| --- | --- | --- |
 
 ### `gen_ai.client.inference.duration`
 

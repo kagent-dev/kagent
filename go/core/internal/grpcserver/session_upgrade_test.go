@@ -40,6 +40,7 @@ func (w *upgradeTestWorkflow) Upgrade(_ context.Context, session *apiv1.Session)
 
 type upgradeGRPCFixture struct {
 	client   apiv1.SessionServiceClient
+	store    *database.Client
 	workflow *upgradeTestWorkflow
 	session  *apiv1.Session
 	owner    context.Context
@@ -71,7 +72,7 @@ func newUpgradeGRPCFixture(t *testing.T) *upgradeGRPCFixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
 	return &upgradeGRPCFixture{
-		client: apiv1.NewSessionServiceClient(connection), workflow: workflow, session: createTaskStoreSession(t, store),
+		client: apiv1.NewSessionServiceClient(connection), store: store, workflow: workflow, session: createTaskStoreSession(t, store),
 		owner:   metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "alice")),
 		visitor: metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "bob")),
 	}
@@ -102,6 +103,7 @@ func TestUpgradeSessionThroughGRPC(t *testing.T) {
 
 	t.Run("Given a read-only share of the Session, when its holder requests an upgrade, assert that permission is denied and nothing is upgraded", func(t *testing.T) {
 		fixture := newUpgradeGRPCFixture(t)
+		finishTaskStoreTurn(t, fixture.store, fixture.session)
 		share, err := fixture.client.CreateSessionShare(fixture.owner, &apiv1.CreateSessionShareRequest{SessionId: fixture.session.Id})
 		require.NoError(t, err)
 		readOnly := metadata.AppendToOutgoingContext(fixture.visitor, "x-share-token", share.Token)

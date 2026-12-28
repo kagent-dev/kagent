@@ -73,6 +73,7 @@ import (
 	"github.com/kagent-dev/kagent/go/core/internal/substrate"
 	"github.com/kagent-dev/kagent/go/core/internal/version"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth/providers"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
 	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
@@ -90,7 +91,7 @@ import (
 // every service that takes one — so a library consumer cannot narrow where
 // its own policy applies.
 type Options struct {
-	// Authenticator identifies the caller. Nil selects InsecureAuthenticator,
+	// Authenticator identifies the caller. Nil selects providers.NewInsecure,
 	// which admits every request.
 	Authenticator auth.AuthProvider
 	// Authorizer decides what an identified caller may do and which collection
@@ -143,7 +144,7 @@ type Options struct {
 func (o Options) resolve() (auth.AuthProvider, auth.CollectionAuthorizer) {
 	authenticator := o.Authenticator
 	if authenticator == nil {
-		authenticator = &authimpl.InsecureAuthenticator{}
+		authenticator = providers.NewInsecure()
 	}
 	authorizer := o.Authorizer
 	if authorizer == nil {
@@ -410,8 +411,16 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 			return fmt.Errorf("register session crash sweeper: %w", err)
 		}
 	}
-	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionOptions...)
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
+	sessionOptions = append(sessionOptions, sessionsvc.WithShareSnapshots(checkpoints))
+	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionOptions...)
+	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, otel.GetMeterProvider())
+	if err != nil {
+		return err
+	}
+	if err := manager.Add(checkpointCleanup); err != nil {
+		return fmt.Errorf("register checkpoint cleanup worker: %w", err)
+	}
 	gatewayDialer, err := a2agateway.NewRuntimeDialer(
 		cfg.GetSubstrate(),
 		authenticator,

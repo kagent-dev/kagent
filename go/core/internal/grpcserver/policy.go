@@ -90,6 +90,7 @@ func DefaultMethodPolicies() MethodPolicies {
 	policies[apiv1.SessionService_UpgradeSession_FullMethodName] = auth.AccessUpdate
 	policies[apiv1.SessionService_DeleteSession_FullMethodName] = auth.AccessDelete
 	policies[apiv1.SessionService_CreateSessionShare_FullMethodName] = auth.AccessCreate
+	policies[apiv1.SessionService_UpdateSessionShare_FullMethodName] = auth.AccessUpdate
 	policies[apiv1.SessionService_ListSessionShares_FullMethodName] = auth.AccessRead
 	policies[apiv1.SessionService_RevokeSessionShare_FullMethodName] = auth.AccessDelete
 	policies[apiv1.CheckpointService_CreateCheckpoint_FullMethodName] = auth.AccessCreate

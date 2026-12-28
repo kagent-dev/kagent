@@ -2,6 +2,7 @@ package grpcserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"iter"
@@ -731,6 +732,20 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 
 // Create through the lifecycle store so the fixture exercises the same resource
 // pins, authority and actor identity invariants as a real runtime session.
+// finishTaskStoreTurn gives session one finished turn, which is what sharing
+// it needs.
+func finishTaskStoreTurn(t *testing.T, store *database.Client, session *apiv1.Session) {
+	t.Helper()
+	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("earlier input"))
+	message.ContextID = session.ContextId
+	task := a2a.NewSubmittedTask(message, message)
+	task.Status.State = a2a.TaskStateCompleted
+	hash := sha256.Sum256([]byte(task.ID))
+	version, err := store.CreateRuntimeTask(t.Context(), session.Id, hash[:], task, "")
+	require.NoError(t, err)
+	require.NoError(t, store.SettleSessionTask(t.Context(), session.Id, string(task.ID), version))
+}
+
 func createTaskStoreSession(t *testing.T, store *database.Client) *apiv1.Session {
 	t.Helper()
 	revision := database.RuntimeRevision{Namespace: "team-a", AgentName: "assistant", AgentUID: "template-uid", Revision: "revision-1",

@@ -57,6 +57,7 @@ type gatewayTestStore struct {
 	reserveErr       error
 	initialID        string
 	listedIDs        []string
+	shareHistoryID   string
 	revoked          bool
 	queuedResumes    []string
 	onRevoke         func()
@@ -156,6 +157,19 @@ func (s *gatewayTestStore) GetSessionTask(_ context.Context, _ string, taskID st
 		return nil, database.ErrNotFound
 	}
 	return s.task, nil
+}
+
+// A share's holder reads the share's copy of the conversation, addressed by
+// its history and never by the live Session.
+func (s *gatewayTestStore) GetSessionShareTask(ctx context.Context, historyID, taskID string, historyLength *int) (*a2atype.Task, error) {
+	s.shareHistoryID = historyID
+	return s.GetSessionTask(ctx, "", taskID, historyLength)
+}
+
+func (s *gatewayTestStore) ListSessionShareTasks(_ context.Context, historyID, _ string, _ a2atype.TaskState, _ *time.Time, _ int, historyLength *int) ([]*a2atype.Task, int, error) {
+	s.shareHistoryID = historyID
+	s.historyLength = historyLength
+	return s.tasks, s.total, s.taskErr
 }
 
 func (s *gatewayTestStore) ListAgentTasks(_ context.Context, ids []string, _ string, _ a2atype.TaskState, _ *time.Time, _ int, historyLength *int) ([]*a2atype.Task, int, error) {
@@ -600,6 +614,9 @@ func TestGatewayBuildsAgentCardFromAgentRevision(t *testing.T) {
 
 // A share selects its stored owner only after the recipient passes policy checks.
 // A token for another Session must fail even when ordinary policy permits access.
+// gatewayTestShareHistoryID names a share's copy of the test conversation.
+const gatewayTestShareHistoryID = "55555555-5555-4555-8555-555555555555"
+
 func TestGatewayHonoursSessionShare(t *testing.T) {
 	session := gatewayTestSession()
 	store := &gatewayTestStore{session: session}
@@ -612,6 +629,7 @@ func TestGatewayHonoursSessionShare(t *testing.T) {
 		Token:     "share",
 		UserID:    "the-owner",
 		SessionID: session.GetId(),
+		HistoryID: gatewayTestShareHistoryID,
 	})
 	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs())
 
@@ -622,6 +640,10 @@ func TestGatewayHonoursSessionShare(t *testing.T) {
 	// its creator.
 	if store.userID != "the-owner" {
 		t.Fatalf("session read as %q, want the share's owner", store.userID)
+	}
+	// And from the share's copy: the live conversation has moved on since.
+	if store.shareHistoryID != gatewayTestShareHistoryID || store.listedIDs != nil {
+		t.Fatalf("tasks read from history %q and sessions %v, want only the share's copy", store.shareHistoryID, store.listedIDs)
 	}
 	if authorizer.principal.ID != (gatewayTestAuthSession{}).Principal().ID {
 		t.Fatal("policy did not use the authenticated recipient")
