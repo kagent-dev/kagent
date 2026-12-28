@@ -20,6 +20,7 @@ export const EXTENSION_POINT_IDS = [
   "app_agents_agentConversation_agentConversationMessage_additionalActionsButton",
   "app_agents_agentConversation_snapshotDetails_footer",
   "app_agents_agentConversation_snapshotDivider_actions",
+  "app_agents_agentConversation_conversationDetails_sections",
   "app_agents_agentRail_conversationRow_menuItems",
   "app_agents_agentRail_conversationRow_marker",
   "app_agents_agentRail_gutter_actions",
@@ -77,6 +78,8 @@ type ExtensionPointPropsMap = PropsFor<{
    */
   app_agents_agentConversation_snapshotDetails_footer: SnapshotDetailsContext;
   app_agents_agentConversation_snapshotDivider_actions: SnapshotDetailsContext;
+  /** Below the record's fields in the conversation details dialog. */
+  app_agents_agentConversation_conversationDetails_sections: ConversationDetailsContext;
   /*
    * The two rail-row points below take the same context — the conversation the row is
    * for — because they are one affordance in two places: an entry in the row's menu,
@@ -141,6 +144,19 @@ export type SnapshotDetailsContext = {
   label: string;
 };
 
+/**
+ * What a section in the conversation details dialog is told about the conversation.
+ *
+ * Structural, as `AgentRailConversationRowContext` is and for the same reason.
+ */
+export type ConversationDetailsContext = {
+  instanceId: string;
+  /** The Agent it was created from, as `namespace/name`. Absent when the record names none. */
+  agent?: string;
+  /** The digest of the revision it runs. */
+  preparedRevision?: string;
+};
+
 /** The empty context, for points that pass nothing to their component. */
 export type NoSlotContext = Record<never, never>;
 
@@ -179,6 +195,7 @@ export const EXTENSION_POINT_RENDER_MODE: Record<
   app_agents_agentConversation_agentConversationMessage_additionalActionsButton: "inline",
   app_agents_agentConversation_snapshotDetails_footer: "inline",
   app_agents_agentConversation_snapshotDivider_actions: "inline",
+  app_agents_agentConversation_conversationDetails_sections: "inline",
   app_agents_agentRail_conversationRow_menuItems: "inline",
   app_agents_agentRail_conversationRow_marker: "inline",
   app_agents_agentRail_gutter_actions: "inline",

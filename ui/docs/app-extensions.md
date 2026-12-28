@@ -279,6 +279,7 @@ point lives.
 | `app_agents_agentConversation_agentConversationMessage_additionalActionsButton` | `{ messageId: string; role: "user" \| "agent"; text: string }` |
 | `app_agents_agentConversation_snapshotDetails_footer` | `{ snapshotId: string; instanceId: string; label: string }` |
 | `app_agents_agentConversation_snapshotDivider_actions` | `{ snapshotId: string; instanceId: string; label: string }` |
+| `app_agents_agentConversation_conversationDetails_sections` | `{ instanceId: string; agent?: string; preparedRevision?: string }` |
 | `app_dashboard_dashboardOverview_summaryGrid_leadingCard` | none |
 
 A run of back-to-back tool-only messages renders as one message, so the per-message point gets the run's first message id.
