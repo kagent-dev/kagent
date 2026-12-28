@@ -2,6 +2,7 @@ package grpcserver
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,6 +222,37 @@ func TestTaskUpdateRequestValidation(t *testing.T) {
 
 			err := validator.Validate(request)
 
+			if (err == nil) != test.valid {
+				t.Fatalf("Validate() error = %v, valid = %t", err, test.valid)
+			}
+		})
+	}
+}
+
+func TestFeedbackRequestValidation(t *testing.T) {
+	validator, err := protovalidate.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := "11111111-1111-4111-8111-111111111111"
+	for _, test := range []struct {
+		name    string
+		request proto.Message
+		valid   bool
+	}{
+		{"session rating", &apiv1.CreateFeedbackRequest{SessionId: session, Rating: apiv1.FeedbackRating_FEEDBACK_RATING_POSITIVE}, true},
+		{"task rating with comment", &apiv1.CreateFeedbackRequest{SessionId: session, TaskId: "task", Rating: apiv1.FeedbackRating_FEEDBACK_RATING_NEGATIVE, Comment: strings.Repeat("é", 2000)}, true},
+		{"unspecified rating", &apiv1.CreateFeedbackRequest{SessionId: session}, false},
+		{"unknown rating", &apiv1.CreateFeedbackRequest{SessionId: session, Rating: apiv1.FeedbackRating(9)}, false},
+		{"comment too long", &apiv1.CreateFeedbackRequest{SessionId: session, Rating: apiv1.FeedbackRating_FEEDBACK_RATING_POSITIVE, Comment: strings.Repeat("x", 2001)}, false},
+		{"task id too long", &apiv1.CreateFeedbackRequest{SessionId: session, TaskId: strings.Repeat("t", 257), Rating: apiv1.FeedbackRating_FEEDBACK_RATING_POSITIVE}, false},
+		{"invalid create session id", &apiv1.CreateFeedbackRequest{SessionId: "invalid", Rating: apiv1.FeedbackRating_FEEDBACK_RATING_POSITIVE}, false},
+		{"invalid list session id", &apiv1.ListFeedbackRequest{SessionId: "invalid"}, false},
+		{"list page above maximum", &apiv1.ListFeedbackRequest{SessionId: session, Page: &apiv1.PageRequest{Limit: 101}}, false},
+		{"invalid delete id", &apiv1.DeleteFeedbackRequest{FeedbackId: "invalid"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validator.Validate(test.request)
 			if (err == nil) != test.valid {
 				t.Fatalf("Validate() error = %v, valid = %t", err, test.valid)
 			}

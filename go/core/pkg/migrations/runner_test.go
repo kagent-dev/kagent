@@ -338,7 +338,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6, 7, 8)
+			expected = append(expected, 2, 3, 4, 5, 6, 7, 8, 9)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -387,6 +387,10 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
         INSERT INTO sandbox (id, namespace, sandbox_template_name, revision_receipt, request_hash, expires_at, data)
         SELECT id, 'default', 'scratch', 'revision', $2, NOW() + interval '1 hour', $3 FROM created`, sandboxID, make([]byte, 32), []byte{})
 	execSQL(t, dsn, "INSERT INTO session_task (history_id, id, state, data) VALUES ($1, 'task', 'TASK_STATE_INPUT_REQUIRED', $2)", historyID, []byte{})
+	// Given all built-in migrations, when rating a Session and its task, assert that both targets are stored.
+	execSQL(t, dsn, `INSERT INTO session_feedback (id, history_id, task_id, user_id, rating)
+        VALUES ('00000000-0000-0000-0000-000000000006', $1, NULL, 'user', 'FEEDBACK_RATING_POSITIVE'),
+               ('00000000-0000-0000-0000-000000000007', $1, 'task', 'user', 'FEEDBACK_RATING_NEGATIVE')`, historyID)
 	scheduleID := "00000000-0000-0000-0000-000000000003"
 	executionID := "00000000-0000-0000-0000-000000000004"
 	execSQL(t, dsn, `INSERT INTO scheduled_run (id, creator, request_id, request_hash, data)
@@ -407,6 +411,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	// When rolling migrations down, assert that the new table is removed.
 	if testTableExists(t, dsn, "push_signing_state") {
 		t.Fatal("push signing state survived down migration")
+	}
+	if testTableExists(t, dsn, "session_feedback") {
+		t.Fatal("session feedback survived down migration")
 	}
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("second RunUp: %v", err)
