@@ -30,6 +30,7 @@ func TestConfigFileAndFlagPrecedence(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`connection:
   namespace: file-ns
   userId: file-user
+  tunnelUrl: https://file.example:8445
   timeout: 12s
   caFile: ca.pem
   verbose: true
@@ -51,6 +52,7 @@ install:
 	require.NoError(t, protojson.Unmarshal([]byte(output), cfg))
 	require.Equal(t, "flag-ns", cfg.GetConnection().GetNamespace())
 	require.Equal(t, "file-user", cfg.GetConnection().GetUserId())
+	require.Equal(t, "https://file.example:8445", cfg.GetConnection().GetTunnelUrl())
 	require.Zero(t, cfg.GetConnection().GetTimeout().AsDuration())
 	require.False(t, cfg.GetConnection().GetVerbose())
 	require.Equal(t, filepath.Join(dir, "ca.pem"), cfg.GetConnection().GetCaFile())

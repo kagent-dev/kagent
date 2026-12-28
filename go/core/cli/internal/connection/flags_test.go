@@ -25,6 +25,7 @@ func TestOptionsFromCommandReadsInheritedFlags(t *testing.T) {
 		"child",
 		"--api-url", "https://api.example.test",
 		"--gateway-url", "https://gateway.example.test",
+		"--tunnel-url", "https://tunnel.example.test",
 		"--ca-file", "/tmp/ca.pem",
 		"--server-name", "api.example.test",
 		"--namespace", "agents",
@@ -37,6 +38,7 @@ func TestOptionsFromCommandReadsInheritedFlags(t *testing.T) {
 	assert.Equal(t, Options{
 		APIURL:     "https://api.example.test",
 		GatewayURL: "https://gateway.example.test",
+		TunnelURL:  "https://tunnel.example.test",
 		CAFile:     "/tmp/ca.pem",
 		ServerName: "api.example.test",
 		Namespace:  "agents",

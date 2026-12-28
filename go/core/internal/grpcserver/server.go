@@ -90,8 +90,11 @@ type Config struct {
 	Listener         net.Listener
 	// TLSListener replaces listening on TLSBindAddress. TLS is still terminated
 	// by the server with the configured key pair.
-	TLSListener net.Listener
-	HTTPHandler http.Handler
+	TLSListener          net.Listener
+	HTTPHandler          http.Handler
+	TunnelHandler        http.Handler
+	TunnelBindAddress    string
+	TunnelTLSBindAddress string
 }
 
 type Server struct {
@@ -149,6 +152,15 @@ func New(config Config) (*Server, error) {
 	}
 	if tlsConfig == nil && (config.TLSBindAddress != "" || config.TLSListener != nil) {
 		return nil, errors.New("gRPC TLS certificate and key files are required with a TLS bind address")
+	}
+	if config.TunnelTLSBindAddress != "" && tlsConfig == nil {
+		return nil, errors.New("TLS certificate and key files are required with a tunnel TLS bind address")
+	}
+	if config.TunnelHandler != nil && config.TunnelBindAddress == "" {
+		return nil, errors.New("a tunnel bind address is required with a tunnel handler")
+	}
+	if config.TunnelTLSBindAddress != "" && config.TunnelHandler == nil {
+		return nil, errors.New("a tunnel handler is required with a tunnel TLS bind address")
 	}
 
 	grpcServer := grpc.NewServer(serverOptions...)
@@ -258,7 +270,7 @@ func (s *Server) listen() (_ []servingListener, err error) {
 			}
 		}
 	}()
-	add := func(listener net.Listener, address string, tlsConfig *tls.Config) error {
+	add := func(listener net.Listener, address string, tlsConfig *tls.Config, handler http.Handler) error {
 		if listener == nil {
 			var err error
 			if listener, err = net.Listen("tcp", address); err != nil {
@@ -274,7 +286,7 @@ func (s *Server) listen() (_ []servingListener, err error) {
 			listener = tls.NewListener(listener, tlsConfig)
 		}
 		server := &http.Server{
-			Handler:   s.HandlerOr(s.config.HTTPHandler),
+			Handler:   handler,
 			TLSConfig: tlsConfig,
 			Protocols: protocols,
 		}
@@ -286,12 +298,22 @@ func (s *Server) listen() (_ []servingListener, err error) {
 		servers = append(servers, servingListener{listener: listener, server: server})
 		return nil
 	}
-	if err := add(s.config.Listener, s.config.BindAddress, nil); err != nil {
+	if err := add(s.config.Listener, s.config.BindAddress, nil, s.HandlerOr(s.config.HTTPHandler)); err != nil {
 		return nil, err
 	}
 	if s.tlsConfig != nil {
-		if err := add(s.config.TLSListener, s.config.TLSBindAddress, s.tlsConfig); err != nil {
+		if err := add(s.config.TLSListener, s.config.TLSBindAddress, s.tlsConfig, s.HandlerOr(s.config.HTTPHandler)); err != nil {
 			return nil, err
+		}
+	}
+	if s.config.TunnelHandler != nil {
+		if err := add(nil, s.config.TunnelBindAddress, nil, s.config.TunnelHandler); err != nil {
+			return nil, err
+		}
+		if s.config.TunnelTLSBindAddress != "" {
+			if err := add(nil, s.config.TunnelTLSBindAddress, s.tlsConfig, s.config.TunnelHandler); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return servers, nil

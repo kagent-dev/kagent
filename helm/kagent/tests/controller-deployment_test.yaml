@@ -422,7 +422,7 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.template.spec.containers[0].ports
-          count: 2
+          count: 4
       - notContains:
           path: spec.template.spec.containers[0].ports
           content:

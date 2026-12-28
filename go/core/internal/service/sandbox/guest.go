@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -65,7 +66,37 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
 	return metadata.NewOutgoingContext(ctx, md), nil
 }
 
-func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (context.Context, context.CancelFunc, error) {
+// ErrSandboxNotReady and ErrSandboxGone distinguish why a sandbox cannot serve
+// runtime traffic. Both wrap database.ErrFailedPrecondition.
+var (
+	ErrSandboxNotReady = fmt.Errorf("sandbox is not ready: %w", database.ErrFailedPrecondition)
+	ErrSandboxGone     = fmt.Errorf("sandbox has expired or was deleted: %w", database.ErrFailedPrecondition)
+)
+
+// TunnelTarget identifies the Actor behind a sandbox tunnel.
+type TunnelTarget struct {
+	Atespace  string
+	Actor     string
+	ExpiresAt time.Time
+}
+
+// ResolveTunnel authorizes application access to a running sandbox and
+// returns the Actor that serves it.
+func (s *Service) ResolveTunnel(ctx context.Context, id string) (TunnelTarget, error) {
+	instance, revision, err := s.runningSandbox(ctx, id, auth.VerbUpdate)
+	if err != nil {
+		return TunnelTarget{}, err
+	}
+	return TunnelTarget{
+		Atespace:  revision.ActorTemplateAtespace,
+		Actor:     substrate.ActorName(instance.Id),
+		ExpiresAt: instance.ExpiresAt.AsTime(),
+	}, nil
+}
+
+// runningSandbox authorizes verb on a READY, unexpired sandbox and resolves the
+// revision that locates its Actor.
+func (s *Service) runningSandbox(ctx context.Context, id string, verb auth.Verb) (*apiv1.Sandbox, *database.SandboxRevision, error) {
 	if err := uuid.Validate(id); err != nil {
 		return nil, nil, serviceerrors.NewInvalidArgument("Sandbox ID must be a UUID", err)
 	}
@@ -73,12 +104,33 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
 	if err != nil {
 		return nil, nil, err
 	}
-	if instance.State != apiv1.RuntimeState_RUNTIME_STATE_READY || !time.Now().Before(instance.ExpiresAt.AsTime()) {
-		return nil, nil, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", database.ErrFailedPrecondition)
+	if err := runtimeAvailability(instance, time.Now()); err != nil {
+		return nil, nil, serviceerrors.NewFailedPrecondition("Sandbox is not ready or has expired", err)
 	}
 	revision, err := s.config.Store.GetSandboxRevision(ctx, instance.PreparedRevision)
 	if err != nil {
 		return nil, nil, serviceerrors.NewUnavailable("Cannot resolve sandbox runtime", err)
+	}
+	return instance, revision, nil
+}
+
+func runtimeAvailability(instance *apiv1.Sandbox, now time.Time) error {
+	switch {
+	case !now.Before(instance.ExpiresAt.AsTime()),
+		instance.State == apiv1.RuntimeState_RUNTIME_STATE_DELETING,
+		instance.State == apiv1.RuntimeState_RUNTIME_STATE_DELETED:
+		return ErrSandboxGone
+	case instance.State != apiv1.RuntimeState_RUNTIME_STATE_READY:
+		return ErrSandboxNotReady
+	default:
+		return nil
+	}
+}
+
+func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (context.Context, context.CancelFunc, error) {
+	instance, revision, err := s.runningSandbox(ctx, id, verb)
+	if err != nil {
+		return nil, nil, err
 	}
 	guestCtx, err := s.config.Guests.context(ctx, instance, revision)
 	if err != nil {

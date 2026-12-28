@@ -53,6 +53,10 @@ message ConnectionConfig {
   string ca_file = 6;
   string server_name = 7;
   bool verbose = 8;
+  optional string tunnel_url = 9 [(buf.validate.field).string = {
+    uri: true
+    pattern: "^https?://[^/?#]+"
+  }];
 }
 
 message OutputConfig {
@@ -156,6 +160,10 @@ message ControllerServerConfig {
   // Serves the same API over TLS on a second listener. The plaintext listener
   // on bind_address keeps serving.
   ControllerServerTLSConfig tls = 4;
+  // Separate listener for sandbox application tunnels.
+  optional string tunnel_bind_address = 5 [(buf.validate.field).string.min_len = 1];
+  // Optional TLS tunnel listener using the certificate and key from tls.
+  string tunnel_tls_bind_address = 6;
 }
 
 message ControllerServerTLSConfig {
@@ -248,6 +256,13 @@ message SubstrateConfig {
   optional string actor_jwt_issuer = 5 [(buf.validate.field).string = {
     uri: true
     pattern: "^https://[^/?#]+"
+  }];
+  // The router's CONNECT listener for sandbox tunnels. https uses the same
+  // ca_file and client_cert_file mTLS as router_url; http is plaintext h2c for
+  // development only.
+  optional string router_connect_url = 6 [(buf.validate.field).string = {
+    uri: true
+    pattern: "^https?://[^/?#]+"
   }];
 }
 

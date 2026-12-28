@@ -68,7 +68,7 @@ func initialize(cmd *cobra.Command) error {
 	shared.ResolveCLIPaths(cfg, path)
 	// Resolve paths before flags: flag paths are relative to the working directory.
 	strings := map[string]*string{
-		"api-url": cfg.Connection.ApiUrl, "gateway-url": cfg.Connection.GatewayUrl,
+		"api-url": cfg.Connection.ApiUrl, "gateway-url": cfg.Connection.GatewayUrl, "tunnel-url": cfg.Connection.TunnelUrl,
 		"namespace": cfg.Connection.Namespace, "user-id": cfg.Connection.UserId,
 		"ca-file": &cfg.Connection.CaFile, "server-name": &cfg.Connection.ServerName,
 		"output-format": cfg.Output.Format, "log-level": cfg.Logging.Level,

@@ -21,7 +21,7 @@ import (
 // NewCmd constructs commands using the CLI's shared API connection and identity.
 func NewCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "sandbox", Short: "Run commands and transfer files in standalone sandboxes"}
-	cmd.AddCommand(newTemplatesCmd(), newCreateCmd(), newListCmd(), newExecCmd(), newWaitCmd(), newProcessCmd(), newKillCmd(), newUploadCmd(), newDownloadCmd())
+	cmd.AddCommand(newTemplatesCmd(), newCreateCmd(), newListCmd(), newExecCmd(), newWaitCmd(), newProcessCmd(), newKillCmd(), newUploadCmd(), newDownloadCmd(), newProxyCmd())
 	for _, action := range []string{"get", "suspend", "resume", "delete"} {
 		cmd.AddCommand(newLifecycleCmd(action))
 	}

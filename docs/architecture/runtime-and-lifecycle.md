@@ -617,6 +617,9 @@ sequenceDiagram
   the same CA bundle and rotating controller client certificate as ate-api.
   Substrate's router must allow the controller's SPIFFE identity; the installer
   configures this for both A2A and sandbox guest access.
+- Sandbox tunnels use the router's CONNECT listener, which defaults to
+  `https://atenet-router.ate-system.svc:8444` with the same mTLS. It does not
+  negotiate ALPN, so the gateway speaks HTTP/2 with prior knowledge over TLS.
 
 Clients never receive Actor addresses. The gateway derives and dials them through
 the private atenetwork router.

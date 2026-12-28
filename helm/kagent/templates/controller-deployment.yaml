@@ -181,6 +181,12 @@ spec:
             - name: https
               containerPort: {{ .Values.controller.tls.port }}
               protocol: TCP
+            - name: tunnel
+              containerPort: {{ .Values.controller.tunnel.port }}
+              protocol: TCP
+            - name: tunnel-tls
+              containerPort: {{ .Values.controller.tunnel.tlsPort }}
+              protocol: TCP
             {{- if include "kagent.controller.metricsEnabled" . }}
             - name: metrics
               containerPort: {{ include "kagent.controller.metricsPort" . | int }}

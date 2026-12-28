@@ -236,6 +236,20 @@ func TestSandboxCLICreateRetainsRequestIdentity(t *testing.T) {
 	}
 }
 
+func TestSandboxCLIProxyPreflight(t *testing.T) {
+	t.Run("Given an API that cannot find the sandbox, when proxy starts, assert that it fails before listening", func(t *testing.T) {
+		_, endpoint := newSandboxTestServer(t)
+		out, _, err := runSandboxCLI(t, endpoint, "proxy", "missing-sandbox", "0:8080")
+		require.ErrorContains(t, err, "failed to get sandbox missing-sandbox")
+		require.Equal(t, codes.NotFound, status.Code(err))
+		require.NotContains(t, out, "Forwarding from")
+	})
+}
+
+func (s *sandboxTestServer) GetSandbox(_ context.Context, request *apiv1.GetSandboxRequest) (*apiv1.GetSandboxResponse, error) {
+	return nil, status.Errorf(codes.NotFound, "sandbox %s not found", request.SandboxId)
+}
+
 func TestSandboxCLIExecAndExitStatus(t *testing.T) {
 	for _, code := range []int32{0, 7} {
 		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {

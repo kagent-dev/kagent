@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -25,6 +26,7 @@ var errServerConnection = errors.New("error connecting to server")
 const (
 	defaultAPIURL     = client.DefaultAPIURL
 	defaultGatewayURL = client.DefaultGatewayURL
+	defaultTunnelURL  = "http://localhost:8084"
 	defaultUserID     = "admin@kagent.dev"
 
 	portForwardReadyTimeout = 15 * time.Second
@@ -37,6 +39,7 @@ const (
 type Options struct {
 	APIURL     string
 	GatewayURL string
+	TunnelURL  string
 	CAFile     string
 	ServerName string
 	Namespace  string
@@ -54,6 +57,7 @@ func DefaultOptions() Options {
 	return Options{
 		APIURL:     defaultAPIURL,
 		GatewayURL: defaultGatewayURL,
+		TunnelURL:  defaultTunnelURL,
 		Namespace:  "kagent",
 		Timeout:    300 * time.Second,
 		UserID:     defaultUserID,
@@ -142,8 +146,33 @@ type PortForward struct {
 
 // NewPortForward starts a port-forward and waits for the server to become reachable.
 func NewPortForward(ctx context.Context, cfg *Options, endpoint string) (*PortForward, error) {
+	return startPortForward(ctx, cfg, "8083:8083", func(ctx context.Context) error {
+		return checkConfiguredServer(ctx, cfg, endpoint)
+	})
+}
+
+// ConnectTunnel forwards the default local tunnel endpoint when needed.
+func ConnectTunnel(ctx context.Context, cfg *Options) (*PortForward, error) {
+	if strings.TrimRight(cfg.TunnelURL, "/") != defaultTunnelURL ||
+		strings.TrimRight(cfg.APIURL, "/") != defaultAPIURL || cfg.CAFile != "" || cfg.ServerName != "" {
+		return nil, nil
+	}
+	check := func(ctx context.Context) error {
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", "localhost:8084")
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err
+	}
+	if check(ctx) == nil {
+		return nil, nil
+	}
+	return startPortForward(ctx, cfg, "8084:8084", check)
+}
+
+func startPortForward(ctx context.Context, cfg *Options, ports string, check func(context.Context) error) (*PortForward, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, "kubectl", "-n", cfg.Namespace, "port-forward", "service/kagent-controller", "8083:8083")
+	cmd := exec.CommandContext(ctx, "kubectl", "-n", cfg.Namespace, "port-forward", "service/kagent-controller", ports)
 	stderr := newBoundedBuffer(kubectlErrorLimit)
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
@@ -165,7 +194,7 @@ func NewPortForward(ctx context.Context, cfg *Options, endpoint string) (*PortFo
 
 	var lastErr error
 	for {
-		lastErr = checkConfiguredServer(readyCtx, cfg, endpoint)
+		lastErr = check(readyCtx)
 		if lastErr == nil {
 			return portForward, nil
 		}

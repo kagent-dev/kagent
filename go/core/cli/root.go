@@ -27,7 +27,9 @@ type options struct {
 
 // WithGRPCDialOptions adds gRPC dial options, such as interceptors, to every
 // connection the CLI makes: the reachability check, the control-plane API,
-// the A2A gateway, and Dial.
+// the A2A gateway, and Dial. The HTTP CONNECT tunnels of sandbox proxy reuse
+// the authorization metadata that unary interceptors attach; credentials from
+// grpc.WithPerRPCCredentials do not reach those tunnels.
 func WithGRPCDialOptions(dialOptions ...grpc.DialOption) Option {
 	return func(o *options) { o.dialOptions = append(o.dialOptions, dialOptions...) }
 }
