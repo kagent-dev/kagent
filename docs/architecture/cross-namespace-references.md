@@ -116,7 +116,8 @@ watch scope. An invisible target produces a normal resolution error.
 list/watch for the source namespace. Administrators may grant `list` and `watch`
 on `namespaces` with `resourceNames: [team-a]` in a ClusterRole bound to the
 controller. Blanket Namespace-list permission is unnecessary. The controller
-never adds this grant itself. Observation failures invalidate cached labels and
+never adds this grant itself. The UI's MCP server picker works with the same grant.
+Observation failures invalidate cached labels and
 appear in the consuming Agent's existing reference-resolution condition; other
 agents continue processing. Watches retry to recover after access is restored.
 

@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiauthorization "github.com/kagent-dev/kagent/go/api/authorization"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -388,6 +389,83 @@ func TestListToolServersForReferencingNamespace(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"shared/mcp", "team-a/svc"}, toolServerRefs(servers))
 	})
+}
+
+func TestListToolServersWithoutNamespaceGet(t *testing.T) {
+	forbidden := apierrors.NewForbidden(corev1.Resource("namespaces"), "team-a", errors.New("denied"))
+	teamA := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{"env": "dev"}}}
+	store := &fakeDiscoveryStore{servers: []database.ToolServer{{Name: "shared/mcp", GroupKind: remoteMCPServerGVK.GroupKind().String()}}}
+	scenarios := []struct {
+		name       string
+		namespaces []client.Object
+		listErr    error
+		want       []string
+	}{
+		{"Given list access to only the agent namespace, when it lists servers, assert that a server whose selector matches is listed", []client.Object{teamA}, nil, []string{"shared/mcp"}},
+		{"Given no list access to the agent namespace, when it lists servers, assert that a selector server is hidden", []client.Object{teamA}, forbidden, []string{}},
+		{"Given an agent namespace that does not exist, when it lists servers, assert that a selector server is hidden", nil, nil, []string{}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			kube := namespaceListOnlyKube(t, scenario.listErr, scenario.namespaces...)
+			service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+			servers, err := service.ListToolServers(toolTestContext(), "team-a")
+
+			require.NoError(t, err)
+			assert.Equal(t, scenario.want, toolServerRefs(servers))
+		})
+	}
+
+	t.Run("Given a failing namespace list, when an agent namespace lists servers, assert that an internal error is returned", func(t *testing.T) {
+		kube := namespaceListOnlyKube(t, errors.New("connection refused"), teamA)
+		service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+		_, err := service.ListToolServers(toolTestContext(), "team-a")
+
+		assert.True(t, serviceerrors.IsCode(err, serviceerrors.CodeInternal), err)
+	})
+}
+
+// namespaceListOnlyKube mimics RBAC granting only list on namespaces with
+// resourceNames: [team-a]. It holds one server whose selector matches env=dev.
+func namespaceListOnlyKube(t *testing.T, listErr error, namespaces ...client.Object) client.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha3.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
+	server := &v1alpha3.RemoteMCPServer{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shared", Name: "mcp"},
+		Spec: v1alpha3.RemoteMCPServerSpec{
+			URL: "https://example.com/mcp",
+			AllowedNamespaces: &v1alpha3.AllowedNamespaces{
+				From:     v1alpha3.NamespacesFromSelector,
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}},
+			},
+		},
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(server).WithObjects(namespaces...).
+		WithIndex(&corev1.Namespace{}, "metadata.name", func(object client.Object) []string { return []string{object.GetName()} }).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, kube client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+				if _, ok := object.(*corev1.Namespace); ok {
+					return apierrors.NewForbidden(corev1.Resource("namespaces"), key.Name, errors.New("get denied"))
+				}
+				return kube.Get(ctx, key, object, options...)
+			},
+			List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+				if _, ok := list.(*corev1.NamespaceList); ok {
+					if listErr != nil {
+						return listErr
+					}
+					selector := (&client.ListOptions{}).ApplyOptions(options).FieldSelector
+					if selector == nil || selector.String() != "metadata.name=team-a" {
+						return apierrors.NewForbidden(corev1.Resource("namespaces"), "", errors.New("unscoped list denied"))
+					}
+				}
+				return kube.List(ctx, list, options...)
+			},
+		}).Build()
 }
 
 func toolServerRefs(servers []ToolServer) []string {

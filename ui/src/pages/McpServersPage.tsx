@@ -97,8 +97,9 @@ function filterServers(
  *
  * ## Where the narrowing happens
  *
- * `ListToolServers` takes an **empty request** — no page, no filter, no sort — so the
- * whole registry arrives in one message and everything below happens in the browser.
+ * `ListToolServers` takes only an optional `referencing_namespace` — no page, no filter,
+ * no sort. This page sends none, so the whole registry arrives in one message and
+ * everything below happens in the browser.
  * That is truthful here for the reason it is truthful on the models page and would
  * not be on the substrate page's paged tables: every row is present, so a search
  * covers every row. The note under the table says so, and `playwright/DEFERRED.md`

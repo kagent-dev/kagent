@@ -210,13 +210,9 @@ func (s *Service) referenceableServers(ctx context.Context, servers []database.T
 		}
 		if policy != nil && policy.From == v1alpha3.NamespacesFromSelector && !sourceObserved {
 			sourceObserved = true
-			observed := &corev1.Namespace{}
-			err := s.kubeClient.Get(ctx, types.NamespacedName{Name: source}, observed)
-			switch {
-			case err == nil:
-				sourceNamespace = observed
-			case !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err):
-				return nil, serviceerrors.NewInternal("Failed to get namespace "+source, err)
+			var err error
+			if sourceNamespace, err = s.observeNamespace(ctx, source); err != nil {
+				return nil, err
 			}
 		}
 		targetNamespace, _, _ := strings.Cut(server.Name, "/")
@@ -226,6 +222,27 @@ func (s *Service) referenceableServers(ctx context.Context, servers []database.T
 		}
 	}
 	return result, nil
+}
+
+// observeNamespace returns nil when the namespace is absent or unreadable. The
+// field-selected list covers RBAC that grants only list and watch by resourceNames.
+func (s *Service) observeNamespace(ctx context.Context, name string) (*corev1.Namespace, error) {
+	namespace := &corev1.Namespace{}
+	err := s.kubeClient.Get(ctx, types.NamespacedName{Name: name}, namespace)
+	if err == nil {
+		return namespace, nil
+	}
+	if apierrors.IsForbidden(err) {
+		namespaces := &corev1.NamespaceList{}
+		err = s.kubeClient.List(ctx, namespaces, client.MatchingFields{metav1.ObjectNameField: name})
+		if err == nil && len(namespaces.Items) > 0 {
+			return &namespaces.Items[0], nil
+		}
+	}
+	if err == nil || apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return nil, nil
+	}
+	return nil, serviceerrors.NewInternal("Failed to read namespace "+name, err)
 }
 
 func supportedDiscoveryKind(groupKind string) bool {
