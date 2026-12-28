@@ -185,6 +185,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	beforeModelCallbacks = append(beforeModelCallbacks, makeMCPAppModelResultCallback(func(ctx agent.Context) map[string]bool {
 		return mcp.MCPAppToolNamesFromToolsets(ctx, toolsets)
 	}))
+	beforeModelCallbacks = append(beforeModelCallbacks, mcp.AddToolImages)
 	beforeToolCallbacks = append(beforeToolCallbacks, makeBeforeToolCallback(log))
 
 	llmAgentConfig := llmagent.Config{

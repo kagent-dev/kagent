@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/mcptoolset"
+	"google.golang.org/genai"
 
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 )
@@ -196,10 +198,32 @@ func TestImageToolReturnsMCPImages(t *testing.T) {
 			if tc.images == nil {
 				require.NotContains(t, result, kagenta2a.ToolResultImagesKey)
 			} else {
-				require.Equal(t, fmt.Sprintf("%d image(s) returned for display; you cannot see their contents", len(tc.images)), result[kagenta2a.ToolResultImagesKey])
+				require.Equal(t, fmt.Sprintf("%d image(s) returned for display", len(tc.images)), result[kagenta2a.ToolResultImagesKey])
 			}
 			require.Equal(t, tc.images, TakeToolImages(ctx, call))
 			require.Nil(t, TakeToolImages(ctx, call), "images are taken once")
+			// After UI delivery, the next model request still receives the captured images.
+			response := &genai.FunctionResponse{ID: call.CallID, Name: "render_chart", Response: result}
+			batch := &genai.Content{Parts: []*genai.Part{{FunctionResponse: response}}}
+			request := &model.LLMRequest{Contents: []*genai.Content{batch}}
+			_, err = AddToolImages(runContext{Context: ctx, invocationID: call.InvocationID}, request)
+			require.NoError(t, err)
+			require.Len(t, batch.Parts, 1)
+			if len(tc.images) == 0 {
+				require.Len(t, request.Contents, 1)
+				return
+			}
+			require.Len(t, request.Contents, 2)
+			input := request.Contents[1]
+			require.Equal(t, "user", input.Role)
+			require.Len(t, input.Parts, len(tc.images)+1)
+			require.Contains(t, input.Parts[0].Text, call.CallID)
+			for i, image := range tc.images {
+				blob := input.Parts[i+1].InlineData
+				require.NotNil(t, blob)
+				require.Equal(t, strings.ToLower(image.MIMEType), blob.MIMEType)
+				require.Equal(t, image.Data, base64.StdEncoding.EncodeToString(blob.Data))
+			}
 		})
 	}
 }

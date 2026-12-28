@@ -11,12 +11,13 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/genai"
 
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 )
 
 // ADK drops MCP image bytes. They are captured per call, stashed by call ID, and
-// added to the A2A result for the UI, so the model and session never see them.
+// added separately to A2A results and model requests, outside session history.
 
 const (
 	// Base64 caps for an image, a call and an A2A task (the task is resent under a 16 MiB gRPC limit).
@@ -35,8 +36,9 @@ type ToolCallKey struct {
 
 type toolImages struct {
 	sync.Mutex
-	spent int
-	calls map[ToolCallKey][]ToolImage
+	spent    int
+	calls    map[ToolCallKey][]ToolImage
+	forModel map[ToolCallKey][]ToolImage
 }
 
 type toolImagesKey struct{}
@@ -73,6 +75,11 @@ func StashToolImages(ctx context.Context, call ToolCallKey, images []ToolImage) 
 	s.Lock()
 	defer s.Unlock()
 	s.calls[call] = append(s.calls[call], images...)
+	// Share the encoded slice so A2A can consume its entry before model preparation.
+	if s.forModel == nil {
+		s.forModel = make(map[ToolCallKey][]ToolImage)
+	}
+	s.forModel[call] = s.calls[call]
 }
 
 func TakeToolImages(ctx context.Context, call ToolCallKey) []ToolImage {
@@ -227,6 +234,46 @@ func (t imageTool) Run(ctx adkagent.Context, args any) (map[string]any, error) {
 		result = map[string]any{}
 	}
 	StashToolImages(ctx, call, sink.images)
-	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display; you cannot see their contents", len(sink.images))
+	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display", len(sink.images))
 	return result, nil
+}
+
+// AddToolImages sends the latest tool batch through the adapters' existing
+// image input path. Only the request gets these user-role parts, never history.
+func AddToolImages(ctx adkagent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
+	store := toolImagesFrom(ctx)
+	if store == nil || len(req.Contents) == 0 {
+		return nil, nil
+	}
+	latest := req.Contents[len(req.Contents)-1]
+	if latest == nil {
+		return nil, nil
+	}
+	for _, part := range latest.Parts {
+		if part == nil || part.FunctionResponse == nil {
+			continue
+		}
+		response := part.FunctionResponse
+		if _, ok := response.Response[kagenta2a.ToolResultImagesKey]; !ok {
+			continue
+		}
+		call := ToolCallKey{InvocationID: ctx.InvocationID(), CallID: response.ID}
+		store.Lock()
+		images := store.forModel[call]
+		store.Unlock()
+		if len(images) == 0 {
+			continue
+		}
+		label := genai.NewPartFromText(fmt.Sprintf("Images from MCP tool %q (call %q):", response.Name, response.ID))
+		parts := []*genai.Part{label}
+		for _, image := range images {
+			data, err := base64.StdEncoding.DecodeString(image.Data)
+			if err != nil {
+				return nil, fmt.Errorf("decode MCP tool image: %w", err)
+			}
+			parts = append(parts, genai.NewPartFromBytes(data, strings.ToLower(image.MIMEType)))
+		}
+		req.Contents = append(req.Contents, genai.NewContentFromParts(parts, genai.RoleUser))
+	}
+	return nil, nil
 }
