@@ -141,16 +141,17 @@ func TestGatewayCreatesConversationAndReusesInitialMessage(t *testing.T) {
 func TestGatewayMissingConversationAcrossTransports(t *testing.T) {
 	for _, protocol := range []a2atype.TransportProtocol{a2atype.TransportProtocolJSONRPC, a2atype.TransportProtocolGRPC} {
 		for _, test := range []struct {
-			name     string
-			storeErr error
-			taskErr  error
-			authErr  error
-			want     error
+			name      string
+			storeErr  error
+			taskErr   error
+			authErr   error
+			want      error
+			wantAgent error
 		}{
-			{name: "missing context", storeErr: database.ErrNotFound, want: a2atype.ErrTaskNotFound},
-			{name: "expired task", taskErr: database.ErrNotFound, storeErr: database.ErrNotFound, want: a2atype.ErrTaskNotFound},
-			{name: "permission denied", authErr: errors.New("denied"), want: a2atype.ErrUnauthorized},
-			{name: "store failure", storeErr: errors.New("private database details"), want: a2atype.ErrInternalError},
+			{name: "missing context", storeErr: database.ErrNotFound, want: a2atype.ErrTaskNotFound, wantAgent: a2atype.ErrTaskNotFound},
+			{name: "expired task", taskErr: database.ErrNotFound, storeErr: database.ErrNotFound, want: a2atype.ErrTaskNotFound, wantAgent: a2atype.ErrTaskNotFound},
+			{name: "permission denied", authErr: errors.New("denied"), want: a2atype.ErrTaskNotFound, wantAgent: a2atype.ErrUnauthorized},
+			{name: "store failure", storeErr: errors.New("private database details"), want: a2atype.ErrInternalError, wantAgent: a2atype.ErrInternalError},
 		} {
 			t.Run(string(protocol)+"/"+test.name, func(t *testing.T) {
 				store := &gatewayTestStore{session: gatewayTestSession(), err: test.storeErr, taskErr: test.taskErr}
@@ -161,27 +162,32 @@ func TestGatewayMissingConversationAcrossTransports(t *testing.T) {
 				for _, ids := range []struct {
 					contextID string
 					taskID    a2atype.TaskID
+					want      error
 				}{
-					{contextID: gatewayTestID},
-					{taskID: "old-task"},
-					{}, // A new conversation must first resolve the Agent.
+					{contextID: gatewayTestID, want: test.want},
+					{taskID: "old-task", want: test.want},
+					{want: test.wantAgent}, // A new conversation must first resolve the Agent.
 				} {
 					request := gatewayTestRequest()
 					request.Message.ContextID, request.Message.TaskID = ids.contextID, ids.taskID
 					_, err := transport.SendMessage(t.Context(), params, request)
-					require.ErrorIs(t, err, test.want)
+					require.ErrorIs(t, err, ids.want)
 					events := 0
 					for event, err := range transport.SendStreamingMessage(t.Context(), params, request) {
 						require.Nil(t, event)
-						require.ErrorIs(t, err, test.want)
+						require.ErrorIs(t, err, ids.want)
 						events++
 					}
 					require.Equal(t, 1, events)
 				}
 				_, err := transport.GetTask(t.Context(), params, &a2atype.GetTaskRequest{Tenant: gatewayTestAgent, ID: "old-task"})
 				require.ErrorIs(t, err, test.want)
-				_, err = transport.GetExtendedAgentCard(t.Context(), params, &a2atype.GetExtendedAgentCardRequest{Tenant: gatewayTestAgent})
+				_, err = transport.ListTasks(t.Context(), params, &a2atype.ListTasksRequest{Tenant: gatewayTestAgent, ContextID: gatewayTestID})
 				require.ErrorIs(t, err, test.want)
+				_, err = transport.CancelTask(t.Context(), params, &a2atype.CancelTaskRequest{Tenant: gatewayTestAgent, ID: "old-task"})
+				require.ErrorIs(t, err, test.want)
+				_, err = transport.GetExtendedAgentCard(t.Context(), params, &a2atype.GetExtendedAgentCardRequest{Tenant: gatewayTestAgent})
+				require.ErrorIs(t, err, test.wantAgent)
 				events := 0
 				for event, err := range transport.SubscribeToTask(t.Context(), params, &a2atype.SubscribeToTaskRequest{Tenant: gatewayTestAgent, ID: "old-task"}) {
 					require.Nil(t, event)
@@ -197,6 +203,62 @@ func TestGatewayMissingConversationAcrossTransports(t *testing.T) {
 	}
 }
 
+func TestReadOnlyConversationActionsAcrossTransports(t *testing.T) {
+	for _, protocol := range []a2atype.TransportProtocol{a2atype.TransportProtocolJSONRPC, a2atype.TransportProtocolGRPC} {
+		for _, test := range []struct {
+			name      string
+			agentName string
+			storeErr  error
+			taskErr   error
+			wantRead  error
+			wantWrite error
+		}{
+			{name: "a readable conversation", agentName: "assistant", wantWrite: a2atype.ErrUnauthorized},
+			{name: "a missing conversation", agentName: "assistant", storeErr: database.ErrNotFound, taskErr: database.ErrNotFound, wantRead: a2atype.ErrTaskNotFound, wantWrite: a2atype.ErrTaskNotFound},
+			{name: "a conversation for another Agent", agentName: "other", wantRead: a2atype.ErrTaskNotFound, wantWrite: a2atype.ErrTaskNotFound},
+			{name: "unavailable storage", agentName: "assistant", storeErr: errors.New("private database details"), wantRead: a2atype.ErrInternalError, wantWrite: a2atype.ErrInternalError},
+		} {
+			t.Run("Given "+test.name+", when a read-only caller requests a mutation over "+string(protocol)+", assert that errors respect read access", func(t *testing.T) {
+				session := gatewayTestSession()
+				session.Agent.Ref.Name = test.agentName
+				store := &gatewayTestStore{session: session, err: test.storeErr, taskErr: test.taskErr,
+					task: &a2atype.Task{ID: "task", ContextID: gatewayTestID, Status: a2atype.TaskStatus{State: a2atype.TaskStateWorking}}}
+				dialer := &gatewayTestDialer{}
+				gateway := newTestGateway(store, gatewayOperationAuthorizer{verb: auth.VerbGet}, dialer, "")
+				transport := newGatewayTestTransport(t, startCoreTestServer(t, gateway, nil), protocol)
+				params := a2aclient.ServiceParams{a2atype.SvcParamVersion: {string(a2atype.Version)}, "authorization": {"Bearer valid"}}
+
+				_, err := transport.GetTask(t.Context(), params, &a2atype.GetTaskRequest{Tenant: gatewayTestAgent, ID: "task"})
+				require.ErrorIs(t, err, test.wantRead)
+				for _, ids := range []struct {
+					contextID string
+					taskID    a2atype.TaskID
+				}{
+					{contextID: gatewayTestID},
+					{taskID: "task"},
+				} {
+					request := gatewayTestRequest()
+					request.Message.ContextID, request.Message.TaskID = ids.contextID, ids.taskID
+					_, err := transport.SendMessage(t.Context(), params, request)
+					require.ErrorIs(t, err, test.wantWrite)
+					events := 0
+					for event, err := range transport.SendStreamingMessage(t.Context(), params, request) {
+						require.Nil(t, event)
+						require.ErrorIs(t, err, test.wantWrite)
+						events++
+					}
+					require.Equal(t, 1, events)
+				}
+				_, err = transport.CancelTask(t.Context(), params, &a2atype.CancelTaskRequest{Tenant: gatewayTestAgent, ID: "task"})
+				require.ErrorIs(t, err, test.wantWrite)
+				require.Nil(t, dialer.session, "denied actions must not reach the runtime")
+				require.Zero(t, store.reserveCalls)
+				require.False(t, store.unscoped, "read checks must retain ownership filtering")
+			})
+		}
+	}
+}
+
 func TestHTTPAgentURLIsAuthoritative(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, tenant string
@@ -207,7 +269,7 @@ func TestHTTPAgentURLIsAuthoritative(t *testing.T) {
 		{name: "matching tenant", path: gatewayTestAgent, tenant: gatewayTestAgent},
 		{name: "conflicting tenant", path: gatewayTestAgent, tenant: "team-a/other", want: a2atype.ErrInvalidRequest},
 		{name: "invalid URL", path: "INVALID/assistant", want: a2atype.ErrInvalidRequest},
-		{name: "Session belongs to another Agent", path: "team-a/other", want: a2atype.ErrUnauthorized},
+		{name: "Session belongs to another Agent", path: "team-a/other", want: a2atype.ErrTaskNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &gatewayTestStore{session: gatewayTestSession()}

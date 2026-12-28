@@ -246,10 +246,10 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 	for _, operation := range []struct {
 		name string
 		verb auth.Verb
-		// live marks a read of the conversation as it is now, which a share's
-		// holder never gets: they read it as it was shared.
-		live bool
-		call func(context.Context, *InteractionService, types.NamespacedName) error
+		// rejectsShare marks operations that reject share credentials before
+		// resolving a live task, regardless of the task's existence.
+		rejectsShare bool
+		call         func(context.Context, *InteractionService, types.NamespacedName) error
 	}{
 		{name: "settled task", verb: auth.VerbGet, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.GetSettledTask(ctx, agent, id, "task", nil)
@@ -259,7 +259,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 			_, err := s.GetSendResult(ctx, agent, &a2atype.Message{ID: "input", ContextID: id}, "task", nil)
 			return err
 		}},
-		{name: "cancel result", verb: auth.VerbUpdate, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "cancel result", verb: auth.VerbUpdate, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.GetCancelResult(ctx, agent, "task")
 			return err
 		}},
@@ -279,26 +279,26 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 			_, err := s.ListTasks(ctx, agent, &a2atype.ListTasksRequest{ContextID: id})
 			return err
 		}},
-		{name: "push create", verb: auth.VerbCreate, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push create", verb: auth.VerbCreate, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.CreateTaskPushConfig(ctx, agent, &a2atype.PushConfig{TaskID: "task", ID: "callback", URL: "https://receiver.example/callback", Auth: &a2atype.PushAuthInfo{Scheme: "Bearer"}})
 			return err
 		}},
-		{name: "push get", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push get", verb: auth.VerbGet, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.GetTaskPushConfig(ctx, agent, &a2atype.GetTaskPushConfigRequest{TaskID: "task", ID: "callback"})
 			return err
 		}},
-		{name: "push list", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push list", verb: auth.VerbGet, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.ListTaskPushConfigs(ctx, agent, &a2atype.ListTaskPushConfigRequest{TaskID: "task"})
 			return err
 		}},
-		{name: "push delete", verb: auth.VerbDelete, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "push delete", verb: auth.VerbDelete, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			return s.DeleteTaskPushConfig(ctx, agent, &a2atype.DeleteTaskPushConfigRequest{TaskID: "task", ID: "callback"})
 		}},
-		{name: "subscribe", verb: auth.VerbGet, live: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "subscribe", verb: auth.VerbGet, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, _, err := s.PrepareTaskSubscription(ctx, agent, &a2atype.SubscribeToTaskRequest{ID: "task"})
 			return err
 		}},
-		{name: "cancel", verb: auth.VerbUpdate, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "cancel", verb: auth.VerbUpdate, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, _, err := s.PrepareCancelTask(ctx, agent, &a2atype.CancelTaskRequest{ID: "task"})
 			return err
 		}},
@@ -306,7 +306,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 			_, err := s.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: &a2atype.Message{ID: "input", ContextID: id}})
 			return err
 		}},
-		{name: "reply", verb: auth.VerbUpdate, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
+		{name: "reply", verb: auth.VerbUpdate, rejectsShare: true, call: func(ctx context.Context, s *InteractionService, agent types.NamespacedName) error {
 			_, err := s.PrepareSend(ctx, agent, &a2atype.SendMessageRequest{Message: &a2atype.Message{ID: "input", TaskID: "task"}})
 			return err
 		}},
@@ -321,11 +321,11 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 		}{
 			{name: "unauthenticated", ctx: context.Background(), agent: agent, want: a2atype.ErrUnauthenticated},
 			{name: "missing Agent", ctx: serviceTestContext("visitor"), want: a2atype.ErrInvalidRequest},
-			{name: "denied caller", ctx: serviceTestContext("visitor"), agent: agent, denied: true, want: a2atype.ErrUnauthorized},
+			{name: "denied caller", ctx: serviceTestContext("visitor"), agent: agent, denied: true, want: a2atype.ErrTaskNotFound},
 			{name: "missing session", ctx: serviceTestContext("visitor"), agent: agent, getErr: database.ErrNotFound, want: a2atype.ErrTaskNotFound},
 			{name: "read-only share", ctx: auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"}), agent: agent},
-			{name: "denied share recipient", ctx: auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"}), agent: agent, denied: true, want: a2atype.ErrUnauthorized},
-			{name: "other Agent", ctx: auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"}), agent: types.NamespacedName{Namespace: "team-a", Name: "other"}, denied: true, want: a2atype.ErrUnauthorized},
+			{name: "denied share recipient", ctx: auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"}), agent: agent, denied: true, want: a2atype.ErrTaskNotFound},
+			{name: "other Agent", ctx: auth.ShareContextTo(serviceTestContext("visitor"), &auth.ShareContext{SessionID: id, UserID: "owner"}), agent: types.NamespacedName{Namespace: "team-a", Name: "other"}, denied: true, want: a2atype.ErrTaskNotFound},
 		} {
 			t.Run(operation.name+"/"+test.name, func(t *testing.T) {
 				stored := &apiv1.Session{Id: id, ContextId: id, State: apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED,
@@ -339,7 +339,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 				service := NewInteractionService(tasks, nil, NewService(sessionStore, authorizer, nil), nil, false, false)
 				want := test.want
 				_, shared := auth.ShareContextFrom(test.ctx)
-				if shared && (operation.verb != auth.VerbGet || operation.live) {
+				if shared && (operation.rejectsShare || (operation.verb != auth.VerbGet && !test.denied)) {
 					want = a2atype.ErrUnauthorized
 				}
 				// No A2A SDK tenant or interceptor is installed for this call.
@@ -356,7 +356,7 @@ func TestInteractionsEnforcePermissionsWithoutGateway(t *testing.T) {
 				if _, authenticated := auth.AuthSessionFrom(test.ctx); !authenticated && tasks.taskLookups != 0 {
 					t.Fatal("unauthenticated operation looked up a task")
 				}
-				if test.denied && !shared && (authorizer.verb != operation.verb || authorizer.resource.Type != "Session" || authorizer.resource.Name != id) {
+				if test.denied && !shared && (len(authorizer.verbs) == 0 || authorizer.verbs[0] != operation.verb || authorizer.resource.Type != "Session" || authorizer.resource.Name != id) {
 					t.Fatalf("operation used the wrong permission: %+v", authorizer)
 				}
 			})
@@ -392,14 +392,21 @@ func TestExistingConversationDoesNotRequireCurrentAgentGrant(t *testing.T) {
 			message.ContextID = id
 			_, err := NewInteractionService(nil, nil, sessions, nil, false, false).messageSession(ctx, agent, message)
 			if denySession {
-				if !errors.Is(err, a2atype.ErrUnauthorized) {
+				if !errors.Is(err, a2atype.ErrTaskNotFound) {
 					t.Fatalf("error = %v, want Session denial", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if len(policy.resources) != 1 || policy.resources[0] != (auth.Resource{Type: "Session", Name: id}) {
-				t.Fatalf("unexpected authorization: %+v", policy.resources)
+			wantVerbs := []auth.Verb{auth.VerbCreate}
+			if denySession {
+				wantVerbs = append(wantVerbs, auth.VerbGet)
+			}
+			require.Equal(t, wantVerbs, policy.verbs)
+			for _, resource := range policy.resources {
+				if resource != (auth.Resource{Type: "Session", Name: id}) {
+					t.Fatalf("unexpected authorization: %+v", policy.resources)
+				}
 			}
 		})
 	}
