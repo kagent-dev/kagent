@@ -1,5 +1,6 @@
 import {
   apiClient,
+  isCatalogReference,
   isEgressPolicyRef,
   useAgent,
   useAgentTemplates,
@@ -180,12 +181,10 @@ export function AgentForm({
   const harnessRef = chosenHarness ?? (agent ? undefined : preferredHarness(harnessNames));
   const adapter = harnesses.data?.find((row) => row.name === harnessRef)?.runtime;
   const referencedTemplate = templates.data?.find((row) => row.name === templateRef);
-  const modelRef = templateSource === "reference"
-    ? splitRef(referencedTemplate?.modelConfigRef)
-    : inlineTemplate.modelConfig?.name.trim()
-      ? { namespace: inlineTemplate.modelConfig.namespace || namespace, name: inlineTemplate.modelConfig.name.trim() }
-      : undefined;
-  const model = useModel(modelRef?.namespace, modelRef?.name);
+  const modelRef = templateSource === "reference" ? referencedTemplate?.resource.spec.modelConfig : inlineTemplate.modelConfig;
+  // The gateway serves a catalog model in every harness's format, so only a ModelConfig can conflict.
+  const modelConfigRef = modelRef?.name.trim() && !isCatalogReference(modelRef) ? modelRef : undefined;
+  const model = useModel(modelConfigRef && (modelConfigRef.namespace || namespace), modelConfigRef?.name.trim());
   const conflict = harnessModelConflict(adapter, model.data?.spec);
 
   const issues: FieldIssue<AgentField>[] = [
@@ -203,7 +202,7 @@ export function AgentForm({
     // The compiler's rule, not the CRD's: only a bring-your-own harness runs without a model.
     ...(templateSource === "reference" && !templateRef
       ? [{ field: "template" as const, message: "Choose an agent template." }]
-      : templateSource === "reference" && adapter && adapter !== "byo" && referencedTemplate && !referencedTemplate.modelConfigRef
+      : templateSource === "reference" && adapter && adapter !== "byo" && referencedTemplate && !referencedTemplate.resource.spec.modelConfig?.name
         ? [{ field: "template" as const, message: "This template has no model. Built-in harnesses need one." }]
         : []),
     // The inline template's namespace is the agent's, so its namespace issue is the agent's own.
@@ -518,12 +517,6 @@ export function AgentForm({
       <UnsavedChangesModal blocker={blocker} testIdPrefix="agent-form" />
     </FormColumn>
   );
-}
-
-/** `namespace/name` as its parts; undefined for an empty ref. */
-function splitRef(ref: string | undefined): { namespace: string; name: string } | undefined {
-  const [namespace, name] = ref?.split("/") ?? [];
-  return namespace && name ? { namespace, name } : undefined;
 }
 
 function RefSelect({

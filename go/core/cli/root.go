@@ -8,6 +8,7 @@ import (
 
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/cli/internal/commands"
+	catalogcli "github.com/kagent-dev/kagent/go/core/cli/internal/commands/catalog"
 	dbcli "github.com/kagent-dev/kagent/go/core/cli/internal/commands/db"
 	sandboxcli "github.com/kagent-dev/kagent/go/core/cli/internal/commands/sandbox"
 	cliconfig "github.com/kagent-dev/kagent/go/core/cli/internal/config"
@@ -108,6 +109,7 @@ func Root(opts ...Option) *cobra.Command {
 		commands.NewVersionCmd(),
 		commands.NewDashboardCmd(),
 		sandboxcli.NewCmd(),
+		catalogcli.NewCmd(),
 		dbcli.NewDBCmd(o.extraMigrations),
 	)
 	return rootCmd

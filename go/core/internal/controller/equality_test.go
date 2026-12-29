@@ -58,6 +58,7 @@ func TestAgentReconciliationEquality(t *testing.T) {
 		{name: "missing agent card", change: func(r *AgentReconciliation) { r.Target.Revision.AgentCard = nil }},
 		{name: "missing revision", change: func(r *AgentReconciliation) { r.Target = nil }},
 		{name: "warning", change: func(r *AgentReconciliation) { r.Warnings[0] = "changed" }},
+		{name: "gateway references", change: func(r *AgentReconciliation) { r.CatalogReferences.Models = []string{"gpt-5"} }},
 		{name: "desired template", change: func(r *AgentReconciliation) { r.Target.ActorTemplate.Metadata.Name = "changed" }},
 		{name: "failure", change: func(r *AgentReconciliation) { r.PreparationFailure.Message = "changed" }},
 		{name: "retryability", change: func(r *AgentReconciliation) { r.PreparationFailure.Retryable = false }},

@@ -26,7 +26,7 @@ import (
 )
 
 func TestClientTLSConfig(t *testing.T) {
-	cfg, err := clientTLSConfig("", "")
+	cfg, err := ClientTLSConfig("", "")
 	require.NoError(t, err)
 	require.False(t, cfg.InsecureSkipVerify)
 	require.Equal(t, uint16(tls.VersionTLS12), cfg.MinVersion)
@@ -37,7 +37,7 @@ func TestClientTLSConfig(t *testing.T) {
 	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})...)
 	path := filepath.Join(t.TempDir(), "bundle.pem")
 	require.NoError(t, os.WriteFile(path, bundle, 0o600))
-	cfg, err = clientTLSConfig(path, path)
+	cfg, err = ClientTLSConfig(path, path)
 	require.NoError(t, err)
 	require.NotNil(t, cfg.RootCAs)
 	loaded, err := cfg.GetClientCertificate(&tls.CertificateRequestInfo{})

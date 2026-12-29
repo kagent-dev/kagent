@@ -72,6 +72,11 @@ func fetchModel(ctx krt.HandlerContext, collections Collections, source string, 
 	switch kind, key := ref.Target(source); kind {
 	case v1alpha3.ModelConfigGroupKind:
 		return key, krt.FetchOne(ctx, collections.ResolvedModelConfigs, krt.FilterObjectName(key)), nil
+	case v1alpha3.ModelGroupKind:
+		if ref.Namespace != "" {
+			return key, nil, fmt.Errorf("resolve model %q: a catalog model has no namespace", ref.Name)
+		}
+		return key, catalogModel(source, ref.Name), nil
 	default:
 		return key, nil, fmt.Errorf("resolve model %q: %w %s", key, ErrInvalidKind, kind)
 	}
@@ -81,6 +86,12 @@ func fetchMCPServer(ctx krt.HandlerContext, collections Collections, source stri
 	switch kind, key := ref.Target(source); kind {
 	case v1alpha3.RemoteMCPServerGroupKind:
 		return key, ptr.Deref(krt.FetchOne(ctx, collections.RemoteMCPServers, krt.FilterObjectName(key)), nil), nil
+	case v1alpha3.MCPServerGroupKind:
+		if ref.Namespace != "" {
+			return key, nil, fmt.Errorf("resolve MCP server %q: a catalog MCP server has no namespace", ref.Name)
+		}
+		server, err := catalogMCPServer(source, ref.Name)
+		return key, server, err
 	default:
 		return key, nil, fmt.Errorf("resolve MCP server %q: %w %s", key, ErrInvalidKind, kind)
 	}

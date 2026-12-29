@@ -20,7 +20,7 @@ import { ServerToolGroup as ServerToolGroupCard } from "@/components/mcp/ServerT
 import { iconControlStyles } from "@/components/agent/controlStyles";
 import { softWrap } from "./softWrap";
 import { resourceIcons } from "@/components/common/resourceIcons";
-import { buildPath, mcpServerTo, paths } from "@/router/routes";
+import { buildPath, mcpServerTo, modelTo, paths } from "@/router/routes";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
 
 const { Text, Paragraph } = Typography;
@@ -233,12 +233,12 @@ export function AgentContextPanel({
           data-testid="conversation-agent-context-spec"
           css={{ display: "grid", gap: theme.space(2.5) }}
         >
-          <Field label="Model" hint="The ModelConfig that determines which LLM provider and model to use.">
+          <Field label="Model" hint="The ModelConfig or catalog entry that determines which LLM provider and model to use.">
             {spec.modelConfig?.name ? (
               <ResourceLink
                 mono
                 css={linkCss}
-                to={refPath(paths.modelDetail, spec.modelConfig)}
+                to={modelTo(spec.modelConfig, templateNamespace)}
                 state={back}
                 icon={resourceIcons.model}
                 data-testid="conversation-agent-context-model"

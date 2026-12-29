@@ -6,6 +6,7 @@
  * and status rendering are exercised rather than flattered.
  */
 
+import type { CatalogEntry } from "@/api/domain/catalog";
 import type { AgentInstance } from "@/api/domain/agentInstances";
 import { KAGENT_API_VERSION } from "@/api/grpc/wire";
 import type { ToolServerResponse, ToolsResponse } from "@/api/domain/mcpServers";
@@ -238,6 +239,73 @@ export const mockMcpServers: ToolServerResponse[] = [
     ref: "analytics/warehouse-mcp",
     groupKind: "RemoteMCPServer.api.kagent.dev",
     discoveredTools: [],
+  },
+];
+
+/** The egress gateway's catalog, as `CatalogService` lists it: secrets already redacted. */
+export const mockCatalog: CatalogEntry[] = [
+  {
+    kind: "Model",
+    name: "gpt-5",
+    spec: {
+      provider: "openAI",
+      params: { model: "gpt-5-2026-08-01", apiKey: "<redacted>" },
+      authorization: { rules: ['source.spiffeId.startsWith("spiffe://substrate-actor.local/worker-for-actor/team-a/")'] },
+      requestHeaders: { set: { "x-team": "<redacted>" } },
+    },
+    source: "database",
+    revision: "3",
+  },
+  {
+    kind: "Model",
+    name: "claude-*",
+    spec: { provider: "anthropic", params: { apiKey: "$ANTHROPIC_API_KEY" }, promptCaching: { cacheSystem: true } },
+    // The gateway numbers the revisions of what it stores, not those of its file.
+    source: "file",
+  },
+  {
+    kind: "Model",
+    name: "meta/Llama-4",
+    spec: { provider: { reference: "shared-vllm" }, params: {} },
+    source: "database",
+    revision: "1",
+  },
+  {
+    kind: "VirtualModel",
+    name: "smart",
+    spec: {
+      routing: {
+        failover: { targets: [{ model: "claude-sonnet-5-6", priority: 1 }, { model: "gpt-5", priority: 0 }] },
+      },
+    },
+    source: "database",
+    revision: "2",
+  },
+  {
+    kind: "MCPServer",
+    name: "github",
+    spec: {
+      servers: [
+        {
+          name: "issues",
+          spec: { mcp: { host: "https://api.githubcopilot.com/mcp/" }, policies: { backendAuth: { key: "<redacted>" } } },
+          source: "database",
+          revision: "1",
+        },
+        { name: "search", spec: { stdio: { cmd: "github-search", args: ["--read-only"] } }, source: "file" },
+      ],
+      settings: { prefixMode: "always" },
+      policies: { authorization: { rules: ["true"] } },
+    },
+    revision: "5dc78d1097748d08",
+  },
+  {
+    kind: "MCPServer",
+    name: "docs",
+    spec: {
+      servers: [{ name: "docs", spec: { mcp: { host: "https://docs.example.com/mcp" } }, source: "database", revision: "1" }],
+    },
+    revision: "7228aff34c05371f",
   },
 ];
 

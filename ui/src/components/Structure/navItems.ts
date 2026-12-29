@@ -52,11 +52,12 @@ export const coreNavItems: NavItem[] = [
   },
   { key: "scheduledRuns", label: "Schedules", path: paths.scheduledRuns, icon: resourceIcons.schedule, order: 275 },
   
-  { key: "models", label: "Models", path: paths.models, icon: resourceIcons.model, order: 300 },
+  { key: "models", label: "Models", path: paths.models, activePaths: ["/catalog/models"], icon: resourceIcons.model, order: 300 },
   {
     key: "mcpServers",
     label: "MCP Servers",
     path: paths.mcpServers,
+    activePaths: ["/catalog/mcp-servers"],
     icon: resourceIcons.mcpServer,
     order: 400,
   },

@@ -1,5 +1,6 @@
 
 
+import type { ObjectReference } from "./agentTemplates";
 import type { ResourceMetadata } from "./common";
 
 /** The runtime adapters a harness can select. */
@@ -55,7 +56,7 @@ export interface HarnessResource {
 /** `spec.kagent.compaction.summarizer`: the model and prompt that write the summaries. */
 export interface KagentHarnessSummarizer {
   /** An authorized ModelConfig, defaulting to the harness namespace. Omitted summarizes with the agent's own model. */
-  modelConfigRef?: { name: string; namespace?: string };
+  modelConfigRef?: ObjectReference;
   /** Must contain `{conversation_history}`. */
   promptTemplate?: string;
 }
@@ -75,7 +76,7 @@ export interface KagentHarnessCompaction {
 
 /** `spec.kagent`: runtime policy of the kagent adapter. */
 export interface KagentHarnessSpec {
-  memory?: { modelConfigRef: { name: string; namespace?: string }; ttlDays?: number };
+  memory?: { modelConfigRef: ObjectReference; ttlDays?: number };
   compaction?: KagentHarnessCompaction;
 }
 

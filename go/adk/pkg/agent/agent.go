@@ -321,8 +321,18 @@ func generateContentConfig(m *configv1.ADKModelConfig) *genai.GenerateContentCon
 // CreateLLM creates an adkmodel.LLM from the model configuration.
 // This is exported to allow reuse of model creation logic (e.g., for memory summarization).
 func CreateLLM(ctx context.Context, m *configv1.ADKModelConfig) (adkmodel.LLM, error) {
+	// The model clients reach their endpoints over the same base transport.
+	return createLLM(ctx, m, http.DefaultTransport)
+}
+
+// createLLM is CreateLLM with the transport that carries the runtime's question to
+// the egress gateway about a catalog model. See gatewayMessagesConfig.
+func createLLM(ctx context.Context, m *configv1.ADKModelConfig, gatewayTransport http.RoundTripper) (adkmodel.LLM, error) {
 	switch p := m.GetProvider().(type) {
 	case *configv1.ADKModelConfig_Openai:
+		if cfg := gatewayMessagesConfig(ctx, m, p.Openai, gatewayTransport); cfg != nil {
+			return models.NewAnthropicModel(ctx, cfg)
+		}
 		cfg := &models.OpenAIConfig{
 			TransportConfig:     transportConfigFromBase(m, modelDuration(p.Openai.Timeout)),
 			Model:               m.Model,

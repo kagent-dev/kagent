@@ -72,15 +72,16 @@ import { ScheduledRunService, ScheduledRunSchema, ScheduledRunExecutionSchema, S
  * `publishCallCounts` at the foot of this file.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, fromJson, toJson } from "@bufbuild/protobuf";
 import type {
   DescMessage,
   DescMethodUnary,
   JsonObject,
+  JsonValue,
   MessageInitShape,
   MessageShape,
 } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { timestampFromDate, ValueSchema } from "@bufbuild/protobuf/wkt";
 import { parseSchedule } from "@/components/scheduled-runs/scheduleTiming";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { Transport, UnaryResponse } from "@connectrpc/connect";
@@ -89,6 +90,8 @@ import { AgentTemplateService } from "@/generated/kagent/api/v1/agent_templates_
 import { ModelService } from "@/generated/kagent/api/v1/models_pb";
 import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
 import { PromptTemplateService } from "@/generated/kagent/api/v1/prompts_pb";
+import { CatalogService } from "@/generated/kagent/api/v1/catalog_pb";
+import { isFileEntry, type CatalogEntry, type CatalogKind } from "@/api/domain/catalog";
 import { EgressPolicyService } from "@/generated/kagent/api/v1/egress_policies_pb";
 import { SandboxTemplateService } from "@/generated/kagent/api/v1/sandbox_templates_pb";
 import {
@@ -148,6 +151,9 @@ import {
   allEgressPolicies,
   saveEgressPolicy,
   deleteEgressPolicy,
+  allCatalogEntries,
+  saveCatalogEntry,
+  deleteCatalogEntry,
   allModels,
   allPromptDetails,
   allPromptSummaries,
@@ -1952,6 +1958,43 @@ function admittedEgressPolicy(
     },
   };
 }
+
+const catalogMessage = ({ spec, ...entry }: CatalogEntry) => ({ ...entry, spec: fromJson(ValueSchema, spec as JsonValue) });
+
+on(CatalogService.method.listCatalogResources, (input, call) => ({
+  // `empty` is a catalog that holds nothing, which is not the same as no catalog.
+  resources: allCatalogEntries(call.scenario === "empty" ? "none" : "all")
+    .filter((entry) => input.kind === "" || entry.kind === input.kind)
+    .map(catalogMessage),
+}));
+
+/** The entry a write is about, refused as the controller refuses it when it is not what the caller expects. */
+function catalogEntryFor(kind: string, name: string, expected: string | undefined): CatalogEntry | undefined {
+  const entry = allCatalogEntries().find((row) => row.kind === kind && row.name === name);
+  if (expected === "" && entry) throw new ConnectError(`The catalog already has a ${kind} named "${name}"`, Code.AlreadyExists);
+  if (expected && !entry) throw new ConnectError(`The catalog's ${kind} "${name}" was deleted since it was read`, Code.Aborted);
+  if (expected && entry?.revision !== expected) throw new ConnectError(`The catalog's ${kind} "${name}" changed since it was read`, Code.Aborted);
+  if (entry && isFileEntry(entry)) throw new ConnectError(`${name} is owned by the config file`, Code.FailedPrecondition);
+  return entry;
+}
+
+on(CatalogService.method.applyCatalogResource, (input) => {
+  const { kind = "", name = "", spec } = input.resource ?? {};
+  catalogEntryFor(kind, name, input.expectedRevision);
+  const value = spec ? toJson(ValueSchema, spec) : null;
+  // The gateway checks far more; a Model without a provider is the refusal a form can meet here.
+  if (kind === "Model" && !(value as { provider?: unknown } | null)?.provider) {
+    throw new ConnectError(`apply catalog Model "${name}": missing field \`provider\``, Code.InvalidArgument);
+  }
+  return { resource: catalogMessage(saveCatalogEntry({ kind: kind as CatalogKind, name, spec: value })) };
+});
+
+on(CatalogService.method.deleteCatalogResource, (input) => {
+  const entry = catalogEntryFor(input.kind, input.name, input.expectedRevision);
+  if (!entry) throw new ConnectError(`delete catalog ${input.kind} "${input.name}": not found`, Code.NotFound);
+  deleteCatalogEntry(entry);
+  return {};
+});
 
 on(EgressPolicyService.method.listEgressPolicies, (input, call) => {
   if (call.scenario === "empty") return { egressPolicies: [] };

@@ -59,7 +59,7 @@ func TestGeminiEndpointTranslation(t *testing.T) {
 				var decoded configv1.ADKConfig
 				require.NoError(t, runtimeconfig.Unmarshal(raw, &decoded))
 				require.Equal(t, baseURL, decoded.Agent.Model.GetGemini().BaseUrl)
-				require.Equal(t, []string{origin}, agentConfigDestinations(&configv1.ADKAgentConfig{}, resolved.Config, m))
+				require.Equal(t, []string{origin}, agentConfigDestinations(&configv1.ADKAgentConfig{}, resolved, m))
 				input := &translator.HarnessInput{Harness: &translator.HarnessConfiguration{}, Root: &translator.AgentInput{Template: &translator.TemplateConfiguration{}, ResolvedModelConfig: resolved}}
 				environment, credentials, targets, err := translator.CompileCredentials(input, nil, data.EnvVars)
 				require.NoError(t, err)

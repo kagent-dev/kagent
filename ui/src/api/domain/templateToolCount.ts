@@ -71,7 +71,7 @@ export function countTemplateTools(
 /** The tools a template takes from one server, gathered across its bindings. */
 export interface ServerToolGroup {
   server: ObjectReference;
-  /** `namespace/name`. */
+  /** `namespace/name`, or the bare name of a catalog server. */
   ref: string;
   groupKind: string;
   /** True when some binding names no tools, which grants every tool. */

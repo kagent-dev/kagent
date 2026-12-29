@@ -23,3 +23,23 @@ var (
 	RuntimeIdleTimeout  = RegisterDurationVar("KAGENT_IDLE_TIMEOUT", 0, "How long a woken session runtime may receive no work before it reports itself idle. Unset or zero disables idle reporting. Set by the controller from config.runtimeDefaults.idleTimeout.", ComponentAgentRuntime)
 	RuntimeDrainTimeout = RegisterDurationVar("KAGENT_DRAIN_TIMEOUT", DefaultRuntimeDrainTimeout, "How long a session runtime that receives SIGTERM keeps running its in-flight turn before it fails the turn. Set by the controller from config.runtimeDefaults.drainTimeout.", ComponentAgentRuntime)
 )
+
+// The egress gateway's model API, as a sandbox reaches it. The controller writes
+// these addresses into an agent's model configuration, and the agent runtimes
+// compare against them, so the two must agree. The Python runtime mirrors each
+// constant in python/packages/kagent-core/src/kagent/core/_gateway.py.
+const (
+	// GatewayModelOrigin is where a sandbox reaches catalog models. Clients that
+	// append their own versioned path, such as the Anthropic SDK, take this address.
+	GatewayModelOrigin = "http://llm.internal"
+	// GatewayModelBaseURL is the gateway's OpenAI-compatible base URL. A model
+	// configuration with this base URL names a catalog model.
+	GatewayModelBaseURL = GatewayModelOrigin + "/v1"
+)
+
+// Request formats the gateway lists in a model's preferred_endpoints.
+const (
+	GatewayEndpointChatCompletions = "/chat/completions"
+	GatewayEndpointResponses       = "/responses"
+	GatewayEndpointMessages        = "/messages"
+)

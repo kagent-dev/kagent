@@ -19,6 +19,7 @@ func TestPythonRuntimeMirrorsGoConstants(t *testing.T) {
 	t.Run("Given the Python runtime's copies of Go runtime constants, when the sources are read, assert that each copy equals its Go constant", func(t *testing.T) {
 		runtimeEnv := readPythonConstants(t, "_runtime_env.py")
 		taskStore := readPythonConstants(t, "a2a/_task_store.py")
+		gateway := readPythonConstants(t, "_gateway.py")
 
 		require.Equal(t, RuntimeIdleTimeout.Name(), runtimeEnv.string(t, "IDLE_TIMEOUT_ENV"))
 		require.Equal(t, RuntimeDrainTimeout.Name(), runtimeEnv.string(t, "DRAIN_TIMEOUT_ENV"))
@@ -27,6 +28,11 @@ func TestPythonRuntimeMirrorsGoConstants(t *testing.T) {
 		require.Equal(t, apia2a.DispatchHeader, taskStore.string(t, "_DISPATCH_HEADER"))
 		require.Equal(t, apia2a.RuntimeDrainingReason, taskStore.string(t, "RUNTIME_DRAINING_REASON"))
 		require.Equal(t, apia2a.RuntimeDrainAbortedMessage, taskStore.string(t, "RUNTIME_DRAIN_ABORTED_MESSAGE"))
+		require.Equal(t, GatewayModelOrigin, gateway.string(t, "GATEWAY_MODEL_ORIGIN"))
+		require.Equal(t, GatewayModelBaseURL, gateway.string(t, "GATEWAY_MODEL_BASE_URL"))
+		require.Equal(t, GatewayEndpointChatCompletions, gateway.string(t, "GATEWAY_ENDPOINT_CHAT_COMPLETIONS"))
+		require.Equal(t, GatewayEndpointResponses, gateway.string(t, "GATEWAY_ENDPOINT_RESPONSES"))
+		require.Equal(t, GatewayEndpointMessages, gateway.string(t, "GATEWAY_ENDPOINT_MESSAGES"))
 	})
 }
 

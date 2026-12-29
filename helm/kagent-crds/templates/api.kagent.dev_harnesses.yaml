@@ -134,10 +134,12 @@ spec:
                                 pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
                                 type: string
                               name:
-                                description: Name is the referenced model's name.
+                                description: |-
+                                  Name is the referenced model's name. A catalog model's name, such as
+                                  Qwen/Qwen3-32B, need not be a Kubernetes name.
                                 maxLength: 253
                                 minLength: 1
-                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                pattern: ^[^\s*]+$
                                 type: string
                               namespace:
                                 description: Namespace is the referenced model's namespace.
@@ -153,6 +155,10 @@ spec:
                                 its own kind
                               rule: '!has(self.group) || self.group == ''api.kagent.dev''
                                 || (has(self.kind) && self.kind != ''ModelConfig'')'
+                            - message: the name of a ModelConfig must be a lowercase
+                                DNS subdomain
+                              rule: (has(self.kind) && self.kind != 'ModelConfig')
+                                || self.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')
                           promptTemplate:
                             description: |-
                               PromptTemplate replaces the runtime's default summarization prompt. It
@@ -202,10 +208,12 @@ spec:
                             pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
                             type: string
                           name:
-                            description: Name is the referenced model's name.
+                            description: |-
+                              Name is the referenced model's name. A catalog model's name, such as
+                              Qwen/Qwen3-32B, need not be a Kubernetes name.
                             maxLength: 253
                             minLength: 1
-                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            pattern: ^[^\s*]+$
                             type: string
                           namespace:
                             description: Namespace is the referenced model's namespace.
@@ -221,6 +229,10 @@ spec:
                             own kind
                           rule: '!has(self.group) || self.group == ''api.kagent.dev''
                             || (has(self.kind) && self.kind != ''ModelConfig'')'
+                        - message: the name of a ModelConfig must be a lowercase DNS
+                            subdomain
+                          rule: (has(self.kind) && self.kind != 'ModelConfig') ||
+                            self.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')
                       ttlDays:
                         description: TTLDays controls how many days a stored memory
                           entry remains valid.

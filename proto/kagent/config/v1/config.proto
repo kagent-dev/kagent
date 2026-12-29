@@ -131,6 +131,31 @@ message ControllerConfig {
   RuntimeDefaultsConfig runtime_defaults = 13;
   HarnessImagesConfig harness_images = 14;
   PushConfig push = 15;
+  GatewayCatalogConfig gateway_catalog = 16;
+}
+
+// GatewayCatalogConfig locates the egress gateway's configuration API, which
+// holds the catalog of models and MCP servers that Agents name. The
+// controller calls it with substrate.ca_file and substrate.client_cert_file, and
+// the gateway admits that identity.
+message GatewayCatalogConfig {
+  // Base URL of the configuration API, such as
+  // https://atenet-egress.ate-system.svc:15000. It must be https, because catalog
+  // entries carry provider keys. Empty turns the catalog API and the Agent catalog
+  // warnings off.
+  string url = 1 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      uri: true
+      pattern: "^https://[^/?#]+"
+    }
+  }];
+  // How often the controller reads the catalog to warn about Agents that name
+  // an entry the gateway does not have. Defaults to 60s.
+  google.protobuf.Duration poll_interval = 2 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
 }
 
 // HarnessImagesConfig supplies release defaults for built-in Harnesses. Empty

@@ -17,6 +17,7 @@ type APIClientSet struct {
 	AgentTemplate *AgentTemplateClient
 	Agent         *AgentClient
 	Sandbox       *SandboxClient
+	Catalog       *CatalogClient
 }
 
 // NewAPI creates a control-plane API client set.
@@ -32,6 +33,7 @@ func NewAPI(apiURL string, options ...ClientOption) (*APIClientSet, error) {
 		AgentTemplate: newAgentTemplateClient(client),
 		Agent:         newAgentClient(client),
 		Sandbox:       &SandboxClient{client: client},
+		Catalog:       &CatalogClient{client: client},
 	}, nil
 }
 

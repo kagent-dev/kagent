@@ -159,11 +159,15 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 			SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 			TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: egress,
 		},
-		Warnings: mcp.warnings,
+		Warnings:          mcp.warnings,
+		CatalogReferences: translator.CatalogReferencesOf(input.Root),
 	}, nil
 }
 
 func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.ResolvedModelConfig) (codexconfig.Provider, []corev1.EnvVar, []string, error) {
+	if resolved.CatalogModel != "" {
+		return gatewayProvider()
+	}
 	model := resolved.Config
 	var credential corev1.EnvVar
 	if translator.ModelGatewayCredential(model.Spec) != "" {
@@ -241,6 +245,18 @@ func (c *Compiler) compileProvider(ctx context.Context, resolved *translator.Res
 	default:
 		return codexconfig.Provider{}, nil, nil, translator.NewValidationError("Codex does not support ModelConfig provider %q", model.Spec.Provider)
 	}
+}
+
+// gatewayProvider points Codex at the egress gateway, which holds the provider key and
+// serves the Responses API that Codex speaks. Codex appends /responses to the base URL
+// and requires a key, so it is given the placeholder.
+func gatewayProvider() (codexconfig.Provider, []corev1.EnvVar, []string, error) {
+	origin, err := absoluteHTTPOrigin(translator.GatewayModelBaseURL)
+	if err != nil {
+		return codexconfig.Provider{}, nil, nil, fmt.Errorf("catalog model base URL %w", err)
+	}
+	return codexconfig.Provider{Name: "openai", BaseURL: translator.GatewayModelBaseURL},
+		[]corev1.EnvVar{{Name: openAIAPIKeyEnv, Value: translator.CredentialPlaceholder}}, []string{origin}, nil
 }
 
 func compileAgents(root *translator.AgentInput) (map[string]codexconfig.Agent, error) {

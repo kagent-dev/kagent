@@ -29,10 +29,13 @@ type Collections struct {
 	Secrets                  krt.Collection[*corev1.Secret]
 	WorkerPools              krt.Collection[*atev1.WorkerPool]
 	AgentRuntimeObservations krt.StaticCollection[AgentRuntimeObservation]
-	Reconciliations          krt.Collection[AgentReconciliation]
-	ModelConfigStatuses      krt.StatusCollection[*kagentv1alpha3.ModelConfig, kagentv1alpha3.ModelConfigStatus]
-	ResolvedModelConfigs     krt.Collection[translator.ResolvedModelConfig]
-	AgentStatuses            krt.StatusCollection[*kagentv1alpha3.Agent, kagentv1alpha3.AgentStatus]
+	// CatalogSnapshots holds the last read of the egress gateway's catalog, written
+	// by CatalogPoller. It stays empty when no gateway catalog is configured.
+	CatalogSnapshots     krt.StaticCollection[CatalogSnapshot]
+	Reconciliations      krt.Collection[AgentReconciliation]
+	ModelConfigStatuses  krt.StatusCollection[*kagentv1alpha3.ModelConfig, kagentv1alpha3.ModelConfigStatus]
+	ResolvedModelConfigs krt.Collection[translator.ResolvedModelConfig]
+	AgentStatuses        krt.StatusCollection[*kagentv1alpha3.Agent, kagentv1alpha3.AgentStatus]
 }
 
 // AgentRuntimeObservation records a Agent's preparation. The revision prevents a
@@ -71,7 +74,8 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 	}
 	compilerCollections.Namespaces = newReferenceNamespaces(client, agents, compilerCollections, opts)
 	reconciliations := newAgentReconciliations(agents, compilerCollections, agentRuntimeObservations.AsCollection(), opts, settings, images)
-	statuses := newAgentStatuses(agents, reconciliations, opts)
+	catalogSnapshots := krt.NewMutableCollection[CatalogSnapshot](nil, nil, opts.WithName("CatalogSnapshots")...)
+	statuses := newAgentStatuses(agents, reconciliations, catalogSnapshots.AsCollection(), opts)
 
 	return Collections{
 		watchNamespaces:          slices.Clone(watchNamespaces),
@@ -86,6 +90,7 @@ func NewCollections(client kube.Client, watchNamespaces []string, opts krt.Optio
 		Secrets:                  secrets,
 		WorkerPools:              workerPools,
 		AgentRuntimeObservations: agentRuntimeObservations,
+		CatalogSnapshots:         catalogSnapshots,
 		Reconciliations:          reconciliations,
 		ModelConfigStatuses:      modelConfigStatuses,
 		ResolvedModelConfigs:     resolvedModelConfigs,

@@ -94,7 +94,7 @@ func (c *Compiler) Compile(ctx context.Context, input *translator.HarnessInput) 
 		SkillImages:             compiled.SkillImages,
 		SnapshotLocation:        harness.Spec.Substrate.SnapshotPolicy.Location,
 		TokenPassthroughTargets: tokenPassthroughTargets, Credentials: credentials, Provenance: provenance, EgressDestinations: slices.Compact(compiled.Egress),
-	}}, nil
+	}, CatalogReferences: translator.CatalogReferencesOf(input.Root, compiled.Models...)}, nil
 }
 
 func agentTemplateCard(agentName string, template *translator.TemplateConfiguration) *a2atype.AgentCard {

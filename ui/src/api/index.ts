@@ -82,6 +82,7 @@ export * from "./domain/agentTemplates";
 export * from "./domain/templateToolCount";
 export * from "./domain/agents";
 export * from "./domain/checkpoints";
+export * from "./domain/catalog";
 export * from "./domain/egressPolicies";
 export * from "./domain/sandboxTemplates";
 export {
@@ -92,6 +93,7 @@ export {
   useSandboxTemplates,
 } from "./hooks/useEgressPolicies";
 
+export { useCatalogMcpServers, useCatalogModels, useInvalidateCatalog } from "./hooks/useCatalog";
 export { useMcpServers, useTools } from "./hooks/useMcpServers";
 export {
   useModel,

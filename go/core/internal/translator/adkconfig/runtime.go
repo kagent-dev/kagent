@@ -36,7 +36,7 @@ func (c *Builder) buildModel(namespace string, ref v1alpha3.ModelConfigReference
 	}
 	return &modelResult{
 		Resolved: resolved, Model: runtime.Model, Environment: runtime.Environment,
-		Egress: agentConfigDestinations(&configv1.ADKAgentConfig{}, resolved.Config, runtime.Model),
+		Egress: agentConfigDestinations(&configv1.ADKAgentConfig{}, resolved, runtime.Model),
 	}, nil
 }
 

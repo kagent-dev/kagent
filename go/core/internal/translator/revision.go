@@ -39,6 +39,9 @@ func (id RevisionID) IsZero() bool { return id == RevisionID{} }
 type CompileResult struct {
 	Revision
 	Warnings []string
+	// CatalogReferences is a diagnostic input: the revision already carries the
+	// addresses these names compile to.
+	CatalogReferences CatalogReferences
 }
 
 // Revision is the resolved runtime configuration for one immutable revision.

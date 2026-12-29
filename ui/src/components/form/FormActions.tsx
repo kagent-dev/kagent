@@ -14,8 +14,8 @@ interface FormActionsProps {
   cancel: { to: string } | { onClick: () => void };
   /** A `SubmitError` or issue list, shown above the buttons. */
   error?: ReactNode;
-  /** Invalid fields hold the submit back; a note beside it says why. */
-  blocked?: boolean;
+  /** Holds the submit back. A note beside it gives the reason, or asks for the required fields. */
+  blocked?: boolean | string;
   /**
    * The form's `useSubmitValidation`. Holds the submit back while invalid, names the first
    * problem, and on a press shows every field's error and moves to the first.
@@ -41,7 +41,7 @@ export function FormActions({
   const footer = useRef<HTMLDivElement>(null);
   const noteId = useId();
   const [revealed, setRevealed] = useState(0);
-  const blocked = blockedProp || (validation !== undefined && !validation.valid);
+  const blocked = Boolean(blockedProp) || (validation !== undefined && !validation.valid);
   const hasError = error !== undefined && error !== null && error !== false;
   // aria-disabled keeps the button focusable, so keyboard and screen reader users reach the note.
   const disabledLook = {
@@ -85,7 +85,7 @@ export function FormActions({
             <ValidationNotice
               id={noteId}
               data-testid={`${testIdPrefix}-blocked`}
-              message={validation ? blockedMessage(validation.allIssues) : undefined}
+              message={typeof blockedProp === "string" ? blockedProp : validation ? blockedMessage(validation.allIssues) : undefined}
             />
           </span>
         ) : null}

@@ -1,4 +1,5 @@
 /** Reusable agent behavior, independent of runtime configuration. */
+import { isCatalogReference } from "./catalog";
 import type { ResourceMetadata } from "./common";
 
 /** A reference to a resource in the template's own namespace. Name-only, by construction. */
@@ -17,10 +18,10 @@ export interface ObjectReference {
   namespace?: string;
 }
 
-/** Display the full identity, resolving omitted namespaces against the owner. */
+/** Display the full identity, resolving omitted namespaces against the owner. A catalog entry has none. */
 export function referenceLabel(ref: ObjectReference | undefined, ownerNamespace: string): string {
   if (!ref?.name) return "";
-  return `${ref.namespace || ownerNamespace}/${ref.name}`;
+  return isCatalogReference(ref) ? ref.name : `${ref.namespace || ownerNamespace}/${ref.name}`;
 }
 
 /** A key in a same-namespace ConfigMap. */

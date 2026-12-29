@@ -21,7 +21,7 @@ export interface ToolServerGroup {
   kind: string;
   /** The kind with its API group, as the MCP server page expects it. */
   groupKind: string;
-  /** `namespace/name`. */
+  /** `namespace/name`, or the bare name of a catalog server. */
   server: string;
   rows: ToolRow[];
   /** How many named tools the agent lists for this server. */

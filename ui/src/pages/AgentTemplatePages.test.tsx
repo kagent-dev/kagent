@@ -49,6 +49,8 @@ vi.mock("@/api", async (importOriginal) => ({
       ? { ...resource(undefined), error: api.namespacesError }
       : resource([{ name: "kagent" }, { name: "default" }]),
   useModels: () => resource([]),
+  useCatalogModels: () => resource({ configured: false, entries: [] }),
+  useCatalogMcpServers: () => resource({ configured: false, entries: [] }),
   useMcpServers: () => resource([]),
   useTools: () => resource([]),
   useAgentTemplates: (namespace?: string) => {
