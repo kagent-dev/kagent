@@ -16,6 +16,8 @@ func TestOwnsEnvironment(t *testing.T) {
 		AnthropicAPIKeyEnvName,
 		ClaudeConfigDirEnvName,
 		AdditionalInstructionsEnvName,
+		GoogleApplicationCredentialsEnvName,
+		SkipVertexAuthEnvName,
 		MaxRetriesEnvName,
 		"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
 		"OTEL_TRACES_EXPORTER",

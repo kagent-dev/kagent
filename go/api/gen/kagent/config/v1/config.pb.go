@@ -2030,8 +2030,14 @@ type RuntimeDefaultsConfig struct {
 	// Cluster DNS domain. An egress rule for <service>.<namespace>.svc also
 	// allows the name under this domain, so a runtime can resolve the short name.
 	ClusterDomain *string `protobuf:"bytes,12,opt,name=cluster_domain,json=clusterDomain,proto3,oneof" json:"cluster_domain,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The Substrate credential provider class, the authority of the
+	// ate-secret:// URI, that the egress gateway resolves a ModelConfig's
+	// apiKeySecret through, keyed by ModelConfig provider. A provider absent
+	// here uses k8s.io, which injects the Secret value as it is stored.
+	// GeminiVertexAI and AnthropicVertexAI need a class that mints access tokens.
+	ModelCredentialAuthorities map[string]string `protobuf:"bytes,13,rep,name=model_credential_authorities,json=modelCredentialAuthorities,proto3" json:"model_credential_authorities,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *RuntimeDefaultsConfig) Reset() {
@@ -2146,6 +2152,13 @@ func (x *RuntimeDefaultsConfig) GetClusterDomain() string {
 		return *x.ClusterDomain
 	}
 	return ""
+}
+
+func (x *RuntimeDefaultsConfig) GetModelCredentialAuthorities() map[string]string {
+	if x != nil {
+		return x.ModelCredentialAuthorities
+	}
+	return nil
 }
 
 // BuiltinToolsConfig configures built-in tools independently of skills.
@@ -2517,7 +2530,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\bendpoint\x18\x01 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01R\bendpoint\x12;\n" +
 	"\bprotocol\x18\x02 \x01(\tB\x1a\xbaH\x17r\x15R\x04grpcR\rhttp/protobufH\x00R\bprotocol\x88\x01\x01\x12G\n" +
 	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x12\xbaH\x0f\xaa\x01\f\"\x04\b\x80\xa3\x052\x04\x10\xc0\x84=R\atimeoutB\v\n" +
-	"\t_protocol\"\xf6\t\n" +
+	"\t_protocol\"\x94\x0e\n" +
 	"\x15RuntimeDefaultsConfig\x12L\n" +
 	"\x11control_plane_url\x18\x01 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x00R\x0fcontrolPlaneUrl\x88\x01\x01\x12A\n" +
 	"\vgateway_url\x18\x02 \x01(\tB\x1b\xbaH\x18r\x162\x11^https?://[^/?#]+\x88\x01\x01H\x01R\n" +
@@ -2534,7 +2547,12 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	" \x01(\v2\x19.google.protobuf.DurationB\x81\x01\xbaH~\xba\x01{\n" +
 	"\x1druntime_defaults.idle_timeout\x12(idle_timeout must be zero or at least 1s\x1a0this == duration('0s') || this >= duration('1s')R\vidleTimeout\x12O\n" +
 	"\rdrain_timeout\x18\v \x01(\v2\x19.google.protobuf.DurationB\x0f\xbaH\f\xaa\x01\t\"\x03\b\xdc\v2\x02\b\x01R\fdrainTimeout\x123\n" +
-	"\x0ecluster_domain\x18\f \x01(\tB\a\xbaH\x04r\x02h\x01H\x05R\rclusterDomain\x88\x01\x01B\x14\n" +
+	"\x0ecluster_domain\x18\f \x01(\tB\a\xbaH\x04r\x02h\x01H\x05R\rclusterDomain\x88\x01\x01\x12\xcc\x03\n" +
+	"\x1cmodel_credential_authorities\x18\r \x03(\v2G.kagent.config.v1.RuntimeDefaultsConfig.ModelCredentialAuthoritiesEntryB\xc0\x02\xbaH\xbc\x02\x9a\x01\xb8\x02\"{ryR\tAnthropicR\x11AnthropicVertexAIR\vAzureOpenAIR\aBedrockR\aFoundryR\x06GeminiR\x0eGeminiVertexAIR\aMistralR\x06OllamaR\x06OpenAIR\tSAPAICore*\xb8\x01\xba\x01m\n" +
+	"\x1fmodel_credential_authorities.ip\x12<a credential authority must be a DNS name, not an IP address\x1a\f!this.isIp()rF\x18\xfd\x012A^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$R\x1amodelCredentialAuthorities\x1aM\n" +
+	"\x1fModelCredentialAuthoritiesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x14\n" +
 	"\x12_control_plane_urlB\x0e\n" +
 	"\f_gateway_urlB\x15\n" +
 	"\x13_max_content_lengthB\x06\n" +
@@ -2565,7 +2583,7 @@ func file_kagent_config_v1_config_proto_rawDescGZIP() []byte {
 	return file_kagent_config_v1_config_proto_rawDescData
 }
 
-var file_kagent_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_kagent_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_kagent_config_v1_config_proto_goTypes = []any{
 	(*CLIConfig)(nil),                    // 0: kagent.config.v1.CLIConfig
 	(*TUIConfig)(nil),                    // 1: kagent.config.v1.TUIConfig
@@ -2598,8 +2616,9 @@ var file_kagent_config_v1_config_proto_goTypes = []any{
 	(*BuiltinToolsConfig)(nil),           // 28: kagent.config.v1.BuiltinToolsConfig
 	(*TokenPropagationConfig)(nil),       // 29: kagent.config.v1.TokenPropagationConfig
 	nil,                                  // 30: kagent.config.v1.TelemetryConfig.ResourceAttributesEntry
-	(*durationpb.Duration)(nil),          // 31: google.protobuf.Duration
-	(*structpb.Struct)(nil),              // 32: google.protobuf.Struct
+	nil,                                  // 31: kagent.config.v1.RuntimeDefaultsConfig.ModelCredentialAuthoritiesEntry
+	(*durationpb.Duration)(nil),          // 32: google.protobuf.Duration
+	(*structpb.Struct)(nil),              // 33: google.protobuf.Struct
 }
 var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	2,  // 0: kagent.config.v1.CLIConfig.connection:type_name -> kagent.config.v1.ConnectionConfig
@@ -2608,12 +2627,12 @@ var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	5,  // 3: kagent.config.v1.CLIConfig.install:type_name -> kagent.config.v1.InstallConfig
 	14, // 4: kagent.config.v1.CLIConfig.database:type_name -> kagent.config.v1.DatabaseConfig
 	1,  // 5: kagent.config.v1.CLIConfig.tui:type_name -> kagent.config.v1.TUIConfig
-	31, // 6: kagent.config.v1.ConnectionConfig.timeout:type_name -> google.protobuf.Duration
+	32, // 6: kagent.config.v1.ConnectionConfig.timeout:type_name -> google.protobuf.Duration
 	6,  // 7: kagent.config.v1.InstallConfig.kagent:type_name -> kagent.config.v1.ChartConfig
 	6,  // 8: kagent.config.v1.InstallConfig.substrate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 9: kagent.config.v1.InstallConfig.pod_certificate:type_name -> kagent.config.v1.ChartConfig
 	6,  // 10: kagent.config.v1.InstallConfig.atelet:type_name -> kagent.config.v1.ChartConfig
-	32, // 11: kagent.config.v1.ChartConfig.values:type_name -> google.protobuf.Struct
+	33, // 11: kagent.config.v1.ChartConfig.values:type_name -> google.protobuf.Struct
 	9,  // 12: kagent.config.v1.ControllerConfig.kubernetes:type_name -> kagent.config.v1.KubernetesConfig
 	10, // 13: kagent.config.v1.ControllerConfig.server:type_name -> kagent.config.v1.ControllerServerConfig
 	14, // 14: kagent.config.v1.ControllerConfig.database:type_name -> kagent.config.v1.DatabaseConfig
@@ -2635,39 +2654,40 @@ var file_kagent_config_v1_config_proto_depIdxs = []int32{
 	15, // 30: kagent.config.v1.DatabaseConfig.owner:type_name -> kagent.config.v1.DatabaseLoginConfig
 	15, // 31: kagent.config.v1.DatabaseConfig.read_write:type_name -> kagent.config.v1.DatabaseLoginConfig
 	16, // 32: kagent.config.v1.DatabaseConfig.pool:type_name -> kagent.config.v1.PostgresPoolConfig
-	31, // 33: kagent.config.v1.PostgresPoolConfig.max_conn_idle_time:type_name -> google.protobuf.Duration
-	31, // 34: kagent.config.v1.PostgresPoolConfig.max_conn_lifetime:type_name -> google.protobuf.Duration
-	31, // 35: kagent.config.v1.PostgresPoolConfig.connect_retry_timeout:type_name -> google.protobuf.Duration
-	31, // 36: kagent.config.v1.SessionsConfig.automatic_recovery_interval:type_name -> google.protobuf.Duration
-	31, // 37: kagent.config.v1.SessionsConfig.idle_ttl:type_name -> google.protobuf.Duration
-	31, // 38: kagent.config.v1.SessionsConfig.share_max_ttl:type_name -> google.protobuf.Duration
-	31, // 39: kagent.config.v1.SessionsConfig.expiration_interval:type_name -> google.protobuf.Duration
-	31, // 40: kagent.config.v1.SessionsConfig.quiescence_recovery_interval:type_name -> google.protobuf.Duration
-	31, // 41: kagent.config.v1.PushConfig.recovery_interval:type_name -> google.protobuf.Duration
-	31, // 42: kagent.config.v1.PushConfig.send_timeout:type_name -> google.protobuf.Duration
-	31, // 43: kagent.config.v1.PushConfig.signing_key_activation_delay:type_name -> google.protobuf.Duration
-	31, // 44: kagent.config.v1.SandboxConfig.default_ttl:type_name -> google.protobuf.Duration
-	31, // 45: kagent.config.v1.SandboxConfig.max_ttl:type_name -> google.protobuf.Duration
-	31, // 46: kagent.config.v1.SandboxConfig.expiration_interval:type_name -> google.protobuf.Duration
-	31, // 47: kagent.config.v1.ScheduledRunsConfig.poll_interval:type_name -> google.protobuf.Duration
-	31, // 48: kagent.config.v1.ScheduledRunsConfig.execution_interval:type_name -> google.protobuf.Duration
-	31, // 49: kagent.config.v1.RuntimeRevisionsConfig.gc_interval:type_name -> google.protobuf.Duration
+	32, // 33: kagent.config.v1.PostgresPoolConfig.max_conn_idle_time:type_name -> google.protobuf.Duration
+	32, // 34: kagent.config.v1.PostgresPoolConfig.max_conn_lifetime:type_name -> google.protobuf.Duration
+	32, // 35: kagent.config.v1.PostgresPoolConfig.connect_retry_timeout:type_name -> google.protobuf.Duration
+	32, // 36: kagent.config.v1.SessionsConfig.automatic_recovery_interval:type_name -> google.protobuf.Duration
+	32, // 37: kagent.config.v1.SessionsConfig.idle_ttl:type_name -> google.protobuf.Duration
+	32, // 38: kagent.config.v1.SessionsConfig.share_max_ttl:type_name -> google.protobuf.Duration
+	32, // 39: kagent.config.v1.SessionsConfig.expiration_interval:type_name -> google.protobuf.Duration
+	32, // 40: kagent.config.v1.SessionsConfig.quiescence_recovery_interval:type_name -> google.protobuf.Duration
+	32, // 41: kagent.config.v1.PushConfig.recovery_interval:type_name -> google.protobuf.Duration
+	32, // 42: kagent.config.v1.PushConfig.send_timeout:type_name -> google.protobuf.Duration
+	32, // 43: kagent.config.v1.PushConfig.signing_key_activation_delay:type_name -> google.protobuf.Duration
+	32, // 44: kagent.config.v1.SandboxConfig.default_ttl:type_name -> google.protobuf.Duration
+	32, // 45: kagent.config.v1.SandboxConfig.max_ttl:type_name -> google.protobuf.Duration
+	32, // 46: kagent.config.v1.SandboxConfig.expiration_interval:type_name -> google.protobuf.Duration
+	32, // 47: kagent.config.v1.ScheduledRunsConfig.poll_interval:type_name -> google.protobuf.Duration
+	32, // 48: kagent.config.v1.ScheduledRunsConfig.execution_interval:type_name -> google.protobuf.Duration
+	32, // 49: kagent.config.v1.RuntimeRevisionsConfig.gc_interval:type_name -> google.protobuf.Duration
 	26, // 50: kagent.config.v1.TelemetryConfig.traces:type_name -> kagent.config.v1.OTLPConfig
 	26, // 51: kagent.config.v1.TelemetryConfig.metrics:type_name -> kagent.config.v1.OTLPConfig
 	26, // 52: kagent.config.v1.TelemetryConfig.logs:type_name -> kagent.config.v1.OTLPConfig
 	30, // 53: kagent.config.v1.TelemetryConfig.resource_attributes:type_name -> kagent.config.v1.TelemetryConfig.ResourceAttributesEntry
-	31, // 54: kagent.config.v1.OTLPConfig.timeout:type_name -> google.protobuf.Duration
+	32, // 54: kagent.config.v1.OTLPConfig.timeout:type_name -> google.protobuf.Duration
 	4,  // 55: kagent.config.v1.RuntimeDefaultsConfig.logging:type_name -> kagent.config.v1.LoggingConfig
 	25, // 56: kagent.config.v1.RuntimeDefaultsConfig.telemetry:type_name -> kagent.config.v1.TelemetryConfig
 	29, // 57: kagent.config.v1.RuntimeDefaultsConfig.token_propagation:type_name -> kagent.config.v1.TokenPropagationConfig
 	28, // 58: kagent.config.v1.RuntimeDefaultsConfig.builtin_tools:type_name -> kagent.config.v1.BuiltinToolsConfig
-	31, // 59: kagent.config.v1.RuntimeDefaultsConfig.idle_timeout:type_name -> google.protobuf.Duration
-	31, // 60: kagent.config.v1.RuntimeDefaultsConfig.drain_timeout:type_name -> google.protobuf.Duration
-	61, // [61:61] is the sub-list for method output_type
-	61, // [61:61] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	32, // 59: kagent.config.v1.RuntimeDefaultsConfig.idle_timeout:type_name -> google.protobuf.Duration
+	32, // 60: kagent.config.v1.RuntimeDefaultsConfig.drain_timeout:type_name -> google.protobuf.Duration
+	31, // 61: kagent.config.v1.RuntimeDefaultsConfig.model_credential_authorities:type_name -> kagent.config.v1.RuntimeDefaultsConfig.ModelCredentialAuthoritiesEntry
+	62, // [62:62] is the sub-list for method output_type
+	62, // [62:62] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_kagent_config_v1_config_proto_init() }
@@ -2701,7 +2721,7 @@ func file_kagent_config_v1_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_config_v1_config_proto_rawDesc), len(file_kagent_config_v1_config_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
