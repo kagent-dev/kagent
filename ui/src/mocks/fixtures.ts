@@ -960,6 +960,13 @@ export const mockAgentTemplates: AgentTemplate[] = [
               templateRef: { name: "note-taker" },
             },
           },
+          {
+            subAgent: {
+              name: "reviewer",
+              description: "Reviews the proposed changes.",
+              templateRef: { name: "retired-reviewer" },
+            },
+          },
         ],
       },
     },
