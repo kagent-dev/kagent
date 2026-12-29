@@ -9,7 +9,7 @@
 //
 // Deploy through a BYO Harness. Process settings are loaded from the root
 // runtime object in /config/config.json. OPENAI_API_KEY remains a provider
-// credential and MODEL_NAME selects this example's model (default gpt-4o-mini).
+// credential and MODEL_NAME selects this example's model (default gpt-6-luna).
 package main
 
 import (
@@ -53,7 +53,7 @@ func main() {
 
 	modelName := os.Getenv("MODEL_NAME") //nolint:forbidigo // Application-specific setting in this standalone BYO example.
 	if modelName == "" {
-		modelName = "gpt-4o-mini"
+		modelName = "gpt-6-luna"
 	}
 
 	ctx := logging.IntoContext(context.Background(), logger)
