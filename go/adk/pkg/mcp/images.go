@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -234,9 +235,19 @@ func (t imageTool) Run(ctx adkagent.Context, args any) (map[string]any, error) {
 		result = map[string]any{}
 	}
 	StashToolImages(ctx, call, sink.images)
-	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display", len(sink.images))
+	note := fmt.Sprintf("%d image(s) returned for display", len(sink.images))
+	result[kagenta2a.ToolResultImagesKey] = imageNote{call: call, text: note}
 	return result, nil
 }
+
+// ADK clears generated call IDs but shallow-copies response values. Keep the
+// key in memory for parallel calls and serialize only the display text.
+type imageNote struct {
+	call ToolCallKey
+	text string
+}
+
+func (n imageNote) MarshalJSON() ([]byte, error) { return json.Marshal(n.text) }
 
 // AddToolImages sends the latest tool batch through the adapters' existing
 // image input path. Only the request gets these user-role parts, never history.
@@ -254,17 +265,21 @@ func AddToolImages(ctx adkagent.Context, req *model.LLMRequest) (*model.LLMRespo
 			continue
 		}
 		response := part.FunctionResponse
-		if _, ok := response.Response[kagenta2a.ToolResultImagesKey]; !ok {
+		note, ok := response.Response[kagenta2a.ToolResultImagesKey].(imageNote)
+		if !ok {
 			continue
 		}
-		call := ToolCallKey{InvocationID: ctx.InvocationID(), CallID: response.ID}
+		response.Response[kagenta2a.ToolResultImagesKey] = note.text
+		if note.call.InvocationID != ctx.InvocationID() {
+			continue
+		}
 		store.Lock()
-		images := store.forModel[call]
+		images := store.forModel[note.call]
 		store.Unlock()
 		if len(images) == 0 {
 			continue
 		}
-		label := genai.NewPartFromText(fmt.Sprintf("Images from MCP tool %q (call %q):", response.Name, response.ID))
+		label := genai.NewPartFromText(fmt.Sprintf("Images from MCP tool %q (call %q):", response.Name, note.call.CallID))
 		parts := []*genai.Part{label}
 		for _, image := range images {
 			data, err := base64.StdEncoding.DecodeString(image.Data)
