@@ -4,7 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -161,6 +164,81 @@ func TestAgentReplyLinks(t *testing.T) {
 			got := view(tc.reply)
 			assert.Contains(t, ansi.Strip(got), tc.url)
 			assert.NotContains(t, got, hyperlinkStart)
+		})
+	}
+}
+
+// A click opens the URL it lands on, in full, whatever the link's label says.
+func TestAgentReplyLinkTargets(t *testing.T) {
+	const long = "https://kagent.dev/docs/a-long-path/that-needs/more-than-one-row/of-the-chat-pane/to-show?all=of&it=1"
+	for _, tc := range []struct{ name, reply, clicked, opens string }{
+		{"a URL wider than the chat", "See [docs](" + long + ") now.", "all=of&it=1", long},
+		{"a bare URL wider than the chat", "See " + long + " now.", "all=of&it=1", long},
+		{"a URL wider than the chat in a list", "- see " + long, "all=of&it=1", long},
+		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "good.dev", "https://good.dev"},
+		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "evil.dev", "https://evil.dev"},
+	} {
+		t.Run("Given an agent reply with "+tc.name+", when the user clicks "+tc.clicked+", assert that the URL shown there opens", func(t *testing.T) {
+			var opened []string
+			stubLauncher(t, func(url string) error { opened = append(opened, url); return nil })
+			m := newTestChatModel()
+			m.Update(tea.WindowSizeMsg{Width: 50, Height: 30})
+			m.appendBlock(&block{text: tc.reply, markdown: true})
+
+			cmd := clickOn(t, m, tc.clicked)
+			require.NotNil(t, cmd)
+			cmd()
+			assert.Equal(t, []string{tc.opens}, opened)
+		})
+	}
+}
+
+// Markdown decodes character references after sanitize has run, so they must not become live escapes.
+func TestAgentReplyEscapes(t *testing.T) {
+	for _, tc := range []struct{ name, reply string }{
+		{"decimal references", "before &#27;]52;c;aGVsbG8=&#7; after"},
+		{"hex references", "before &#x1b;]52;c;aGVsbG8=&#x7; after"},
+		{"references in an image label", "before ![&#27;]52;c;aGVsbG8=&#7;](https://a.dev/b.png) after"},
+		{"references in a URL", "before [docs](https://a.dev/&#27;]52;c;aGVsbG8=&#7;) after"},
+	} {
+		t.Run("Given the chat, when an agent replies with a clipboard escape written as "+tc.name+", assert that only styling and links are drawn", func(t *testing.T) {
+			m := newTestChatModel()
+			m.vp.Width, m.vp.Height = 80, 40
+			m.agentText = tc.reply
+			m.commitAgentText()
+			m.render()
+			view := m.vp.View()
+			assert.Contains(t, view, "before")
+			assert.Contains(t, view, "after")
+			plain := osc8.ReplaceAllString(sgr.ReplaceAllString(view, ""), "")
+			assert.Equal(t, sanitize(plain), plain)
+		})
+	}
+}
+
+// Styled padding is still padding: rows end where their text does in every colour profile.
+func TestRenderMarkdownColorProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile termenv.Profile
+		want    string
+	}{
+		{"true colour", termenv.TrueColor, "38;2;230;237;243m"},
+		{"256 colours", termenv.ANSI256, "38;5;"},
+		{"16 colours", termenv.ANSI, "\x1b[9"},
+		{"no colours", termenv.Ascii, "• one"},
+	} {
+		t.Run("Given a terminal with "+tc.name+", when an agent's list is rendered, assert that it uses them and has no padding", func(t *testing.T) {
+			trueColor(t, true)
+			lipgloss.SetColorProfile(tc.profile)
+			renderer, err := markdownRenderer(60)
+			require.NoError(t, err)
+			got := renderMarkdown(renderer, "- one\n- two")
+			assert.Contains(t, got, tc.want)
+			assert.Equal(t, "• one\n• two", ansi.Strip(got))
+			if tc.profile != termenv.TrueColor {
+				assert.NotContains(t, got, "38;2;", "no colours the terminal lacks")
+			}
 		})
 	}
 }

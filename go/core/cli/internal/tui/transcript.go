@@ -10,11 +10,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/glamour"
-	glamouransi "github.com/charmbracelet/glamour/ansi"
-	"github.com/charmbracelet/glamour/styles"
+	"charm.land/glamour/v2"
+	glamouransi "charm.land/glamour/v2/ansi"
+	"charm.land/glamour/v2/styles"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/kagent-dev/kagent/go/core/cli/internal/tui/theme"
 )
@@ -359,7 +361,6 @@ func markdownRenderer(width int) (*glamour.TermRenderer, error) {
 	return glamour.NewTermRenderer(
 		glamour.WithStyles(markdownStyle()),
 		glamour.WithWordWrap(width),
-		glamour.WithColorProfile(lipgloss.ColorProfile()),
 	)
 }
 
@@ -433,9 +434,9 @@ func renderMarkdown(renderer *glamour.TermRenderer, text string) string {
 		return text
 	}
 	// glamour pads every row to the wrap width and frames the document in blank lines.
-	lines := strings.Split(out, "\n")
+	lines := strings.Split(ownLinks(matchColors(out)), "\n")
 	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " ")
+		lines[i] = trimPadding(line)
 	}
 	blank := func(line string) bool { return strings.TrimSpace(ansi.Strip(line)) == "" }
 	for len(lines) > 0 && blank(lines[0]) {
@@ -445,6 +446,81 @@ func renderMarkdown(renderer *glamour.TermRenderer, text string) string {
 		lines = lines[:len(lines)-1]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// matchColors reduces glamour's true-colour styling to what the terminal shows.
+// Without colours it drops styling altogether, as lipgloss does, but keeps links.
+func matchColors(s string) string {
+	var profile colorprofile.Profile
+	switch lipgloss.ColorProfile() {
+	case termenv.TrueColor:
+		return s
+	case termenv.ANSI256:
+		profile = colorprofile.ANSI256
+	case termenv.ANSI:
+		profile = colorprofile.ANSI
+	default:
+		return sgr.ReplaceAllString(s, "")
+	}
+	var out strings.Builder
+	w := colorprofile.Writer{Forward: &out, Profile: profile}
+	_, _ = w.WriteString(s) // a strings.Builder never fails
+	return out.String()
+}
+
+// ownLinks keeps glamour's hyperlinks only on text that shows the web URL it
+// opens, whole or as the pieces of a wrapped one. Glamour also links a link's
+// label, which could name another site, and schemes such as javascript: and file:.
+func ownLinks(s string) string {
+	var out strings.Builder
+	target, rest := "", "" // rest is what of target is still to be shown
+	for {
+		loc := osc8.FindStringSubmatchIndex(s)
+		if loc == nil {
+			return out.String() + s
+		}
+		out.WriteString(s[:loc[0]])
+		url := s[loc[2]:loc[3]]
+		s = s[loc[1]:]
+		if url == "" {
+			continue // the close of a link handled below
+		}
+		label := s
+		if end := osc8.FindStringIndex(s); end != nil {
+			label = s[:end[0]]
+		}
+		s = s[len(label):]
+		shown := strings.TrimSpace(ansi.Strip(label))
+		if url != target || !strings.HasPrefix(rest, shown) {
+			target, rest = url, url
+		}
+		if shown == "" || !openableLink(url) || !strings.HasPrefix(rest, shown) {
+			out.WriteString(label)
+			continue
+		}
+		rest = rest[len(shown):]
+		out.WriteString(ansi.SetHyperlink(url) + label + ansi.ResetHyperlink())
+	}
+}
+
+// sgr is one styling sequence, and padding the blanks that end a row, styled or not.
+var (
+	sgr     = regexp.MustCompile("\x1b\\[[0-9;:]*m")
+	padding = regexp.MustCompile("(?: |\x1b\\[[0-9;:]*m)+$")
+)
+
+// trimPadding drops the blanks that end a row, and ends any styling they closed.
+func trimPadding(row string) string {
+	loc := padding.FindStringIndex(row)
+	switch {
+	case loc == nil:
+		return row
+	case loc[0] == 0:
+		return ""
+	case strings.Contains(row[loc[0]:], "\x1b"):
+		return row[:loc[0]] + ansi.ResetStyle
+	}
+	return row[:loc[0]]
 }
 
 // escapeSeq is one terminal escape sequence: styling, or an OSC such as a hyperlink.
