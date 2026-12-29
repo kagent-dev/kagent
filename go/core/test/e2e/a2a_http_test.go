@@ -261,6 +261,7 @@ func preparePushLeaderHandoff(t *testing.T) (string, string, func()) {
 			}
 			return current.Status.ReadyReplicas == *count && current.Status.Replicas == *count, nil
 		}))
+		e2efixture.WaitForControllerPodsTerminated(ctx, t, kube)
 	}
 	t.Cleanup(func() { scale(replicas) })
 	twoReplicas := int32(2)

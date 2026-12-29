@@ -34,6 +34,7 @@ func TestExclusiveSandboxControllerRestart(t *testing.T) {
 	for i := range pods.Items {
 		require.NoError(t, kube.Delete(f.ctx, &pods.Items[i]))
 	}
+	e2efixture.WaitForControllerPodsTerminated(f.ctx, t, kube)
 	require.Eventually(t, func() bool {
 		current := &corev1.PodList{}
 		if err := kube.List(f.ctx, current, ctrlclient.InNamespace(f.template.Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}); err != nil {

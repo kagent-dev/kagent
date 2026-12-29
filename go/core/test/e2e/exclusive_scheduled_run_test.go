@@ -59,6 +59,7 @@ func TestExclusiveScheduledRunControllerRestart(t *testing.T) {
 	require.Len(t, pods.Items, 1, "restart test requires a single controller replica")
 	old := pods.Items[0]
 	require.NoError(t, kube.Delete(ctx, &old))
+	e2efixture.WaitForControllerPodsTerminated(ctx, t, kube)
 	require.NoError(t, wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
 		current := &corev1.PodList{}
 		if err := kube.List(ctx, current, ctrlclient.InNamespace("kagent"), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}); err != nil {

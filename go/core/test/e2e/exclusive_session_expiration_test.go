@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -164,15 +163,9 @@ func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient
 		if err := kube.Get(ctx, ctrlclient.ObjectKeyFromObject(patched), observed); err != nil {
 			return false, err
 		}
-		if observed.Status.ObservedGeneration < patched.Generation || observed.Status.UpdatedReplicas != *observed.Spec.Replicas || observed.Status.AvailableReplicas != *observed.Spec.Replicas || observed.Status.Replicas != *observed.Spec.Replicas {
-			return false, nil
-		}
-		pods := &corev1.PodList{}
-		if err := kube.List(ctx, pods, ctrlclient.InNamespace(observed.Namespace), ctrlclient.MatchingLabels(observed.Spec.Selector.MatchLabels)); err != nil {
-			return false, err
-		}
-		return !slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return pod.DeletionTimestamp != nil }), nil
+		return observed.Status.ObservedGeneration >= patched.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
 	}))
+	e2efixture.WaitForControllerPodsTerminated(ctx, t, kube)
 	// Deployment readiness can precede Service/load-balancer routing.
 	// Check a fresh API connection after both setup and cleanup rollouts
 	// before handing the controller back to the next test.
