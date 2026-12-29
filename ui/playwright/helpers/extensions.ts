@@ -22,6 +22,7 @@ export const EXTENSION_POINT_IDS = [
   "app_agents_agentsList_createModal_options",
   "app_agents_agentsList_agentListItem_badge",
   "app_agents_agentConversation_agentConversationMessage_additionalActionsButton",
+  "app_agents_agentConversation_conversationDetails_sections",
   "app_dashboard_dashboardOverview_summaryGrid_leadingCard",
 ] as const;
 
