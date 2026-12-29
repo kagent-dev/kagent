@@ -205,9 +205,8 @@ config:
     # incrementalArtifactSaves: false
     # How often checkpoint cleanup sweeps. Raise it so an idle controller leaves
     # the database alone long enough for a serverless database to pause. Deleted
-    # checkpoints' snapshots then wait longer for removal, and a Session whose
-    # share save a stopped controller interrupted refuses turns until the next
-    # sweep. Set it only once every controller replica runs a release with the
+    # checkpoints' snapshots then wait longer for removal.
+    # Set it only once every controller replica runs a release with the
     # setting, and remove it before rolling back to a release without it: such a
     # controller rejects the setting and does not start. It defaults to 60s and is
     # not rendered.
