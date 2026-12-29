@@ -173,12 +173,18 @@ func TestAgentReplyLinks(t *testing.T) {
 func TestAgentReplyLinkTargets(t *testing.T) {
 	const long = "https://kagent.dev/docs/a-long-path/that-needs/more-than-one-row/of-the-chat-pane/to-show?all=of&it=1"
 	for _, tc := range []struct{ name, reply, clicked, opens string }{
+		{"a URL wider than the chat", "See [docs](" + long + ") now.", "kagent.dev", long},
+		{"a URL wider than the chat", "See [docs](" + long + ") now.", "more-than-one", long},
 		{"a URL wider than the chat", "See [docs](" + long + ") now.", "all=of&it=1", long},
 		{"a bare URL wider than the chat", "See " + long + " now.", "all=of&it=1", long},
 		{"a URL wider than the chat in a list", "- see " + long, "all=of&it=1", long},
+		{"an image URL wider than the chat", "![docs](" + long + ")", "all=of&it=1", long},
 		{"a URL shortened to fit under a table", "| site |\n|---|\n| [docs](" + long + ") |\n", "a-long-", long},
+		{"a URL shortened to fit under a table", "| site |\n|---|\n| [docs](" + long + ") |\n", "…", long},
 		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "good.dev", "https://good.dev"},
 		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "evil.dev", "https://evil.dev"},
+		{"a link labelled as the start of its host", "[https://good.dev](https://good.dev.evil.com)", "good.dev", "https://good.dev"},
+		{"a link labelled as the user part of its URL", "[https://good.dev](https://good.dev@evil.com)", "good.dev", "https://good.dev"},
 	} {
 		t.Run("Given an agent reply with "+tc.name+", when the user clicks "+tc.clicked+", assert that the URL shown there opens", func(t *testing.T) {
 			var opened []string

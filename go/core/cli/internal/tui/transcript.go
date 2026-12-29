@@ -334,6 +334,10 @@ func renderUser(text string, width int) string {
 	return theme.UserStyle().Render("❯") + " " + strings.Join(rows, "\n  ")
 }
 
+// hrefPrefix distinguishes a displayed destination from a Markdown label.
+// Glamour otherwise gives both the same OSC 8 ID.
+const hrefPrefix = "\x1b]8;id=href-"
+
 // markdownStyle is glamour's style for the terminal's background, recolored
 // to the theme, with the document margin removed since the pane has its own.
 func markdownStyle() glamouransi.StyleConfig {
@@ -351,6 +355,10 @@ func markdownStyle() glamouransi.StyleConfig {
 	style.H6 = glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Bold: new(false)}}
 	style.Link = glamouransi.StylePrimitive{Color: pick(theme.ColorLink), Underline: new(true)}
 	style.LinkText = style.Link
+	// Mark the URL in Glamour's template. The ID survives line wrapping
+	// and table truncation, even when only part of the URL is visible.
+	urlFormat := fmt.Sprintf(`{{Replace .text "\x1b]8;id=" %q 1}}`, hrefPrefix)
+	style.Link.Format, style.Image.Format = urlFormat, urlFormat
 	style.Code.Color = pick(theme.ColorAttention)
 	style.CodeBlock.Color = pick(theme.ColorCodeBlock)
 	return style
@@ -468,42 +476,27 @@ func matchColors(s string) string {
 	return out.String()
 }
 
-// ownLinks keeps glamour's hyperlinks only on text that shows the web URL it
-// opens: whole, as the pieces of a wrapped one, or cut short with an ellipsis,
-// as under a table. Glamour also links a link's label, which could name another
-// site, and schemes such as javascript: and file:.
+// ownLinks drops links on labels and non-web destinations. The chat links
+// any URL in a label separately, using the text the user actually sees.
 func ownLinks(s string) string {
 	var out strings.Builder
-	target, rest := "", "" // rest is what of target is still to be shown
+	linked := false
 	for {
 		loc := osc8.FindStringSubmatchIndex(s)
 		if loc == nil {
-			return out.String() + s
+			out.WriteString(s)
+			return out.String()
 		}
 		out.WriteString(s[:loc[0]])
-		url := s[loc[2]:loc[3]]
+		seq, url := s[loc[0]:loc[1]], s[loc[2]:loc[3]]
 		s = s[loc[1]:]
-		if url == "" {
-			continue // the close of a link handled below
+		if linked {
+			out.WriteString(ansi.ResetHyperlink())
 		}
-		label := s
-		if end := osc8.FindStringIndex(s); end != nil {
-			label = s[:end[0]]
+		linked = strings.HasPrefix(seq, hrefPrefix) && openableLink(url)
+		if linked {
+			out.WriteString(ansi.SetHyperlink(url))
 		}
-		s = s[len(label):]
-		shown, cut := strings.CutSuffix(strings.TrimSpace(ansi.Strip(label)), "…")
-		if url != target || !strings.HasPrefix(rest, shown) {
-			target, rest = url, url
-		}
-		if shown == "" || !openableLink(url) || !strings.HasPrefix(rest, shown) {
-			out.WriteString(label)
-			continue
-		}
-		rest = rest[len(shown):]
-		if cut {
-			target, rest = "", "" // nothing more of this URL is shown
-		}
-		out.WriteString(ansi.SetHyperlink(url) + label + ansi.ResetHyperlink())
 	}
 }
 
