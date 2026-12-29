@@ -97,9 +97,15 @@ A fork starts from its checkpoint's Tag for as long as the fork exists, so a
 checkpoint a fork starts from keeps its Tag and row. Deleting it still succeeds:
 the checkpoint is hidden at once, takes no new forks, and stops being the fork
 point of any share. A leader-elected cleanup worker in the checkpoint service
-removes the Tag and row once no fork starts from the checkpoint. It runs every
-minute, visits every checkpoint in `DELETING` that no fork starts from, and so also
-finishes a deletion whose Tag removal failed and was not retried. It applies the
+removes the Tag and row once no fork starts from the checkpoint. Each sweep visits
+every checkpoint in `DELETING` that no fork starts from, and so also finishes a
+deletion whose Tag removal failed and was not retried.
+
+The worker sweeps at startup and then every `sessions.checkpointCleanupInterval`,
+one minute by default, and does not query PostgreSQL between sweeps. A longer
+interval lets a serverless database pause, but delays removing a deleted
+checkpoint's snapshot. A Session whose share save was interrupted by its
+controller stopping also refuses turns until the next sweep. Each sweep applies the
 same Tag identity checks as a delete request. `kagent.checkpoint.gc.duration`
 records its discovery and removal time, and `kagent.checkpoint.gc.pending` counts
 checkpoints its last pass could not remove.
