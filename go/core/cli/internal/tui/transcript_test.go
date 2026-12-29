@@ -159,6 +159,7 @@ func TestAgentReplyLinks(t *testing.T) {
 		{"javascript image", "![docs](javascript:alert(1))", "javascript:alert(1)"},
 		{"data link", "[docs](data:text/html;base64,AAAA)", "data:text/html;base64,AAAA"},
 		{"file link", "[docs](file:///etc/passwd)", "file:///etc/passwd"},
+		{"javascript link in a table", "| site |\n|---|\n| [docs](javascript:alert(1)) |\n", "javascript:alert(1)"},
 	} {
 		t.Run("Given the chat, when an agent replies with a "+tc.name+", assert that it stays plain text", func(t *testing.T) {
 			got := view(tc.reply)
@@ -175,6 +176,7 @@ func TestAgentReplyLinkTargets(t *testing.T) {
 		{"a URL wider than the chat", "See [docs](" + long + ") now.", "all=of&it=1", long},
 		{"a bare URL wider than the chat", "See " + long + " now.", "all=of&it=1", long},
 		{"a URL wider than the chat in a list", "- see " + long, "all=of&it=1", long},
+		{"a URL shortened to fit under a table", "| site |\n|---|\n| [docs](" + long + ") |\n", "a-long-", long},
 		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "good.dev", "https://good.dev"},
 		{"a link labelled as another site", "[https://good.dev](https://evil.dev)", "evil.dev", "https://evil.dev"},
 	} {

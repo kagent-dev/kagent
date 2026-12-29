@@ -469,8 +469,9 @@ func matchColors(s string) string {
 }
 
 // ownLinks keeps glamour's hyperlinks only on text that shows the web URL it
-// opens, whole or as the pieces of a wrapped one. Glamour also links a link's
-// label, which could name another site, and schemes such as javascript: and file:.
+// opens: whole, as the pieces of a wrapped one, or cut short with an ellipsis,
+// as under a table. Glamour also links a link's label, which could name another
+// site, and schemes such as javascript: and file:.
 func ownLinks(s string) string {
 	var out strings.Builder
 	target, rest := "", "" // rest is what of target is still to be shown
@@ -490,7 +491,7 @@ func ownLinks(s string) string {
 			label = s[:end[0]]
 		}
 		s = s[len(label):]
-		shown := strings.TrimSpace(ansi.Strip(label))
+		shown, cut := strings.CutSuffix(strings.TrimSpace(ansi.Strip(label)), "…")
 		if url != target || !strings.HasPrefix(rest, shown) {
 			target, rest = url, url
 		}
@@ -499,6 +500,9 @@ func ownLinks(s string) string {
 			continue
 		}
 		rest = rest[len(shown):]
+		if cut {
+			target, rest = "", "" // nothing more of this URL is shown
+		}
 		out.WriteString(ansi.SetHyperlink(url) + label + ansi.ResetHyperlink())
 	}
 }
