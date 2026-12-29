@@ -106,7 +106,7 @@ See `samples/openai/` for complete examples:
 
 - [OpenAI Agents SDK Docs](https://openai.github.io/openai-agents-python/)
 - [Python runtime helpers](../kagent-tools/README.md)
-- [A2A Protocol](https://docs.kagent.ai/a2a)
+- [A2A Protocol](https://a2a-protocol.org/latest/)
 
 ---
 
