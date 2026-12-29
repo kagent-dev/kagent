@@ -424,9 +424,13 @@ func runStreaming(ctx context.Context, m *OpenAIModel, params openai.ChatComplet
 	toolCallsAcc := make(map[int64]map[string]any)
 	var finishReason string
 	var streamUsage openai.CompletionUsage
+	var modelVersion string
 
 	for stream.Next() {
 		chunk := stream.Current()
+		if chunk.Model != "" {
+			modelVersion = chunk.Model
+		}
 		if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
 			streamUsage = chunk.Usage
 		}
@@ -513,6 +517,7 @@ func runStreaming(ctx context.Context, m *OpenAIModel, params openai.ChatComplet
 		TurnComplete:  true,
 		FinishReason:  openAIFinishReasonToGenai(finishReason),
 		UsageMetadata: usage,
+		ModelVersion:  modelVersion,
 		Content:       &genai.Content{Role: string(genai.RoleModel), Parts: finalParts},
 	}
 	if len(callErrs) > 0 {
@@ -571,6 +576,7 @@ func chatCompletionToLLMResponse(completion *openai.ChatCompletion) *model.LLMRe
 		TurnComplete:  true,
 		FinishReason:  openAIFinishReasonToGenai(choice.FinishReason),
 		UsageMetadata: usage,
+		ModelVersion:  completion.Model,
 		Content:       &genai.Content{Role: string(genai.RoleModel), Parts: parts},
 	}
 	if len(callErrs) > 0 {
