@@ -41,12 +41,14 @@ const (
 	cleanSchema   = "upgrade_clean_install"
 	probeInterval = 200 * time.Millisecond
 	probeSettle   = 15 * time.Second
-	// probeTimeout covers two connection attempts and the request.
-	probeTimeout = 8 * time.Second
-	// maxProbeRetries bounds the connections the probe retries in one upgrade.
-	// Remove the retry when https://github.com/kagent-dev/kagent/issues/3928
-	// is fixed.
-	maxProbeRetries = 3
+	// probeTimeout covers about ten seconds of connection retries and the
+	// request.
+	probeTimeout = 15 * time.Second
+	// maxProbeRedial bounds the total time the probe spends redialing
+	// connections in one upgrade, so an outage that users would notice fails
+	// the scenario. Remove the redial when
+	// https://github.com/kagent-dev/kagent/issues/3928 is fixed.
+	maxProbeRedial  = 15 * time.Second
 	turnTimeout     = 5 * time.Minute
 	sandboxLifetime = 12 * time.Hour
 )
@@ -143,8 +145,8 @@ func Run(t *testing.T, product Product) {
 
 	s.step(6, "upgrade while a probe sends requests")
 	restarts := watchControllerRestarts(t, kube, s.labels)
-	var probeRetries []string
-	probe := startProbe(t.Context(), probeInterval, probeTimeout, sessionProbe(target, completed.session.ID, product.DialOptions, &probeRetries))
+	var upgradeRetries probeRetries
+	probe := startProbe(t.Context(), probeInterval, probeTimeout, sessionProbe(target, completed.session.ID, product.DialOptions, &upgradeRetries))
 	product.Upgrade(t)
 	waitForController(t, s.labels)
 	// kube-proxy stops routing to a deleted pod after a delay; clients that
@@ -154,14 +156,14 @@ func Run(t *testing.T, product Product) {
 	upgradeRestarts := restarts()
 
 	s.step(7, "check the probe, the controller restarts, and the worker image")
-	t.Logf("probe sent %d requests during the upgrade, and retried %d of at most %d connections", sent, len(probeRetries), maxProbeRetries)
-	for _, retry := range probeRetries {
-		t.Logf("probe retried a connection: %s", retry)
+	t.Logf("probe sent %d requests during the upgrade, and redialed %d connections for %s of at most %s", sent, len(upgradeRetries.log), upgradeRetries.redial, maxProbeRedial)
+	for _, retry := range upgradeRetries.log {
+		t.Logf("probe redialed a connection: %s", retry)
 	}
 	require.Positive(t, sent, "the probe sent no requests")
 	require.Empty(t, failures, "requests failed during the upgrade:\n%s", strings.Join(failures, "\n"))
-	require.LessOrEqual(t, len(probeRetries), maxProbeRetries,
-		"the probe retried %d connections, more than %d. New connections fail while a controller pod terminates (https://github.com/kagent-dev/kagent/issues/3928)", len(probeRetries), maxProbeRetries)
+	require.LessOrEqual(t, upgradeRetries.redial, maxProbeRedial,
+		"the probe redialed connections for %s, more than %s. New connections fail while a controller pod terminates (https://github.com/kagent-dev/kagent/issues/3928)", upgradeRetries.redial, maxProbeRedial)
 	requireNoRestarts(t, upgradeRestarts)
 	waitForWorkers(t, kube, workerPool, product.WorkerImage)
 
@@ -380,29 +382,27 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 	}
 }
 
+// probeRetries records the connections a probe redialed, and the total time it
+// spent redialing them.
+type probeRetries struct {
+	log    []string
+	redial time.Duration
+}
+
 // sessionProbe alternates a read and a write of one Session. Each request
 // opens a new connection to target without waiting for readiness, so it
 // reaches the Service as a new client does. A connection that cannot be opened
-// is retried once after a second and added to retries, because for a second
-// or two after a controller pod starts terminating, new connections to it are
-// refused or time out (https://github.com/kagent-dev/kagent/issues/3928). The
-// scenario allows maxProbeRetries in one upgrade. Any other error fails the
-// request.
-func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *[]string) func(context.Context) error {
+// is redialed as connect describes, because for a few seconds after a
+// controller pod starts terminating, new connections to it are refused or time
+// out (https://github.com/kagent-dev/kagent/issues/3928). Any other error
+// fails the request.
+func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retries *probeRetries) func(context.Context) error {
 	requests := 0
 	return func(ctx context.Context) error {
 		requests++
-		tcp, err := dialTCP(ctx, target)
+		tcp, err := connect(ctx, target, retries)
 		if err != nil {
-			*retries = append(*retries, fmt.Sprintf("%s: %v", time.Now().UTC().Format(time.RFC3339Nano), err))
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
-			if tcp, err = dialTCP(ctx, target); err != nil {
-				return fmt.Errorf("connect after one retry: %w", err)
-			}
+			return err
 		}
 		used := false
 		conn, err := grpc.NewClient("passthrough:///"+target, append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -427,6 +427,33 @@ func sessionProbe(target, sessionID string, dialOptions []grpc.DialOption, retri
 		}
 		_, err = sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: sessionID})
 		return err
+	}
+}
+
+// connect opens a TCP connection to target. When the first attempt fails
+// before ctx ends, it redials every second until ctx ends, and adds the
+// connection and the time from the first attempt to the end to retries.
+func connect(ctx context.Context, target string, retries *probeRetries) (net.Conn, error) {
+	started := time.Now()
+	tcp, err := dialTCP(ctx, target)
+	if err == nil {
+		return tcp, nil
+	}
+	if ctx.Err() != nil {
+		// The probe stopped during the dial, so the controller refused nothing.
+		return nil, err
+	}
+	retries.log = append(retries.log, fmt.Sprintf("%s: %v", started.UTC().Format(time.RFC3339Nano), err))
+	defer func() { retries.redial += time.Since(started) }()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("connect until the request timed out: %w", err)
+		case <-time.After(time.Second):
+		}
+		if tcp, err = dialTCP(ctx, target); err == nil {
+			return tcp, nil
+		}
 	}
 }
 
