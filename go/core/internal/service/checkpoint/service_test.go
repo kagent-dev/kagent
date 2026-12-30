@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -1055,7 +1056,7 @@ type cleanupTestStore struct {
 	deleteErr   map[string]error
 	deletedTags []string
 	// discards counts passes that looked for checkpoints no share names.
-	discards int
+	discards atomic.Int32
 	// abandoned are share checkpoints whose save never ended, and failed the
 	// ones recorded as failed.
 	abandoned []database.AbandonedShareCheckpoint
@@ -1075,7 +1076,7 @@ func (s *cleanupTestStore) FinalizeSessionCheckpoint(_ context.Context, id, _, _
 }
 
 func (s *cleanupTestStore) DiscardUnsharedCheckpoints(context.Context, time.Duration, int) (int, error) {
-	s.discards++
+	s.discards.Add(1)
 	return 0, nil
 }
 
@@ -1131,7 +1132,7 @@ func givenDeletedCheckpoints(t *testing.T, ids ...string) (*cleanupTestStore, *C
 				State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED, Object: &ateapipb.ObjectSnapshot{SnapshotUri: snapshot.URI}}}},
 		}
 	}
-	worker, err := NewCleanupWorker(store, store, noop.NewMeterProvider())
+	worker, err := NewCleanupWorker(store, store, time.Minute, noop.NewMeterProvider())
 	require.NoError(t, err)
 	return store, worker
 }
@@ -1220,7 +1221,7 @@ func TestCleanupWorkerRemovesDeletedCheckpoints(t *testing.T) {
 	t.Run("Given checkpoints that fail for kagent's and for Substrate's reasons, when the worker sweeps, assert that each failure is recorded under its status code name", func(t *testing.T) {
 		store := &cleanupTestStore{pinned: map[string]bool{}, tags: map[string]*ateapipb.Tag{}, deleteErr: map[string]error{}}
 		reader := sdkmetric.NewManualReader()
-		worker, err := NewCleanupWorker(store, store, sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+		worker, err := NewCleanupWorker(store, store, time.Minute, sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 		require.NoError(t, err)
 		seeded, _ := givenDeletedCheckpoints(t, first, second)
 		store.checkpoints, store.tags = seeded.checkpoints, seeded.tags
@@ -1459,4 +1460,34 @@ func (p *verbPolicy) Check(_ context.Context, _ auth.Principal, verb auth.Verb, 
 		return errors.New("denied")
 	}
 	return nil
+}
+
+func TestCleanupWorkerSweepsEveryInterval(t *testing.T) {
+	t.Run("Given a one-hour interval and nothing to clean up, when the worker runs, assert that it sweeps at startup and then only once the interval passes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := &cleanupTestStore{}
+			worker, err := NewCleanupWorker(store, store, time.Hour, noop.NewMeterProvider())
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = worker.Start(ctx)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+			sweeps := func() int {
+				synctest.Wait()
+				return int(store.discards.Load())
+			}
+
+			require.Equal(t, 1, sweeps(), "the worker sweeps once at startup")
+			time.Sleep(time.Hour - time.Second)
+			require.Equal(t, 1, sweeps(), "an idle controller must leave the database alone until the interval passes")
+			time.Sleep(time.Second)
+			require.Equal(t, 2, sweeps(), "the worker sweeps again once the interval passes")
+		})
+	})
 }

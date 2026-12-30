@@ -5,13 +5,13 @@ description = "LangGraph integration for KAgent with A2A server support"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "langgraph>=0.6.5",
+  "langgraph>=1.3.6",
   "langchain-core>=0.3.0",
   "pydantic>=2.0.0",
   "typing-extensions>=4.16.0",
   "a2a-sdk>=1.1.5",
   "kagent-core[langgraph]>=0.1.0",
-  "langsmith[otel]>=0.18.0",
+  "langsmith[otel]>=0.18.3",
 ]
 
 [project.optional-dependencies]

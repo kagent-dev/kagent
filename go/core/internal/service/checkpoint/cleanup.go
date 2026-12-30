@@ -23,10 +23,6 @@ import (
 )
 
 const (
-	// cleanupInterval bounds how long a deleted checkpoint's tag outlives the
-	// last fork that started from it. Nothing waits on it: the checkpoint is
-	// already hidden.
-	cleanupInterval = time.Minute
 	cleanupPageSize = 100
 	// unsharedGrace is how long a checkpoint saved for a share may go without a
 	// share naming it before it is removed. Making a share takes well under a
@@ -69,12 +65,19 @@ var (
 	_ cleanupStore                   = (*database.Client)(nil)
 )
 
-func NewCleanupWorker(store cleanupStore, tags removalTags, provider metric.MeterProvider) (*CleanupWorker, error) {
+// NewCleanupWorker sweeps at startup and then every interval. The interval
+// bounds how long a deleted checkpoint's tag outlives the last fork that started
+// from it, and how long a share save interrupted by a stopped controller blocks
+// its Session.
+func NewCleanupWorker(store cleanupStore, tags removalTags, interval time.Duration, provider metric.MeterProvider) (*CleanupWorker, error) {
+	if interval <= 0 {
+		return nil, fmt.Errorf("checkpoint cleanup interval must be positive")
+	}
 	metrics, err := newCleanupMetrics(provider)
 	if err != nil {
 		return nil, err
 	}
-	return &CleanupWorker{store: store, tags: tags, interval: cleanupInterval, metrics: metrics}, nil
+	return &CleanupWorker{store: store, tags: tags, interval: interval, metrics: metrics}, nil
 }
 
 func (*CleanupWorker) NeedLeaderElection() bool { return true }

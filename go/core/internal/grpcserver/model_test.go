@@ -91,7 +91,7 @@ func TestModelServiceCRUD(t *testing.T) {
 	createResource := modelConfigResource(t, &v1alpha3.ModelConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "ignored-name", Namespace: "ignored-namespace"},
 		Spec: v1alpha3.ModelConfigSpec{
-			Model:    "gpt-4",
+			Model:    "gpt-6.1-terra",
 			Provider: v1alpha3.ModelProviderOpenAI,
 		},
 	})
@@ -102,7 +102,7 @@ func TestModelServiceCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateModelConfig() error = %v", err)
 	}
-	assertModelConfigResponse(t, created.GetModelConfig(), "default", "test-config", "gpt-4")
+	assertModelConfigResponse(t, created.GetModelConfig(), "default", "test-config", "gpt-6.1-terra")
 
 	_, err = client.CreateModelConfig(ctx, &apiv1.CreateModelConfigRequest{
 		Ref:      &apiv1.ResourceReference{Namespace: "default", Name: "test-config"},
@@ -116,19 +116,19 @@ func TestModelServiceCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetModelConfig() error = %v", err)
 	}
-	assertModelConfigResponse(t, got.GetModelConfig(), "default", "test-config", "gpt-4")
+	assertModelConfigResponse(t, got.GetModelConfig(), "default", "test-config", "gpt-6.1-terra")
 
 	updated, err := client.UpdateModelConfig(ctx, &apiv1.UpdateModelConfigRequest{
 		Ref: &apiv1.ResourceReference{Namespace: "default", Name: "test-config"},
 		Resource: modelConfigResource(t, &v1alpha3.ModelConfig{Spec: v1alpha3.ModelConfigSpec{
-			Model:    "gpt-4.1",
+			Model:    "gpt-6-luna",
 			Provider: v1alpha3.ModelProviderOpenAI,
 		}}),
 	})
 	if err != nil {
 		t.Fatalf("UpdateModelConfig() error = %v", err)
 	}
-	assertModelConfigResponse(t, updated.GetModelConfig(), "default", "test-config", "gpt-4.1")
+	assertModelConfigResponse(t, updated.GetModelConfig(), "default", "test-config", "gpt-6-luna")
 
 	listed, err := client.ListModelConfigs(ctx, &apiv1.ListModelConfigsRequest{})
 	if err != nil {

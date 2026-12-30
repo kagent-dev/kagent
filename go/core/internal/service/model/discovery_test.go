@@ -112,6 +112,41 @@ func TestDiscoveryStaticModelCatalog(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"name":"gpt-6.1-terra","function_calling":true}`, string(encoded))
 
+	for _, catalog := range []struct {
+		provider v1alpha3.ModelProvider
+		want     []string
+		removed  []string
+	}{
+		{
+			provider: v1alpha3.ModelProviderOpenAI,
+			want:     []string{"gpt-6-luna", "gpt-5.1", "gpt-5.4-nano", "gpt-5.3-codex"},
+			removed: []string{
+				"gpt-3.5-turbo", "gpt-4", "gpt-4-turbo", "gpt-4.1-nano", "o1", "o1-pro", "o3-mini", "o4-mini",
+				"gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "o3", "o3-pro",
+				"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini",
+			},
+		},
+		{
+			provider: v1alpha3.ModelProviderAnthropic,
+			want:     []string{"claude-opus-5-5", "claude-sonnet-4-6"},
+			removed: []string{
+				"claude-opus-4-1-20250805", "claude-opus-4-20250514", "claude-sonnet-4-20250514",
+				"claude-sonnet-4-5", "claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20240620",
+			},
+		},
+	} {
+		names := map[string]bool{}
+		for _, info := range models[catalog.provider] {
+			names[info.Name] = info.FunctionCalling
+		}
+		for _, name := range catalog.want {
+			assert.Truef(t, names[name], "%s catalog should list %s with function calling", catalog.provider, name)
+		}
+		for _, name := range catalog.removed {
+			assert.NotContains(t, names, name, "%s catalog should omit %s", catalog.provider, name)
+		}
+	}
+
 	foundry := map[string]bool{}
 	for _, info := range models[v1alpha3.ModelProviderFoundry] {
 		foundry[info.Name] = info.FunctionCalling
