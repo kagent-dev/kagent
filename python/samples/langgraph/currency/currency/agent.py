@@ -68,7 +68,7 @@ FORMAT_INSTRUCTION = (
 )
 
 graph = create_react_agent(
-    model=ChatOpenAI(model="gpt-4o-mini"),
+    model=ChatOpenAI(model="gpt-6-luna", reasoning_effort="none", use_responses_api=False),
     tools=[get_exchange_rate],
     checkpointer=checkpointer,
     prompt=SYSTEM_INSTRUCTION,

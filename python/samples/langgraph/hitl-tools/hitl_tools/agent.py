@@ -70,7 +70,7 @@ class AgentState(TypedDict):
 
 # -- Graph nodes --------------------------------------------------------------
 
-llm = ChatOpenAI(model="gpt-4o-mini").bind_tools(ALL_TOOLS)
+llm = ChatOpenAI(model="gpt-6-luna", reasoning_effort="none", use_responses_api=False).bind_tools(ALL_TOOLS)
 
 
 async def call_model(state: AgentState) -> dict[str, Any]:

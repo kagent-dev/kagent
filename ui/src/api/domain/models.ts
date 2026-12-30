@@ -21,7 +21,7 @@ export interface OpenAIConfig {
 /** `OpenAIAPIFormat` in the CRD. */
 export type OpenAIAPIFormat = "chatCompletions" | "responses";
 /** `OpenAIReasoningEffort` in the CRD. */
-export type OpenAIReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type OpenAIReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AnthropicConfig {
   baseUrl?: string;

@@ -1,7 +1,7 @@
 {
   "agent": {
     "model": {
-      "model": "claude-sonnet-4-20250514",
+      "model": "claude-sonnet-5-5",
       "anthropic": {}
     },
     "description": "Anthropic test agent",
