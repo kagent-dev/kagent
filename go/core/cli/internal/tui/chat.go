@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"charm.land/glamour/v2"
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/key"
@@ -18,7 +19,6 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/reflow/wordwrap"
@@ -934,8 +934,31 @@ func (m *chatModel) layout(width int) (string, []span) {
 // urlPattern matches a web URL up to whitespace or an escape sequence.
 var urlPattern = regexp.MustCompile("https?://[^\\s\x1b<>\"'`]+")
 
-// hyperlinks marks each URL as an OSC 8 hyperlink, so Cmd+click opens it even when it wraps.
+// hyperlinks marks each URL as an OSC 8 hyperlink, so Cmd+click opens it even
+// when it wraps. Text already in a hyperlink stays as it is.
 func hyperlinks(text string) string {
+	var out strings.Builder
+	linked := false
+	for {
+		loc := osc8.FindStringSubmatchIndex(text)
+		run := text
+		if loc != nil {
+			run = text[:loc[0]]
+		}
+		if !linked {
+			run = linkURLs(run)
+		}
+		out.WriteString(run)
+		if loc == nil {
+			return out.String()
+		}
+		out.WriteString(text[loc[0]:loc[1]])
+		linked = loc[2] < loc[3]
+		text = text[loc[1]:]
+	}
+}
+
+func linkURLs(text string) string {
 	return urlPattern.ReplaceAllStringFunc(text, func(url string) string {
 		trimmed := strings.TrimRight(url, ".,;:!?)]}")
 		return ansi.SetHyperlink(trimmed) + trimmed + ansi.ResetHyperlink() + url[len(trimmed):]
@@ -948,11 +971,18 @@ var osc8 = regexp.MustCompile("\x1b\\]8;[^;]*;([^\x1b\a]*)(?:\a|\x1b\\\\)")
 // wrapText wraps at spaces but never inside a URL, then hard-wraps rows still too wide.
 // Each row closes and reopens its link, so every piece of a wrapped URL opens all of it.
 func wrapText(text string, width int) string {
-	w := wordwrap.NewWriter(width)
-	w.Breakpoints = nil // URLs are full of hyphens
-	_, _ = w.Write([]byte(text))
-	_ = w.Close()
-	lines := strings.Split(ansi.Hardwrap(hyperlinks(w.String()), width, true), "\n")
+	rows := strings.Split(text, "\n")
+	for i, row := range rows {
+		if ansi.StringWidth(row) <= width {
+			continue // wordwrap counts a hyperlink's hidden URL as text, so leave rows that fit
+		}
+		w := wordwrap.NewWriter(width)
+		w.Breakpoints = nil // URLs are full of hyphens
+		_, _ = w.Write([]byte(row))
+		_ = w.Close()
+		rows[i] = w.String()
+	}
+	lines := strings.Split(ansi.Hardwrap(hyperlinks(strings.Join(rows, "\n")), width, true), "\n")
 	open := ""
 	for i, line := range lines {
 		if open != "" {
