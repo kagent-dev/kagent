@@ -94,8 +94,9 @@ func (s *Service) ListSupportedModels(context.Context) ProviderModels {
 	//   SAP      -> SAP Note 3437766 (live model/version table)
 	return ProviderModels{
 		v1alpha3.ModelProviderOpenAI: {
-			// GPT-6.1 family
+			// GPT-6 family
 			{Name: "gpt-6.1-terra", FunctionCalling: true},
+			{Name: "gpt-6-luna", FunctionCalling: true},
 			// GPT-5.6 family
 			{Name: "gpt-5.6-terra", FunctionCalling: true},
 			{Name: "gpt-5.6-luna", FunctionCalling: true},
@@ -110,24 +111,6 @@ func (s *Service) ListSupportedModels(context.Context) ProviderModels {
 			{Name: "gpt-5.2", FunctionCalling: true},
 			{Name: "gpt-5.2-pro", FunctionCalling: true},
 			{Name: "gpt-5.1", FunctionCalling: true},
-			{Name: "gpt-5", FunctionCalling: true},
-			{Name: "gpt-5-nano", FunctionCalling: true},
-			{Name: "gpt-5-pro", FunctionCalling: true},
-			// Reasoning (o-series)
-			{Name: "o3", FunctionCalling: true},
-			{Name: "o3-pro", FunctionCalling: true},
-			{Name: "o3-mini", FunctionCalling: true}, // deprecated
-			{Name: "o4-mini", FunctionCalling: true}, // deprecated
-			// GPT-4.1 family
-			{Name: "gpt-4.1", FunctionCalling: true},
-			{Name: "gpt-4.1-mini", FunctionCalling: true},
-			{Name: "gpt-4.1-nano", FunctionCalling: true}, // deprecated
-			// Legacy (still callable, but marked deprecated by OpenAI)
-			{Name: "gpt-4o", FunctionCalling: true},
-			{Name: "gpt-4o-mini", FunctionCalling: true},
-			{Name: "gpt-4-turbo", FunctionCalling: true},
-			{Name: "gpt-4", FunctionCalling: true},
-			{Name: "gpt-3.5-turbo", FunctionCalling: true},
 		},
 		v1alpha3.ModelProviderAnthropic: {
 			{Name: "claude-fable-5-1", FunctionCalling: true},
@@ -141,13 +124,6 @@ func (s *Service) ListSupportedModels(context.Context) ProviderModels {
 			{Name: "claude-sonnet-5", FunctionCalling: true},
 			{Name: "claude-sonnet-4-6", FunctionCalling: true},
 			{Name: "claude-haiku-4-5", FunctionCalling: true},
-			// Legacy dated snapshots
-			{Name: "claude-opus-4-1-20250805", FunctionCalling: true},
-			{Name: "claude-opus-4-20250514", FunctionCalling: true},
-			{Name: "claude-sonnet-4-20250514", FunctionCalling: true},
-			{Name: "claude-sonnet-4-5", FunctionCalling: true},
-			{Name: "claude-3-7-sonnet-20250219", FunctionCalling: true},
-			{Name: "claude-3-5-sonnet-20240620", FunctionCalling: true},
 		},
 		v1alpha3.ModelProviderAzureOpenAI: {
 			// Azure rollout lags OpenAI; newer point releases may be region-limited.
