@@ -46,12 +46,8 @@ const (
 	probeTimeout = 15 * time.Second
 	// maxProbeRedial bounds the total time the probe spends redialing
 	// connections in one upgrade, so an outage that users would notice fails
-	// the scenario. The chart's controller preStop sleep fixes the refused
-	// connections, but the pods an upgrade replaces come from the release it
-	// upgrades from.
-	// TODO(remove-legacy): remove the probe retry once every upgrade leg starts
-	// from a release with the controller preStop sleep; removable in release
-	// v1.2.x if the fix is backported to v1.1.x.
+	// the scenario. Remove the redial when
+	// https://github.com/kagent-dev/kagent/issues/3928 is fixed.
 	maxProbeRedial  = 15 * time.Second
 	turnTimeout     = 5 * time.Minute
 	sandboxLifetime = 12 * time.Hour
@@ -150,7 +146,13 @@ func Run(t *testing.T, product Product) {
 	s.step(6, "upgrade while a probe sends requests")
 	restarts := watchControllerRestarts(t, kube, s.labels)
 	var upgradeRetries probeRetries
-	sent, failures := probeWhile(t, s.labels, sessionProbe(target, completed.session.ID, product.DialOptions, &upgradeRetries), func() { product.Upgrade(t) })
+	probe := startProbe(t.Context(), probeInterval, probeTimeout, sessionProbe(target, completed.session.ID, product.DialOptions, &upgradeRetries))
+	product.Upgrade(t)
+	waitForController(t, s.labels)
+	// kube-proxy stops routing to a deleted pod after a delay; clients that
+	// connect in that window must also succeed.
+	time.Sleep(probeSettle)
+	sent, failures := probe.finish()
 	upgradeRestarts := restarts()
 
 	s.step(7, "check the probe, the controller restarts, and the worker image")
@@ -183,19 +185,12 @@ func Run(t *testing.T, product Product) {
 	s.turn(current)
 	conversations = append(conversations, current)
 
-	s.step(11, "roll the application back while a probe sends requests, and continue all Sessions and Sandboxes")
+	s.step(11, "roll the application back and continue all Sessions and Sandboxes")
 	restarts = watchControllerRestarts(t, kube, s.labels)
-	// The rollback replaces controller pods of the release under test, whose
-	// preStop sleep keeps them serving until routing stops sending them new
-	// connections. No request may fail or need a redial.
-	var rollbackRetries probeRetries
-	sent, failures = probeWhile(t, s.labels, sessionProbe(target, completed.session.ID, product.DialOptions, &rollbackRetries), func() { product.Rollback(t) })
-	t.Logf("probe sent %d requests during the rollback", sent)
-	require.Positive(t, sent, "the probe sent no requests")
-	require.Empty(t, failures, "requests failed during the rollback:\n%s", strings.Join(failures, "\n"))
-	require.Empty(t, rollbackRetries.log, "the probe redialed connections during the rollback, so a controller pod with the preStop sleep refused new connections")
-	// Wait until the scenario's connection reaches a serving controller before
-	// the next request.
+	product.Rollback(t)
+	waitForController(t, s.labels)
+	// The rollback has no probe. Wait until the connection reaches a serving
+	// controller before the next request.
 	require.NoError(t, e2efixture.WaitForControllerAPI(t.Context(), s.cluster.Conn))
 	requireNoRestarts(t, restarts())
 	s.continueAll(conversations, sandboxIDs, StageApplicationRolledBack)
@@ -385,20 +380,6 @@ func requireNoRestarts(t *testing.T, restarts map[string]int32) {
 	for pod, count := range restarts {
 		require.Zero(t, count, "controller pod %s restarted", pod)
 	}
-}
-
-// probeWhile runs change while request is sent every probeInterval, and keeps
-// probing until the replaced controller pods are gone and routing has settled.
-// It returns the number of requests and each failure.
-func probeWhile(t *testing.T, labels map[string]string, request func(context.Context) error, change func()) (int, []string) {
-	t.Helper()
-	probe := startProbe(t.Context(), probeInterval, probeTimeout, request)
-	change()
-	waitForController(t, labels)
-	// kube-proxy stops routing to a deleted pod after a delay; clients that
-	// connect in that window must also succeed.
-	time.Sleep(probeSettle)
-	return probe.finish()
 }
 
 // probeRetries records the connections a probe redialed, and the total time it

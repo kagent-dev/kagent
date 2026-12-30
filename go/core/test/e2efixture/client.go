@@ -18,7 +18,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
@@ -60,28 +59,6 @@ func Conn(t *testing.T, target string, options ...grpc.DialOption) *grpc.ClientC
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	require.NoError(t, WaitForControllerAPI(t.Context(), conn), "controller API %s did not become reachable", target)
 	return conn
-}
-
-// WaitForControllerPodsTerminated waits until no controller pod is
-// terminating. A deleted controller pod keeps serving and running its workers
-// through its preStop sleep, and Deployment status stops counting it once it
-// starts terminating. A test that restarts or scales down the controller waits
-// here so the old pod does not do work meant for its replacement, and its
-// shutdown does not cancel work that a later test waits for.
-func WaitForControllerPodsTerminated(ctx context.Context, t *testing.T, kube ctrlclient.Client) {
-	t.Helper()
-	require.NoError(t, wait.PollUntilContextTimeout(ctx, time.Second, 4*time.Minute, true, func(ctx context.Context) (bool, error) {
-		pods := &corev1.PodList{}
-		if err := kube.List(ctx, pods, ctrlclient.InNamespace(Namespace), ctrlclient.MatchingLabels{"app.kubernetes.io/component": "controller"}); err != nil {
-			return false, err
-		}
-		for _, pod := range pods.Items {
-			if pod.DeletionTimestamp != nil {
-				return false, nil
-			}
-		}
-		return true, nil
-	}), "a deleted controller pod did not terminate")
 }
 
 // WaitForControllerAPI waits up to one minute for the controller health check

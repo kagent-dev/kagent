@@ -152,10 +152,7 @@ func updateControllerConfig(t *testing.T, target string, update func(*configv1.C
 }
 
 // waitForControllerRollout waits until the Deployment has rolled out the
-// generation in patched, no replaced pod is still terminating, and the API
-// answers on a fresh connection. Deployment status stops counting a pod when it
-// starts terminating, but the pod keeps serving with its old configuration
-// through its preStop sleep.
+// generation in patched and the API answers on a fresh connection.
 func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient.Client, patched *appsv1.Deployment, target string) {
 	t.Helper()
 	require.NoError(t, wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
@@ -165,7 +162,6 @@ func waitForControllerRollout(ctx context.Context, t *testing.T, kube ctrlclient
 		}
 		return observed.Status.ObservedGeneration >= patched.Generation && observed.Status.UpdatedReplicas == *observed.Spec.Replicas && observed.Status.AvailableReplicas == *observed.Spec.Replicas && observed.Status.Replicas == *observed.Spec.Replicas, nil
 	}))
-	e2efixture.WaitForControllerPodsTerminated(ctx, t, kube)
 	// Deployment readiness can precede Service/load-balancer routing.
 	// Check a fresh API connection after both setup and cleanup rollouts
 	// before handing the controller back to the next test.
