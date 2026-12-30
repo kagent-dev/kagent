@@ -1,10 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { useEffect } from "react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "@emotion/react";
+import { ConfigProvider } from "antd";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentInstance, ApiResource } from "@/api";
 import { ApiError } from "@/api/ApiError";
+import { AppExtensionsProvider, type AppExtensionConfig } from "@/appExtensions";
 import { themeFor } from "@/theme/theme";
 import { ConversationDetailsModal } from "./ConversationDetailsModal";
 
@@ -243,5 +246,110 @@ describe("ConversationDetailsModal", () => {
       path: "/harnesses/kagent/default",
       from,
     });
+  });
+});
+
+describe("ConversationDetailsModal sections and reopening", () => {
+  const slotTestId = "extension-slot-app_agents_agentConversation_conversationDetails_sections";
+
+  function dialog(open: boolean, extensions: readonly AppExtensionConfig[]) {
+    return (
+      <AppExtensionsProvider extensions={extensions}>
+        <ThemeProvider theme={themeFor("light")}>
+          {/* jsdom never ends the closing fade, so the dialog would never finish closing. */}
+          <ConfigProvider theme={{ token: { motion: false } }}>
+            <MemoryRouter>
+              <ConversationDetailsModal
+                instance={{ data: { ...INSTANCE, preparedRevision: "sha256:abc" } }}
+                open={open}
+                onClose={() => {}}
+              />
+            </MemoryRouter>
+          </ConfigProvider>
+        </ThemeProvider>
+      </AppExtensionsProvider>
+    );
+  }
+
+  it("shows a section below the fields, told which conversation it is about", () => {
+    // Given an extension with a section that prints its context
+    useAgent.mockReturnValue(resource(agentWith()));
+    const extension: AppExtensionConfig = {
+      id: "example",
+      name: "Example",
+      slots: {
+        app_agents_agentConversation_conversationDetails_sections: (context) => <output>{JSON.stringify(context)}</output>,
+      },
+    };
+
+    // When the details are opened
+    render(dialog(true, [extension]));
+
+    // Assert that it has the conversation's context and follows the fields
+    const slot = screen.getByTestId(slotTestId);
+    expect(JSON.parse(slot.textContent ?? "")).toEqual({
+      instanceId: INSTANCE.id,
+      agent: "kagent/k8s",
+      preparedRevision: "sha256:abc",
+    });
+    const fields = screen.getByTestId("conversation-details-fields");
+    expect(fields.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("mounts a section again each time the dialog opens", async () => {
+    // Given an open dialog with a section that counts its mounts
+    useAgent.mockReturnValue(resource(agentWith()));
+    const mounted = vi.fn();
+    const extension: AppExtensionConfig = {
+      id: "example",
+      name: "Example",
+      slots: {
+        app_agents_agentConversation_conversationDetails_sections: function Section() {
+          useEffect(() => mounted(), []);
+          return <span>section</span>;
+        },
+      },
+    };
+    const { rerender } = render(dialog(true, [extension]));
+    expect(mounted).toHaveBeenCalledTimes(1);
+
+    // When it is closed and opened again
+    rerender(dialog(false, [extension]));
+    await waitFor(() => expect(screen.queryByText("section")).not.toBeInTheDocument());
+    rerender(dialog(true, [extension]));
+
+    // Assert that the section started afresh
+    expect(mounted).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not bring back a rename left open when the dialog closed", async () => {
+    // Given a rename open over the details
+    useAgent.mockReturnValue(resource(agentWith()));
+    const { rerender } = render(dialog(true, []));
+    await userEvent.click(screen.getByRole("button", { name: /rename/i }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+
+    // When the details are closed and opened again
+    rerender(dialog(false, []));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    rerender(dialog(true, []));
+
+    // Assert that only the details are open
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("adds nothing when no extension contributes a section", () => {
+    // Given no extensions
+    useAgent.mockReturnValue(resource(agentWith()));
+
+    // When the details are opened
+    render(dialog(true, []));
+
+    // Assert that nothing shows after the fields, not even the gap for an empty item
+    expect(screen.queryByTestId(slotTestId)).not.toBeInTheDocument();
+    const fields = screen.getByTestId("conversation-details-fields");
+    const after = fields.closest(".ant-space-item")?.nextElementSibling;
+    expect(after).toBeEmptyDOMElement();
+    expect(after).not.toBeVisible();
   });
 });

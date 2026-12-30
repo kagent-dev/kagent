@@ -10,6 +10,7 @@ import { RenameConversationDialog } from "@/components/agent-instances/RenameCon
 import { agentPageUrl, agentUrl, useConversationUrl } from "@/components/agent/agentUrl";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
+import { ExtensionSlot } from "@/appExtensions";
 import { egressCopy } from "@/components/egress-policy-form/egressPolicyCopy";
 import { bareName, isEgressPolicyRef, isNotFound, useAgent, type AgentInstance, type ApiError, type EgressPolicyRef } from "@/api";
 import { backLinkState, type BackLinkState } from "@/router/backLink";
@@ -210,7 +211,13 @@ export function ConversationDetailsModal({
     <Modal
       open={open}
       onCancel={onClose}
-      afterClose={() => setOnScreen(false)}
+      afterClose={() => {
+        setOnScreen(false);
+        // Or a rename left open would come back by itself on the next opening.
+        setRenaming(false);
+      }}
+      // So a section an extension contributes reads again on each opening.
+      destroyOnHidden
       footer={null}
       width={720}
       title="Conversation details"
@@ -294,6 +301,11 @@ export function ConversationDetailsModal({
                 column={2}
                 items={fields}
                 data-testid="conversation-details-fields"
+              />
+
+              <ExtensionSlot
+                id="app_agents_agentConversation_conversationDetails_sections"
+                context={{ instanceId: data.id, agent: data.agent, preparedRevision: data.preparedRevision }}
               />
 
               {/*
