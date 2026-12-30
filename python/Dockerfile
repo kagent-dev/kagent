@@ -4,8 +4,7 @@ ARG UV_VERSION=0.13.7
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
 
 ### STAGE 2: builder
-# Build the uv-managed standalone Python interpreter and the project venv. Nothing
-# from this stage ships except /python and the venv.
+# Build the project venv on Wolfi's Python. Nothing from this stage ships except the venv.
 FROM ${BASE_IMAGE_REGISTRY}/chainguard/wolfi-base:latest AS builder
 ARG TOOLS_PYTHON_VERSION=3.13
 
@@ -14,19 +13,17 @@ ENV LC_ALL=C.UTF-8
 ENV PYTHONOPTIMIZE=2
 ENV PYTHONUNBUFFERED=1
 
-# uv configuration: install a managed standalone Python under /python and a copy-mode venv
-# (no editable installs) so the final image is self-contained with no source tree dependency.
+# uv configuration: use Wolfi's Python and a copy-mode venv (no editable installs) so the
+# final image has no source tree dependency.
 ENV UV_LINK_MODE=copy
 ENV UV_COMPILE_BYTECODE=1
 ENV UV_NO_PROGRESS=1
 ENV UV_HTTP_TIMEOUT=60
 ENV UV_CACHE_DIR=/.kagent/cache/packages
-ENV UV_PYTHON_DOWNLOADS_DIR=/.kagent/cache/downloads
 ENV UV_PROJECT_ENVIRONMENT=/.kagent/.venv
-ENV UV_PYTHON_INSTALL_DIR=/python
-ENV UV_PYTHON_PREFERENCE=only-managed
+ENV UV_PYTHON_PREFERENCE=only-system
 
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates python-${TOOLS_PYTHON_VERSION}
 
 COPY --from=uv-bin /uv /uvx /usr/local/bin/
 
@@ -52,18 +49,6 @@ RUN --mount=type=cache,target=/.kagent/cache,rw                               \
     && uv venv --python=python$TOOLS_PYTHON_VERSION                           \
     && uv sync --frozen --package kagent-adk --no-editable                    \
     && uv cache prune                                                         \
-    # The standalone CPython build bundles pip (with vendored msgpack /
-    # pkg_resources) in its own site-packages. The runtime only uses the venv,
-    # so drop it rather than shipping CVE-flagged packages that nothing imports.
-    && rm -rf /python/cpython-*/lib/python*/site-packages/pip                 \
-              /python/cpython-*/lib/python*/site-packages/pip-*.dist-info     \
-              /python/cpython-*/lib/python*/site-packages/setuptools          \
-              /python/cpython-*/lib/python*/site-packages/setuptools-*.dist-info \
-              /python/cpython-*/lib/python*/site-packages/pkg_resources      \
-    # Fail the build if pip survived (rm -rf on a non-matching glob exits 0,
-    # e.g. after a Python minor bump moves site-packages). --system skips venv
-    # discovery so this probes the standalone interpreter.
-    && ! "$(uv python find --system)" -c "import pip" 2>/dev/null             \
     && echo "Installation complete."
 
 # Pre-create the config dir owned by the runtime user. On Agent Substrate the config is
@@ -77,11 +62,12 @@ RUN mkdir -p /staging/config
 # (python/Dockerfile.full) instead.
 FROM ${BASE_IMAGE_REGISTRY}/chainguard/wolfi-base:latest
 ARG VERSION
+ARG TOOLS_PYTHON_VERSION=3.13
 
 # Shared libraries the venv's C extensions link against (libstdc++ for pyarrow and friends,
-# zlib for numpy). The standalone CPython build bundles its own sqlite, bz2, lzma and ffi.
-# tzdata backs zoneinfo lookups.
-RUN apk add --no-cache ca-certificates libstdc++ zlib tzdata
+# zlib for numpy). tzdata backs zoneinfo lookups. The venv's python links to Wolfi's, which
+# is built from the 3.13 branch and so has security fixes before they are in a release.
+RUN apk add --no-cache ca-certificates libstdc++ zlib tzdata python-${TOOLS_PYTHON_VERSION}
 
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
@@ -89,8 +75,6 @@ ENV PYTHONUNBUFFERED=1
 ENV PATH="/.kagent/.venv/bin:$PATH"
 ENV VIRTUAL_ENV=/.kagent/.venv
 
-# The standalone interpreter and the venv (the venv's python is linked to /python).
-COPY --from=builder /python /python
 COPY --from=builder /.kagent/.venv /.kagent/.venv
 # Writable config dir for substrate config materialization (see builder stage).
 COPY --from=builder --chown=65532:65532 /staging/config /config
