@@ -203,6 +203,14 @@ config:
     # setting. Before rolling back to a release without it, disable it and let
     # running turns finish. It is off by default and not rendered.
     # incrementalArtifactSaves: false
+    # How often checkpoint cleanup sweeps. Raise it so an idle controller leaves
+    # the database alone long enough for a serverless database to pause. Deleted
+    # checkpoints' snapshots then wait longer for removal.
+    # Set it only once every controller replica runs a release with the
+    # setting, and remove it before rolling back to a release without it: such a
+    # controller rejects the setting and does not start. It defaults to 60s and is
+    # not rendered.
+    # checkpointCleanupInterval: 60s
     idleTtl: 604800s
     shareMaxTtl: 0s
   # Set modelConfigRef to the ModelConfig, as namespace/name, that writes chat

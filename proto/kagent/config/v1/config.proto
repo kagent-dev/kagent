@@ -285,6 +285,15 @@ message SessionsConfig {
     gt: {}
     lte: {seconds: 9223372036}
   }];
+  // How often checkpoint cleanup sweeps, after the sweep at startup. A longer
+  // interval lets an idle controller leave the database alone for longer, but
+  // delays removing deleted checkpoints' snapshots, and leaves a Session whose
+  // share save a stopped controller interrupted refusing turns until the next
+  // sweep.
+  google.protobuf.Duration checkpoint_cleanup_interval = 8 [(buf.validate.field).duration = {
+    gt: {}
+    lte: {seconds: 9223372036}
+  }];
   // Let runtimes save a streamed artifact update without its task, and store it
   // as its event alone. Disabled by default: enable it only once every
   // controller replica runs a release with this setting, and disable it and let

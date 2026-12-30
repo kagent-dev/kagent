@@ -110,7 +110,8 @@ def edit_file_content(file_path: Path, old_string: str, new_string: str, replace
         raise ValueError("old_string cannot be empty")
     if old_string == new_string:
         raise ValueError("old_string and new_string must be different")
-    content = file_path.read_text(encoding="utf-8")
+    # Use raw UTF-8 bytes so universal newline translation does not rewrite CRLF/CR endings.
+    content = file_path.read_bytes().decode("utf-8")
     count = content.count(old_string)
     if not count:
         raise ValueError(f"old_string not found in {file_path}")
@@ -118,7 +119,8 @@ def edit_file_content(file_path: Path, old_string: str, new_string: str, replace
         raise ValueError(
             f"old_string appears {count} times in {file_path}. Provide more context or set replace_all=true."
         )
-    file_path.write_text(content.replace(old_string, new_string, -1 if replace_all else 1), encoding="utf-8")
+    updated = content.replace(old_string, new_string, -1 if replace_all else 1)
+    file_path.write_bytes(updated.encode("utf-8"))
     return f"Successfully replaced {count if replace_all else 1} occurrence(s) in {file_path}"
 
 

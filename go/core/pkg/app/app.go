@@ -414,7 +414,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 	checkpoints := checkpoint.NewService(store, authorizer, actors, sessionWorkflow)
 	sessionOptions = append(sessionOptions, sessionsvc.WithShareSnapshots(checkpoints))
 	sessions := sessionsvc.NewService(store, authorizer, sessionWorkflow, sessionOptions...)
-	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, otel.GetMeterProvider())
+	checkpointCleanup, err := checkpoint.NewCleanupWorker(store, actors, cfg.GetSessions().GetCheckpointCleanupInterval().AsDuration(), otel.GetMeterProvider())
 	if err != nil {
 		return err
 	}
