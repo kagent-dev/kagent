@@ -67,9 +67,11 @@ func genAIPartConverter(_ context.Context, event *adksession.Event, part *genai.
 	// Send images only in the UI response field, never twice in the task.
 	var images []*genai.FunctionResponseBlob
 	if part != nil && part.FunctionResponse != nil {
-		cp := *part
-		cp.FunctionResponse, images = mcp.SplitToolImages(part.FunctionResponse)
-		part = &cp
+		if _, ok := part.FunctionResponse.Response[kagenta2a.ToolResultImagesKey]; ok {
+			cp := *part
+			cp.FunctionResponse, images = mcp.SplitToolImages(part.FunctionResponse)
+			part = &cp
+		}
 	}
 	converted, err := adka2a.ToA2APart(part, event.LongRunningToolIDs)
 	if err != nil {

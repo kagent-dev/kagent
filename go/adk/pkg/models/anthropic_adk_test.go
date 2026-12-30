@@ -399,3 +399,22 @@ func TestAnthropicToolImagesStayWithParallelResults(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}`, string(encoded))
 }
+
+func TestAnthropicToolImagesStayWithTheirTurnWhenCallIDsRepeat(t *testing.T) {
+	first, second := anthropicAgentLoopRequest(), anthropicAgentLoopRequest()
+	first.Contents[2].Parts[0].FunctionResponse.Parts = []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("first"), "image/png")}
+	second.Contents[2].Parts[0].FunctionResponse.Parts = []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("second"), "image/png")}
+	history := append(first.Contents[:3], second.Contents...)
+	messages, _ := genaiContentsToAnthropicMessages(history, first.Config)
+
+	require.Len(t, messages, 7)
+	for i, want := range []string{"Zmlyc3Q=", "c2Vjb25k"} {
+		result := messages[2+3*i].Content[0].OfToolResult
+		require.NotNil(t, result)
+		require.Equal(t, "call-1", result.ToolUseID)
+		require.Len(t, result.Content, 2)
+		image, err := json.Marshal(result.Content[1])
+		require.NoError(t, err)
+		require.Contains(t, string(image), want)
+	}
+}

@@ -195,24 +195,34 @@ func anthropicToolResult(id string, fr *genai.FunctionResponse) anthropic.Conten
 	return block
 }
 
+// Call IDs can repeat across turns. Match only the consecutive response
+// messages following this call batch, even when parallel results arrive out of order.
+func anthropicResponseBatch(contents []*genai.Content) map[string]*genai.FunctionResponse {
+	responses := make(map[string]*genai.FunctionResponse)
+	for _, content := range contents {
+		if content == nil {
+			continue
+		}
+		hasResponse := false
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionResponse != nil {
+				fr := part.FunctionResponse
+				responses[fr.ID] = fr
+				hasResponse = true
+			}
+		}
+		if !hasResponse {
+			break
+		}
+	}
+	return responses
+}
+
 func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.GenerateContentConfig) ([]anthropic.MessageParam, string) {
 	systemPrompt := mergeSystemInstructionFromConfig("", config)
 
-	// Collect function responses for matching with function calls
-	functionResponses := make(map[string]*genai.FunctionResponse)
-	for _, c := range contents {
-		if c == nil || c.Parts == nil {
-			continue
-		}
-		for _, p := range c.Parts {
-			if p != nil && p.FunctionResponse != nil {
-				functionResponses[p.FunctionResponse.ID] = p.FunctionResponse
-			}
-		}
-	}
-
 	var messages []anthropic.MessageParam
-	for _, content := range contents {
+	for i, content := range contents {
 		if content == nil {
 			continue
 		}
@@ -265,7 +275,7 @@ func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.G
 				Content: contentBlocks,
 			})
 
-			// Add tool results as user message
+			functionResponses := anthropicResponseBatch(contents[i+1:])
 			var toolResultBlocks []anthropic.ContentBlockParamUnion
 			for _, fc := range functionCalls {
 				toolResultBlocks = append(toolResultBlocks, anthropicToolResult(fc.ID, functionResponses[fc.ID]))

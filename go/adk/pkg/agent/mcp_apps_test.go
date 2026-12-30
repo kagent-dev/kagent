@@ -20,6 +20,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/kagent-dev/kagent/go/adk/pkg/mcp"
+	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 )
 
@@ -312,3 +313,30 @@ func (c *appCompactionContext) ToolConfirmation() *toolconfirmation.ToolConfirma
 
 func (*appCompactionContext) FunctionCallID() string { return "app-compaction-call" }
 func (*appCompactionContext) SessionID() string      { return "app-compaction-session" }
+
+func TestMCPAppImagesSurviveRenderCompaction(t *testing.T) {
+	image := genai.NewFunctionResponsePartFromBytes([]byte("chart"), "image/png")
+	part := genai.NewPartFromFunctionResponse("render_chart", map[string]any{
+		kagenta2a.ToolResultImagesKey: "1 image(s) returned for display",
+		"structuredContent":           map[string]any{"chart": "render payload"},
+	})
+	part.FunctionResponse.Parts = []*genai.FunctionResponsePart{image}
+	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{Parts: []*genai.Part{part}}}}
+	compact := makeMCPAppModelResultCallback(func(adkagent.Context) map[string]bool {
+		return map[string]bool{"render_chart": true}
+	})
+	_, err := compact(nil, req)
+	require.NoError(t, err)
+	_, err = mcp.AddToolImages(nil, req)
+	require.NoError(t, err)
+
+	require.Len(t, req.Contents, 2)
+	result := req.Contents[0].Parts[0].FunctionResponse
+	require.Empty(t, result.Parts)
+	require.NotContains(t, result.Response, "structuredContent")
+	require.Equal(t, []any{map[string]any{"type": "text", "text": mcpAppRenderedNotice}}, result.Response["content"])
+	input := req.Contents[1]
+	require.Equal(t, "user", input.Role)
+	require.Len(t, input.Parts, 2)
+	require.Equal(t, &genai.Blob{MIMEType: "image/png", Data: []byte("chart")}, input.Parts[1].InlineData)
+}

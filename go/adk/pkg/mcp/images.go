@@ -262,13 +262,11 @@ func attachToolImages(ctx adkagent.InvocationContext, event *session.Event) (*se
 	return nil, nil
 }
 
-// SplitToolImages separates MCP images from a copy of a function response.
+// SplitToolImages reads structured image parts independently of the display
+// note, which MCP App compaction replaces before model preparation.
 // The session keeps the original parts for subsequent turns.
 func SplitToolImages(fr *genai.FunctionResponse) (*genai.FunctionResponse, []*genai.FunctionResponseBlob) {
 	if fr == nil || len(fr.Parts) == 0 {
-		return fr, nil
-	}
-	if _, ok := fr.Response[kagenta2a.ToolResultImagesKey]; !ok {
 		return fr, nil
 	}
 	var images []*genai.FunctionResponseBlob
