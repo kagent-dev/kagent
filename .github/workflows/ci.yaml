@@ -321,8 +321,8 @@ jobs:
 
       # Honor the pinned npm from ui/package.json "packageManager" so npm ci
       # resolves the lock file with the same npm version it was generated with.
-      - name: Enable Corepack
-        run: corepack enable
+      - name: Install pinned npm
+        run: npm install -g "$(node -p "require('./ui/package.json').packageManager")"
 
       - name: Install dependencies
         working-directory: ./ui
