@@ -11,9 +11,8 @@ ARG UV_VERSION=0.13.7
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
 
 ### STAGE 2: sandbox runtime
-# Built in its own stage so npm and node-gyp do not ship: every npm release bundles a
-# vulnerable tar, and tar 8 has a new API that npm cannot use. The output is
-# architecture-independent JavaScript.
+# Built in its own stage so npm, which bundles a vulnerable tar, does not ship.
+# The output runs on x64 and arm64.
 FROM --platform=$BUILDPLATFORM ${BASE_IMAGE_REGISTRY}/chainguard/wolfi-base:latest AS srt-builder
 
 RUN apk add --no-cache bash git ca-certificates nodejs-26 npm
