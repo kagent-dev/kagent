@@ -72,8 +72,8 @@ jobs:
           cache-dependency-path: ui/package-lock.json
 
       # Honor the pinned npm from ui/package.json "packageManager" (matches ui-chromatic).
-      - name: Enable Corepack
-        run: corepack enable
+      - name: Install pinned npm
+        run: npm install -g "$(node -p "require('./ui/package.json').packageManager")"
 
       - name: Install dependencies
         working-directory: ./ui
