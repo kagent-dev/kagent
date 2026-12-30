@@ -1,6 +1,6 @@
 {
-  "version": "0.3.2",
-  "image": "ghcr.io/kagent-dev/kagent/tools@sha256:93d24e2686abdffb5acf5bf5767e421637bb9b0e81779d1524d473bf89005a91",
+  "version": "0.3.3",
+  "image": "ghcr.io/kagent-dev/kagent/tools@sha256:8e9649a95d88f61d63436a8471dbbaab22307336c907e24e78d24a89696230ce",
   "skills": [
     {
       "name": "argo-rollouts-progressive-delivery",
