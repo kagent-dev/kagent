@@ -3,14 +3,16 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/plugin"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/genai"
 
@@ -18,7 +20,7 @@ import (
 )
 
 // ADK drops MCP image bytes. They are captured per call, stashed by call ID, and
-// added separately to A2A results and model requests, outside session history.
+// attached to the function response before ADK persists and publishes the event.
 
 const (
 	// Base64 caps for an image, a call and an A2A task (the task is resent under a 16 MiB gRPC limit).
@@ -37,9 +39,8 @@ type ToolCallKey struct {
 
 type toolImages struct {
 	sync.Mutex
-	spent    int
-	calls    map[ToolCallKey][]ToolImage
-	forModel map[ToolCallKey][]ToolImage
+	spent int
+	calls map[ToolCallKey][]ToolImage
 }
 
 type toolImagesKey struct{}
@@ -76,11 +77,6 @@ func StashToolImages(ctx context.Context, call ToolCallKey, images []ToolImage) 
 	s.Lock()
 	defer s.Unlock()
 	s.calls[call] = append(s.calls[call], images...)
-	// Share the encoded slice so A2A can consume its entry before model preparation.
-	if s.forModel == nil {
-		s.forModel = make(map[ToolCallKey][]ToolImage)
-	}
-	s.forModel[call] = s.calls[call]
 }
 
 func TakeToolImages(ctx context.Context, call ToolCallKey) []ToolImage {
@@ -235,60 +231,98 @@ func (t imageTool) Run(ctx adkagent.Context, args any) (map[string]any, error) {
 		result = map[string]any{}
 	}
 	StashToolImages(ctx, call, sink.images)
-	note := fmt.Sprintf("%d image(s) returned for display", len(sink.images))
-	result[kagenta2a.ToolResultImagesKey] = imageNote{call: call, text: note}
+	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display", len(sink.images))
 	return result, nil
 }
 
-// ADK clears generated call IDs but shallow-copies response values. Keep the
-// key in memory for parallel calls and serialize only the display text.
-type imageNote struct {
-	call ToolCallKey
-	text string
+// ToolImagePlugin attaches captured images while the original call IDs are
+// still present. ADK can strip generated IDs when preparing model requests.
+func ToolImagePlugin() (*plugin.Plugin, error) {
+	return plugin.New(plugin.Config{Name: "kagent_tool_images", OnEventCallback: attachToolImages})
 }
 
-func (n imageNote) MarshalJSON() ([]byte, error) { return json.Marshal(n.text) }
-
-// AddToolImages sends the latest tool batch through the adapters' existing
-// image input path. Only the request gets these user-role parts, never history.
-func AddToolImages(ctx adkagent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
-	store := toolImagesFrom(ctx)
-	if store == nil || len(req.Contents) == 0 {
+func attachToolImages(ctx adkagent.InvocationContext, event *session.Event) (*session.Event, error) {
+	if event.Partial || event.Content == nil {
 		return nil, nil
 	}
-	latest := req.Contents[len(req.Contents)-1]
-	if latest == nil {
-		return nil, nil
-	}
-	for _, part := range latest.Parts {
-		if part == nil || part.FunctionResponse == nil {
+	for _, p := range event.Content.Parts {
+		if p == nil || p.FunctionResponse == nil {
 			continue
 		}
-		response := part.FunctionResponse
-		note, ok := response.Response[kagenta2a.ToolResultImagesKey].(imageNote)
-		if !ok {
-			continue
-		}
-		response.Response[kagenta2a.ToolResultImagesKey] = note.text
-		if note.call.InvocationID != ctx.InvocationID() {
-			continue
-		}
-		store.Lock()
-		images := store.forModel[note.call]
-		store.Unlock()
-		if len(images) == 0 {
-			continue
-		}
-		label := genai.NewPartFromText(fmt.Sprintf("Images from MCP tool %q (call %q):", response.Name, note.call.CallID))
-		parts := []*genai.Part{label}
-		for _, image := range images {
+		fr := p.FunctionResponse
+		call := ToolCallKey{InvocationID: event.InvocationID, CallID: fr.ID}
+		for _, image := range TakeToolImages(ctx, call) {
 			data, err := base64.StdEncoding.DecodeString(image.Data)
 			if err != nil {
 				return nil, fmt.Errorf("decode MCP tool image: %w", err)
 			}
-			parts = append(parts, genai.NewPartFromBytes(data, strings.ToLower(image.MIMEType)))
+			fr.Parts = append(fr.Parts, genai.NewFunctionResponsePartFromBytes(data, strings.ToLower(image.MIMEType)))
 		}
-		req.Contents = append(req.Contents, genai.NewContentFromParts(parts, genai.RoleUser))
 	}
+	return nil, nil
+}
+
+// SplitToolImages separates MCP images from a copy of a function response.
+// The session keeps the original parts for subsequent turns.
+func SplitToolImages(fr *genai.FunctionResponse) (*genai.FunctionResponse, []*genai.FunctionResponseBlob) {
+	if fr == nil || len(fr.Parts) == 0 {
+		return fr, nil
+	}
+	if _, ok := fr.Response[kagenta2a.ToolResultImagesKey]; !ok {
+		return fr, nil
+	}
+	var images []*genai.FunctionResponseBlob
+	clean := *fr
+	clean.Parts = nil
+	for _, part := range fr.Parts {
+		if part != nil && part.InlineData != nil && isRenderableImage(part.InlineData.MIMEType) {
+			images = append(images, part.InlineData)
+		} else {
+			clean.Parts = append(clean.Parts, part)
+		}
+	}
+	return &clean, images
+}
+
+// AddToolImages gives adapters without native tool images a user message
+// immediately after each complete response batch, including historical batches.
+func AddToolImages(_ adkagent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
+	contents := make([]*genai.Content, 0, len(req.Contents))
+	for _, c := range req.Contents {
+		index := len(contents)
+		contents = append(contents, c)
+		if c == nil {
+			continue
+		}
+		var batch *genai.Content
+		for j, p := range c.Parts {
+			if p == nil {
+				continue
+			}
+			fr, images := SplitToolImages(p.FunctionResponse)
+			if len(images) == 0 {
+				continue
+			}
+			if batch == nil {
+				copyContent := *c
+				copyContent.Parts = slices.Clone(c.Parts)
+				batch = &copyContent
+				contents[index] = batch
+			}
+			part := *p
+			part.FunctionResponse = fr
+			batch.Parts[j] = &part
+			label := fmt.Sprintf("Images from MCP tool %q", fr.Name)
+			if fr.ID != "" {
+				label += fmt.Sprintf(" (call %q)", fr.ID)
+			}
+			parts := []*genai.Part{genai.NewPartFromText(label + ":")}
+			for _, image := range images {
+				parts = append(parts, genai.NewPartFromBytes(image.Data, image.MIMEType))
+			}
+			contents = append(contents, genai.NewContentFromParts(parts, genai.RoleUser))
+		}
+	}
+	req.Contents = contents
 	return nil, nil
 }

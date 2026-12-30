@@ -179,6 +179,22 @@ func anthropicUsageToGenai(usage anthropic.Usage) *genai.GenerateContentResponse
 	}
 }
 
+func anthropicToolResult(id string, fr *genai.FunctionResponse) anthropic.ContentBlockParamUnion {
+	if fr == nil {
+		return anthropic.NewToolResultBlock(id, "No response available for this function call.", false)
+	}
+	block := anthropic.NewToolResultBlock(id, extractFunctionResponseContent(fr.Response), false)
+	for _, part := range fr.Parts {
+		if part == nil || part.InlineData == nil || !strings.HasPrefix(part.InlineData.MIMEType, "image/") {
+			continue
+		}
+		blob := part.InlineData
+		image := anthropic.NewImageBlockBase64(blob.MIMEType, base64.StdEncoding.EncodeToString(blob.Data))
+		block.OfToolResult.Content = append(block.OfToolResult.Content, anthropic.ToolResultBlockParamContentUnion{OfImage: image.OfImage})
+	}
+	return block
+}
+
 func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.GenerateContentConfig) ([]anthropic.MessageParam, string) {
 	systemPrompt := mergeSystemInstructionFromConfig("", config)
 
@@ -252,11 +268,7 @@ func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.G
 			// Add tool results as user message
 			var toolResultBlocks []anthropic.ContentBlockParamUnion
 			for _, fc := range functionCalls {
-				contentStr := "No response available for this function call."
-				if fr := functionResponses[fc.ID]; fr != nil {
-					contentStr = extractFunctionResponseContent(fr.Response)
-				}
-				toolResultBlocks = append(toolResultBlocks, anthropic.NewToolResultBlock(fc.ID, contentStr, false))
+				toolResultBlocks = append(toolResultBlocks, anthropicToolResult(fc.ID, functionResponses[fc.ID]))
 			}
 			messages = append(messages, anthropic.MessageParam{
 				Role:    anthropic.MessageParamRoleUser,

@@ -381,3 +381,21 @@ func TestAnthropicStreamingToolCallsKeepBlockOrder(t *testing.T) {
 	}
 	assert.Equal(t, wantIDs, gotIDs)
 }
+
+func TestAnthropicToolImagesStayWithParallelResults(t *testing.T) {
+	req := anthropicAgentLoopRequest()
+	calls, results := req.Contents[1], req.Contents[2]
+	calls.Parts = append(calls.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{ID: "call-2", Name: "list_pods"}})
+	results.Parts = append(results.Parts, &genai.Part{FunctionResponse: &genai.FunctionResponse{ID: "call-2", Name: "list_pods", Response: map[string]any{"result": "pod-b"}, Parts: []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("png"), "image/png")}}})
+	messages, _ := genaiContentsToAnthropicMessages(req.Contents, req.Config)
+	require.Len(t, messages, 4)
+	blocks := messages[2].Content
+	require.Len(t, blocks, 2)
+	require.Equal(t, "call-1", blocks[0].OfToolResult.ToolUseID)
+	require.Len(t, blocks[0].OfToolResult.Content, 1)
+	require.Equal(t, "call-2", blocks[1].OfToolResult.ToolUseID)
+	require.Len(t, blocks[1].OfToolResult.Content, 2)
+	encoded, err := json.Marshal(blocks[1].OfToolResult.Content[1])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}`, string(encoded))
+}

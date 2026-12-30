@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
@@ -207,23 +207,25 @@ func TestImageToolReturnsMCPImages(t *testing.T) {
 			result, err := wrapped.Run(runContext{ContextMock: &adkagent.ContextMock{}, Context: ctx, invocationID: call.InvocationID, callID: call.CallID}, map[string]any{})
 			require.NoError(t, err)
 			require.Equal(t, tc.output, result["output"])
-			// The result keeps only a note; the images wait for the A2A conversion.
+			// The tool result keeps only a note until ADK emits the response event.
 			if tc.images == nil {
 				require.NotContains(t, result, kagenta2a.ToolResultImagesKey)
 			} else {
-				encoded, err := json.Marshal(result[kagenta2a.ToolResultImagesKey])
-				require.NoError(t, err)
-				require.JSONEq(t, fmt.Sprintf(`"%d image(s) returned for display"`, len(tc.images)), string(encoded))
+				require.Equal(t, fmt.Sprintf("%d image(s) returned for display", len(tc.images)), result[kagenta2a.ToolResultImagesKey])
 			}
-			require.Equal(t, tc.images, TakeToolImages(ctx, call))
-			require.Nil(t, TakeToolImages(ctx, call), "images are taken once")
-			// After UI delivery, the next model request still receives the captured images.
+
 			response := &genai.FunctionResponse{ID: call.CallID, Name: "render_chart", Response: result}
 			batch := &genai.Content{Parts: []*genai.Part{{FunctionResponse: response}}}
+			event := &session.Event{InvocationID: call.InvocationID, LLMResponse: model.LLMResponse{Content: batch}}
+			_, err = attachToolImages(runContext{Context: ctx}, event)
+			require.NoError(t, err)
+			require.Nil(t, TakeToolImages(ctx, call))
 			request := &model.LLMRequest{Contents: []*genai.Content{batch}}
 			_, err = AddToolImages(runContext{Context: ctx, invocationID: call.InvocationID}, request)
 			require.NoError(t, err)
 			require.Len(t, batch.Parts, 1)
+			require.Len(t, response.Parts, len(tc.images))
+			require.Empty(t, request.Contents[0].Parts[0].FunctionResponse.Parts)
 			if len(tc.images) == 0 {
 				require.Len(t, request.Contents, 1)
 				return
@@ -269,14 +271,25 @@ func assertParallelCharts(t *testing.T, svc session.Service) {
 	require.NoError(t, err)
 	_, err = svc.Create(t.Context(), &session.CreateRequest{AppName: "app", UserID: "user", SessionID: "session"})
 	require.NoError(t, err)
-	r, err := runner.New(runner.Config{AppName: "app", Agent: root, SessionService: svc})
+	images, err := ToolImagePlugin()
+	require.NoError(t, err)
+	r, err := runner.New(runner.Config{AppName: "app", Agent: root, SessionService: svc, PluginConfig: runner.PluginConfig{Plugins: []*plugin.Plugin{images}}})
 	require.NoError(t, err)
 	ctx := WithToolImages(t.Context(), 0)
 	for _, err := range r.Run(ctx, "user", "session", genai.NewContentFromText("plot", genai.RoleUser), adkagent.RunConfig{}) {
 		require.NoError(t, err)
 	}
 	require.Len(t, m.requests, 2)
+	// A new invocation reloads the session with an empty capture store.
+	for _, err := range r.Run(WithToolImages(t.Context(), 0), "user", "session", genai.NewContentFromText("compare", genai.RoleUser), adkagent.RunConfig{}) {
+		require.NoError(t, err)
+	}
+	require.Len(t, m.requests, 3)
 	contents := m.requests[1].Contents
+	replayed := m.requests[2].Contents
+	require.Len(t, replayed, len(contents)+2)
+	require.Equal(t, contents[len(contents)-2:], replayed[len(contents)-2:len(contents)])
+	require.Equal(t, "compare", replayed[len(replayed)-1].Parts[0].Text)
 	require.GreaterOrEqual(t, len(contents), 3)
 	batch := contents[len(contents)-3]
 	require.Len(t, batch.Parts, 2)
