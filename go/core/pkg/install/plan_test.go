@@ -194,9 +194,9 @@ func TestPlanRegistersWorkerPostgresCertificates(t *testing.T) {
 	require.NoError(t, err)
 	podcert := plan.Steps()[3].(ChartInstall)
 	require.Subset(t, podcert.Chart.Values, []string{
-		"postgresClients[2]=team/tenant-anthropic-sandboxes=kagent_owner_user",
-		"postgresClients[3]=team/tenant-anthropic-sandboxes=kagent_readwrite_user",
+		"postgresClients[2]=team/tenant-anthropic-sandboxes=kagent_readwrite_user",
 	})
+	require.NotContains(t, strings.Join(podcert.Chart.Values, "\n"), "team/tenant-anthropic-sandboxes=kagent_owner_user")
 }
 
 func TestPlanRejectsWorkerOutsideBundledDatabaseNamespace(t *testing.T) {

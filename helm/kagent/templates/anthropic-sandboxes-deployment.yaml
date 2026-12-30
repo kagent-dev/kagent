@@ -7,7 +7,6 @@
 {{- fail "the Anthropic sandbox adapter in trusted-proxy mode requires config.server.auth.serviceAccount.authority" -}}
 {{- end -}}
 {{- $postgres := .Values.database.postgres -}}
-{{- $skipMigrations := include "kagent.database.skipMigrations" . -}}
 {{- $imageRoot := dict "registry" ($adapter.image.registry | default .Values.registry) "repository" $adapter.image.repository "tag" (coalesce $adapter.image.tag .Values.tag .Chart.Version) -}}
 {{- $image := include "kagent.images.image" (dict "imageRoot" $imageRoot "global" (dict "imageRegistry" (include "kagent.globalImageRegistry" .))) -}}
 {{- $pullPolicy := include "kagent.imagePullPolicy" (dict "root" . "local" $adapter.image.pullPolicy) -}}
@@ -45,31 +44,6 @@ spec:
         runAsUser: 65532
         seccompProfile:
           type: RuntimeDefault
-      {{- if not $skipMigrations }}
-      initContainers:
-        - name: migrate
-          image: {{ $image | quote }}
-          imagePullPolicy: {{ $pullPolicy }}
-          args: ["--migrate"]
-          securityContext:
-            {{- toYaml $security | nindent 12 }}
-          env:
-            - name: ANTHROPIC_SANDBOX_DATABASE_SCHEMA
-              value: {{ .Values.config.database.schema | quote }}
-            - name: ANTHROPIC_SANDBOX_DATABASE_ROLE
-              value: {{ .Values.config.database.owner.role | quote }}
-            - name: ANTHROPIC_SANDBOX_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $postgres.ownerConnectionStringSecretRef.name | quote }}
-                  key: {{ $postgres.ownerConnectionStringSecretRef.key | default "ownerConnectionString" | quote }}
-          {{- if $postgres.clientCertificate.enabled }}
-          volumeMounts:
-            - name: postgres-owner-certificate
-              mountPath: /run/postgres.podcert.ate.dev
-              readOnly: true
-          {{- end }}
-      {{- end }}
       containers:
         - name: worker
           image: {{ $image | quote }}
@@ -162,12 +136,6 @@ spec:
                       path: {{ printf "%s/environment-key" $secret | quote }}
               {{- end }}
         {{- if $postgres.clientCertificate.enabled }}
-        {{- if not $skipMigrations }}
-        - name: postgres-owner-certificate
-          projected:
-            sources:
-              {{- include "kagent.postgresCertificateSources" (list "owner") | nindent 14 }}
-        {{- end }}
         - name: postgres-readwrite-certificate
           projected:
             sources:

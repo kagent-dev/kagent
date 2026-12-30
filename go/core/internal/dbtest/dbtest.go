@@ -127,7 +127,7 @@ func Migrate(connStr string, vectorEnabled bool) error {
 			return err
 		}
 	}
-	return migrations.RunUp(context.Background(), PoolConfig(connStr), migrations.BuiltinSourcesInSchema(vectorEnabled, "public", "public"))
+	return migrations.RunUp(context.Background(), PoolConfig(connStr), migrations.BuiltinSourcesInSchema(vectorEnabled, false, "public", "public"))
 }
 
 // PoolConfig returns the pool configuration for connStr that assumes Role. It

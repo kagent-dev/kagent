@@ -227,9 +227,7 @@ func postgresClientValues(namespace, serviceAccount, workerServiceAccount string
 			fmt.Sprintf("postgresClients[0]=%s/%s=%s", namespace, serviceAccount, kagentsetup.OwnerUser),
 			fmt.Sprintf("postgresClients[1]=%s/%s=%s", namespace, serviceAccount, kagentsetup.ReadWriteUser))
 		if workerServiceAccount != "" && workerServiceAccount != serviceAccount {
-			result = append(result,
-				fmt.Sprintf("postgresClients[2]=%s/%s=%s", namespace, workerServiceAccount, kagentsetup.OwnerUser),
-				fmt.Sprintf("postgresClients[3]=%s/%s=%s", namespace, workerServiceAccount, kagentsetup.ReadWriteUser))
+			result = append(result, fmt.Sprintf("postgresClients[2]=%s/%s=%s", namespace, workerServiceAccount, kagentsetup.ReadWriteUser))
 		}
 	}
 	return result

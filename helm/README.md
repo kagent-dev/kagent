@@ -75,8 +75,8 @@ roles, and connection Secrets; [the normal database setup](#preparing-your-own-d
 already grants access to the adapter's tables.
 
 - **Password authentication:** Leave `database.postgres.clientCertificate.enabled`
-  off. The worker uses the read/write connection Secret, and its migration init
-  container uses the owner connection Secret. No signer setup is needed.
+  off. The worker uses the read/write connection Secret. The controller applies
+  the adapter migrations with its existing owner login. No signer setup is needed.
 - **Pod Certificates:** If `config.server.auth.serviceAccount.authority` is set,
   the worker has its own ServiceAccount. **Before installing or upgrading
   kagent**, add that account to `postgresClients` on the separate
@@ -84,19 +84,17 @@ already grants access to the adapter's tables.
   Keep the existing entries. If ServiceAccount authentication is off, the worker
   reuses the controller's ServiceAccount and needs no new signer entry.
 
-For a kagent release named `kagent` in namespace `kagent`, append these entries
+For a kagent release named `kagent` in namespace `kagent`, append this entry
 to the signer's values:
 
 ```yaml
 postgresClients:
   # Keep existing entries here.
   - kagent/kagent-anthropic-sandboxes=kagent_readwrite_user
-  - kagent/kagent-anthropic-sandboxes=kagent_owner_user
 ```
 
 Use the worker ServiceAccount name and namespace from your rendered kagent chart.
-Omit the owner entry if `config.database.skipMigrations` is enabled. A plain
-Helm install or upgrade of kagent does not update the signer; `kagent install`
+A plain Helm install or upgrade of kagent does not update the signer; `kagent install`
 does this automatically when it manages the bundled database.
 
 See [Enabling the Anthropic adapter](../docs/architecture/sandboxes.md#enabling-the-anthropic-adapter)

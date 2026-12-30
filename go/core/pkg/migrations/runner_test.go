@@ -274,7 +274,7 @@ func TestRunUpAsStableRole(t *testing.T) {
 func TestCustomSchemaUsesConfiguredVectorSchema(t *testing.T) {
 	dsn, _ := startTestDB(t)
 	execSQL(t, dsn, `DROP EXTENSION vector; CREATE SCHEMA extensions; CREATE EXTENSION vector WITH SCHEMA extensions`)
-	sources := BuiltinSourcesInSchema(true, "tenant_one", "extensions")
+	sources := BuiltinSourcesInSchema(true, false, "tenant_one", "extensions")
 	migrationURL, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +313,7 @@ func TestCustomSchemaMustBeAccessible(t *testing.T) {
 
 func TestPgvectorSchemaMismatchFailsBeforeMigrations(t *testing.T) {
 	dsn, config := startTestDB(t)
-	sources := BuiltinSourcesInSchema(true, "tenant_one", "extensions")
+	sources := BuiltinSourcesInSchema(true, false, "tenant_one", "extensions")
 	if err := RunUp(t.Context(), config, sources); err == nil || !strings.Contains(err.Error(), `installed in schema "public", expected "extensions"`) {
 		t.Fatalf("RunUp error = %v", err)
 	}
@@ -327,7 +327,7 @@ func TestPgvectorSchemaMismatchFailsBeforeMigrations(t *testing.T) {
 
 func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	dsn, config := startTestDB(t)
-	sources := BuiltinSourcesInSchema(true, "public", "public")
+	sources := BuiltinSourcesInSchema(true, false, "public", "public")
 
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("initial RunUp: %v", err)
@@ -420,7 +420,7 @@ func TestUpgradeRemovesSharesOfTheLiveConversation(t *testing.T) {
 	// Given a share made before shares held a copy of the conversation.
 	const lastVersionWithLiveShares = 7
 	dsn, config := startTestDB(t)
-	sources := BuiltinSourcesInSchema(false, "public", "public")
+	sources := BuiltinSourcesInSchema(false, false, "public", "public")
 	core := sources[slices.IndexFunc(sources, func(source Source) bool { return source.Name == "core" })]
 	if err := WithProvider(context.Background(), config, core, func(provider *goose.Provider) error {
 		_, err := provider.UpTo(context.Background(), lastVersionWithLiveShares)
@@ -709,7 +709,7 @@ func TestBuiltinTrackingTables(t *testing.T) {
 }
 
 func TestBuiltinSourcesInSchema(t *testing.T) {
-	sources := BuiltinSourcesInSchema(true, "tenant_schema", "shared_extensions")
+	sources := BuiltinSourcesInSchema(true, false, "tenant_schema", "shared_extensions")
 	for _, source := range sources {
 		if source.Schema != "tenant_schema" {
 			t.Fatalf("source %q schema = %q", source.Name, source.Schema)
@@ -718,7 +718,7 @@ func TestBuiltinSourcesInSchema(t *testing.T) {
 			t.Fatalf("source %q vector schema = %q", source.Name, source.VectorSchema)
 		}
 	}
-	defaults := BuiltinSourcesInSchema(true, "", "")
+	defaults := BuiltinSourcesInSchema(true, false, "", "")
 	if defaults[0].Schema != "kagent" || defaults[1].VectorSchema != "extensions" {
 		t.Fatalf("default schemas = %q, %q", defaults[0].Schema, defaults[1].VectorSchema)
 	}
@@ -757,7 +757,7 @@ func TestEmptySources(t *testing.T) {
 
 func TestSessionQuiescenceDownReleasesMirroredClaims(t *testing.T) {
 	dsn, config := startTestDB(t)
-	sources := BuiltinSourcesInSchema(true, "public", "public")
+	sources := BuiltinSourcesInSchema(true, false, "public", "public")
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("RunUp: %v", err)
 	}

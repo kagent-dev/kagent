@@ -33,27 +33,18 @@ tests:
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
         - environmentSecretRef: {name: other-environment, idKey: CUSTOM_ID, credentialKey: CUSTOM_KEY}
-      database.postgres.ownerConnectionStringSecretRef: {name: pg-owner, key: owner-dsn}
       database.postgres.readWriteConnectionStringSecretRef: {name: pg-runtime, key: runtime-dsn}
-      config.database.owner.role: tenant_owner
       config.database.readWrite.role: tenant_runtime
       config.database.schema: tenant_schema
     asserts:
-      - equal:
-          path: spec.template.spec.initContainers[0].env[0].value
-          value: tenant_schema
+      - notExists:
+          path: spec.template.spec.initContainers
       - equal:
           path: metadata.namespace
           value: workloads
       - equal:
           path: spec.template.spec.containers[0].args
           value: ["--sandbox-idle=5s"]
-      - equal:
-          path: spec.template.spec.initContainers[0].env[1].value
-          value: tenant_owner
-      - equal:
-          path: spec.template.spec.initContainers[0].env[2].valueFrom.secretKeyRef
-          value: {name: pg-owner, key: owner-dsn}
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: ANTHROPIC_SANDBOX_KAGENT_URL, value: 'http://tenant-controller.workloads.svc.cluster.local:8083'}
@@ -133,8 +124,6 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: invocation-token, mountPath: /var/run/kagent-invocation, readOnly: true}
-      - notExists:
-          path: spec.template.spec.initContainers[0].volumeMounts[?(@.name == "invocation-token")]
 
   - it: creates the dedicated worker identity when ServiceAccount authentication is enabled
     template: anthropic-sandboxes-serviceaccount.yaml
@@ -170,7 +159,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: OTEL_EXPORTER_OTLP_METRICS_PROTOCOL, value: http/protobuf}
 
-  - it: mounts the bundled database certificates separately using the registered service account
+  - it: mounts only a read/write database certificate using the registered service account
     template: anthropic-sandboxes-deployment.yaml
     set:
       experimentalAnthropicSandboxes.credentialEncryptionSecretRef: {name: encryption}
@@ -185,36 +174,24 @@ tests:
       - equal:
           path: spec.template.spec.serviceAccountName
           value: custom-controller
-      - equal:
-          path: spec.template.spec.initContainers[0].volumeMounts
-          value:
-            - {name: postgres-owner-certificate, mountPath: /run/postgres.podcert.ate.dev, readOnly: true}
+      - notExists:
+          path: spec.template.spec.initContainers
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: postgres-readwrite-certificate, mountPath: /run/postgres.podcert.ate.dev, readOnly: true}
-      - equal:
-          path: spec.template.spec.volumes[?(@.name == "postgres-owner-certificate")].projected.sources[0].podCertificate.credentialBundlePath
-          value: kagent_owner_user.pem
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "postgres-owner-certificate")]
       - equal:
           path: spec.template.spec.volumes[?(@.name == "postgres-readwrite-certificate")].projected.sources[0].podCertificate.credentialBundlePath
           value: kagent_readwrite_user.pem
 
-  - it: does not request the owner Secret or certificate when migrations are managed separately
+  - it: accepts a custom key in the encryption Secret
     template: anthropic-sandboxes-deployment.yaml
     set:
       experimentalAnthropicSandboxes.credentialEncryptionSecretRef: {name: encryption, key: encryption-key}
       experimentalAnthropicSandboxes.environments:
         - environmentSecretRef: {name: environment}
-      config.database.skipMigrations: true
-      database.postgres.clientCertificate.enabled: true
-      database.postgres.ownerConnectionStringSecretRef.name: ""
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: ANTHROPIC_SANDBOX_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: encryption, key: encryption-key}}}
-      - notExists:
-          path: spec.template.spec.initContainers
-      - notExists:
-          path: spec.template.spec.volumes[?(@.name == "postgres-owner-certificate")]
-      - exists:
-          path: spec.template.spec.volumes[?(@.name == "postgres-readwrite-certificate")]

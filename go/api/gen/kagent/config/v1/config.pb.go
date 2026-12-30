@@ -1049,8 +1049,10 @@ type DatabaseConfig struct {
 	Pool           *PostgresPoolConfig `protobuf:"bytes,5,opt,name=pool,proto3" json:"pool,omitempty"`
 	Schema         *string             `protobuf:"bytes,6,opt,name=schema,proto3,oneof" json:"schema,omitempty"`
 	VectorSchema   *string             `protobuf:"bytes,7,opt,name=vector_schema,json=vectorSchema,proto3,oneof" json:"vector_schema,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Include the experimental Anthropic sandbox migration track.
+	ExperimentalAnthropicSandboxes bool `protobuf:"varint,8,opt,name=experimental_anthropic_sandboxes,json=experimentalAnthropicSandboxes,proto3" json:"experimental_anthropic_sandboxes,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *DatabaseConfig) Reset() {
@@ -1130,6 +1132,13 @@ func (x *DatabaseConfig) GetVectorSchema() string {
 		return *x.VectorSchema
 	}
 	return ""
+}
+
+func (x *DatabaseConfig) GetExperimentalAnthropicSandboxes() bool {
+	if x != nil {
+		return x.ExperimentalAnthropicSandboxes
+	}
+	return false
 }
 
 // DatabaseLoginConfig is one login: a local secret file holding its connection
@@ -2399,7 +2408,7 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x0fservice_account\x18\x03 \x01(\v2..kagent.config.v1.ServiceAccountAuthenticationR\x0eserviceAccountB\a\n" +
 	"\x05_mode\"E\n" +
 	"\x1cServiceAccountAuthentication\x12%\n" +
-	"\tauthority\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\tauthority\"\xc7\x03\n" +
+	"\tauthority\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\tauthority\"\x91\x04\n" +
 	"\x0eDatabaseConfig\x12;\n" +
 	"\x05owner\x18\x01 \x01(\v2%.kagent.config.v1.DatabaseLoginConfigR\x05owner\x12D\n" +
 	"\n" +
@@ -2408,7 +2417,8 @@ const file_kagent_config_v1_config_proto_rawDesc = "" +
 	"\x0fskip_migrations\x18\x04 \x01(\bR\x0eskipMigrations\x128\n" +
 	"\x04pool\x18\x05 \x01(\v2$.kagent.config.v1.PostgresPoolConfigR\x04pool\x12>\n" +
 	"\x06schema\x18\x06 \x01(\tB!\xbaH\x1er\x1c\x18?2\x18^[a-zA-Z_][a-zA-Z0-9_]*$H\x00R\x06schema\x88\x01\x01\x12K\n" +
-	"\rvector_schema\x18\a \x01(\tB!\xbaH\x1er\x1c\x18?2\x18^[a-zA-Z_][a-zA-Z0-9_]*$H\x01R\fvectorSchema\x88\x01\x01B\t\n" +
+	"\rvector_schema\x18\a \x01(\tB!\xbaH\x1er\x1c\x18?2\x18^[a-zA-Z_][a-zA-Z0-9_]*$H\x01R\fvectorSchema\x88\x01\x01\x12H\n" +
+	" experimental_anthropic_sandboxes\x18\b \x01(\bR\x1eexperimentalAnthropicSandboxesB\t\n" +
 	"\a_schemaB\x10\n" +
 	"\x0e_vector_schema\"D\n" +
 	"\x13DatabaseLoginConfig\x12\x19\n" +

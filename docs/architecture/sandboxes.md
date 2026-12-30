@@ -104,20 +104,22 @@ SandboxTemplates. Without ServiceAccount authentication, the adapter works
 only in `insecure` mode; sandboxes created as `admin@kagent.dev` do not transfer
 to the new identity when you enable ServiceAccount authentication.
 
-The adapter runs its own migration track in the configured main Kagent
-schema. The chart runs these migrations only when the adapter is enabled.
+The adapter has its own migration track in the configured main Kagent schema.
+When the adapter is enabled, Helm sets `config.database.experimentalAnthropicSandboxes`
+so the controller applies that track along with core and any other enabled tracks.
 The track does not import assignments from earlier development builds. If a
 development build already applied the initial migration with unprefixed table
 names, use a fresh database for this version.
 If you configure PostgreSQL Pod Certificates outside the installer, register
-the worker's ServiceAccount with the signer for the database roles it uses.
-If `config.database.skipMigrations` is enabled, run `anthropic-sandbox-worker
---migrate` with the owner URL and role before the upgrade. Set
-`ANTHROPIC_SANDBOX_DATABASE_SCHEMA` if the main schema is not `kagent`.
+the worker's ServiceAccount with the signer for the read/write login.
+If `config.database.skipMigrations` is enabled, apply the track before the
+upgrade using the CLI configuration below and the owner connection settings.
 The worker uses read/write credentials to check the migration track before polling.
-The `kagent db migrate` CLI also registers the track as `anthropic`:
-`status` lists it, `down 1 --source anthropic` rolls it back (deleting the
-worker journal), and `up` applies it along with the other registered tracks.
+To manage the track with `kagent db migrate`, set
+`database.experimentalAnthropicSandboxes: true` in the CLI configuration. Then
+`status` lists the `anthropic` track, `down 1 --source anthropic` rolls it
+back (deleting the worker journal), and `up` applies it along with the
+other registered tracks. The CLI skips this track by default.
 
 ## Configuration and preparation
 

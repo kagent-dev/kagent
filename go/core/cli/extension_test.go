@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -107,19 +109,30 @@ func TestAnthropicMigrationCommands(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dsn := dbtest.StartT(t.Context(), t)
-	run := func(args ...string) string {
+	dsn := dbtest.StartT(context.Background(), t)
+	run := func(config string, args ...string) string {
 		root := cli.Root()
 		out := &bytes.Buffer{}
 		root.SetOut(out)
-		root.SetArgs(append([]string{"db", "migrate", "--db-url", dsn, "--db-role", dbtest.Role}, args...))
+		var flags []string
+		if config != "" {
+			flags = append(flags, "--config", config)
+		}
+		flags = append(flags, "db", "migrate", "--db-url", dsn, "--db-role", dbtest.Role)
+		root.SetArgs(append(flags, args...))
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		return out.String()
 	}
 
-	run("up")
-	require.Contains(t, run("status"), "anthropic: 1 applied (at v1), 0 pending")
+	run("", "up")
+	require.NotContains(t, run("", "status"), "anthropic:")
 
-	run("down", "1", "--source", "anthropic")
-	require.Contains(t, run("status"), "anthropic: 0 applied (at v0), 1 pending")
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte("database:\n  experimentalAnthropicSandboxes: true\n"), 0o600))
+	require.Contains(t, run(config, "status"), "anthropic: 0 applied (at v0), 1 pending")
+	run(config, "up")
+	require.Contains(t, run(config, "status"), "anthropic: 1 applied (at v1), 0 pending")
+
+	run(config, "down", "1", "--source", "anthropic")
+	require.Contains(t, run(config, "status"), "anthropic: 0 applied (at v0), 1 pending")
 }

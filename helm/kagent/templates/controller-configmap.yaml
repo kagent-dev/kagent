@@ -27,6 +27,10 @@
   "keyFile" "/run/kagent-controller-tls/credential-bundle.pem"
 ) -}}
 {{- $config := mergeOverwrite $base (deepCopy .Values.config) -}}
+{{- $environments := .Values.experimentalAnthropicSandboxes.environments -}}
+{{- if and (kindIs "slice" $environments) $environments -}}
+{{- $_ := set $config.database "experimentalAnthropicSandboxes" true -}}
+{{- end -}}
 {{- if and $config.sandboxes $config.sandboxes.guestImage -}}
 {{- $_ := set $config.sandboxes "guestImage" (include "kagent.mirroredImage" (dict "root" . "image" $config.sandboxes.guestImage)) -}}
 {{- end -}}

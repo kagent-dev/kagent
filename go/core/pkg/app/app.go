@@ -548,7 +548,7 @@ func postgresConfig(cfg *configv1.DatabaseConfig, pool *pgxpool.Config) *databas
 // migrationSources appends extra after the built-in tracks: the built-ins must reach
 // their final version before a library consumer's tables, which may reference them.
 func migrationSources(cfg *configv1.DatabaseConfig, extra []migrations.Source) []migrations.Source {
-	builtins := migrations.BuiltinSourcesInSchema(cfg.GetVectorEnabled(), cfg.GetSchema(), cfg.GetVectorSchema())
+	builtins := migrations.BuiltinSourcesInSchema(cfg.GetVectorEnabled(), cfg.GetExperimentalAnthropicSandboxes(), cfg.GetSchema(), cfg.GetVectorSchema())
 	return append(builtins, extra...)
 }
 
