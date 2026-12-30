@@ -8,7 +8,7 @@ from opentelemetry.trace import get_current_span
 from kagent.core.tracing import _utils
 
 
-def test_configure_tracing_logging_enabled_uses_event_logger_provider(monkeypatch):
+def test_configure_tracing_logging_enabled_uses_logger_provider(monkeypatch):
     monkeypatch.setenv("OTEL_LOGGING_ENABLED", "true")
     monkeypatch.setenv("OTEL_TRACING_ENABLED", "false")
 
@@ -25,16 +25,10 @@ def test_configure_tracing_logging_enabled_uses_event_logger_provider(monkeypatc
         def shutdown(self) -> None:
             instrument_calls["log_processor_shutdown"] = True
 
-    def fake_event_logger_provider(logger_provider):
-        event_logger_provider = {"logger_provider": logger_provider}
-        instrument_calls["event_logger_provider"] = event_logger_provider
-        return event_logger_provider
-
-    def fake_instrument_anthropic(event_logger_provider=None):
-        instrument_calls["anthropic_event_logger_provider"] = event_logger_provider
+    def fake_instrument_anthropic(logger_provider=None):
+        instrument_calls["anthropic_logger_provider"] = logger_provider
 
     monkeypatch.setattr(_utils, "OpenAIInstrumentor", FakeOpenAIInstrumentor)
-    monkeypatch.setattr(_utils, "EventLoggerProvider", fake_event_logger_provider)
     monkeypatch.setattr(_utils, "_create_log_exporter", lambda *args, **kwargs: object())
     monkeypatch.setattr(_utils, "BatchLogRecordProcessor", lambda *args, **kwargs: FakeLogRecordProcessor())
     monkeypatch.setattr(_utils, "_instrument_anthropic", fake_instrument_anthropic)
@@ -48,8 +42,8 @@ def test_configure_tracing_logging_enabled_uses_event_logger_provider(monkeypatc
     _utils.configure(name="test", namespace="test")
 
     assert instrument_calls["init_kwargs"] == {"use_legacy_attributes": False}
-    assert "event_logger_provider" in instrument_calls["instrument_kwargs"]
-    assert instrument_calls["anthropic_event_logger_provider"] == instrument_calls["event_logger_provider"]
+    assert instrument_calls["instrument_kwargs"] == {"logger_provider": instrument_calls["logger_provider"]}
+    assert instrument_calls["anthropic_logger_provider"] is instrument_calls["logger_provider"]
 
 
 def test_configure_tracing_only_uses_legacy_instrumentation(monkeypatch):
@@ -65,8 +59,8 @@ def test_configure_tracing_only_uses_legacy_instrumentation(monkeypatch):
         def instrument(self, **kwargs):
             instrument_calls["instrument_kwargs"] = kwargs
 
-    def fake_instrument_anthropic(event_logger_provider=None):
-        instrument_calls["anthropic_event_logger_provider"] = event_logger_provider
+    def fake_instrument_anthropic(logger_provider=None):
+        instrument_calls["anthropic_logger_provider"] = logger_provider
 
     def fake_instrument_google():
         instrument_calls["google_instrumented"] = True
@@ -79,7 +73,7 @@ def test_configure_tracing_only_uses_legacy_instrumentation(monkeypatch):
 
     assert instrument_calls["init_kwargs"] == {}
     assert instrument_calls["instrument_kwargs"] == {}
-    assert instrument_calls["anthropic_event_logger_provider"] is None
+    assert instrument_calls["anthropic_logger_provider"] is None
     assert instrument_calls["google_instrumented"] is True
 
 
@@ -132,7 +126,7 @@ def test_configure_all_disabled_skips_instrumentation(monkeypatch):
         def instrument(self, **kwargs):
             instrument_calls["openai_instrumented"] = True
 
-    def fake_instrument_anthropic(event_logger_provider=None):
+    def fake_instrument_anthropic(logger_provider=None):
         instrument_calls["anthropic_called"] = True
 
     def fake_instrument_google():
@@ -165,11 +159,10 @@ def test_configure_instrument_openai_client_false_skips_openai(monkeypatch, logg
         def instrument(self, **kwargs):
             instrument_calls["openai_instrumented"] = True
 
-    def fake_instrument_anthropic(event_logger_provider=None):
+    def fake_instrument_anthropic(logger_provider=None):
         instrument_calls["anthropic_called"] = True
 
     monkeypatch.setattr(_utils, "OpenAIInstrumentor", FakeOpenAIInstrumentor)
-    monkeypatch.setattr(_utils, "EventLoggerProvider", lambda logger_provider: {"lp": logger_provider})
     monkeypatch.setattr(_utils, "_create_log_exporter", lambda *args, **kwargs: object())
     monkeypatch.setattr(
         _utils, "BatchLogRecordProcessor", lambda *args, **kwargs: SimpleNamespace(shutdown=lambda: None)
