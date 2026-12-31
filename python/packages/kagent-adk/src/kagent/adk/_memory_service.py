@@ -347,6 +347,7 @@ Summary (JSON List):"""
 
             # Build LLM request using ADK types
             llm_request = LlmRequest(
+                model=model.model,
                 contents=[
                     Content(
                         role="user",

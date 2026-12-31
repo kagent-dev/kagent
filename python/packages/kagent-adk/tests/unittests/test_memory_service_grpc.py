@@ -3,12 +3,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from google.adk.events import Event
+from google.adk.models.llm_response import LlmResponse
 from google.adk.sessions import Session
 from google.genai import types
 from kagent.runtime.v1 import memory_pb2
 
 from kagent.adk._memory_service import KagentMemoryService
 from kagent.adk._request_identity import request_user_id
+from kagent.adk.models import KAgentGeminiLlm, KAgentGeminiVertexAILlm
 
 
 @pytest.fixture
@@ -169,3 +171,60 @@ async def test_background_memory_keeps_scheduling_callers_identity(service, clie
     finally:
         request_user_id.reset(token)
     client.call_options.assert_awaited_once_with("alice")
+
+
+@pytest.mark.asyncio
+async def test_summarize_session_content_sets_model_on_llm_request(service):
+    captured = {}
+
+    class _StubModel:
+        model = "gemini-2.5-flash"
+
+        async def generate_content_async(self, llm_request, stream: bool = False):
+            captured["request"] = llm_request
+            captured["stream"] = stream
+            yield LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text='["User prefers dark mode", "Uses kagent"]')],
+                )
+            )
+
+    result = await service._summarize_session_content_async("user: I prefer dark mode", model=_StubModel())
+
+    assert result == ["User prefers dark mode", "Uses kagent"]
+    assert captured["request"].model == "gemini-2.5-flash"
+    assert captured["stream"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_cls", "vertexai"),
+    [
+        (KAgentGeminiLlm, False),
+        (KAgentGeminiVertexAILlm, True),
+    ],
+)
+async def test_summarize_session_content_succeeds_with_gemini_models(service, model_cls, vertexai):
+    model = model_cls(model="gemini-2.5-flash")
+    fake_api_client = MagicMock()
+    fake_api_client.vertexai = vertexai
+    fake_api_client.aio.models.generate_content = AsyncMock(
+        return_value=types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part(text='["User prefers dark mode", "Project uses Gemini"]')],
+                    )
+                )
+            ]
+        )
+    )
+    model.__dict__["api_client"] = fake_api_client
+
+    result = await service._summarize_session_content_async("user: I prefer dark mode", model=model)
+
+    assert result == ["User prefers dark mode", "Project uses Gemini"]
+    fake_api_client.aio.models.generate_content.assert_awaited_once()
+    assert fake_api_client.aio.models.generate_content.await_args.kwargs["model"] == "gemini-2.5-flash"
