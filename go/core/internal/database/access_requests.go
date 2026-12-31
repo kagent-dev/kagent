@@ -27,6 +27,14 @@ type AccessRequest struct {
 	Kind, Key string
 }
 
+// StoredAccessRequest is an access request as its session creator reads it.
+type StoredAccessRequest struct {
+	AccessRequest
+	SessionID, Target, Reason string
+	// The session's Agent.
+	AgentNamespace, AgentName string
+}
+
 // AddBlockerReport returns the session's access request for the report's key, opening it
 // with the report's text unless the session already has one. Errors: ErrNotFound, ErrAccessRequestLimit.
 func (c *Client) AddBlockerReport(ctx context.Context, report BlockerReport, limit int) (*AccessRequest, error) {
@@ -69,4 +77,20 @@ func (c *Client) AddBlockerReport(ctx context.Context, report BlockerReport, lim
 		return nil, fmt.Errorf("failed to add access report for session %s: %w", report.SessionID, err)
 	}
 	return result, nil
+}
+
+// GetAccessRequest returns a request of a live session that creator created, or ErrNotFound.
+func (c *Client) GetAccessRequest(ctx context.Context, id, creator string) (*StoredAccessRequest, error) {
+	request, err := queryOne(ctx, c.db, `
+        SELECT a.id::text AS id, a.kind, a.key, a.session_id::text AS session_id, a.target, a.reason,
+            r.namespace AS agent_namespace, r.agent_name
+        FROM access_request a
+        JOIN session_record i ON i.id = a.session_id
+        JOIN agent_runtime_revision r ON r.revision = i.prepared_revision
+        WHERE a.id = $1 AND i.user_id = $2 AND i.state <> 'RUNTIME_STATE_DELETED'
+    `, pgx.RowToStructByName[StoredAccessRequest], id, creator)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get access request %s: %w", id, notFoundOr(err))
+	}
+	return &request, nil
 }

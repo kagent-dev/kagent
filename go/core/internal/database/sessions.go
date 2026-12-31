@@ -384,5 +384,8 @@ func releaseAgentRuntimeReferences(ctx context.Context, tx pgx.Tx, id uuid.UUID)
 	if err := execSQL(ctx, tx, `DELETE FROM access_request WHERE session_id = $1`, id); err != nil {
 		return err
 	}
+	if err := execSQL(ctx, tx, `DELETE FROM session_egress_grant WHERE session_id = $1`, id); err != nil {
+		return err
+	}
 	return deleteSessionShares(ctx, tx, id)
 }
