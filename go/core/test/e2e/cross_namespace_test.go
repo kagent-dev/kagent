@@ -3,13 +3,18 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/metadata"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/test/e2efixture"
 )
@@ -56,6 +61,42 @@ func TestCrossNamespaceModelCredentialDelivery(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestToolServersListedForReferencingNamespace(t *testing.T) {
+	t.Parallel()
+	// Given a shared server and a private one in another namespace, when the UI lists
+	// servers for an agent namespace, assert that only the shared server is offered.
+	kube := e2efixture.KubeClient(t)
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kagent-picker-tools"}}
+	require.NoError(t, kube.Create(t.Context(), namespace))
+	t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), namespace)) })
+	url, _ := e2efixture.StartMCPMock(t)
+	refs := map[string]*v1alpha3.AllowedNamespaces{"shared": {From: v1alpha3.NamespacesFromAll}, "private": nil}
+	for name, policy := range refs {
+		server := &v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace.Name}, Spec: v1alpha3.RemoteMCPServerSpec{
+			URL: url, Protocol: v1alpha3.RemoteMCPServerProtocolStreamableHttp, AllowedNamespaces: policy,
+		}}
+		require.NoError(t, kube.Create(t.Context(), server))
+		t.Cleanup(func() { require.NoError(t, kube.Delete(context.Background(), server)) })
+	}
+	tools := apiv1.NewToolServiceClient(e2efixture.Conn(t, interactionTarget(t)))
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", "e2e")
+	listed := func(referencingNamespace string) []string {
+		response, err := tools.ListToolServers(ctx, &apiv1.ListToolServersRequest{ReferencingNamespace: referencingNamespace})
+		require.NoError(t, err)
+		var result []string
+		for _, server := range response.GetToolServers() {
+			if strings.HasPrefix(server.GetRef(), namespace.Name+"/") {
+				result = append(result, server.GetRef())
+			}
+		}
+		slices.Sort(result)
+		return result
+	}
+	require.Eventually(t, func() bool { return len(listed("")) == 2 }, 2*time.Minute, time.Second, "controller did not discover both servers")
+	require.Equal(t, []string{namespace.Name + "/shared"}, listed("kagent"))
+	require.Equal(t, []string{namespace.Name + "/private", namespace.Name + "/shared"}, listed(namespace.Name))
 }
 
 func TestCrossNamespaceMCPCredentialDelivery(t *testing.T) {

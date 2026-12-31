@@ -176,8 +176,8 @@ export function AgentTemplateCreateForm({
                 data-testid="template-form-namespace"
                 value={draft.namespace}
                 disabled={namespaceLocked}
-                // Local references resolve in the new namespace, so the model and sub-agents are cleared.
-                onChange={(value) => update({ ...draft, namespace: value, modelConfig: undefined, subAgentTools: [] })}
+                // References resolve and are allowed per namespace, so the model, MCP servers and sub-agents are cleared.
+                onChange={(value) => update({ ...draft, namespace: value, modelConfig: undefined, mcpTools: [], subAgentTools: [] })}
               />
             </FormField>
           }

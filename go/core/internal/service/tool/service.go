@@ -121,10 +121,18 @@ func (s *Service) ListTools(ctx context.Context) ([]database.Tool, error) {
 	return result, nil
 }
 
-func (s *Service) ListToolServers(ctx context.Context) ([]ToolServer, error) {
+// ListToolServers lists every visible server, or with referencingNamespace set,
+// only the RemoteMCPServers an agent there may bind under allowedNamespaces.
+func (s *Service) ListToolServers(ctx context.Context, referencingNamespace string) ([]ToolServer, error) {
 	servers, err := s.visibleServers(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if referencingNamespace != "" && len(servers) > 0 {
+		servers, err = s.referenceableServers(ctx, servers, referencingNamespace)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(servers) == 0 {
 		return []ToolServer{}, nil
@@ -179,6 +187,62 @@ func (s *Service) visibleServers(ctx context.Context) ([]database.ToolServer, er
 		}
 	}
 	return result, nil
+}
+
+// referenceableServers applies the same allowedNamespaces check the translator
+// uses when it resolves an agent's MCP server reference.
+func (s *Service) referenceableServers(ctx context.Context, servers []database.ToolServer, source string) ([]database.ToolServer, error) {
+	remoteServers := &v1alpha3.RemoteMCPServerList{}
+	if err := s.kubeClient.List(ctx, remoteServers); err != nil {
+		return nil, serviceerrors.NewInternal("Failed to list RemoteMCPServers", err)
+	}
+	policies := make(map[string]*v1alpha3.AllowedNamespaces, len(remoteServers.Items))
+	for _, server := range remoteServers.Items {
+		policies[server.Namespace+"/"+server.Name] = server.Spec.AllowedNamespaces
+	}
+	var sourceNamespace *corev1.Namespace
+	sourceObserved := false
+	result := make([]database.ToolServer, 0, len(servers))
+	for _, server := range servers {
+		policy, exists := policies[server.Name]
+		if server.GroupKind != remoteMCPServerGVK.GroupKind().String() || !exists {
+			continue
+		}
+		if policy != nil && policy.From == v1alpha3.NamespacesFromSelector && !sourceObserved {
+			sourceObserved = true
+			var err error
+			if sourceNamespace, err = s.observeNamespace(ctx, source); err != nil {
+				return nil, err
+			}
+		}
+		targetNamespace, _, _ := strings.Cut(server.Name, "/")
+		// A policy that cannot be evaluated denies, as it does in the translator.
+		if allowed, err := policy.AllowsNamespaceMetadata(source, targetNamespace, sourceNamespace); err == nil && allowed {
+			result = append(result, server)
+		}
+	}
+	return result, nil
+}
+
+// observeNamespace returns nil when the namespace is absent or unreadable. The
+// field-selected list covers RBAC that grants only list and watch by resourceNames.
+func (s *Service) observeNamespace(ctx context.Context, name string) (*corev1.Namespace, error) {
+	namespace := &corev1.Namespace{}
+	err := s.kubeClient.Get(ctx, types.NamespacedName{Name: name}, namespace)
+	if err == nil {
+		return namespace, nil
+	}
+	if apierrors.IsForbidden(err) {
+		namespaces := &corev1.NamespaceList{}
+		err = s.kubeClient.List(ctx, namespaces, client.MatchingFields{metav1.ObjectNameField: name})
+		if err == nil && len(namespaces.Items) > 0 {
+			return &namespaces.Items[0], nil
+		}
+	}
+	if err == nil || apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return nil, nil
+	}
+	return nil, serviceerrors.NewInternal("Failed to read namespace "+name, err)
 }
 
 func supportedDiscoveryKind(groupKind string) bool {

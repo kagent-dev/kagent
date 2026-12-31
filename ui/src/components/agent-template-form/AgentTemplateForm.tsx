@@ -15,6 +15,7 @@ import { SkillsField } from "./SkillsField";
 import { useLocation } from "react-router-dom";
 import { ResourceLink } from "@/components/common/ResourceLink";
 import { resourceIcons } from "@/components/common/resourceIcons";
+import { isValidNamespace } from "@/components/common/resourceName";
 import { CodeBlock } from "@/components/conversation/CodeBlock";
 import { backLinkState } from "@/router/backLink";
 import { buildPath, paths } from "@/router/routes";
@@ -110,7 +111,7 @@ export function AgentTemplateForm({
   const theme = useTheme();
   const location = useLocation();
   const models = useModels();
-  const servers = useMcpServers();
+  const servers = useMcpServers(isValidNamespace(namespace ?? "") ? namespace : undefined);
   const tools = useTools();
   const templates = useAgentTemplates(namespace || undefined);
 

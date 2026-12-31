@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiauthorization "github.com/kagent-dev/kagent/go/api/authorization"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
@@ -116,7 +117,7 @@ func TestServiceDiscoveryAndAuthorization(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "server-tool", tools[0].ID)
 
-	servers, err := service.ListToolServers(ctx)
+	servers, err := service.ListToolServers(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	assert.Equal(t, "server-tool", servers[0].DiscoveredTools[0].Name)
@@ -290,7 +291,7 @@ func TestListToolServersGroupsByExactIdentity(t *testing.T) {
 		},
 	}
 	service := NewService(toolTestKube(t), store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
-	servers, err := service.ListToolServers(toolTestContext())
+	servers, err := service.ListToolServers(toolTestContext(), "")
 	require.NoError(t, err)
 	require.Equal(t, []ToolServer{
 		{Ref: "default/shared", GroupKind: "RemoteMCPServer.api.kagent.dev", DiscoveredTools: []*v1alpha3.MCPTool{{Name: "first", Description: "first description"}, {Name: "second"}}},
@@ -302,12 +303,177 @@ func TestListToolServersGroupsByExactIdentity(t *testing.T) {
 func TestListToolServersSkipsToolReadWithoutServers(t *testing.T) {
 	store := &fakeDiscoveryStore{toolsErr: errors.New("tool read failed")}
 	service := NewService(toolTestKube(t), store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
-	servers, err := service.ListToolServers(toolTestContext())
+	servers, err := service.ListToolServers(toolTestContext(), "")
 	require.NoError(t, err)
 	require.Equal(t, []ToolServer{}, servers)
 	store.servers = []database.ToolServer{{Name: "default/server", GroupKind: "RemoteMCPServer.api.kagent.dev"}}
-	_, err = service.ListToolServers(toolTestContext())
+	_, err = service.ListToolServers(toolTestContext(), "")
 	require.ErrorIs(t, err, store.toolsErr)
+}
+
+func TestListToolServersForReferencingNamespace(t *testing.T) {
+	remote := remoteMCPServerGVK.GroupKind().String()
+	selector := func(labels map[string]string) *v1alpha3.AllowedNamespaces {
+		return &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromSelector, Selector: &metav1.LabelSelector{MatchLabels: labels}}
+	}
+	scenarios := []struct {
+		name            string
+		serverNamespace string
+		policy          *v1alpha3.AllowedNamespaces
+		namespaceLabels map[string]string
+		listed          bool
+	}{
+		{"Given a server in the same namespace with no policy, when an agent namespace lists servers, assert that it is listed", "team-a", nil, nil, true},
+		{"Given a server in another namespace with no policy, when an agent namespace lists servers, assert that it is hidden", "shared", nil, nil, false},
+		{"Given a server in another namespace allowing All, when an agent namespace lists servers, assert that it is listed", "shared", &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromAll}, nil, true},
+		{"Given a server in another namespace allowing Same, when an agent namespace lists servers, assert that it is hidden", "shared", &v1alpha3.AllowedNamespaces{From: v1alpha3.NamespacesFromSame}, nil, false},
+		{"Given a server whose selector matches the agent namespace labels, when an agent namespace lists servers, assert that it is listed", "shared", selector(map[string]string{"env": "dev"}), map[string]string{"env": "dev"}, true},
+		{"Given a server whose selector misses the agent namespace labels, when an agent namespace lists servers, assert that it is hidden", "shared", selector(map[string]string{"env": "prod"}), map[string]string{"env": "dev"}, false},
+		{"Given a selector server and no observable agent namespace, when an agent namespace lists servers, assert that it is hidden", "shared", selector(map[string]string{"env": "dev"}), nil, false},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			objects := []client.Object{&v1alpha3.RemoteMCPServer{
+				ObjectMeta: metav1.ObjectMeta{Namespace: scenario.serverNamespace, Name: "mcp"},
+				Spec:       v1alpha3.RemoteMCPServerSpec{URL: "https://example.com/mcp", AllowedNamespaces: scenario.policy},
+			}}
+			if scenario.namespaceLabels != nil {
+				objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: scenario.namespaceLabels}})
+			}
+			ref := scenario.serverNamespace + "/mcp"
+			store := &fakeDiscoveryStore{servers: []database.ToolServer{{Name: ref, GroupKind: remote}}}
+			service := NewService(toolTestKube(t, objects...), store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+			servers, err := service.ListToolServers(toolTestContext(), "team-a")
+
+			require.NoError(t, err)
+			want := []string{}
+			if scenario.listed {
+				want = []string{ref}
+			}
+			assert.Equal(t, want, toolServerRefs(servers))
+		})
+	}
+
+	t.Run("Given servers an agent cannot bind, when an agent namespace lists servers, assert that only bindable servers are listed", func(t *testing.T) {
+		kube := toolTestKube(t, &v1alpha3.RemoteMCPServer{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "mcp"},
+			Spec:       v1alpha3.RemoteMCPServerSpec{URL: "https://example.com/mcp"},
+		})
+		store := &fakeDiscoveryStore{servers: []database.ToolServer{
+			{Name: "team-a/mcp", GroupKind: remote},
+			{Name: "team-a/svc", GroupKind: "Service"},
+			{Name: "team-a/deleted", GroupKind: remote},
+		}}
+		service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+		servers, err := service.ListToolServers(toolTestContext(), "team-a")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"team-a/mcp"}, toolServerRefs(servers))
+	})
+
+	t.Run("Given servers with restrictive policies, when a caller lists servers without a namespace, assert that every server is listed", func(t *testing.T) {
+		kube := toolTestKube(t, &v1alpha3.RemoteMCPServer{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "shared", Name: "mcp"},
+			Spec:       v1alpha3.RemoteMCPServerSpec{URL: "https://example.com/mcp"},
+		})
+		store := &fakeDiscoveryStore{servers: []database.ToolServer{
+			{Name: "shared/mcp", GroupKind: remote},
+			{Name: "team-a/svc", GroupKind: "Service"},
+		}}
+		service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+		servers, err := service.ListToolServers(toolTestContext(), "")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"shared/mcp", "team-a/svc"}, toolServerRefs(servers))
+	})
+}
+
+func TestListToolServersWithoutNamespaceGet(t *testing.T) {
+	forbidden := apierrors.NewForbidden(corev1.Resource("namespaces"), "team-a", errors.New("denied"))
+	teamA := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{"env": "dev"}}}
+	store := &fakeDiscoveryStore{servers: []database.ToolServer{{Name: "shared/mcp", GroupKind: remoteMCPServerGVK.GroupKind().String()}}}
+	scenarios := []struct {
+		name       string
+		namespaces []client.Object
+		listErr    error
+		want       []string
+	}{
+		{"Given list access to only the agent namespace, when it lists servers, assert that a server whose selector matches is listed", []client.Object{teamA}, nil, []string{"shared/mcp"}},
+		{"Given no list access to the agent namespace, when it lists servers, assert that a selector server is hidden", []client.Object{teamA}, forbidden, []string{}},
+		{"Given an agent namespace that does not exist, when it lists servers, assert that a selector server is hidden", nil, nil, []string{}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			kube := namespaceListOnlyKube(t, scenario.listErr, scenario.namespaces...)
+			service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+			servers, err := service.ListToolServers(toolTestContext(), "team-a")
+
+			require.NoError(t, err)
+			assert.Equal(t, scenario.want, toolServerRefs(servers))
+		})
+	}
+
+	t.Run("Given a failing namespace list, when an agent namespace lists servers, assert that an internal error is returned", func(t *testing.T) {
+		kube := namespaceListOnlyKube(t, errors.New("connection refused"), teamA)
+		service := NewService(kube, store, &recordingAuthorizer{}, "default", &fakeMCPClient{})
+
+		_, err := service.ListToolServers(toolTestContext(), "team-a")
+
+		assert.True(t, serviceerrors.IsCode(err, serviceerrors.CodeInternal), err)
+	})
+}
+
+// namespaceListOnlyKube mimics RBAC granting only list on namespaces with
+// resourceNames: [team-a]. It holds one server whose selector matches env=dev.
+func namespaceListOnlyKube(t *testing.T, listErr error, namespaces ...client.Object) client.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha3.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
+	server := &v1alpha3.RemoteMCPServer{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shared", Name: "mcp"},
+		Spec: v1alpha3.RemoteMCPServerSpec{
+			URL: "https://example.com/mcp",
+			AllowedNamespaces: &v1alpha3.AllowedNamespaces{
+				From:     v1alpha3.NamespacesFromSelector,
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}},
+			},
+		},
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(server).WithObjects(namespaces...).
+		WithIndex(&corev1.Namespace{}, "metadata.name", func(object client.Object) []string { return []string{object.GetName()} }).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, kube client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+				if _, ok := object.(*corev1.Namespace); ok {
+					return apierrors.NewForbidden(corev1.Resource("namespaces"), key.Name, errors.New("get denied"))
+				}
+				return kube.Get(ctx, key, object, options...)
+			},
+			List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+				if _, ok := list.(*corev1.NamespaceList); ok {
+					if listErr != nil {
+						return listErr
+					}
+					selector := (&client.ListOptions{}).ApplyOptions(options).FieldSelector
+					if selector == nil || selector.String() != "metadata.name=team-a" {
+						return apierrors.NewForbidden(corev1.Resource("namespaces"), "", errors.New("unscoped list denied"))
+					}
+				}
+				return kube.List(ctx, list, options...)
+			},
+		}).Build()
+}
+
+func toolServerRefs(servers []ToolServer) []string {
+	refs := make([]string, 0, len(servers))
+	for _, server := range servers {
+		refs = append(refs, server.Ref)
+	}
+	return refs
 }
 
 func TestDiscoveryScopesBothServerAndFlatToolLists(t *testing.T) {
@@ -332,7 +498,7 @@ func TestDiscoveryScopesBothServerAndFlatToolLists(t *testing.T) {
 	}}}}
 	authorizer := &recordingAuthorizer{scope: &scope}
 	service := NewService(toolTestKube(t), store, authorizer, "default", &fakeMCPClient{})
-	listed, err := service.ListToolServers(toolTestContext())
+	listed, err := service.ListToolServers(toolTestContext(), "")
 	require.NoError(t, err)
 	require.Len(t, listed, 2)
 	require.Equal(t, "a", listed[0].DiscoveredTools[0].Name)
@@ -345,7 +511,7 @@ func TestDiscoveryScopesBothServerAndFlatToolLists(t *testing.T) {
 
 	scope.Kind, scope.AnyOf = apiauthorization.ScopeNone, nil
 	store.err = errors.New("denied collection must not be read")
-	listed, err = service.ListToolServers(toolTestContext())
+	listed, err = service.ListToolServers(toolTestContext(), "")
 	require.NoError(t, err)
 	require.NotNil(t, listed)
 	require.Empty(t, listed)
@@ -354,7 +520,7 @@ func TestDiscoveryScopesBothServerAndFlatToolLists(t *testing.T) {
 	require.NotNil(t, flat)
 	require.Empty(t, flat)
 	scope.Kind = apiauthorization.ScopeAnyOf
-	_, err = service.ListToolServers(toolTestContext())
+	_, err = service.ListToolServers(toolTestContext(), "")
 	require.True(t, serviceerrors.IsCode(err, serviceerrors.CodeInternal))
 	authorizer.scopeErr = errors.New("policy service unavailable")
 	_, err = service.ListTools(toolTestContext())

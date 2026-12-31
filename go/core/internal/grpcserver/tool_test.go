@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -114,6 +115,56 @@ func (a *toolGRPCAuthorizer) setDenied(denied bool) {
 	a.mu.Lock()
 	a.deny = denied
 	a.mu.Unlock()
+}
+
+func TestListToolServersReferencingNamespace(t *testing.T) {
+	remote := "RemoteMCPServer.api.kagent.dev"
+	kubeClient := toolGRPCKubeClient(t,
+		&v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "local"}},
+		&v1alpha3.RemoteMCPServer{ObjectMeta: metav1.ObjectMeta{Namespace: "shared", Name: "private"}},
+	)
+	store := &toolGRPCDiscoveryStore{servers: []database.ToolServer{
+		{Name: "team-a/local", GroupKind: remote},
+		{Name: "shared/private", GroupKind: remote},
+	}}
+	service := toolservice.NewService(kubeClient, store, &toolGRPCAuthorizer{}, "default", &toolGRPCMCPClient{})
+	toolClient, cleanup := newToolGRPCClient(t, service)
+	defer cleanup()
+	ctx := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "tool-user"))
+	refs := func(response *apiv1.ListToolServersResponse) []string {
+		var result []string
+		for _, server := range response.GetToolServers() {
+			result = append(result, server.GetRef())
+		}
+		return result
+	}
+
+	t.Run("Given a server private to another namespace, when a caller lists servers for team-a, assert that only team-a's server is returned", func(t *testing.T) {
+		response, err := toolClient.ListToolServers(ctx, &apiv1.ListToolServersRequest{ReferencingNamespace: "team-a"})
+		if err != nil {
+			t.Fatalf("ListToolServers() error = %v", err)
+		}
+		if got := refs(response); len(got) != 1 || got[0] != "team-a/local" {
+			t.Fatalf("ListToolServers() refs = %v, want [team-a/local]", got)
+		}
+	})
+
+	t.Run("Given a server private to another namespace, when a caller lists servers without a namespace, assert that every server is returned", func(t *testing.T) {
+		response, err := toolClient.ListToolServers(ctx, &apiv1.ListToolServersRequest{})
+		if err != nil {
+			t.Fatalf("ListToolServers() error = %v", err)
+		}
+		if got := refs(response); len(got) != 2 {
+			t.Fatalf("ListToolServers() refs = %v, want both servers", got)
+		}
+	})
+
+	t.Run("Given a malformed namespace, when a caller lists servers for it, assert that the request is rejected", func(t *testing.T) {
+		_, err := toolClient.ListToolServers(ctx, &apiv1.ListToolServersRequest{ReferencingNamespace: "team/a"})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("ListToolServers() code = %v, want %v", status.Code(err), codes.InvalidArgument)
+		}
+	})
 }
 
 func TestToolServiceGeneratedClient(t *testing.T) {
@@ -323,7 +374,7 @@ func newToolGRPCClient(t *testing.T, service *toolservice.Service) (apiv1.ToolSe
 	return apiv1.NewToolServiceClient(connection), cleanup
 }
 
-func toolGRPCKubeClient(t *testing.T) client.Client {
+func toolGRPCKubeClient(t *testing.T, objects ...client.Object) client.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := v1alpha3.AddToScheme(scheme); err != nil {
@@ -332,7 +383,7 @@ func toolGRPCKubeClient(t *testing.T) client.Client {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1.AddToScheme() error = %v", err)
 	}
-	return fake.NewClientBuilder().WithScheme(scheme).Build()
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
 func toolGRPCResource(t *testing.T, value any, apiVersion, kind string) *apiv1.StructuredObject {

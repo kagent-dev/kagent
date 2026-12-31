@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   updateAgentTemplate: vi.fn(),
   toastSaved: vi.fn(),
   listedNamespace: [] as (string | undefined)[],
+  serverNamespace: [] as (string | undefined)[],
   templatesError: undefined as Error | undefined,
   namespacesError: undefined as Error | undefined,
 }));
@@ -49,7 +50,10 @@ vi.mock("@/api", async (importOriginal) => ({
       ? { ...resource(undefined), error: api.namespacesError }
       : resource([{ name: "kagent" }, { name: "default" }]),
   useModels: () => resource([]),
-  useMcpServers: () => resource([]),
+  useMcpServers: (namespace?: string) => {
+    api.serverNamespace.push(namespace);
+    return resource([{ ref: "shared/search", groupKind: "RemoteMCPServer.api.kagent.dev", discoveredTools: [] }]);
+  },
   useTools: () => resource([]),
   useAgentTemplates: (namespace?: string) => {
     api.listedNamespace.push(namespace);
@@ -68,6 +72,7 @@ beforeEach(() => {
   api.updateAgentTemplate.mockReset();
   api.toastSaved.mockReset();
   api.listedNamespace = [];
+  api.serverNamespace = [];
   api.templatesError = undefined;
   api.namespacesError = undefined;
 });
@@ -203,6 +208,18 @@ describe("new agent template page", () => {
     addSubAgent("reviewer");
     choose("template-form-namespace", "default");
     expect(screen.queryByTestId("template-form-sub-agent-0")).not.toBeInTheDocument();
+  });
+
+  it("lists the MCP servers the chosen namespace may use, and clears picked ones when it changes", () => {
+    renderAt("/agent-templates/new");
+    expect(api.serverNamespace.at(-1)).toBe("kagent");
+    fireEvent.click(screen.getByTestId("template-form-mcp-add"));
+    choose("template-form-mcp-server-0", "shared/search");
+
+    choose("template-form-namespace", "default");
+
+    expect(api.serverNamespace.at(-1)).toBe("default");
+    expect(screen.queryByTestId("template-form-mcp-0")).not.toBeInTheDocument();
   });
 
   it("takes a typed namespace, kept to a namespace's characters, when the list cannot be read", async () => {

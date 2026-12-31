@@ -193,7 +193,7 @@ when it holds one page of them, and only the proto says which.
 | Read | Request today | What it takes | What it needs |
 |---|---|---|---|
 | `ListModelConfigs` | `ListModelConfigsRequest {}` | nothing at all | `PageRequest page`, `string filter`, a sort field enum and `SortOrder` |
-| `ListToolServers` | `ListToolServersRequest {}` | nothing at all | the same four |
+| `ListToolServers` | `ListToolServersRequest { string referencing_namespace = 1 }` | one optional namespace, which the MCP servers page leaves unset | the same four |
 | `ListPromptTemplates` | `ListPromptTemplatesRequest { string namespace = 1 }` | one namespace | `PageRequest page`, `string filter`, sort field and order — the namespace is already there |
 | `ListSubstrateActors` | `ListSubstrateActorsRequest { atespace, page }` | a page | `string filter` and a sort field enum — **and ate-api has to grow them first** |
 | `ListSubstrateWorkers` | `ListSubstrateWorkersRequest { namespace, page }` | a page | the same two, on the same condition |
