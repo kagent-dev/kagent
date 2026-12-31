@@ -32,5 +32,28 @@ func validateSubAgentMode(runtime HarnessType, name string, mode v1alpha3.SubAge
 				name, tool.Binding.Server.GroupKind().Kind, tool.Binding.Server.Name)
 		}
 	}
+	if child.Template.Spec.OutputSchema != nil || child.Template.Spec.OutputSchemaFrom != nil {
+		return validateSubAgentOutput(runtime, name, child.ResolvedModelConfig)
+	}
+	return nil
+}
+
+// The child returns a single structured tool result. Only the kagent
+// runtime's OpenAI Chat Completions path implements that contract.
+func validateSubAgentOutput(runtime HarnessType, name string, model *ResolvedModelConfig) error {
+	if runtime != HarnessTypeKagent {
+		return NewValidationError("Harness runtime %q does not support structured output for AsTool subagent %q", runtime, name)
+	}
+	if model == nil || model.Config == nil {
+		return NewValidationError("subagent %q: kagent ModelConfig is required", name)
+	}
+	openai := model.Config.Spec.OpenAI
+	if model.Config.Spec.Provider != v1alpha3.ModelProviderOpenAI ||
+		(openai != nil && openai.APIFormat != nil && *openai.APIFormat != v1alpha3.OpenAIAPIFormatChatCompletions) {
+		return NewValidationError("AsTool subagent %q requires OpenAI Chat Completions for structured output", name)
+	}
+	if openai != nil && openai.N != nil && *openai.N != 1 {
+		return NewValidationError("AsTool subagent %q requires n=1 or omitted for structured output", name)
+	}
 	return nil
 }

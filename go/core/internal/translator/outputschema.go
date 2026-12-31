@@ -72,7 +72,7 @@ var resolvePortableOutputSchemaMetaSchema = sync.OnceValues(func() (*jsonschema.
 	return resolved, nil
 })
 
-// ResolvedOutputSchema is the canonical root output contract passed to a
+// ResolvedOutputSchema is the canonical per-agent output contract passed to a
 // Harness compiler. Source is nil for an inline schema.
 type ResolvedOutputSchema struct {
 	Schema []byte

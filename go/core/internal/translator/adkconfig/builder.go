@@ -78,9 +78,6 @@ func (c *Builder) Build(ctx context.Context, input *translator.HarnessInput) (*R
 		return nil, err
 	}
 	if input.Harness.Spec.Kagent != nil {
-		if err := applyOutputSchema(result.Config, input.OutputSchema); err != nil {
-			return nil, err
-		}
 		if err := c.applyCompaction(result, input.Harness, input.Root.Template); err != nil {
 			return nil, err
 		}
@@ -113,6 +110,9 @@ func (c *Builder) compileAgent(ctx context.Context, input *translator.AgentInput
 		stream = modelConfig.Spec.Stream
 	}
 	cfg := &configv1.ADKAgentConfig{Model: modelRuntime.Model, Description: input.Template.Spec.Description, Instruction: input.Instruction, Stream: stream}
+	if err := applyOutputSchema(cfg, input.OutputSchema); err != nil {
+		return nil, err
+	}
 	plugins, err := translator.CompileSkillResources(input.Template)
 	if err != nil {
 		return nil, err

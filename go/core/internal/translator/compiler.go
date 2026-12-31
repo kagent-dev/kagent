@@ -65,17 +65,17 @@ type resolvedTemplateBinding struct {
 // HarnessInput contains the Kubernetes inputs needed by a harness compiler.
 type HarnessInput struct {
 	// AgentName is the runnable identity, independent of inline or referenced inputs.
-	AgentName    string
-	Harness      *HarnessConfiguration
-	Root         *AgentInput
-	OutputSchema *ResolvedOutputSchema
-	Workspace    *configv1.GitWorkspaceConfig
+	AgentName string
+	Harness   *HarnessConfiguration
+	Root      *AgentInput
+	Workspace *configv1.GitWorkspaceConfig
 }
 
 // AgentInput contains resolved Kubernetes inputs for one agent.
 type AgentInput struct {
 	Template            *TemplateConfiguration
 	ResolvedModelConfig *ResolvedModelConfig
+	OutputSchema        *ResolvedOutputSchema
 	Instruction         string
 	MCPTools            []ResolvedMCPTool
 	Shared              []AgentInputBinding
@@ -371,6 +371,12 @@ func (c *Compiler) buildInputs(ctx context.Context, tree *resolvedTemplateTree) 
 			if err := validateSubAgentMode(harnessType(tree.Harness), binding.Name, binding.Mode, input, child); err != nil {
 				return nil, err
 			}
+			if binding.Mode == v1alpha3.SubAgentModeAsTool {
+				child.OutputSchema, err = c.resolveOutputSchema(ctx, child.Template)
+				if err != nil {
+					return nil, fmt.Errorf("resolve output schema for subagent %q: %w", binding.Name, err)
+				}
+			}
 			input.Shared = append(input.Shared, AgentInputBinding{Name: binding.Name, Description: binding.Description, Mode: binding.Mode, Agent: child})
 		}
 		return input, nil
@@ -380,12 +386,12 @@ func (c *Compiler) buildInputs(ctx context.Context, tree *resolvedTemplateTree) 
 	if err != nil {
 		return nil, err
 	}
-	outputSchema, err := c.resolveOutputSchema(ctx, tree.Root.Template)
+	root.OutputSchema, err = c.resolveOutputSchema(ctx, root.Template)
 	if err != nil {
 		return nil, err
 	}
-	if outputSchema != nil && harnessType(tree.Harness) != HarnessTypeKagent {
+	if root.OutputSchema != nil && harnessType(tree.Harness) != HarnessTypeKagent {
 		return nil, NewValidationError("Harness runtime %q does not support structured output", harnessType(tree.Harness))
 	}
-	return &HarnessInput{Harness: tree.Harness, Root: root, OutputSchema: outputSchema}, nil
+	return &HarnessInput{Harness: tree.Harness, Root: root}, nil
 }

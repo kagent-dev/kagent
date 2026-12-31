@@ -9,6 +9,7 @@ import (
 	"github.com/openai/openai-go/v3/option"
 
 	"github.com/kagent-dev/kagent/go/adk/pkg/internal/azureai"
+	"github.com/kagent-dev/kagent/go/adk/pkg/outputschema"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/pkg/logging"
 )
@@ -62,10 +63,11 @@ type AzureOpenAIConfig struct {
 
 // OpenAIModel implements model.LLM (see openai_adk.go) for OpenAI/Azure OpenAI.
 type OpenAIModel struct {
-	Config  *OpenAIConfig
-	Client  openai.Client
-	IsAzure bool
-	Logger  *slog.Logger
+	childOutput *outputschema.ChildContract
+	Config      *OpenAIConfig
+	Client      openai.Client
+	IsAzure     bool
+	Logger      *slog.Logger
 }
 
 // NewOpenAIModel creates a new OpenAI model instance.

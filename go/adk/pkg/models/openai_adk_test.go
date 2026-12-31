@@ -644,11 +644,7 @@ var toolCallResponseModes = []struct {
 	{name: "streamed", stream: true},
 }
 
-// generateWithToolCalls runs GenerateContent against a server that answers with
-// content and one "search" tool call per arguments entry, with ids call_0,
-// call_1, and so on. It returns the final response.
-func generateWithToolCalls(t *testing.T, stream bool, content string, arguments []string, finishReason string) *model.LLMResponse {
-	t.Helper()
+func toolCallReply(stream bool, content string, arguments []string, finishReason string) http.HandlerFunc {
 	var calls []any
 	for i, args := range arguments {
 		calls = append(calls, map[string]any{
@@ -656,7 +652,7 @@ func generateWithToolCalls(t *testing.T, stream bool, content string, arguments 
 			"function": map[string]any{"name": "search", "arguments": args},
 		})
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		if !stream {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -679,7 +675,15 @@ func generateWithToolCalls(t *testing.T, stream bool, content string, arguments 
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		}
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
-	}))
+	}
+}
+
+// generateWithToolCalls runs GenerateContent against a server that answers with
+// content and one "search" tool call per arguments entry, with ids call_0,
+// call_1, and so on. It returns the final response.
+func generateWithToolCalls(t *testing.T, stream bool, content string, arguments []string, finishReason string) *model.LLMResponse {
+	t.Helper()
+	server := httptest.NewServer(toolCallReply(stream, content, arguments, finishReason))
 	t.Cleanup(server.Close)
 	llm := &OpenAIModel{
 		Config: &OpenAIConfig{Model: "gpt-4o"},

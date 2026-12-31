@@ -205,6 +205,19 @@ func generateContentChatCompletions(
 		}, params.Messages...)
 	}
 	applyOpenAIConfig(&params, m.Config)
+	if req.Config != nil && len(req.Config.Tools) > 0 {
+		params.Tools = genaiToolsToOpenAITools(req.Config.Tools)
+		params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{
+			OfAuto: openai.String("auto"),
+		}
+	}
+
+	if m.childOutput != nil {
+		response, err := m.childCompletion(ctx, params, stream)
+		yield(response, err)
+		return
+	}
+
 	if schema, err := structuredOutputSchema(req.Config); err != nil {
 		yield(nil, err)
 		return
@@ -215,13 +228,6 @@ func generateContentChatCompletions(
 		}
 		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
 			OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{JSONSchema: jsonSchema},
-		}
-	}
-
-	if req.Config != nil && len(req.Config.Tools) > 0 {
-		params.Tools = genaiToolsToOpenAITools(req.Config.Tools)
-		params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{
-			OfAuto: openai.String("auto"),
 		}
 	}
 

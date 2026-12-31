@@ -212,19 +212,21 @@ type AgentTemplateSpec struct {
 	// SystemPromptFrom references prompt text in a same-namespace ConfigMap.
 	// +optional
 	SystemPromptFrom *ConfigMapKeyReference `json:"systemPromptFrom,omitempty"`
-	// OutputSchema constrains successful terminal output when this template is
-	// compiled as the root agent.
+	// OutputSchema constrains the root agent's final answer or this template's
+	// own AsTool result. Structured AsTool calls require the kagent Harness
+	// and OpenAI Chat Completions with a single choice. Handoff ignores it.
 	// +optional
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	OutputSchema *apiextensionsv1.JSON `json:"outputSchema,omitempty"`
-	// OutputSchemaFrom references a JSON Schema stored as JSON in a
-	// same-namespace ConfigMap key.
+	// OutputSchemaFrom selects the same contract as OutputSchema from a
+	// same-namespace ConfigMap key containing JSON.
 	// +optional
 	OutputSchemaFrom *ConfigMapKeyReference `json:"outputSchemaFrom,omitempty"`
 	// OutputSchemaStrict tells OpenAI, Azure OpenAI, and Foundry (openai format)
 	// to limit generation to the output schema. kagent then checks the schema
-	// against OpenAI's strict mode rules on every provider.
+	// against OpenAI's strict mode rules on every provider. For an AsTool
+	// child, strict applies only to the final answer function.
 	// +optional
 	OutputSchemaStrict bool `json:"outputSchemaStrict,omitempty"`
 	// +optional
