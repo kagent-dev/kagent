@@ -414,6 +414,13 @@ const (
 	KagentCheckpointGCPendingDescription = "Number of deleted checkpoints still awaiting cleanup after the last completed pass."
 )
 
+// KagentExperimentalAnthropicSelfHostedSandboxAssignmentsActive: Number of occupied Anthropic self-hosted sandbox worker assignment slots.
+const (
+	KagentExperimentalAnthropicSelfHostedSandboxAssignmentsActive            = "kagent.experimental.anthropic.self_hosted_sandbox.assignments.active"
+	KagentExperimentalAnthropicSelfHostedSandboxAssignmentsActiveUnit        = "{assignment}"
+	KagentExperimentalAnthropicSelfHostedSandboxAssignmentsActiveDescription = "Number of occupied Anthropic self-hosted sandbox worker assignment slots."
+)
+
 // KagentPushDeliveryClaimed: Number of push delivery attempts claimed.
 const (
 	KagentPushDeliveryClaimed            = "kagent.push.delivery.claimed"

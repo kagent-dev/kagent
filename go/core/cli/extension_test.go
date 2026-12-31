@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/kagent-dev/kagent/go/core/cli"
+	"github.com/kagent-dev/kagent/go/core/internal/dbtest"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
 )
 
@@ -98,4 +101,38 @@ func TestExtraMigrationsRunWithTheCommand(t *testing.T) {
 	root.SetArgs([]string{"db", "migrate", "version", "--db-url", "postgres://unused", "--db-role", "kagent_owner"})
 
 	require.ErrorContains(t, root.ExecuteContext(t.Context()), "extra tracks resolved")
+}
+
+func TestAnthropicMigrationCommands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dsn := dbtest.StartT(context.Background(), t)
+	run := func(config string, args ...string) string {
+		root := cli.Root()
+		out := &bytes.Buffer{}
+		root.SetOut(out)
+		var flags []string
+		if config != "" {
+			flags = append(flags, "--config", config)
+		}
+		flags = append(flags, "db", "migrate", "--db-url", dsn, "--db-role", dbtest.Role)
+		root.SetArgs(append(flags, args...))
+		require.NoError(t, root.ExecuteContext(t.Context()))
+		return out.String()
+	}
+
+	run("", "up")
+	require.NotContains(t, run("", "status"), "anthropic:")
+
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte("database:\n  experimentalAnthropicSandboxes: true\n"), 0o600))
+	require.Contains(t, run(config, "status"), "anthropic: 0 applied (at v0), 1 pending")
+	run(config, "up")
+	require.Contains(t, run(config, "status"), "anthropic: 1 applied (at v1), 0 pending")
+
+	run(config, "down", "1", "--source", "anthropic")
+	require.Contains(t, run(config, "status"), "anthropic: 0 applied (at v0), 1 pending")
 }

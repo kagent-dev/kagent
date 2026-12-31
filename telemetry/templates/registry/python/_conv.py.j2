@@ -9,8 +9,16 @@ from typing import Final
 """{{ attr.brief }}"""
 {%- endfor %}
 {%- for metric in ctx.metrics %}
+{%- set assignment = (metric.key | replace(".", "_") | upper) ~ ': Final = "' ~ metric.key ~ '"' %}
+{%- if assignment | length > 120 %}
 
-{{ metric.key | replace(".", "_") | upper }}: Final = "{{ metric.key }}"
+{{ metric.key | replace(".", "_") | upper }}: Final = (
+    "{{ metric.key }}"
+)
+{%- else %}
+
+{{ assignment }}
+{%- endif %}
 {{ metric.key | replace(".", "_") | upper }}_UNIT: Final = "{{ metric.unit }}"
 {%- set description = (metric.key | replace(".", "_") | upper) ~ '_DESCRIPTION: Final = "' ~ metric.brief ~ '"' %}
 {%- if description | length > 120 %}

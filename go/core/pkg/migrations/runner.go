@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	advisoryLockIDSalt  uint32 = 1486364155
-	coreTrackingTable          = "schema_migrations"
-	vectorTrackingTable        = "vector_schema_migrations"
+	advisoryLockIDSalt     uint32 = 1486364155
+	coreTrackingTable             = "schema_migrations"
+	vectorTrackingTable           = "vector_schema_migrations"
+	anthropicTrackingTable        = "anthropic_schema_migrations"
 )
 
 var (
@@ -48,12 +49,12 @@ type Source struct {
 
 // BuiltinSources returns the built-in migration sources in the default schemas.
 func BuiltinSources(vectorEnabled bool) []Source {
-	return BuiltinSourcesInSchema(vectorEnabled, consts.DefaultPostgresTableSchema, consts.DefaultPgvectorSchema)
+	return BuiltinSourcesInSchema(vectorEnabled, false, consts.DefaultPostgresTableSchema, consts.DefaultPgvectorSchema)
 }
 
 // BuiltinSourcesInSchema returns the built-in sources with their table and
 // pgvector schemas selected independently. Empty values use the defaults.
-func BuiltinSourcesInSchema(vectorEnabled bool, schema, vectorSchema string) []Source {
+func BuiltinSourcesInSchema(vectorEnabled, anthropicEnabled bool, schema, vectorSchema string) []Source {
 	if schema == "" {
 		schema = consts.DefaultPostgresTableSchema
 	}
@@ -78,6 +79,9 @@ func BuiltinSourcesInSchema(vectorEnabled bool, schema, vectorSchema string) []S
 			Dir:           "vector",
 			PreCheck:      pgvectorPreCheck(vectorSchema),
 		})
+	}
+	if anthropicEnabled {
+		sources = append(sources, AnthropicSource(schema))
 	}
 	return sources
 }

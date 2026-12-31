@@ -203,6 +203,8 @@ message DatabaseConfig {
     pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$"
     max_len: 63
   }];
+  // Include the experimental Anthropic sandbox migration track.
+  bool experimental_anthropic_sandboxes = 8;
 }
 
 // DatabaseLoginConfig is one login: a local secret file holding its connection

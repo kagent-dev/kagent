@@ -176,7 +176,7 @@ func testSetupScript(t *testing.T, container *tcpostgres.PostgresContainer, admi
 		t.Fatal("the owner login created a table without assuming the owner role")
 	}
 
-	sources := migrations.BuiltinSourcesInSchema(false, config.Schema, "")
+	sources := migrations.BuiltinSourcesInSchema(false, false, config.Schema, "")
 	ownerConfig, err := postgres.PoolConfig(ownerURL, config.OwnerRole)
 	if err != nil {
 		t.Fatal(err)

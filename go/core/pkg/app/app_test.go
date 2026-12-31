@@ -165,6 +165,20 @@ func TestMigrationSourcesUseConfiguredSchemas(t *testing.T) {
 	}
 }
 
+func TestMigrationSourcesIncludeAnthropicWhenEnabled(t *testing.T) {
+	extra := []migrations.Source{{Name: "custom-track"}}
+	sources := migrationSources(&configv1.DatabaseConfig{
+		ExperimentalAnthropicSandboxes: true,
+		Schema:                         new("tenant"),
+	}, extra)
+
+	require.Len(t, sources, 3)
+	require.Equal(t, "core", sources[0].Name)
+	require.Equal(t, "anthropic", sources[1].Name)
+	require.Equal(t, "tenant", sources[1].Schema)
+	require.Equal(t, "custom-track", sources[2].Name)
+}
+
 // SetupLogger rejects a bad level before it touches the global logger, so this
 // case does not disturb whatever logger the rest of the suite runs under.
 func TestSetupLoggerRejectsBadLevel(t *testing.T) {

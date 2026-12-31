@@ -3,6 +3,24 @@ templates:
   - controller-configmap.yaml
   - controller-deployment.yaml
 tests:
+  - it: leaves the Anthropic migration track disabled by default
+    template: controller-configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["controller.yaml"]
+          pattern: 'experimentalAnthropicSandboxes: true'
+
+  - it: enables the Anthropic migration track when an environment is configured
+    template: controller-configmap.yaml
+    set:
+      experimentalAnthropicSandboxes.environments:
+        - environmentSecretRef: {name: environment}
+      config.database.skipMigrations: true
+    asserts:
+      - matchRegex:
+          path: data["controller.yaml"]
+          pattern: '(?m)^  experimentalAnthropicSandboxes: true$'
+
   - it: configures Actor JWT discovery with the Substrate trust bundle
     template: controller-configmap.yaml
     set:
