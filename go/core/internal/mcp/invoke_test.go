@@ -52,7 +52,7 @@ func TestInvokeAgentTargets(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			gateway := &invocationGateway{fakeGateway: fakeGateway{completeOnDrain: true}}
-			h, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: gateway}})
+			h, err := New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: gateway}})
 			require.NoError(t, err)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				h.ServeHTTP(w, r.WithContext(authContext()))
@@ -119,7 +119,7 @@ func TestInvokeAgentRejectsInvalidTargets(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				gateway := &invocationGateway{}
-				h, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: gateway}})
+				h, err := New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &a2asrv.InterceptedHandler{Handler: gateway}})
 				require.NoError(t, err)
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					h.ServeHTTP(w, r.WithContext(authContext()))
@@ -142,7 +142,7 @@ func TestInvokeAgentRejectsInvalidTargets(t *testing.T) {
 func TestToolSchemasHaveNoTopLevelCombinators(t *testing.T) {
 	t.Run("Given the core MCP server, when a client lists its tools, assert that no input schema has a top-level oneOf, anyOf or allOf", func(t *testing.T) {
 		// Gemini rejects these, which fails every model request from an agent that binds the tool.
-		h, err := New(Config{Agents: testAgentService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &fakeGateway{}})
+		h, err := New(Config{Agents: testAgentService(t), AgentTemplates: testAgentTemplateService(t), Sessions: testSessionService(), Checkpoints: testCheckpointService(), Gateway: &fakeGateway{}})
 		require.NoError(t, err)
 		server := httptest.NewServer(h)
 		t.Cleanup(server.Close)

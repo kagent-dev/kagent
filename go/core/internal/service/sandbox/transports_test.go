@@ -199,11 +199,12 @@ func TestSandboxTransports(t *testing.T) {
 	})
 
 	handler, err := toolserver.New(toolserver.Config{
-		Agents:      &kubecrud.Service[*v1alpha3.Agent, *v1alpha3.AgentList]{},
-		Sessions:    &session.Service{},
-		Checkpoints: &checkpoint.Service{},
-		Gateway:     &a2asrv.InterceptedHandler{},
-		Sandboxes:   service,
+		Agents:         &kubecrud.Service[*v1alpha3.Agent, *v1alpha3.AgentList]{},
+		AgentTemplates: &kubecrud.Service[*v1alpha3.AgentTemplate, *v1alpha3.AgentTemplateList]{},
+		Sessions:       &session.Service{},
+		Checkpoints:    &checkpoint.Service{},
+		Gateway:        &a2asrv.InterceptedHandler{},
+		Sandboxes:      service,
 	})
 	require.NoError(t, err)
 	mcpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

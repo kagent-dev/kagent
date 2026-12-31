@@ -413,6 +413,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		return err
 	}
 	agents := kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.Agent{}, &kagentv1alpha3.AgentList{}, "Agent")
+	agentTemplates := kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.AgentTemplate{}, &kagentv1alpha3.AgentTemplateList{}, "AgentTemplate")
 	interactions := sessionsvc.NewInteractionService(store, agents, sessions, sessionWorkflow, cfg.GetPush().GetAllowHttp(), cfg.GetSessions().GetAutomaticRecovery())
 	pushSender := sessionsvc.NewHTTPPushSender(cfg.GetPush().GetSendTimeout().AsDuration(),
 		cfg.GetPush().GetAllowHttp(), cfg.GetPush().GetAllowPrivateNetworks())
@@ -473,7 +474,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		}
 	}
 	mcpHandler, err := mcp.New(mcp.Config{
-		Agents: agents, Sessions: sessions, Checkpoints: checkpoints, Gateway: gateway,
+		Agents: agents, AgentTemplates: agentTemplates, Sessions: sessions, Checkpoints: checkpoints, Gateway: gateway,
 		Sandboxes: sandboxes, SandboxTemplates: sandboxTemplates,
 		Extensions: opts.MCPExtensions,
 	})
@@ -518,7 +519,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		AgentService:           agents,
 		AgentIdentityService:   agentidentity.NewService(actorVerifier, store, manager.GetAPIReader()),
 		BootstrapService:       bootstrap.NewService(actorVerifier, store, actors),
-		AgentTemplateService:   kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.AgentTemplate{}, &kagentv1alpha3.AgentTemplateList{}, "AgentTemplate"),
+		AgentTemplateService:   agentTemplates,
 		HarnessService:         kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.Harness{}, &kagentv1alpha3.HarnessList{}, "Harness"),
 		SandboxTemplateService: sandboxTemplates,
 		EgressPolicyService:    kubecrud.NewService(manager.GetClient(), authorizer, &kagentv1alpha3.EgressPolicy{}, &kagentv1alpha3.EgressPolicyList{}, kagentv1alpha3.EgressPolicyKind),
