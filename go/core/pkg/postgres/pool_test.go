@@ -39,10 +39,12 @@ func TestPoolConfigRefreshesTLSForLiteralURL(t *testing.T) {
 	require.NotNil(t, config.BeforeConnect)
 
 	connConfig := config.ConnConfig.Copy()
+	initialTLS := connConfig.TLSConfig
 	connConfig.Password = "unchanged-password"
 	require.NoError(t, config.BeforeConnect(context.Background(), connConfig))
 
 	assert.Equal(t, "unchanged-password", connConfig.Password)
+	assert.Same(t, initialTLS, connConfig.TLSConfig)
 }
 
 func TestPoolConfigHooks(t *testing.T) {
@@ -75,6 +77,20 @@ func TestPoolConfigReloadsRotatedCertificates(t *testing.T) {
 			require.ErrorIs(t, config.BeforeConnect(context.Background(), config.ConnConfig.Copy()), errInvalidURL)
 		})
 	}
+}
+
+func TestPoolConfigRefreshesFallbackRoots(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "credential-bundle.pem")
+	writeBundle(t, bundle, "first")
+	config, err := PoolConfig("postgres://user@127.0.0.1:5432,127.0.0.2:5432/app?sslmode=verify-full&sslrootcert="+bundle+"&sslcert="+bundle+"&sslkey="+bundle, "kagent_owner")
+	require.NoError(t, err)
+
+	writeBundle(t, bundle, "second")
+	connConfig := config.ConnConfig.Copy()
+	require.NoError(t, config.BeforeConnect(context.Background(), connConfig))
+
+	require.Len(t, connConfig.Fallbacks, 1)
+	assert.True(t, connConfig.Fallbacks[0].TLSConfig.RootCAs.Equal(connConfig.TLSConfig.RootCAs))
 }
 
 // clientCertificate opens one connection the way the pool does, to a server that
