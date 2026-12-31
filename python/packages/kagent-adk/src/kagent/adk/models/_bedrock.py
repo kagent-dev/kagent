@@ -180,16 +180,126 @@ def _convert_content_to_converse_messages(
     return messages
 
 
+_EMPTY_TOOL_RESULT_TEXT = "(empty tool result)"
+
+
+def _serialize_tool_value(value: object) -> Optional[str]:
+    """Serialize a structured or scalar tool value to a non-blank string, or None."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value if value.strip() else None
+    try:
+        serialized = json.dumps(value, default=str)
+    except TypeError:
+        serialized = str(value)
+    return serialized if serialized.strip() else None
+
+
+def _omitted_item_label(item: dict[str, Any]) -> str:
+    """Short label for a non-text MCP content item (e.g. ``image (image/png)``)."""
+    item_type = item.get("type")
+    kind = item_type.strip() if isinstance(item_type, str) and item_type.strip() else "non-text"
+    mime_type = item.get("mimeType")
+    if not isinstance(mime_type, str) and kind == "resource" and isinstance(item.get("resource"), dict):
+        mime_type = item["resource"].get("mimeType")
+    if isinstance(mime_type, str) and mime_type.strip():
+        return f"{kind} ({mime_type.strip()})"
+    return kind
+
+
+def _extract_content_list(items: list[Any] | tuple[Any, ...]) -> tuple[list[str], list[str]]:
+    """Extract non-blank text pieces and omitted non-text labels from an MCP content list."""
+    texts: list[str] = []
+    omitted: list[str] = []
+
+    for item in items:
+        if isinstance(item, str):
+            if item.strip():
+                texts.append(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+
+        text = item.get("text")
+        if isinstance(text, str):
+            if text.strip():
+                texts.append(text)
+            continue
+
+        if item.get("type") == "resource":
+            resource = item.get("resource")
+            if isinstance(resource, dict) and isinstance(resource.get("text"), str):
+                if resource["text"].strip():
+                    texts.append(resource["text"])
+                continue
+            omitted.append(_omitted_item_label(item))
+            continue
+
+        if item.get("type") != "text":
+            omitted.append(_omitted_item_label(item))
+
+    return texts, omitted
+
+
+def _format_omitted_note(omitted: list[str]) -> str:
+    counts: dict[str, int] = {}
+    for label in omitted:
+        counts[label] = counts.get(label, 0) + 1
+    summary = ", ".join(f"{count}x {label}" if count > 1 else label for label, count in counts.items())
+    return f"[non-text tool result omitted: {summary}]"
+
+
 def _extract_tool_result_content(response: object) -> list[dict]:
+    """Convert a FunctionResponse payload to Bedrock Converse toolResult content blocks.
+
+    Bedrock Converse rejects blank (empty or whitespace-only) text blocks with a
+    ValidationException, and ADK replays session history on every turn. Always
+    return at least one non-blank block.
+    """
+    if response is None:
+        return [{"text": _EMPTY_TOOL_RESULT_TEXT}]
     if isinstance(response, str):
-        return [{"text": response}]
+        return [{"text": response if response.strip() else _EMPTY_TOOL_RESULT_TEXT}]
+
     if isinstance(response, dict):
+        omitted: list[str] = []
+
         if "content" in response:
-            text = "\n".join(item["text"] for item in response["content"] if "text" in item)
-            return [{"text": text}]
+            content = response["content"]
+            if isinstance(content, str):
+                if content.strip():
+                    return [{"text": content}]
+            elif isinstance(content, (list, tuple)):
+                texts, omitted = _extract_content_list(content)
+                if texts:
+                    return [{"text": "\n".join(texts)}]
+            elif content is not None:
+                serialized = _serialize_tool_value(content)
+                if serialized is not None:
+                    return [{"text": serialized}]
+
+        if "structuredContent" in response:
+            serialized = _serialize_tool_value(response["structuredContent"])
+            if serialized is not None:
+                return [{"text": serialized}]
+
+        if omitted:
+            return [{"text": _format_omitted_note(omitted)}]
+
         if "result" in response:
-            return [{"text": str(response["result"])}]
-    return [{"text": str(response)}]
+            serialized = _serialize_tool_value(response["result"])
+            if serialized is not None:
+                return [{"text": serialized}]
+
+        if any(key in response for key in ("content", "structuredContent", "result")):
+            return [{"text": _EMPTY_TOOL_RESULT_TEXT}]
+
+        serialized = _serialize_tool_value(response)
+        return [{"text": serialized if serialized is not None else _EMPTY_TOOL_RESULT_TEXT}]
+
+    text = str(response)
+    return [{"text": text if text.strip() else _EMPTY_TOOL_RESULT_TEXT}]
 
 
 # Fields not valid in JSON Schema draft 2020-12
