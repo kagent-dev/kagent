@@ -180,7 +180,7 @@ func TestNewMaterializesApprovalSettings(t *testing.T) {
 	if err := json.Unmarshal(settings, &approvalSettings); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(approvalSettings.Permissions.Ask, []string{"AskUserQuestion", "mcp__protected__*"}) || len(approvalSettings.Hooks.PreToolUse) != 1 || approvalSettings.Hooks.PreToolUse[0].Matcher != "*" {
+	if !slices.Equal(approvalSettings.Permissions.Ask, []string{"AskUserQuestion", "mcp__protected__*", "mcp__readonly__*"}) || len(approvalSettings.Hooks.PreToolUse) != 1 || approvalSettings.Hooks.PreToolUse[0].Matcher != "*" {
 		t.Fatalf("invalid durable approval settings: %s", settings)
 	}
 
