@@ -231,6 +231,67 @@ func TestGenAIPartConverter_PreservesLongRunningMetadata(t *testing.T) {
 	}
 }
 
+func TestGenAIPartConverter_DropsEmptyThoughtsWithoutLeakingSignatures(t *testing.T) {
+	tests := []struct {
+		name     string
+		part     *genai.Part
+		wantNil  bool
+		wantText string
+	}{
+		{
+			name: "signature-only empty thought is omitted",
+			part: &genai.Part{
+				Thought:          true,
+				Text:             "",
+				ThoughtSignature: []byte("opaque-sig"),
+			},
+			wantNil: true,
+		},
+		{
+			name: "redacted thinking part is omitted",
+			part: &genai.Part{
+				Thought:          true,
+				ThoughtSignature: []byte("encrypted-redacted-blob"),
+				PartMetadata:     map[string]any{"kagent_anthropic_redacted_thinking": true},
+			},
+			wantNil: true,
+		},
+		{
+			name: "non-empty thought becomes text part with thought metadata",
+			part: &genai.Part{
+				Thought:          true,
+				Text:             "working through options",
+				ThoughtSignature: []byte("opaque-sig"),
+			},
+			wantText: "working through options",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := genAIPartConverter(context.Background(), &adksession.Event{}, tt.part)
+			if err != nil {
+				t.Fatalf("genAIPartConverter() error = %v", err)
+			}
+			if tt.wantNil {
+				if got != nil {
+					t.Fatalf("genAIPartConverter() = %#v, want nil", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("genAIPartConverter() = nil, want text part")
+			}
+			if got.Text() != tt.wantText {
+				t.Errorf("text = %q, want %q", got.Text(), tt.wantText)
+			}
+			if got.Metadata[adka2a.ToA2AMetaKey("thought")] != true {
+				t.Errorf("thought metadata = %#v, want true", got.Metadata[adka2a.ToA2AMetaKey("thought")])
+			}
+		})
+	}
+}
+
 func TestGenAIPartConverter_AddsStashedToolImages(t *testing.T) {
 	note := map[string]any{"output": "chart", kagenta2a.ToolResultImagesKey: "1 image(s) returned for display; you cannot see their contents"}
 	ctx := mcp.WithToolImages(context.Background(), 0)

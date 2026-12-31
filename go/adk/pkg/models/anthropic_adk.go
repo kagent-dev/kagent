@@ -18,6 +18,48 @@ import (
 // Default max tokens for Anthropic (required parameter)
 const defaultAnthropicMaxTokens = 8192
 
+// anthropicRedactedThinkingMetadataKey marks a Thought part whose
+// ThoughtSignature carries Anthropic's encrypted redacted_thinking data rather
+// than a thinking block's signature.
+const anthropicRedactedThinkingMetadataKey = "kagent_anthropic_redacted_thinking"
+
+func newAnthropicThinkingPart(thinking, signature string) *genai.Part {
+	p := &genai.Part{
+		Thought: true,
+		Text:    thinking,
+	}
+	if signature != "" {
+		p.ThoughtSignature = []byte(signature)
+	}
+	return p
+}
+
+func newAnthropicRedactedThinkingPart(data string) *genai.Part {
+	return &genai.Part{
+		Thought:          true,
+		ThoughtSignature: []byte(data),
+		PartMetadata:     map[string]any{anthropicRedactedThinkingMetadataKey: true},
+	}
+}
+
+func isAnthropicRedactedThinking(part *genai.Part) bool {
+	if part == nil || !part.Thought {
+		return false
+	}
+	redacted, _ := part.PartMetadata[anthropicRedactedThinkingMetadataKey].(bool)
+	return redacted
+}
+
+func anthropicThoughtBlockParam(part *genai.Part) (anthropic.ContentBlockParamUnion, bool) {
+	if part == nil || !part.Thought || len(part.ThoughtSignature) == 0 {
+		return anthropic.ContentBlockParamUnion{}, false
+	}
+	if isAnthropicRedactedThinking(part) {
+		return anthropic.NewRedactedThinkingBlock(string(part.ThoughtSignature)), true
+	}
+	return anthropic.NewThinkingBlock(string(part.ThoughtSignature), part.Text), true
+}
+
 // anthropicStopReasonToGenai maps Anthropic stop_reason to genai.FinishReason.
 func anthropicStopReasonToGenai(reason anthropic.StopReason) genai.FinishReason {
 	switch reason {
@@ -213,7 +255,7 @@ func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.G
 		}
 
 		for _, part := range content.Parts {
-			if part == nil {
+			if part == nil || part.Thought {
 				continue
 			}
 			if part.Text != "" {
@@ -230,19 +272,31 @@ func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.G
 
 		// Handle assistant messages with tool use
 		if len(functionCalls) > 0 && (role == "model" || role == "assistant") {
-			// Build assistant message with tool use blocks
-			var contentBlocks []anthropic.ContentBlockParamUnion
-			if len(textParts) > 0 {
-				contentBlocks = append(contentBlocks, anthropic.NewTextBlock(strings.Join(textParts, "\n")))
-			}
-			for _, fc := range functionCalls {
-				argsJSON, _ := json.Marshal(fc.Args)
-				var inputMap map[string]any
-				_ = json.Unmarshal(argsJSON, &inputMap)
-				if inputMap == nil {
-					inputMap = make(map[string]any)
+			// Rebuild assistant blocks in their original order so thinking and
+			// redacted_thinking blocks reach Anthropic unmodified alongside tool_use.
+			contentBlocks := make([]anthropic.ContentBlockParamUnion, 0, len(content.Parts))
+			for _, part := range content.Parts {
+				if part == nil {
+					continue
 				}
-				contentBlocks = append(contentBlocks, anthropic.NewToolUseBlock(fc.ID, inputMap, fc.Name))
+				if part.Thought {
+					if block, ok := anthropicThoughtBlockParam(part); ok {
+						contentBlocks = append(contentBlocks, block)
+					}
+					continue
+				}
+				if part.Text != "" {
+					contentBlocks = append(contentBlocks, anthropic.NewTextBlock(part.Text))
+				} else if part.FunctionCall != nil {
+					fc := part.FunctionCall
+					argsJSON, _ := json.Marshal(fc.Args)
+					var inputMap map[string]any
+					_ = json.Unmarshal(argsJSON, &inputMap)
+					if inputMap == nil {
+						inputMap = make(map[string]any)
+					}
+					contentBlocks = append(contentBlocks, anthropic.NewToolUseBlock(fc.ID, inputMap, fc.Name))
+				}
 			}
 			messages = append(messages, anthropic.MessageParam{
 				Role:    anthropic.MessageParamRoleAssistant,
@@ -332,16 +386,67 @@ func genaiToolsToAnthropicTools(tools []*genai.Tool) []anthropic.ToolUnionParam 
 	return out
 }
 
+type anthropicStreamBlockKind uint8
+
+const (
+	anthropicBlockText anthropicStreamBlockKind = iota + 1
+	anthropicBlockThinking
+	anthropicBlockRedactedThinking
+	anthropicBlockToolUse
+)
+
+type anthropicStreamBlock struct {
+	kind      anthropicStreamBlockKind
+	text      strings.Builder
+	thinking  strings.Builder
+	signature strings.Builder
+	data      string
+	id        string
+	name      string
+	inputJSON strings.Builder
+}
+
+func (b *anthropicStreamBlock) toGenAIPart() *genai.Part {
+	switch b.kind {
+	case anthropicBlockThinking:
+		thinking := b.thinking.String()
+		signature := b.signature.String()
+		if thinking == "" && signature == "" {
+			return nil
+		}
+		return newAnthropicThinkingPart(thinking, signature)
+	case anthropicBlockRedactedThinking:
+		if b.data == "" {
+			return nil
+		}
+		return newAnthropicRedactedThinkingPart(b.data)
+	case anthropicBlockText:
+		text := b.text.String()
+		if text == "" {
+			return nil
+		}
+		return &genai.Part{Text: text}
+	case anthropicBlockToolUse:
+		var args map[string]any
+		if raw := b.inputJSON.String(); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &args)
+		}
+		if b.name == "" && b.id == "" {
+			return nil
+		}
+		p := genai.NewPartFromFunctionCall(b.name, args)
+		p.FunctionCall.ID = b.id
+		return p
+	default:
+		return nil
+	}
+}
+
 func runAnthropicStreaming(ctx context.Context, m *AnthropicModel, params anthropic.MessageNewParams, yield func(*model.LLMResponse, error) bool) {
 	stream := m.Client.Messages.NewStreaming(ctx, params, anthropicPassthroughOpts(ctx, m.Config)...)
 	defer stream.Close()
 
-	var aggregatedText strings.Builder
-	toolUseBlocks := make(map[int]struct {
-		id        string
-		name      string
-		inputJSON string
-	})
+	blocks := make(map[int]*anthropicStreamBlock)
 	var stopReason anthropic.StopReason
 	// message_start carries the input-side counts (including the prompt-cache
 	// breakdown); message_delta carries the final output count.
@@ -355,36 +460,62 @@ func runAnthropicStreaming(ctx context.Context, m *AnthropicModel, params anthro
 			usage = e.Message.Usage
 		case anthropic.ContentBlockStartEvent:
 			idx := int(e.Index)
-			if e.ContentBlock.Type == "tool_use" {
-				if toolUse, ok := e.ContentBlock.AsAny().(anthropic.ToolUseBlock); ok {
-					toolUseBlocks[idx] = struct {
-						id        string
-						name      string
-						inputJSON string
-					}{id: toolUse.ID, name: toolUse.Name, inputJSON: ""}
+			switch b := e.ContentBlock.AsAny().(type) {
+			case anthropic.TextBlock:
+				block := &anthropicStreamBlock{kind: anthropicBlockText}
+				block.text.WriteString(b.Text)
+				blocks[idx] = block
+			case anthropic.ThinkingBlock:
+				block := &anthropicStreamBlock{kind: anthropicBlockThinking}
+				block.thinking.WriteString(b.Thinking)
+				block.signature.WriteString(b.Signature)
+				blocks[idx] = block
+			case anthropic.RedactedThinkingBlock:
+				blocks[idx] = &anthropicStreamBlock{
+					kind: anthropicBlockRedactedThinking,
+					data: b.Data,
+				}
+			case anthropic.ToolUseBlock:
+				blocks[idx] = &anthropicStreamBlock{
+					kind: anthropicBlockToolUse,
+					id:   b.ID,
+					name: b.Name,
 				}
 			}
 		case anthropic.ContentBlockDeltaEvent:
 			idx := int(e.Index)
-			delta := e.Delta
-			switch delta.Type {
-			case "text_delta":
-				if textDelta, ok := delta.AsAny().(anthropic.TextDelta); ok {
-					aggregatedText.WriteString(textDelta.Text)
-					if !yield(&model.LLMResponse{
-						Partial:      true,
-						TurnComplete: false,
-						Content:      &genai.Content{Role: string(genai.RoleModel), Parts: []*genai.Part{{Text: textDelta.Text}}},
-					}, nil) {
-						return
-					}
+			switch d := e.Delta.AsAny().(type) {
+			case anthropic.TextDelta:
+				block := blocks[idx]
+				if block == nil {
+					block = &anthropicStreamBlock{kind: anthropicBlockText}
+					blocks[idx] = block
 				}
-			case "input_json_delta":
-				if jsonDelta, ok := delta.AsAny().(anthropic.InputJSONDelta); ok {
-					if block, exists := toolUseBlocks[idx]; exists {
-						block.inputJSON += jsonDelta.PartialJSON
-						toolUseBlocks[idx] = block
-					}
+				block.text.WriteString(d.Text)
+				if !yield(&model.LLMResponse{
+					Partial:      true,
+					TurnComplete: false,
+					Content:      &genai.Content{Role: string(genai.RoleModel), Parts: []*genai.Part{{Text: d.Text}}},
+				}, nil) {
+					return
+				}
+			case anthropic.ThinkingDelta:
+				block := blocks[idx]
+				if block == nil {
+					block = &anthropicStreamBlock{kind: anthropicBlockThinking}
+					blocks[idx] = block
+				}
+				block.thinking.WriteString(d.Thinking)
+			case anthropic.SignatureDelta:
+				block := blocks[idx]
+				if block == nil {
+					block = &anthropicStreamBlock{kind: anthropicBlockThinking}
+					blocks[idx] = block
+				}
+				block.signature.WriteString(d.Signature)
+			case anthropic.InputJSONDelta:
+				if block := blocks[idx]; block != nil && block.kind == anthropicBlockToolUse {
+					block.inputJSON.WriteString(d.PartialJSON)
 				}
 			}
 		case anthropic.MessageDeltaEvent:
@@ -401,27 +532,16 @@ func runAnthropicStreaming(ctx context.Context, m *AnthropicModel, params anthro
 		return
 	}
 
-	// Build final response
-	finalParts := make([]*genai.Part, 0, 1+len(toolUseBlocks))
-	aggregatedTextValue := aggregatedText.String()
-	if aggregatedTextValue != "" {
-		finalParts = append(finalParts, &genai.Part{Text: aggregatedTextValue})
-	}
-	indices := make([]int, 0, len(toolUseBlocks))
-	for k := range toolUseBlocks {
-		indices = append(indices, k)
+	indices := make([]int, 0, len(blocks))
+	for idx := range blocks {
+		indices = append(indices, idx)
 	}
 	slices.Sort(indices)
+
+	finalParts := make([]*genai.Part, 0, len(indices))
 	for _, idx := range indices {
-		block := toolUseBlocks[idx]
-		var args map[string]any
-		if block.inputJSON != "" {
-			_ = json.Unmarshal([]byte(block.inputJSON), &args)
-		}
-		if block.name != "" || block.id != "" {
-			p := genai.NewPartFromFunctionCall(block.name, args)
-			p.FunctionCall.ID = block.id
-			finalParts = append(finalParts, p)
+		if part := blocks[idx].toGenAIPart(); part != nil {
+			finalParts = append(finalParts, part)
 		}
 	}
 
@@ -445,21 +565,25 @@ func runAnthropicNonStreaming(ctx context.Context, m *AnthropicModel, params ant
 	// Build parts from response content
 	parts := make([]*genai.Part, 0, len(message.Content))
 	for _, block := range message.Content {
-		switch block.Type {
-		case "text":
-			if textBlock, ok := block.AsAny().(anthropic.TextBlock); ok {
-				parts = append(parts, &genai.Part{Text: textBlock.Text})
+		switch b := block.AsAny().(type) {
+		case anthropic.ThinkingBlock:
+			if b.Thinking != "" || b.Signature != "" {
+				parts = append(parts, newAnthropicThinkingPart(b.Thinking, b.Signature))
 			}
-		case "tool_use":
-			if toolUse, ok := block.AsAny().(anthropic.ToolUseBlock); ok {
-				// Convert input to map[string]interface{}
-				var args map[string]any
-				inputBytes, _ := json.Marshal(toolUse.Input)
-				_ = json.Unmarshal(inputBytes, &args)
-				p := genai.NewPartFromFunctionCall(toolUse.Name, args)
-				p.FunctionCall.ID = toolUse.ID
-				parts = append(parts, p)
+		case anthropic.RedactedThinkingBlock:
+			if b.Data != "" {
+				parts = append(parts, newAnthropicRedactedThinkingPart(b.Data))
 			}
+		case anthropic.TextBlock:
+			parts = append(parts, &genai.Part{Text: b.Text})
+		case anthropic.ToolUseBlock:
+			// Convert input to map[string]interface{}
+			var args map[string]any
+			inputBytes, _ := json.Marshal(b.Input)
+			_ = json.Unmarshal(inputBytes, &args)
+			p := genai.NewPartFromFunctionCall(b.Name, args)
+			p.FunctionCall.ID = b.ID
+			parts = append(parts, p)
 		}
 	}
 
