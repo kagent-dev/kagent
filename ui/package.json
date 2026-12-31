@@ -25,7 +25,7 @@
     "@hookform/resolvers": "^5.5.7",
     "@mcp-ui/client": "^7.1.1",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@radix-ui/react-accordion": "^1.2.20",
     "@radix-ui/react-alert-dialog": "^1.1.23",
     "@radix-ui/react-checkbox": "^1.3.11",
@@ -64,7 +64,7 @@
     "tailwind-merge": "^3.6.0",
     "tailwindcss-animate": "^1.0.7",
     "uuid": "^14.0.1",
-    "zod": "^4.4.3",
+    "zod": "^4.6.6",
     "zustand": "^5.0.14"
   },
   "overrides": {
@@ -72,11 +72,11 @@
     "micromatch": ">=4.0.8",
     "diff": ">=8.0.3",
     "tar": ">=7.5.7",
-    "fast-uri": "^3.1.3",
-    "qs": ">=6.16.0",
+    "fast-uri": "^3.1.9",
+    "qs": ">=6.16.2",
     "sharp": ">=0.35.5",
-    "postcss-selector-parser": ">=6.1.3",
-    "@vitest/browser": ">=4.1.11 <5"
+    "postcss-selector-parser": ">=7.1.8",
+    "@vitest/browser": ">=4.1.12 <5"
   },
   "devDependencies": {
     "@chromatic-com/storybook": "^5.2.1",
@@ -97,8 +97,8 @@
     "@types/react-beautiful-dnd": "^13.1.8",
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
-    "@vitest/browser-playwright": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/browser-playwright": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12",
     "autoprefixer": "^10.5.4",
     "babel-plugin-react-compiler": "^1.0.0",
     "chromatic": "^18.1.0",
@@ -115,8 +115,8 @@
     "ts-jest": "^29.4.12",
     "ts-node": "^10.9.2",
     "typescript": "5.9.3",
-    "vite": "^8.1.5",
-    "vitest": "^4.1.11"
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
   },
   "msw": {
     "workerDirectory": [
