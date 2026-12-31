@@ -43,6 +43,7 @@ import (
 const (
 	claudeTracingE2EHarness = "claude-tracing-e2e"
 	codexTracingE2EHarness  = "codex-tracing-e2e"
+	goADKTracingE2EHarness  = "kagent-tracing-e2e"
 )
 
 type capturedSpan struct {
@@ -321,7 +322,6 @@ func intAttribute(attributes []*commonpb.KeyValue, key string) (int64, bool) {
 func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 	t.Parallel()
 	target := interactionTarget(t)
-	requireTracingHarnesses(t)
 	receiver := startOTLPTraceReceiver(t)
 	// Clear before starting parallel cases; each assertion filters by trace ID.
 	receiver.clear()
@@ -380,6 +380,7 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			requireTracingHarness(t, test.harness)
 			model := test.createModel(t, test.modelURL(t))
 			template := createTracingTemplate(t, test.harness, test.templateLabel, model.Name)
 			fixture := newInteractionFixtureForHarnessTemplate(t, target, test.harness, template)
@@ -492,23 +493,71 @@ func TestE2ECompletedChatFlushesTraces(t *testing.T) {
 			test.assertNative(t, receiver, traceID)
 		})
 	}
+	t.Run("go-adk", func(t *testing.T) {
+		t.Parallel()
+		requireTracingHarness(t, goADKTracingE2EHarness)
+		model := e2efixture.CreateOpenAIModel(t, e2efixture.KubeClient(t), startInteractionMock(t), nil)
+		template := createTracingTemplate(t, goADKTracingE2EHarness, "go-adk-tracing", model.Name)
+		fixture := newInteractionFixtureForHarnessTemplate(t, target, goADKTracingE2EHarness, template)
+		traceID, traceparent := sampledTraceparent(t)
+		fixture.ctx = metadata.AppendToOutgoingContext(fixture.ctx, "traceparent", traceparent)
+
+		turn := sendTracingMessage(t, fixture, "What is 2+2?")
+		require.Equal(t, a2atype.TaskStateCompleted, turn.state)
+		assertActorSuspended(t, fixture)
+
+		requests := receiver.selectSpans(traceID, "", "", tracing.TransportSpanName, nil)
+		require.Len(t, requests, 1, "expected one exported request span: %s", receiver.diagnostic(traceID))
+		invocations := receiver.selectSpans(traceID, "", "", "", map[string]string{
+			tracing.AttributeOperationName: tracing.OperationInvokeAgent,
+		})
+		require.Len(t, invocations, 1, "expected one exported agent invocation: %s", receiver.diagnostic(traceID))
+		workflows := receiver.selectSpans(traceID, "", "", "", map[string]string{
+			tracing.AttributeOperationName: conv.GenAIOperationNameInvokeWorkflow,
+		})
+		require.Len(t, workflows, 1, "expected one exported ADK workflow: %s", receiver.diagnostic(traceID))
+		request, workflow, invocation := requests[0].span, workflows[0].span, invocations[0].span
+		require.Equal(t, turn.contextID, stringAttribute(request.GetAttributes(), tracing.AttributeConversationID), "request span conversation ID")
+		// The workflow span records ADK's resolved session ID after kagent
+		// stamps request attributes at span start.
+		require.Equal(t, turn.contextID, stringAttribute(workflow.GetAttributes(), tracing.AttributeConversationID), "Go ADK workflow conversation ID")
+
+		spans := receiver.selectSpans(traceID, "", "", "", nil)
+		require.True(t, traceSpanDescendsFrom(workflow, request, spans),
+			"ADK workflow is not beneath the request: %s", receiver.diagnostic(traceID))
+		require.True(t, traceSpanDescendsFrom(invocation, workflow, spans),
+			"agent invocation is not beneath the ADK workflow: %s", receiver.diagnostic(traceID))
+	})
 }
 
-func requireTracingHarnesses(t *testing.T) {
-	t.Helper()
-	kube := e2efixture.KubeClient(t)
-	for _, name := range []string{claudeTracingE2EHarness, codexTracingE2EHarness} {
-		var harness v1alpha3.Harness
-		if err := kube.Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: name}, &harness); apierrors.IsNotFound(err) {
-			// A job dedicated to tracing must fail rather than silently skip both
-			// cases when its fixtures are missing.
-			if strings.EqualFold(strings.TrimSpace(kagentenv.E2ERequireTracing.Get()), "true") {
-				t.Fatalf("tracing Harness %s is not installed", name)
-			}
-			t.Skip("dedicated tracing Harnesses are not installed")
-		} else if err != nil {
-			t.Fatalf("get tracing Harness %s: %v", name, err)
+func traceSpanDescendsFrom(child, ancestor *tracepb.Span, spans []capturedSpan) bool {
+	parents := make(map[string][]byte, len(spans))
+	for _, captured := range spans {
+		parents[string(captured.span.GetSpanId())] = captured.span.GetParentSpanId()
+	}
+	parent := child.GetParentSpanId()
+	for range len(spans) {
+		if len(parent) == 0 {
+			return false
 		}
+		if bytes.Equal(parent, ancestor.GetSpanId()) {
+			return true
+		}
+		parent = parents[string(parent)]
+	}
+	return false
+}
+
+func requireTracingHarness(t *testing.T, name string) {
+	t.Helper()
+	var harness v1alpha3.Harness
+	if err := e2efixture.KubeClient(t).Get(t.Context(), ctrlclient.ObjectKey{Namespace: "kagent", Name: name}, &harness); apierrors.IsNotFound(err) {
+		if strings.EqualFold(strings.TrimSpace(kagentenv.E2ERequireTracing.Get()), "true") {
+			t.Fatalf("tracing Harness %s is not installed", name)
+		}
+		t.Skipf("dedicated tracing Harness %s is not installed", name)
+	} else if err != nil {
+		t.Fatalf("get tracing Harness %s: %v", name, err)
 	}
 }
 
