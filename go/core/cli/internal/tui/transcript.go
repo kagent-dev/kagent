@@ -446,6 +446,7 @@ func renderMarkdown(renderer *glamour.TermRenderer, text string) string {
 	for i, line := range lines {
 		lines[i] = trimPadding(line)
 	}
+	lines = strings.Split(linkWrappedURLs(strings.Join(lines, "\n"), text), "\n")
 	blank := func(line string) bool { return strings.TrimSpace(ansi.Strip(line)) == "" }
 	for len(lines) > 0 && blank(lines[0]) {
 		lines = lines[1:]
@@ -498,6 +499,70 @@ func ownLinks(s string) string {
 			out.WriteString(ansi.SetHyperlink(url))
 		}
 	}
+}
+
+// Glamour wraps code before the chat sees it, so its autolinker gives only
+// the first row of a long URL a (truncated) target. Restore the original URL
+// only when every visible character still matches the unwrapped reply.
+func linkWrappedURLs(rendered, reply string) string {
+	for _, raw := range urlPattern.FindAllString(reply, -1) {
+		url := strings.TrimRight(raw, ".,;:!?)]}")
+		if url == "" {
+			continue
+		}
+		for start := 0; start < len(rendered); {
+			if rendered[start] == '\x1b' {
+				if loc := escapeSeq.FindStringIndex(rendered[start:]); loc != nil && loc[0] == 0 {
+					start += loc[1]
+					continue
+				}
+			}
+			if rendered[start] != url[0] {
+				start++
+				continue
+			}
+			end, wrapped := matchWrappedURL(rendered, start, url)
+			if !wrapped {
+				start++
+				continue
+			}
+			shown := osc8.ReplaceAllString(rendered[start:end], "")
+			replacement := ansi.SetHyperlink(url) + shown + ansi.ResetHyperlink()
+			rendered = rendered[:start] + replacement + rendered[end:]
+			start += len(replacement)
+		}
+	}
+	return rendered
+}
+
+func matchWrappedURL(s string, start int, url string) (int, bool) {
+	i, wrapped := start, false
+	for j := 0; j < len(url); j++ {
+		for i < len(s) {
+			switch s[i] {
+			case '\x1b':
+				loc := escapeSeq.FindStringIndex(s[i:])
+				if loc == nil || loc[0] != 0 {
+					return 0, false
+				}
+				i += loc[1]
+			case '\n':
+				wrapped = true
+				i++
+				for i < len(s) && s[i] == ' ' {
+					i++
+				}
+			default:
+				goto visible
+			}
+		}
+	visible:
+		if i >= len(s) || s[i] != url[j] {
+			return 0, false
+		}
+		i++
+	}
+	return i, wrapped
 }
 
 // sgr is one styling sequence, and padding the blanks that end a row, styled or not.
