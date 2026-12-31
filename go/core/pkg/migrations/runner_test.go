@@ -338,7 +338,7 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	for _, source := range sources {
 		expected := []int64{0, 1}
 		if source.Name == "core" {
-			expected = append(expected, 2, 3, 4, 5, 6, 7, 8)
+			expected = append(expected, 2, 3, 4, 5, 6, 7, 8, 9)
 		}
 		if versions := testVersions(t, dsn, source.TrackingTable); !slices.Equal(versions, expected) {
 			t.Fatalf("%s versions = %v, want %v", source.Name, versions, expected)
@@ -381,6 +381,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
         VALUES ($1, 'agent', 'user', 'request', 'RUNTIME_STATE_READY', 'RUNTIME_OPERATION_NONE') RETURNING id)
         INSERT INTO session (id, data, context_id, history_id) SELECT id, $2, $3, $4 FROM created`, sessionID, []byte{}, contextID, historyID)
+	// Given all built-in migrations, when upgrading, assert that a session's access request persists.
+	execSQL(t, dsn, `INSERT INTO access_request (id, session_id, kind, key, target, reason)
+        VALUES ('00000000-0000-0000-0000-000000000010', $1, 'egress', 'https://api.github.com:443', 'target', 'reason')`, sessionID)
 	sandboxID := "00000000-0000-0000-0000-000000000005"
 	execSQL(t, dsn, `WITH created AS (INSERT INTO runtime_instance (id, kind, user_id, request_id, state, operation)
         VALUES ($1, 'sandbox', 'user', 'request', 'RUNTIME_STATE_CREATING', 'RUNTIME_OPERATION_CREATE') RETURNING id)
@@ -407,6 +410,9 @@ func TestBuiltinMigrationsRoundTrip(t *testing.T) {
 	// When rolling migrations down, assert that the new table is removed.
 	if testTableExists(t, dsn, "push_signing_state") {
 		t.Fatal("push signing state survived down migration")
+	}
+	if testTableExists(t, dsn, "access_request") {
+		t.Fatal("access requests survived down migration")
 	}
 	if err := RunUp(context.Background(), config, sources); err != nil {
 		t.Fatalf("second RunUp: %v", err)

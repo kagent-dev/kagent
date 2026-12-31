@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
+	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/internal/egress"
 	"github.com/kagent-dev/kagent/go/core/internal/translator"
@@ -32,10 +33,7 @@ func (c *Compiler) compileMCP(
 	namespace string,
 	tools []translator.ResolvedMCPTool,
 ) (mcpCompilation, error) {
-	if len(tools) == 0 {
-		return mcpCompilation{}, nil
-	}
-	result := mcpCompilation{servers: make(map[string]claudeconfig.MCPServer, len(tools))}
+	result := mcpCompilation{servers: make(map[string]claudeconfig.MCPServer, len(tools)+1)}
 	identities := make(map[string]string, len(tools))
 	for _, tool := range tools {
 		server := tool.Server
@@ -83,6 +81,11 @@ func (c *Compiler) compileMCP(
 		result.environment = append(result.environment, headerEnvironment...)
 		result.egress = append(result.egress, hostname)
 	}
+	if _, exists := result.servers[apia2a.ActorMCPServer]; exists {
+		return mcpCompilation{}, translator.NewValidationError("Claude MCP server name %q is reserved", apia2a.ActorMCPServer)
+	}
+	actorURL, actorHeaders := translator.ActorMCP(c.settings.GetControlPlaneUrl())
+	result.servers[apia2a.ActorMCPServer] = claudeconfig.MCPServer{Type: "http", URL: actorURL, Headers: actorHeaders}
 	return result, nil
 }
 

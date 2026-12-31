@@ -261,7 +261,7 @@ func TestRepeatedMCPBindings(t *testing.T) {
 			require.NoError(t, err)
 			var config configv1.ADKConfig
 			require.NoError(t, protojson.Unmarshal(result.ConfigJSON, &config))
-			require.Len(t, config.Agent.HttpTools, 2)
+			require.Len(t, config.Agent.HttpTools, 3, "both bindings plus the actor MCP server")
 			require.Equal(t, []string{"read_file"}, config.Agent.HttpTools[0].Tools)
 			require.False(t, config.Agent.HttpTools[0].RequireApproval)
 			require.Equal(t, []string{"write_file"}, config.Agent.HttpTools[1].Tools)
