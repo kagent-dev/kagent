@@ -87,9 +87,11 @@ func TestPoolConfigRefreshesFallbackRoots(t *testing.T) {
 
 	writeBundle(t, bundle, "second")
 	connConfig := config.ConnConfig.Copy()
+	require.Len(t, connConfig.Fallbacks, 1)
+	initialTLS := connConfig.Fallbacks[0].TLSConfig
 	require.NoError(t, config.BeforeConnect(context.Background(), connConfig))
 
-	require.Len(t, connConfig.Fallbacks, 1)
+	assert.Same(t, initialTLS, connConfig.Fallbacks[0].TLSConfig)
 	assert.True(t, connConfig.Fallbacks[0].TLSConfig.RootCAs.Equal(connConfig.TLSConfig.RootCAs))
 }
 
