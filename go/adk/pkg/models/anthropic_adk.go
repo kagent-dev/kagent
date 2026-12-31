@@ -179,24 +179,50 @@ func anthropicUsageToGenai(usage anthropic.Usage) *genai.GenerateContentResponse
 	}
 }
 
+func anthropicToolResult(id string, fr *genai.FunctionResponse) anthropic.ContentBlockParamUnion {
+	if fr == nil {
+		return anthropic.NewToolResultBlock(id, "No response available for this function call.", false)
+	}
+	block := anthropic.NewToolResultBlock(id, extractFunctionResponseContent(fr.Response), false)
+	for _, part := range fr.Parts {
+		if part == nil || part.InlineData == nil || !strings.HasPrefix(part.InlineData.MIMEType, "image/") {
+			continue
+		}
+		blob := part.InlineData
+		image := anthropic.NewImageBlockBase64(blob.MIMEType, base64.StdEncoding.EncodeToString(blob.Data))
+		block.OfToolResult.Content = append(block.OfToolResult.Content, anthropic.ToolResultBlockParamContentUnion{OfImage: image.OfImage})
+	}
+	return block
+}
+
+// Call IDs can repeat across turns. Match only the consecutive response
+// messages following this call batch, even when parallel results arrive out of order.
+func anthropicResponseBatch(contents []*genai.Content) map[string]*genai.FunctionResponse {
+	responses := make(map[string]*genai.FunctionResponse)
+	for _, content := range contents {
+		if content == nil {
+			continue
+		}
+		hasResponse := false
+		for _, part := range content.Parts {
+			if part != nil && part.FunctionResponse != nil {
+				fr := part.FunctionResponse
+				responses[fr.ID] = fr
+				hasResponse = true
+			}
+		}
+		if !hasResponse {
+			break
+		}
+	}
+	return responses
+}
+
 func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.GenerateContentConfig) ([]anthropic.MessageParam, string) {
 	systemPrompt := mergeSystemInstructionFromConfig("", config)
 
-	// Collect function responses for matching with function calls
-	functionResponses := make(map[string]*genai.FunctionResponse)
-	for _, c := range contents {
-		if c == nil || c.Parts == nil {
-			continue
-		}
-		for _, p := range c.Parts {
-			if p != nil && p.FunctionResponse != nil {
-				functionResponses[p.FunctionResponse.ID] = p.FunctionResponse
-			}
-		}
-	}
-
 	var messages []anthropic.MessageParam
-	for _, content := range contents {
+	for i, content := range contents {
 		if content == nil {
 			continue
 		}
@@ -249,14 +275,10 @@ func genaiContentsToAnthropicMessages(contents []*genai.Content, config *genai.G
 				Content: contentBlocks,
 			})
 
-			// Add tool results as user message
+			functionResponses := anthropicResponseBatch(contents[i+1:])
 			var toolResultBlocks []anthropic.ContentBlockParamUnion
 			for _, fc := range functionCalls {
-				contentStr := "No response available for this function call."
-				if fr := functionResponses[fc.ID]; fr != nil {
-					contentStr = extractFunctionResponseContent(fr.Response)
-				}
-				toolResultBlocks = append(toolResultBlocks, anthropic.NewToolResultBlock(fc.ID, contentStr, false))
+				toolResultBlocks = append(toolResultBlocks, anthropicToolResult(fc.ID, functionResponses[fc.ID]))
 			}
 			messages = append(messages, anthropic.MessageParam{
 				Role:    anthropic.MessageParamRoleUser,

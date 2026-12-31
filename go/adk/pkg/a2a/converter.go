@@ -2,6 +2,8 @@ package a2a
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"strings"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
@@ -61,7 +63,16 @@ func keepFileName(p *genai.Part) {
 
 // genAIPartConverter lets the upstream executor own artifact construction
 // while preserving kagent's part filtering and long-running-tool metadata.
-func genAIPartConverter(ctx context.Context, event *adksession.Event, part *genai.Part) (*a2atype.Part, error) {
+func genAIPartConverter(_ context.Context, event *adksession.Event, part *genai.Part) (*a2atype.Part, error) {
+	// Send images only in the UI response field, never twice in the task.
+	var images []*genai.FunctionResponseBlob
+	if part != nil && part.FunctionResponse != nil {
+		if _, ok := part.FunctionResponse.Response[kagenta2a.ToolResultImagesKey]; ok {
+			cp := *part
+			cp.FunctionResponse, images = mcp.SplitToolImages(part.FunctionResponse)
+			part = &cp
+		}
+	}
 	converted, err := adka2a.ToA2APart(part, event.LongRunningToolIDs)
 	if err != nil {
 		return nil, err
@@ -69,24 +80,18 @@ func genAIPartConverter(ctx context.Context, event *adksession.Event, part *gena
 	if isEmptyDataPart(converted) {
 		return nil, nil
 	}
-	if part.FunctionResponse != nil {
-		addToolImages(ctx, converted, mcp.ToolCallKey{InvocationID: event.InvocationID, CallID: part.FunctionResponse.ID})
+	if len(images) > 0 {
+		response, ok := asDataPart(converted)[PartKeyResponse].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("missing A2A tool response for MCP images")
+		}
+		list := make([]any, len(images))
+		for i, image := range images {
+			list[i] = map[string]any{"mimeType": image.MIMEType, "data": base64.StdEncoding.EncodeToString(image.Data)}
+		}
+		response[kagenta2a.ToolResultImagesKey] = list
 	}
 	return converted, nil
-}
-
-// addToolImages replaces the session's image note with the call's images.
-func addToolImages(ctx context.Context, converted *a2atype.Part, call mcp.ToolCallKey) {
-	images := mcp.TakeToolImages(ctx, call)
-	response, ok := asDataPart(converted)[PartKeyResponse].(map[string]any)
-	if len(images) == 0 || !ok {
-		return
-	}
-	list := make([]any, len(images))
-	for i, image := range images {
-		list[i] = map[string]any{"mimeType": image.MIMEType, "data": image.Data}
-	}
-	response[kagenta2a.ToolResultImagesKey] = list
 }
 
 // storedToolImageBytes returns the bytes the task's stored images count toward its cap.

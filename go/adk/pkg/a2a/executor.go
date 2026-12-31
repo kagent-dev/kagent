@@ -94,6 +94,11 @@ func NewKAgentExecutor(cfg KAgentExecutorConfig) (*KAgentExecutor, error) {
 	} else {
 		runnerConfig.PluginConfig.Plugins = append([]*plugin.Plugin{usagePlugin}, runnerConfig.PluginConfig.Plugins...)
 	}
+	images, err := mcp.ToolImagePlugin()
+	if err != nil {
+		return nil, fmt.Errorf("create MCP image plugin: %w", err)
+	}
+	runnerConfig.PluginConfig.Plugins = append(runnerConfig.PluginConfig.Plugins, images)
 	builtin := adka2a.NewExecutor(adka2a.ExecutorConfig{
 		RunnerConfig:       runnerConfig,
 		RunConfig:          runConfig,
@@ -264,7 +269,7 @@ func (e *KAgentExecutor) Execute(ctx context.Context, reqCtx *a2asrv.ExecutorCon
 		sessionID := reqCtx.ContextID
 
 		ctx = context.WithValue(ctx, publicContextIDKey{}, reqCtx.ContextID)
-		// Holds MCP tool images until their responses are converted.
+		// Holds MCP tool images until their responses are persisted.
 		ctx = mcp.WithToolImages(ctx, storedToolImageBytes(reqCtx.StoredTask))
 		ctx = withBearerToken(ctx)
 		ctx = mcp.WithDiscoveryScope(ctx)

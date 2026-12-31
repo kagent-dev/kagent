@@ -4,19 +4,23 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/plugin"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/genai"
 
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 )
 
 // ADK drops MCP image bytes. They are captured per call, stashed by call ID, and
-// added to the A2A result for the UI, so the model and session never see them.
+// attached to the function response before ADK persists and publishes the event.
 
 const (
 	// Base64 caps for an image, a call and an A2A task (the task is resent under a 16 MiB gRPC limit).
@@ -227,6 +231,96 @@ func (t imageTool) Run(ctx adkagent.Context, args any) (map[string]any, error) {
 		result = map[string]any{}
 	}
 	StashToolImages(ctx, call, sink.images)
-	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display; you cannot see their contents", len(sink.images))
+	result[kagenta2a.ToolResultImagesKey] = fmt.Sprintf("%d image(s) returned for display", len(sink.images))
 	return result, nil
+}
+
+// ToolImagePlugin attaches captured images while the original call IDs are
+// still present. ADK can strip generated IDs when preparing model requests.
+func ToolImagePlugin() (*plugin.Plugin, error) {
+	return plugin.New(plugin.Config{Name: "kagent_tool_images", OnEventCallback: attachToolImages})
+}
+
+func attachToolImages(ctx adkagent.InvocationContext, event *session.Event) (*session.Event, error) {
+	if event.Partial || event.Content == nil {
+		return nil, nil
+	}
+	for _, p := range event.Content.Parts {
+		if p == nil || p.FunctionResponse == nil {
+			continue
+		}
+		fr := p.FunctionResponse
+		call := ToolCallKey{InvocationID: event.InvocationID, CallID: fr.ID}
+		for _, image := range TakeToolImages(ctx, call) {
+			data, err := base64.StdEncoding.DecodeString(image.Data)
+			if err != nil {
+				return nil, fmt.Errorf("decode MCP tool image: %w", err)
+			}
+			fr.Parts = append(fr.Parts, genai.NewFunctionResponsePartFromBytes(data, strings.ToLower(image.MIMEType)))
+		}
+	}
+	return nil, nil
+}
+
+// SplitToolImages reads structured image parts independently of the display
+// note, which MCP App compaction replaces before model preparation.
+// The session keeps the original parts for subsequent turns.
+func SplitToolImages(fr *genai.FunctionResponse) (*genai.FunctionResponse, []*genai.FunctionResponseBlob) {
+	if fr == nil || len(fr.Parts) == 0 {
+		return fr, nil
+	}
+	var images []*genai.FunctionResponseBlob
+	clean := *fr
+	clean.Parts = nil
+	for _, part := range fr.Parts {
+		if part != nil && part.InlineData != nil && isRenderableImage(part.InlineData.MIMEType) {
+			images = append(images, part.InlineData)
+		} else {
+			clean.Parts = append(clean.Parts, part)
+		}
+	}
+	return &clean, images
+}
+
+// AddToolImages gives adapters without native tool images a user message
+// immediately after each complete response batch, including historical batches.
+func AddToolImages(_ adkagent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
+	contents := make([]*genai.Content, 0, len(req.Contents))
+	for _, c := range req.Contents {
+		index := len(contents)
+		contents = append(contents, c)
+		if c == nil {
+			continue
+		}
+		var batch *genai.Content
+		for j, p := range c.Parts {
+			if p == nil {
+				continue
+			}
+			fr, images := SplitToolImages(p.FunctionResponse)
+			if len(images) == 0 {
+				continue
+			}
+			if batch == nil {
+				copyContent := *c
+				copyContent.Parts = slices.Clone(c.Parts)
+				batch = &copyContent
+				contents[index] = batch
+			}
+			part := *p
+			part.FunctionResponse = fr
+			batch.Parts[j] = &part
+			label := fmt.Sprintf("Images from MCP tool %q", fr.Name)
+			if fr.ID != "" {
+				label += fmt.Sprintf(" (call %q)", fr.ID)
+			}
+			parts := []*genai.Part{genai.NewPartFromText(label + ":")}
+			for _, image := range images {
+				parts = append(parts, genai.NewPartFromBytes(image.Data, image.MIMEType))
+			}
+			contents = append(contents, genai.NewContentFromParts(parts, genai.RoleUser))
+		}
+	}
+	req.Contents = contents
+	return nil, nil
 }

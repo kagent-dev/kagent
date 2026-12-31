@@ -5,17 +5,25 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"iter"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/plugin"
+	"google.golang.org/adk/v2/runner"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/mcptoolset"
+	"google.golang.org/genai"
 
+	localsession "github.com/kagent-dev/kagent/go/adk/pkg/session"
 	kagenta2a "github.com/kagent-dev/kagent/go/api/a2a"
 )
 
@@ -49,12 +57,10 @@ func TestCaptureImages(t *testing.T) {
 	require.Equal(t, []ToolImage{{MIMEType: "image/png", Data: "cG5n"}}, sink.images)
 }
 
-func TestImageToolReturnsMCPImages(t *testing.T) {
-	var content []mcpsdk.Content
+func newChartToolset(t *testing.T, handler mcpsdk.ToolHandler) (tool.Toolset, *mcpsdk.ServerSession) {
+	t.Helper()
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "image-test", Version: "1.0.0"}, nil)
-	server.AddTool(&mcpsdk.Tool{Name: "render_chart", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-		return &mcpsdk.CallToolResult{Content: content}, nil
-	})
+	server.AddTool(&mcpsdk.Tool{Name: "render_chart", InputSchema: map[string]any{"type": "object"}}, handler)
 	clientTransport, serverTransport := mcpsdk.NewInMemoryTransports()
 	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
 	require.NoError(t, err)
@@ -64,6 +70,15 @@ func TestImageToolReturnsMCPImages(t *testing.T) {
 	require.NoError(t, err)
 	// Wrapped as addToolset wraps an approval-gated HTTP server.
 	toolset := tool.WithConfirmation(withCallScope(withImages(inner)), false, nil)
+
+	return toolset, serverSession
+}
+
+func TestImageToolReturnsMCPImages(t *testing.T) {
+	var content []mcpsdk.Content
+	toolset, serverSession := newChartToolset(t, func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+		return &mcpsdk.CallToolResult{Content: content}, nil
+	})
 	tools, err := toolset.Tools(readonlyContext{ctx: t.Context()})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
@@ -192,15 +207,120 @@ func TestImageToolReturnsMCPImages(t *testing.T) {
 			result, err := wrapped.Run(runContext{ContextMock: &adkagent.ContextMock{}, Context: ctx, invocationID: call.InvocationID, callID: call.CallID}, map[string]any{})
 			require.NoError(t, err)
 			require.Equal(t, tc.output, result["output"])
-			// The result keeps only a note; the images wait for the A2A conversion.
+			// The tool result keeps only a note until ADK emits the response event.
 			if tc.images == nil {
 				require.NotContains(t, result, kagenta2a.ToolResultImagesKey)
 			} else {
-				require.Equal(t, fmt.Sprintf("%d image(s) returned for display; you cannot see their contents", len(tc.images)), result[kagenta2a.ToolResultImagesKey])
+				require.Equal(t, fmt.Sprintf("%d image(s) returned for display", len(tc.images)), result[kagenta2a.ToolResultImagesKey])
 			}
-			require.Equal(t, tc.images, TakeToolImages(ctx, call))
-			require.Nil(t, TakeToolImages(ctx, call), "images are taken once")
+
+			response := &genai.FunctionResponse{ID: call.CallID, Name: "render_chart", Response: result}
+			batch := &genai.Content{Parts: []*genai.Part{{FunctionResponse: response}}}
+			event := &session.Event{InvocationID: call.InvocationID, LLMResponse: model.LLMResponse{Content: batch}}
+			_, err = attachToolImages(runContext{Context: ctx}, event)
+			require.NoError(t, err)
+			require.Nil(t, TakeToolImages(ctx, call))
+			request := &model.LLMRequest{Contents: []*genai.Content{batch}}
+			_, err = AddToolImages(runContext{Context: ctx, invocationID: call.InvocationID}, request)
+			require.NoError(t, err)
+			require.Len(t, batch.Parts, 1)
+			require.Len(t, response.Parts, len(tc.images))
+			require.Empty(t, request.Contents[0].Parts[0].FunctionResponse.Parts)
+			if len(tc.images) == 0 {
+				require.Len(t, request.Contents, 1)
+				return
+			}
+			require.Len(t, request.Contents, 2)
+			input := request.Contents[1]
+			require.Equal(t, "user", input.Role)
+			require.Len(t, input.Parts, len(tc.images)+1)
+			require.Contains(t, input.Parts[0].Text, call.CallID)
+			for i, image := range tc.images {
+				blob := input.Parts[i+1].InlineData
+				require.NotNil(t, blob)
+				require.Equal(t, strings.ToLower(image.MIMEType), blob.MIMEType)
+				require.Equal(t, image.Data, base64.StdEncoding.EncodeToString(blob.Data))
+			}
 		})
+	}
+}
+
+func TestParallelChartCallsWithoutProviderIDs(t *testing.T) {
+	t.Run("Given an in-memory session, when parallel calls omit IDs, assert that both charts reach the model", func(t *testing.T) {
+		assertParallelCharts(t, session.InMemoryService())
+	})
+	t.Run("Given a SQLite session, when parallel calls omit IDs, assert that both charts reach the model", func(t *testing.T) {
+		svc, err := localsession.NewLocalSessionService("sqlite:///" + t.TempDir() + "/session.db")
+		require.NoError(t, err)
+		assertParallelCharts(t, svc)
+	})
+}
+
+func assertParallelCharts(t *testing.T, svc session.Service) {
+	t.Helper()
+	toolset, _ := newChartToolset(t, func(_ context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.ImageContent{MIMEType: "image/png", Data: req.Params.Arguments}}}, nil
+	})
+	m := &chartModel{}
+	root, err := llmagent.New(llmagent.Config{
+		Name:                 "charts",
+		Model:                m,
+		Toolsets:             []tool.Toolset{toolset},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{AddToolImages},
+	})
+	require.NoError(t, err)
+	_, err = svc.Create(t.Context(), &session.CreateRequest{AppName: "app", UserID: "user", SessionID: "session"})
+	require.NoError(t, err)
+	images, err := ToolImagePlugin()
+	require.NoError(t, err)
+	r, err := runner.New(runner.Config{AppName: "app", Agent: root, SessionService: svc, PluginConfig: runner.PluginConfig{Plugins: []*plugin.Plugin{images}}})
+	require.NoError(t, err)
+	ctx := WithToolImages(t.Context(), 0)
+	for _, err := range r.Run(ctx, "user", "session", genai.NewContentFromText("plot", genai.RoleUser), adkagent.RunConfig{}) {
+		require.NoError(t, err)
+	}
+	require.Len(t, m.requests, 2)
+	// A new invocation reloads the session with an empty capture store.
+	for _, err := range r.Run(WithToolImages(t.Context(), 0), "user", "session", genai.NewContentFromText("compare", genai.RoleUser), adkagent.RunConfig{}) {
+		require.NoError(t, err)
+	}
+	require.Len(t, m.requests, 3)
+	contents := m.requests[1].Contents
+	replayed := m.requests[2].Contents
+	require.Len(t, replayed, len(contents)+2)
+	require.Equal(t, contents[len(contents)-2:], replayed[len(contents)-2:len(contents)])
+	require.Equal(t, "compare", replayed[len(replayed)-1].Parts[0].Text)
+	require.GreaterOrEqual(t, len(contents), 3)
+	batch := contents[len(contents)-3]
+	require.Len(t, batch.Parts, 2)
+	var charts []string
+	for i, input := range contents[len(contents)-2:] {
+		response := batch.Parts[i].FunctionResponse
+		require.NotNil(t, response)
+		require.Empty(t, response.ID)
+		require.Equal(t, "1 image(s) returned for display", response.Response[kagenta2a.ToolResultImagesKey])
+		require.Len(t, input.Parts, 2)
+		require.NotNil(t, input.Parts[1].InlineData)
+		charts = append(charts, string(input.Parts[1].InlineData.Data))
+	}
+	require.ElementsMatch(t, []string{`{"chart":"a"}`, `{"chart":"b"}`}, charts)
+}
+
+type chartModel struct{ requests []*model.LLMRequest }
+
+func (*chartModel) Name() string                     { return "chart" }
+func (*chartModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (m *chartModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	m.requests = append(m.requests, req)
+	return func(yield func(*model.LLMResponse, error) bool) {
+		content := genai.NewContentFromText("done", genai.RoleModel)
+		if len(m.requests) == 1 {
+			content = genai.NewContentFromParts([]*genai.Part{
+				genai.NewPartFromFunctionCall("render_chart", map[string]any{"chart": "a"}),
+				genai.NewPartFromFunctionCall("render_chart", map[string]any{"chart": "b"}),
+			}, genai.RoleModel)
+		}
+		yield(&model.LLMResponse{Content: content, FinishReason: genai.FinishReasonStop}, nil)
 	}
 }
 

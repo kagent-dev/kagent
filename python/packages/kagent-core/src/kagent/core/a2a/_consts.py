@@ -6,3 +6,6 @@ A2A_DATA_PART_METADATA_TYPE_EXECUTABLE_CODE = "executable_code"
 
 A2A_PART_TYPE_METADATA_KEY = "kagent.dev/a2a/part-type"
 A2A_USAGE_METADATA_KEY = "kagent.dev/a2a/usage"
+
+# Mirrors go/api/a2a.ToolResultImagesKey.
+TOOL_RESULT_IMAGES_KEY = "images"

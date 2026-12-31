@@ -147,6 +147,7 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LLM: %w", err)
 	}
+	_, nativeToolImages := llmModel.(*models.AnthropicModel)
 	llmModel = fileextract.WithFileText(llmModel)
 
 	if agentName == "" {
@@ -185,6 +186,9 @@ func createGoogleADKAgent(ctx context.Context, agentConfig *configv1.ADKAgentCon
 	beforeModelCallbacks = append(beforeModelCallbacks, makeMCPAppModelResultCallback(func(ctx agent.Context) map[string]bool {
 		return mcp.MCPAppToolNamesFromToolsets(ctx, toolsets)
 	}))
+	if !nativeToolImages {
+		beforeModelCallbacks = append(beforeModelCallbacks, mcp.AddToolImages)
+	}
 	beforeToolCallbacks = append(beforeToolCallbacks, makeBeforeToolCallback(log))
 
 	llmAgentConfig := llmagent.Config{

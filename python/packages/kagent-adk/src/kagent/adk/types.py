@@ -11,6 +11,7 @@ from google.adk.agents import Agent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents.llm_agent import ToolUnion
 from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.models.anthropic_llm import AnthropicLlm
 from google.adk.models.anthropic_llm import Claude as ClaudeLLM
 from google.adk.tools.mcp_tool import SseConnectionParams, StreamableHTTPConnectionParams
 from google.protobuf.json_format import Parse, ParseDict
@@ -88,6 +89,7 @@ from protovalidate import validate
 
 from kagent.adk._approval import make_approval_callback
 from kagent.adk._mcp_apps import MCPAppToolNames, make_mcp_app_model_result_callback
+from kagent.adk._mcp_images import add_tool_images
 from kagent.adk._mcp_toolset import KAgentMcpToolset
 from kagent.adk._remote_a2a_tool import KAgentRemoteA2AToolset
 from kagent.adk._request_headers import HEADERS_STATE_KEY
@@ -489,6 +491,9 @@ def create_agent(
     before_tool_callback = make_approval_callback() if has_tools_requiring_approval else None
     # ADK 2.x filters its synthetic confirmation events before model calls.
     before_model_callbacks = [make_mcp_app_model_result_callback(mcp_app_tool_names)]
+    # ADK maps response media directly into Anthropic tool_result blocks.
+    if not isinstance(model, AnthropicLlm):
+        before_model_callbacks.append(add_tool_images)
 
     # static_instruction is sent directly to the model without any placeholder processing
     agent = Agent(

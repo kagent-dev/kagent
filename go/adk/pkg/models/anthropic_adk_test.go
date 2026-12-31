@@ -381,3 +381,40 @@ func TestAnthropicStreamingToolCallsKeepBlockOrder(t *testing.T) {
 	}
 	assert.Equal(t, wantIDs, gotIDs)
 }
+
+func TestAnthropicToolImagesStayWithParallelResults(t *testing.T) {
+	req := anthropicAgentLoopRequest()
+	calls, results := req.Contents[1], req.Contents[2]
+	calls.Parts = append(calls.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{ID: "call-2", Name: "list_pods"}})
+	results.Parts = append(results.Parts, &genai.Part{FunctionResponse: &genai.FunctionResponse{ID: "call-2", Name: "list_pods", Response: map[string]any{"result": "pod-b"}, Parts: []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("png"), "image/png")}}})
+	messages, _ := genaiContentsToAnthropicMessages(req.Contents, req.Config)
+	require.Len(t, messages, 4)
+	blocks := messages[2].Content
+	require.Len(t, blocks, 2)
+	require.Equal(t, "call-1", blocks[0].OfToolResult.ToolUseID)
+	require.Len(t, blocks[0].OfToolResult.Content, 1)
+	require.Equal(t, "call-2", blocks[1].OfToolResult.ToolUseID)
+	require.Len(t, blocks[1].OfToolResult.Content, 2)
+	encoded, err := json.Marshal(blocks[1].OfToolResult.Content[1])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}`, string(encoded))
+}
+
+func TestAnthropicToolImagesStayWithTheirTurnWhenCallIDsRepeat(t *testing.T) {
+	first, second := anthropicAgentLoopRequest(), anthropicAgentLoopRequest()
+	first.Contents[2].Parts[0].FunctionResponse.Parts = []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("first"), "image/png")}
+	second.Contents[2].Parts[0].FunctionResponse.Parts = []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("second"), "image/png")}
+	history := append(first.Contents[:3], second.Contents...)
+	messages, _ := genaiContentsToAnthropicMessages(history, first.Config)
+
+	require.Len(t, messages, 7)
+	for i, want := range []string{"Zmlyc3Q=", "c2Vjb25k"} {
+		result := messages[2+3*i].Content[0].OfToolResult
+		require.NotNil(t, result)
+		require.Equal(t, "call-1", result.ToolUseID)
+		require.Len(t, result.Content, 2)
+		image, err := json.Marshal(result.Content[1])
+		require.NoError(t, err)
+		require.Contains(t, string(image), want)
+	}
+}

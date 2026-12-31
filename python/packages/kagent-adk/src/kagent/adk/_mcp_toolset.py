@@ -12,6 +12,7 @@ from google.adk.tools.tool_context import ToolContext
 from mcp.shared.exceptions import MCPError
 
 from kagent.adk._mcp_apps import MCPAppToolNames
+from kagent.adk._mcp_images import capture_images
 
 logger = logging.getLogger("kagent_adk." + __name__)
 
@@ -118,7 +119,8 @@ class ConnectionSafeMcpTool(McpTool):
         tool_context: ToolContext,
     ) -> dict[str, Any]:
         try:
-            return await self._inner_tool.run_async(args=args, tool_context=tool_context)
+            result = await self._inner_tool.run_async(args=args, tool_context=tool_context)
+            return capture_images(result)
         except _CONNECTION_ERROR_TYPES as error:
             return self._connection_error_response(error)
         except MCPError as error:

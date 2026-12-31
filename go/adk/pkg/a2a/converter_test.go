@@ -3,12 +3,11 @@ package a2a
 import (
 	"context"
 	"iter"
-	"maps"
-	"reflect"
 	"strings"
 	"testing"
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/stretchr/testify/require"
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	adkmodel "google.golang.org/adk/v2/model"
@@ -231,40 +230,19 @@ func TestGenAIPartConverter_PreservesLongRunningMetadata(t *testing.T) {
 	}
 }
 
-func TestGenAIPartConverter_AddsStashedToolImages(t *testing.T) {
-	note := map[string]any{"output": "chart", kagenta2a.ToolResultImagesKey: "1 image(s) returned for display; you cannot see their contents"}
-	ctx := mcp.WithToolImages(context.Background(), 0)
-	mcp.StashToolImages(ctx, mcp.ToolCallKey{InvocationID: "invocation-1", CallID: "call-images"}, []mcp.ToolImage{{MIMEType: "image/png", Data: "cG5n"}})
-
-	convert := func(invocationID, callID string) map[string]any {
-		t.Helper()
-		response := genai.NewPartFromFunctionResponse("render_chart", maps.Clone(note))
-		response.FunctionResponse.ID = callID
-		part, err := genAIPartConverter(ctx, &adksession.Event{InvocationID: invocationID}, response)
-		if err != nil {
-			t.Fatalf("genAIPartConverter() error = %v", err)
-		}
-		data := asDataPart(part)
-		// The data must survive the protobuf conversion to the task store.
-		if _, err := structpb.NewStruct(data); err != nil {
-			t.Fatalf("converted data is not protobuf-compatible: %v", err)
-		}
-		return data[PartKeyResponse].(map[string]any)
-	}
-
-	if got := convert("invocation-2", "call-images"); !reflect.DeepEqual(got, note) {
-		t.Fatalf("another invocation's call took the images: %#v", got)
-	}
-	want := []any{map[string]any{"mimeType": "image/png", "data": "cG5n"}}
-	if got := convert("invocation-1", "call-images")[kagenta2a.ToolResultImagesKey]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("images = %#v, want %#v", got, want)
-	}
-	if got := convert("invocation-1", "call-images")[kagenta2a.ToolResultImagesKey]; got != note[kagenta2a.ToolResultImagesKey] {
-		t.Fatalf("images were added twice: %#v", got)
-	}
-	if got := convert("invocation-1", "call-other"); !reflect.DeepEqual(got, note) {
-		t.Fatalf("response without stashed images changed: %#v", got)
-	}
+func TestGenAIPartConverterKeepsToolImagesInOneUIField(t *testing.T) {
+	note := "1 image(s) returned for display"
+	p := genai.NewPartFromFunctionResponse("render_chart", map[string]any{"output": "chart", kagenta2a.ToolResultImagesKey: note})
+	p.FunctionResponse.Parts = []*genai.FunctionResponsePart{genai.NewFunctionResponsePartFromBytes([]byte("png"), "image/png")}
+	part, err := genAIPartConverter(t.Context(), &adksession.Event{}, p)
+	require.NoError(t, err)
+	data := asDataPart(part)
+	_, err = structpb.NewStruct(data)
+	require.NoError(t, err)
+	require.NotContains(t, data, "parts")
+	require.Equal(t, map[string]any{"output": "chart", kagenta2a.ToolResultImagesKey: []any{map[string]any{"mimeType": "image/png", "data": "cG5n"}}}, data[PartKeyResponse])
+	require.Len(t, p.FunctionResponse.Parts, 1)
+	require.Equal(t, note, p.FunctionResponse.Response[kagenta2a.ToolResultImagesKey])
 }
 
 func TestStoredToolImageBytes(t *testing.T) {
