@@ -97,11 +97,23 @@ func (s *InteractionService) storedSession(ctx context.Context, verb auth.Verb, 
 		return nil, err
 	}
 	session, err := s.sessions.getAuthorized(ctx, contextID, verb)
+	var deniedOperation error
+	if verb != auth.VerbGet && serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied) {
+		// Reveal a denied operation only if the caller can read this Agent's Session.
+		deniedOperation = err
+		session, err = s.sessions.getAuthorized(ctx, contextID, auth.VerbGet)
+	}
+	if serviceerrors.IsCode(err, serviceerrors.CodePermissionDenied) {
+		return nil, a2atype.ErrTaskNotFound
+	}
 	if err != nil {
 		return nil, interactionError(ctx, err)
 	}
 	if session.GetAgent().GetRef().GetNamespace() != agent.Namespace || session.GetAgent().GetRef().GetName() != agent.Name {
-		return nil, a2atype.NewError(a2atype.ErrUnauthorized, "context does not belong to this Agent")
+		return nil, a2atype.ErrTaskNotFound
+	}
+	if deniedOperation != nil {
+		return nil, interactionError(ctx, deniedOperation)
 	}
 	return session, nil
 }
