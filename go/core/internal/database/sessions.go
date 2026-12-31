@@ -380,5 +380,9 @@ func releaseAgentRuntimeReferences(ctx context.Context, tx pgx.Tx, id uuid.UUID)
 	if err := execSQL(ctx, tx, `UPDATE session SET pinned_checkpoint_id = NULL WHERE id = $1`, id); err != nil {
 		return err
 	}
+	// The tombstone outlives an explicit deletion, so its cascade cannot remove ratings.
+	if err := execSQL(ctx, tx, `DELETE FROM session_feedback WHERE history_id = (SELECT history_id FROM session WHERE id = $1)`, id); err != nil {
+		return err
+	}
 	return deleteSessionShares(ctx, tx, id)
 }

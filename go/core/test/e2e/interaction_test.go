@@ -742,6 +742,7 @@ type interactionFixture struct {
 	client      a2apb.A2AServiceClient
 	sessions    apiv1.SessionServiceClient
 	checkpoints apiv1.CheckpointServiceClient
+	feedback    apiv1.FeedbackServiceClient
 	system      apiv1.SystemServiceClient
 	sessionID   string
 	contextID   string
@@ -789,6 +790,7 @@ func newInteractionFixtureForHarnessTemplate(t *testing.T, target, harnessName, 
 		client:      session.Client,
 		sessions:    session.Sessions,
 		checkpoints: session.Checkpoints,
+		feedback:    apiv1.NewFeedbackServiceClient(conn),
 		system:      session.System,
 		sessionID:   session.ID,
 		contextID:   session.ContextID,

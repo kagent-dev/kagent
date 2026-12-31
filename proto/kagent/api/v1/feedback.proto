@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package kagent.api.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kagent/api/v1/common.proto";
+
+option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
+
+// Records a reader's rating of a Session or one of its turns, so failed or poor
+// runs can be found again and compared across agent revisions. Feedback is
+// deleted with its Session. Session shares do not grant feedback access.
+service FeedbackService {
+  // Sets the caller's rating of the Session, or of one task in it. Rating the
+  // same target again replaces the earlier rating and comment in place.
+  rpc CreateFeedback(CreateFeedbackRequest) returns (CreateFeedbackResponse);
+  rpc ListFeedback(ListFeedbackRequest) returns (ListFeedbackResponse);
+  rpc DeleteFeedback(DeleteFeedbackRequest) returns (DeleteFeedbackResponse);
+}
+
+enum FeedbackRating {
+  FEEDBACK_RATING_UNSPECIFIED = 0;
+  FEEDBACK_RATING_POSITIVE = 1;
+  FEEDBACK_RATING_NEGATIVE = 2;
+}
+
+message Feedback {
+  string id = 1;
+  string session_id = 2;
+  // The rated task. Empty when the rating covers the whole Session.
+  string task_id = 3;
+  string creator = 4;
+  FeedbackRating rating = 5;
+  string comment = 6;
+  // Output only. The Session's prepared revision when the rating was last set,
+  // so ratings can be compared across agent revisions.
+  string prepared_revision = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message CreateFeedbackRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+  // Optional. A task in this Session. Empty rates the whole Session.
+  string task_id = 2 [(buf.validate.field).string.max_len = 256];
+  FeedbackRating rating = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // Optional free-text reason for the rating.
+  string comment = 4 [(buf.validate.field).string.max_len = 2000];
+}
+
+message CreateFeedbackResponse {
+  Feedback feedback = 1;
+}
+
+message ListFeedbackRequest {
+  string session_id = 1 [(buf.validate.field).string.uuid = true];
+  PageRequest page = 2;
+}
+
+message ListFeedbackResponse {
+  repeated Feedback feedback = 1;
+  PageResponse page = 2;
+}
+
+message DeleteFeedbackRequest {
+  string feedback_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message DeleteFeedbackResponse {}
