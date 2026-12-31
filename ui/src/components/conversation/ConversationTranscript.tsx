@@ -9,6 +9,7 @@ import { PendingFrame } from "./PendingFrame";
 import { ConversationMessageItem } from "./ConversationMessageItem";
 import { CheckpointDivider } from "./CheckpointDivider";
 import { groupByCheckpoint } from "./messageCheckpoints";
+import { planMessageTimes } from "./messageTimes";
 import { foldApprovals, isToolPart, mergeToolMessages, pairTaskTools } from "./toolRuns";
 import { useExtensionConversationPartRenderers } from "@/appExtensions";
 import { scrollbarStyles } from "@/components/agent/controlStyles";
@@ -200,6 +201,8 @@ export function ConversationTranscript({
     }
     return last;
   }, [groups]);
+  // Read from the drawn messages too, so a day opens on a message that is on screen.
+  const times = useMemo(() => planMessageTimes(groups.flatMap((group) => group.messages), new Date()), [groups]);
   const bottomRef = useRef<HTMLDivElement>(null);
   /** The box that scrolls, which is this component's own — see the observer below. */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -545,18 +548,19 @@ export function ConversationTranscript({
          * render in local state.
          */
         groups.flatMap((group, index) => {
-          // TODO: add day separators here once the backend sends a sent time per message (#3746; UI work in 432c174).
-          const drawn: ReactNode[] = group.messages.map((message) => {
+          const drawn: ReactNode[] = group.messages.flatMap((message) => {
             const taskId = message.taskId;
             const lastInTask = taskId ? lastMessageByTask.get(taskId) : undefined;
             const isLabelled = labelledBy.get(message.id) === message.id;
-            return (
+            const time = times.get(message.id);
+            const item = (
               <ConversationMessageItem
                 key={message.id}
                 message={message}
                 conversationId={conversationId}
                 isCheckpointed={Boolean(group.checkpointId)}
                 isContinuation={!isLabelled}
+                sentAt={time?.at}
                 toolPairing={toolPairing}
                 approvals={approvals}
                 // On the label of the turn's last run of messages.
@@ -567,6 +571,9 @@ export function ConversationTranscript({
                 }
               />
             );
+            return time?.at && time.dayLabel
+              ? [<DaySeparator key={`day-${message.id}`} at={time.at} label={time.dayLabel} />, item]
+              : [item];
           });
           const checkpointId = group.checkpointId;
           if (checkpointId) {
@@ -776,6 +783,27 @@ export function ConversationTranscript({
             />
           </Tooltip>
         </div>
+    </div>
+  );
+}
+
+/** A centred day label above the first message sent that day, as a phone's messages app shows. */
+function DaySeparator({ at, label }: { at: Date; label: string }) {
+  const theme = useTheme();
+  return (
+    <div
+      data-testid="conversation-day-separator"
+      css={{
+        justifySelf: "center",
+        marginBlockStart: theme.space(2),
+        color: theme.color.textMuted,
+        fontSize: 12,
+        fontWeight: 500,
+        lineHeight: "16px",
+        letterSpacing: "0.01em",
+      }}
+    >
+      <time dateTime={at.toISOString()}>{label}</time>
     </div>
   );
 }

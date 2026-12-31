@@ -14,6 +14,7 @@ import { AskUserRecord } from "./AskUserRecord";
 import { AttachmentChip } from "./AttachmentChip";
 import { isAwaitingContent, messageText } from "./messageText";
 import { MESSAGE_MAX_WIDTH, messageHeaderCss } from "./messageLayout";
+import { fullTimeLabel, timeLabel } from "./messageTimes";
 
 const { Text } = Typography;
 
@@ -32,11 +33,14 @@ export function ConversationMessageItem({
   conversationId,
   isCheckpointed = false,
   isContinuation = false,
+  sentAt,
   onManagePush,
   toolPairing,
   approvals,
 }: {
   message: ConversationMessage;
+  /** When it was sent, shown beside the sender's label. A continuation has no label, so shows none. */
+  sentAt?: Date;
   /** The conversation this message belongs to, for the per-message extension point. */
   conversationId?: string;
   /** Whether this message is above the nearest saved boundary, for the browser suite. */
@@ -91,7 +95,7 @@ export function ConversationMessageItem({
         {isContinuation ? null : (
           <Text css={{ color: "inherit", fontSize: "inherit" }}>{isUser ? "You" : "Agent"}</Text>
         )}
-        {/* TODO: show the message's sent time here once the backend sends one per message (#3746; UI work in 432c174). */}
+        {sentAt && !isContinuation ? <MessageTimeLabel at={sentAt} /> : null}
         {onManagePush ? (
           <Tooltip title="Task notifications">
             <Button
@@ -167,6 +171,21 @@ export function ConversationMessageItem({
         ) : null}
       </div>
     </article>
+  );
+}
+
+/** The time of day it was sent, with the full date on hover. */
+function MessageTimeLabel({ at }: { at: Date }) {
+  return (
+    <Tooltip title={fullTimeLabel(at)} mouseEnterDelay={0} styles={{ root: { maxWidth: "none" } }}>
+      <time
+        data-testid="conversation-message-time"
+        dateTime={at.toISOString()}
+        css={{ fontVariantNumeric: "tabular-nums", cursor: "default" }}
+      >
+        {timeLabel(at)}
+      </time>
+    </Tooltip>
   );
 }
 

@@ -824,7 +824,8 @@ func storeProtoTaskMessages(ctx context.Context, db dbExecutor, historyID uuid.U
 }
 
 // loadSessionTaskHistories attaches archived messages to the supplied tasks in event
-// order, limited to the latest historyLength per task. Zero clears history without a
+// order, limited to the latest historyLength per task. Each archived message carries the
+// time it was first archived, replacing any stored value. Zero clears history without a
 // query; nil or negative loads it all. Tasks without archived messages otherwise retain
 // their inline history, subject to the same limit. Malformed messages return errors.
 func loadSessionTaskHistories(ctx context.Context, db dbExecutor, historyID uuid.UUID, tasks []*a2a.Task, historyLength *int, includeUnpublished bool) error {
@@ -860,6 +861,7 @@ func loadSessionTaskHistories(ctx context.Context, db dbExecutor, historyID uuid
 		if !ok {
 			return fmt.Errorf("session task history event is %T, not a message", event)
 		}
+		apia2a.SetMessageCreatedAt(message, row.CreatedAt)
 		histories[row.TaskID] = append(histories[row.TaskID], message)
 	}
 	for taskID, history := range histories {
@@ -951,8 +953,9 @@ type taskEventWrite struct {
 }
 
 type taskHistoryRow struct {
-	TaskID string
-	Data   []byte
+	TaskID    string
+	Data      []byte
+	CreatedAt time.Time
 }
 
 // insertTaskEvent appends an event and returns its sequence. Repeated message identities
@@ -1018,17 +1021,17 @@ func saveTaskProjection(ctx context.Context, db dbExecutor, historyID uuid.UUID,
 }
 
 // readTaskMessages returns the latest historyLength archived messages per requested task
-// in event order. Nil or negative limits load all messages. Callers authorize the history
-// and decode the returned payloads.
+// in event order, with the time each was first archived. Nil or negative limits load all
+// messages. Callers authorize the history and decode the returned payloads.
 func readTaskMessages(ctx context.Context, db dbExecutor, historyID uuid.UUID, taskIDs []string, historyLength *int, includeUnpublished bool) ([]taskHistoryRow, error) {
 	if historyLength != nil && *historyLength < 0 {
 		historyLength = nil
 	}
 	return queryMany(ctx, db, `
-		SELECT messages.task_id, messages.data
+		SELECT messages.task_id, messages.data, messages.created_at
 		FROM unnest($2::text[]) AS tasks(task_id)
 		CROSS JOIN LATERAL (
-		    SELECT task_id, data, sequence
+		    SELECT task_id, data, sequence, created_at
 		    FROM session_task_event
 		    WHERE history_id = $1 AND task_id = tasks.task_id AND message_id IS NOT NULL
 		      AND (published OR $4::boolean)

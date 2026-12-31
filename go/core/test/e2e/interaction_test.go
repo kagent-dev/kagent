@@ -602,6 +602,18 @@ func TestSessionTaskPersistenceAndReconnect(t *testing.T) {
 		if got.ID != task.ID || got.ContextID != fixture.contextID || got.Status.State != a2atype.TaskStateCompleted {
 			t.Fatalf("persisted task = %#v, want completed task %s in context %s", got, task.ID, fixture.sessionID)
 		}
+		// Each archived message says when it was archived, in archive order, so clients can show it.
+		if len(got.History) == 0 {
+			t.Fatalf("persisted task %s has no history", task.ID)
+		}
+		var archived time.Time
+		for _, message := range got.History {
+			createdAt, ok := kagenta2a.MessageCreatedAt(message)
+			if !ok || createdAt.Before(archived) {
+				t.Fatalf("history message %s creation time = %v, %v; want one no earlier than %v", message.ID, createdAt, ok, archived)
+			}
+			archived = createdAt
+		}
 
 		listRequest, err := pbconv.ToProtoListTasksRequest(&a2atype.ListTasksRequest{Tenant: fixture.tenant, ContextID: fixture.contextID})
 		if err != nil {

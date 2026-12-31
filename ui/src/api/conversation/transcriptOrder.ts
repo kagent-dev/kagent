@@ -15,8 +15,8 @@ import type { ConversationMessage } from "./types";
  * There is no key to do this properly with, and the gap is filed as
  * https://github.com/kagent-dev/kagent/issues/2584:
  *
- * - every message in a task carries the task's single `status.timestamp`, so time puts
- *   them all in one bucket;
+ * - history messages carry the time they were archived, but artifacts carry only the
+ *   task's single `status.timestamp`, so time cannot place one list among the other;
  * - artifact ids are UUIDv7 and sort correctly, but `history` ids are minted by the
  *   client that sent the message and are UUIDv4, carrying no time at all;
  * - the answer's own correlation id (`ask_user_response`) and the call's id (the
