@@ -727,16 +727,16 @@ func TestOpenAIModelGenerateContentReportsCachedAndReasoningTokens(t *testing.T)
 	}{
 		{
 			name: "non-streaming",
-			body: `{"id":"c1","object":"chat.completion","created":1,"model":"gpt-4o",` +
+			body: `{"id":"c1","object":"chat.completion","created":1,"model":"gpt-4o-2024-11-20",` +
 				`"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],` +
 				`"usage":` + usageJSON + `}`,
 		},
 		{
 			name:   "streaming",
 			stream: true,
-			body: "data: " + `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o",` +
+			body: "data: " + `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-2024-11-20",` +
 				`"choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}` + "\n\n" +
-				"data: " + `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[],` +
+				"data: " + `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-2024-11-20","choices":[],` +
 				`"usage":` + usageJSON + `}` + "\n\n" +
 				"data: [DONE]\n\n",
 		},
@@ -766,12 +766,18 @@ func TestOpenAIModelGenerateContentReportsCachedAndReasoningTokens(t *testing.T)
 				Contents: []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: "hello"}}}},
 			}
 			var usage *genai.GenerateContentResponseUsageMetadata
+			var modelVersion string
 			for resp, err := range llm.GenerateContent(context.Background(), request, tt.stream) {
 				require.NoError(t, err)
 				if resp.UsageMetadata != nil {
 					usage = resp.UsageMetadata
 				}
+				if !resp.Partial {
+					modelVersion = resp.ModelVersion
+				}
 			}
+			// The model the endpoint answered with, not the configured alias.
+			require.Equal(t, "gpt-4o-2024-11-20", modelVersion)
 			require.NotNil(t, usage)
 			require.Equal(t, int32(100), usage.PromptTokenCount)
 			require.Equal(t, int32(40), usage.CachedContentTokenCount)
