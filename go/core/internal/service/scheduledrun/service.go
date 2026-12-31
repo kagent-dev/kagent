@@ -31,6 +31,7 @@ type serviceStore interface {
 	TriggerScheduledRun(context.Context, uuid.UUID, string, string) (*apiv1.ScheduledRunExecution, error)
 	GetScheduledRunExecution(context.Context, uuid.UUID, string) (*apiv1.ScheduledRunExecution, error)
 	ListScheduledRunExecutions(context.Context, database.ScheduledRunExecutionQuery) ([]*apiv1.ScheduledRunExecution, error)
+	GetSession(context.Context, string, string) (*apiv1.Session, error)
 }
 
 type Service struct {
@@ -39,8 +40,11 @@ type Service struct {
 	authorizer auth.Authorizer
 }
 
+// CreateRequest targets exactly one of Agent, for a fresh Session per execution,
+// or SessionID, for every execution in that existing Session.
 type CreateRequest struct {
 	Agent     *apiv1.ResourceReference
+	SessionID string
 	RequestID string
 	Config    *apiv1.ScheduledRunConfig
 }
@@ -60,7 +64,7 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (*apiv1.Sch
 	}
 	// Hash original normalized inputs, not the mutable persisted configuration.
 	data, err := (proto.MarshalOptions{Deterministic: true}).Marshal(&apiv1.CreateScheduledRunRequest{
-		Agent: request.Agent, Config: config,
+		Agent: request.Agent, SessionId: request.SessionID, Config: config,
 	})
 	if err != nil {
 		return nil, serviceerrors.NewInvalidArgument("Invalid schedule inputs", err)
@@ -78,7 +82,19 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (*apiv1.Sch
 	}
 	schedule := &apiv1.ScheduledRun{
 		Creator: creator, Config: config,
-		Agent: proto.CloneOf(request.Agent),
+		Agent: proto.CloneOf(request.Agent), SessionId: request.SessionID,
+	}
+	if request.SessionID != "" {
+		// The Session fixes the Agent, so the schedule records it rather than
+		// accepting one that could disagree.
+		session, err := s.store.GetSession(ctx, request.SessionID, creator)
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, serviceerrors.NewFailedPrecondition("Session does not exist", err)
+		}
+		if err != nil {
+			return nil, serviceerrors.NewInternal("Failed to resolve Session", err)
+		}
+		schedule.Agent = proto.CloneOf(session.GetAgent().GetRef())
 	}
 	if err := s.authorizeTarget(ctx, schedule); err != nil {
 		return nil, err
@@ -217,6 +233,13 @@ func (s *Service) authorizeTarget(ctx context.Context, schedule *apiv1.Scheduled
 		Type: "Agent", Namespace: schedule.Agent.Namespace, Name: schedule.Agent.Name,
 	}); err != nil {
 		return serviceerrors.NewPermissionDenied("Not authorized to run Agent", err)
+	}
+	if schedule.SessionId != "" {
+		// Each execution sends a message to the Session, as its owner would.
+		if err := s.authorizer.Check(ctx, principal, auth.VerbUpdate, auth.Resource{Type: "Session", Name: schedule.SessionId}); err != nil {
+			return serviceerrors.NewPermissionDenied("Not authorized to use Session", err)
+		}
+		return nil
 	}
 	if err := s.authorizer.Check(ctx, principal, auth.VerbCreate, auth.Resource{Type: "Session", Namespace: schedule.Agent.Namespace}); err != nil {
 		return serviceerrors.NewPermissionDenied("Not authorized to create Session", err)

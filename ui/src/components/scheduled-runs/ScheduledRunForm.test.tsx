@@ -126,6 +126,20 @@ describe("new schedule page", () => {
     });
   });
 
+  it("schedules a prompt in the conversation it was opened from, without asking for an agent", async () => {
+    renderAt("/schedules/new?session=11111111-1111-4111-8111-111111111111");
+    expect(screen.queryByTestId("schedule-agent")).not.toBeInTheDocument();
+    expect(screen.getByTestId("schedule-conversation")).toHaveAttribute("href", expect.stringContaining("11111111-1111-4111-8111-111111111111"));
+
+    type("schedule-prompt", "Check in.");
+    fireEvent.click(screen.getByTestId("schedule-submit"));
+    expect(await screen.findByText("Schedule detail")).toBeInTheDocument();
+    const [name, input] = mocks.invoke.mock.calls[0];
+    expect(name).toBe("scheduledRuns.create");
+    expect(input).toMatchObject({ sessionId: "11111111-1111-4111-8111-111111111111", config: { prompt: "Check in." } });
+    expect(input).not.toHaveProperty("agent");
+  });
+
   it("submits on Enter in a single-line field, but not in the prompt or a list", async () => {
     renderAt("/schedules/new");
     chooseAgent();

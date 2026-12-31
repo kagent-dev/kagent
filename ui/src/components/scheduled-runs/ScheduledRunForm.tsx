@@ -19,6 +19,8 @@ import { fromJson } from "@bufbuild/protobuf";
 import { DurationSchema } from "@bufbuild/protobuf/wkt";
 import { Alert, AutoComplete, Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { useMemo, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router-dom";
+import { buildPath, paths } from "@/router/routes";
 import { DEFAULT_TIMEOUT_SECONDS, TIMEOUT_MAX_SECONDS, draftFromSchedule, NAME_MAX, scheduleIssues, type ScheduleDraft } from "./scheduleDraft";
 import { minuteIntervals, scheduleCron, scheduleDescription, weekdays, type ScheduleTiming } from "./scheduleTiming";
 
@@ -49,8 +51,10 @@ const timingOf = (draft: ScheduleDraft): ScheduleTiming => ({
  * submit button behind a scroll — and an address that can be linked to and
  * reloaded is what makes an edit resumable.
  */
-export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
+export function ScheduledRunForm({ schedule, copyOf, sessionId, cancelTo, onSaved }: {
   schedule?: ScheduledRun;
+  /** The conversation a new schedule sends its prompt to, in place of an agent. */
+  sessionId?: string;
   /** A schedule whose values a new one starts from. */
   copyOf?: ScheduledRun;
   /** Where Cancel goes. */
@@ -62,17 +66,19 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
   const [failure, setFailure] = useState<unknown>();
   // Retain the key after a failed response: retrying must not create another schedule.
   const [requestId] = useState(() => randomId());
+  // A conversation fixes its agent, so only an agent schedule asks for one.
+  const needsAgent = !schedule && !sessionId;
   const namespaces = useNamespaces();
   const namespaceDenied = isPermissionDenied(namespaces.error);
   const agentNamespaces = namespaceDenied ? null : namespaces.data?.map((row) => row.name);
-  const definitions = useAgentsAcrossNamespaces(schedule ? undefined : agentNamespaces);
+  const definitions = useAgentsAcrossNamespaces(needsAgent ? agentNamespaces : undefined);
   const agents = definitions.data ?? [];
   const config = schedule?.config;
   const [initial] = useState(() => schedule ? draftFromSchedule(schedule) : copyDraft(copyOf));
   const [draft, setDraft] = useState(initial);
   const initialTiming = timingOf(initial);
   const loadError = (namespaceDenied ? undefined : namespaces.error) ?? definitions.error;
-  const issues = useMemo(() => scheduleIssues(draft, { needsAgent: !schedule }), [draft, schedule]);
+  const issues = useMemo(() => scheduleIssues(draft, { needsAgent }), [draft, needsAgent]);
   const validation = useSubmitValidation(issues);
   const { blocker, release } = useUnsavedChangesGuard(JSON.stringify(draft) !== JSON.stringify(initial));
   const error = validation.errorFor;
@@ -106,6 +112,8 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
         result = (await invoke("scheduledRuns.update", {
           scheduledRunId: schedule.id, etag: schedule.etag, config: nextConfig,
         })).scheduledRun;
+      } else if (sessionId) {
+        result = (await invoke("scheduledRuns.create", { requestId, sessionId, config: nextConfig })).scheduledRun;
       } else {
         const agent = agents.find((entry) => entry.ref === draft.agent);
         if (!agent) throw new Error("Choose an available agent.");
@@ -148,7 +156,7 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
 
   return <FormColumn>
     <Form layout="vertical" component="div" disabled={saving} onKeyDown={submitOnEnter}>
-      {!schedule && <>
+      {needsAgent && <>
         {loadError && <Alert type="error" showIcon title="Could not load agents" description={loadError.message} />}
       </>}
       <FieldRow>
@@ -157,7 +165,11 @@ export function ScheduledRunForm({ schedule, copyOf, cancelTo, onSaved }: {
           <Input id="schedule-name-input" data-testid="schedule-name" placeholder="e.g. Morning health summary" maxLength={200} status={status("name")}
             value={draft.name} onChange={(event) => update({ name: event.target.value })} />
         </FormField>
-        {!schedule && <FormField htmlFor="schedule-agent-input" label="Agent" required {...validation.field("agent")}
+        {!schedule && sessionId && <FormField label="Conversation" required={false}
+          help="Each run sends the prompt to this conversation. Runs wait for one another.">
+          <Link data-testid="schedule-conversation" to={buildPath(paths.agentConversation, { id: sessionId })}>Open conversation</Link>
+        </FormField>}
+        {needsAgent && <FormField htmlFor="schedule-agent-input" label="Agent" required {...validation.field("agent")}
           help="The agent that runs on this schedule.">
           <Select id="schedule-agent-input" data-testid="schedule-agent" autoComplete="off" showSearch={{ optionFilterProp: "label" }}
             loading={namespaces.isLoading || definitions.isLoading} status={status("agent")}

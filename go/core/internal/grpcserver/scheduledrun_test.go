@@ -256,3 +256,52 @@ func TestScheduledRunServiceDeletesMalformedConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, proto.Equal(execution.Execution, history.Execution))
 }
+
+func TestScheduledRunTargetsSession(t *testing.T) {
+	agent := &apiv1.ResourceReference{Namespace: "team", Name: "report"}
+	config := &apiv1.ScheduledRunConfig{Schedule: "* * * * *", Prompt: "check in"}
+	sessionFixture := func(t *testing.T) (apiv1.ScheduledRunServiceClient, context.Context, string) {
+		t.Helper()
+		store, client, _, owner := scheduledRunTestServer(t)
+		created, _, err := store.CreateSession(t.Context(), &apiv1.Session{
+			Id: uuid.NewString(), Creator: "alice", Agent: &apiv1.AgentProvenance{Ref: agent},
+		}, "session")
+		require.NoError(t, err)
+		return client, owner, created.Id
+	}
+
+	t.Run("Given a caller's session, when they create a schedule for it, assert that the schedule and its executions use that session and its agent", func(t *testing.T) {
+		client, owner, sessionID := sessionFixture(t)
+		created, err := client.CreateScheduledRun(owner, &apiv1.CreateScheduledRunRequest{SessionId: sessionID, RequestId: "create", Config: config})
+		require.NoError(t, err)
+		require.Equal(t, sessionID, created.ScheduledRun.SessionId)
+		require.True(t, proto.Equal(agent, created.ScheduledRun.Agent))
+
+		triggered, err := client.TriggerScheduledRun(owner, &apiv1.TriggerScheduledRunRequest{ScheduledRunId: created.ScheduledRun.Id, RequestId: "manual"})
+		require.NoError(t, err)
+		require.Equal(t, sessionID, triggered.Execution.SessionId)
+	})
+
+	t.Run("Given another user's session, when a caller creates a schedule for it, assert that the request fails a precondition", func(t *testing.T) {
+		client, _, sessionID := sessionFixture(t)
+		visitor := metadata.NewOutgoingContext(t.Context(), metadata.Pairs("x-user-id", "bob"))
+		_, err := client.CreateScheduledRun(visitor, &apiv1.CreateScheduledRunRequest{SessionId: sessionID, RequestId: "create", Config: config})
+		require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	})
+
+	scenarios := map[string]func(sessionID string) *apiv1.CreateScheduledRunRequest{
+		"Given a caller's session, when they create a schedule naming both it and an agent, assert that the request is invalid": func(sessionID string) *apiv1.CreateScheduledRunRequest {
+			return &apiv1.CreateScheduledRunRequest{Agent: agent, SessionId: sessionID, RequestId: "create", Config: config}
+		},
+		"Given a caller's session, when they create a schedule naming no target, assert that the request is invalid": func(string) *apiv1.CreateScheduledRunRequest {
+			return &apiv1.CreateScheduledRunRequest{RequestId: "create", Config: config}
+		},
+	}
+	for name, request := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			client, owner, sessionID := sessionFixture(t)
+			_, err := client.CreateScheduledRun(owner, request(sessionID))
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}

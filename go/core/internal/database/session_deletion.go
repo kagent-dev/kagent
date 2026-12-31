@@ -54,6 +54,16 @@ func beginSessionDeletion(ctx context.Context, tx pgx.Tx, row sessionRow, reason
 	if err := execSQL(ctx, tx, `UPDATE session SET deletion_reason = COALESCE(deletion_reason, $2) WHERE id = $1`, row.ID, string(reason)); err != nil {
 		return nil, err
 	}
+	// A schedule's target never changes, so one that targets this Session can
+	// never run again. Delete it rather than let it fire and fail on every
+	// occurrence; its execution history is kept.
+	if err := execSQL(ctx, tx, `
+		UPDATE scheduled_run SET next_execution_time = NULL, deleted_at = statement_timestamp(),
+		    updated_at = statement_timestamp()
+		WHERE session_id = $1 AND deleted_at IS NULL
+	`, row.ID); err != nil {
+		return nil, err
+	}
 	return operation, nil
 }
 

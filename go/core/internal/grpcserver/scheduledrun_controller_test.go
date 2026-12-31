@@ -85,6 +85,10 @@ func (w *scheduledControllerWorkflow) Delete(ctx context.Context, session *apiv1
 	return w.finish(ctx, session.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, "")
 }
 
+func (w *scheduledControllerWorkflow) Revert(_ context.Context, session *apiv1.Session) (*apiv1.Session, error) {
+	return session, nil
+}
+
 func (w *scheduledControllerWorkflow) Quiesce(context.Context, *apiv1.Session) (*database.SessionTaskSnapshot, error) {
 	w.quiesces.Add(1)
 	return &database.SessionTaskSnapshot{Atespace: "team", URI: "s3://snapshots/snapshot", Fidelity: "SNAPSHOT_FIDELITY_MEMORY"}, nil
@@ -357,7 +361,7 @@ func TestScheduledRunControllerThroughGRPC(t *testing.T) {
 				controllerStore.loseTaskLink = true
 			}
 			interactions := sessionsvc.NewInteractionService(store, nil, sessionsvc.NewService(store, scheduledControllerAuthorizer{}, healthyRuntimeWorkflow{}), healthyRuntimeWorkflow{}, false, false)
-			controller := scheduledrun.NewController(controllerStore, workflow, a2agateway.New(interactions, dialer, "http://gateway.test"), time.Second)
+			controller := scheduledrun.NewController(controllerStore, workflow, a2agateway.New(interactions, dialer, "http://gateway.test"), time.Second, true)
 			go func() { done <- controller.Start(ctx) }()
 			t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
 			if tc.want == apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED {
@@ -398,7 +402,7 @@ func TestScheduledRunControllerThroughGRPC(t *testing.T) {
 				ctx, cancel = context.WithCancel(t.Context())
 				defer cancel()
 				done = make(chan error, 1)
-				controller = scheduledrun.NewController(store, workflow, a2agateway.New(interactions, dialer, "http://gateway.test"), time.Second)
+				controller = scheduledrun.NewController(store, workflow, a2agateway.New(interactions, dialer, "http://gateway.test"), time.Second, true)
 				go func() { done <- controller.Start(ctx) }()
 			}
 			var execution *apiv1.ScheduledRunExecution

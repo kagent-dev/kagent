@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ListIdleSessions returns candidates, including unfinished idle deletions.
+// ListIdleSessions returns candidates, including unfinished idle deletions. A
+// Session that an active schedule targets is never a new candidate. A paused
+// schedule does not hold its Session; deleting the Session deletes the schedule.
 // Empty histories and old fork histories may be newer sessions; admission checks
 // creation time and rechecks activity under the task/lifecycle lock.
 func (c *Client) ListIdleSessions(ctx context.Context, before time.Time, afterID string, limit int) ([]string, error) {
@@ -19,7 +21,9 @@ func (c *Client) ListIdleSessions(ctx context.Context, before time.Time, afterID
 		    ORDER BY sequence DESC LIMIT 1
 		) latest ON TRUE
 		WHERE (s.deletion_reason = 'idle_timeout'
-		    OR ((latest.created_at IS NULL OR latest.created_at <= $1) AND r.state <> 'RUNTIME_STATE_DELETED'))
+		    OR ((latest.created_at IS NULL OR latest.created_at <= $1) AND r.state <> 'RUNTIME_STATE_DELETED'
+		        AND NOT EXISTS (SELECT 1 FROM scheduled_run WHERE session_id = s.id AND deleted_at IS NULL
+		            AND next_execution_time IS NOT NULL)))
 		  AND ($2::text = '' OR s.id > $2::uuid)
 		ORDER BY s.id LIMIT $3
 	`, pgx.RowTo[string], before, afterID, limit)
@@ -87,11 +91,15 @@ func requireIdleSession(ctx context.Context, tx pgx.Tx, row sessionRow, idleSinc
 	if idleSince.After(before) || row.State == "RUNTIME_STATE_DELETED" || row.State == "RUNTIME_STATE_DELETING" || row.Operation != "RUNTIME_OPERATION_NONE" {
 		return ErrConflict
 	}
+	// Creating a schedule share-locks its Session, so this check and that insert
+	// cannot both miss each other.
 	busy, err := queryOne(ctx, tx, `
 		SELECT EXISTS (SELECT 1 FROM session_task WHERE history_id = $1
 		    AND state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_CANCELED', 'TASK_STATE_FAILED',
 		        'TASK_STATE_REJECTED', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'))
-	`, pgx.RowTo[bool], row.HistoryID)
+		    OR EXISTS (SELECT 1 FROM scheduled_run WHERE session_id = $2 AND deleted_at IS NULL
+		        AND next_execution_time IS NOT NULL)
+	`, pgx.RowTo[bool], row.HistoryID, row.ID)
 	if err != nil {
 		return err
 	}

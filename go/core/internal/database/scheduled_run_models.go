@@ -28,6 +28,9 @@ type ScheduledRunExecutionLease struct {
 type LeasedScheduledRunExecution struct {
 	Execution *apiv1.ScheduledRunExecution
 	Lease     ScheduledRunExecutionLease
+	// SharedSession reports that the schedule targets its Session, which outlives
+	// the execution and may hold other work. Cleanup must not suspend or delete it.
+	SharedSession bool
 }
 
 // ScheduledRunExecutionProgress contains only fields a worker may change.
