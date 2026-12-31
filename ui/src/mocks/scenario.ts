@@ -99,9 +99,12 @@ function isScenario(value: string | null): value is MockScenario {
  * `asks-text` offers one prose field — the only shape where the field can take the
  * caret on arrival and Enter can mean "send".
  *
+ * `names` is a turn that ends like `ok`, with the session already named from it, as the
+ * summary service does once a first turn settles. Only a session with no name gets one.
+ *
  * `approves` parks on a tool approval for two tools, so the prompt and its record can be driven.
  */
-export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "approves"] as const;
+export const CONVERSATION_SCENARIOS = ["ok", "error", "slow", "asks", "asks-text", "names", "approves"] as const;
 
 export type ConversationScenario = (typeof CONVERSATION_SCENARIOS)[number];
 

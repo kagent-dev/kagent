@@ -756,6 +756,7 @@ export class A2AGrpcConversationClient implements ConversationClient {
           const event = payload.value as {
             taskId: string;
             status?: TaskStatus;
+            metadata?: Record<string, unknown>;
           };
           const status = event.status;
           const message = status?.message;

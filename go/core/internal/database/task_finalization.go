@@ -27,6 +27,11 @@ func (c *Client) SettleSessionTask(ctx context.Context, sessionID, taskID string
 		if err != nil || !published {
 			return err
 		}
+		if c.sessionSummaries {
+			if err := enqueueSessionTitle(ctx, tx, session); err != nil {
+				return err
+			}
+		}
 		// Request post-turn suspension unless a newer turn already superseded
 		// this boundary. Retries of an already published boundary request nothing.
 		pending, err := queryOne(ctx, tx, `

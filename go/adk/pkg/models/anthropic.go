@@ -27,8 +27,10 @@ func anthropicPassthroughOpts(ctx context.Context, cfg *AnthropicConfig) []optio
 // AnthropicConfig holds Anthropic configuration
 type AnthropicConfig struct {
 	TransportConfig
-	Model       string
-	BaseUrl     string // Optional: override API base URL
+	Model   string
+	BaseUrl string // Optional: override API base URL
+	// APIKey overrides ANTHROPIC_API_KEY unless APIKeyPassthrough is enabled.
+	APIKey      string
 	MaxTokens   *int64
 	Temperature *float64
 	TopP        *float64
@@ -55,7 +57,10 @@ type AnthropicModel struct {
 func NewAnthropicModel(ctx context.Context, config *AnthropicConfig) (*AnthropicModel, error) {
 	apiKey := "passthrough" // placeholder; real auth set per-request by transport
 	if !config.APIKeyPassthrough {
-		apiKey = env.AnthropicAPIKey.Get()
+		apiKey = config.APIKey
+		if apiKey == "" {
+			apiKey = env.AnthropicAPIKey.Get()
+		}
 		if apiKey == "" {
 			return nil, fmt.Errorf("ANTHROPIC_API_KEY environment variable is not set")
 		}

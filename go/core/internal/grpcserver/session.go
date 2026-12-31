@@ -21,7 +21,11 @@ func (s *sessionServer) CreateSession(ctx context.Context, request *apiv1.Create
 }
 
 func (s *sessionServer) GetSession(ctx context.Context, request *apiv1.GetSessionRequest) (*apiv1.GetSessionResponse, error) {
-	session, err := s.service.Get(ctx, request.GetSessionId())
+	get := s.service.Get
+	if request.GetRequestRecap() {
+		get = s.service.GetRequestingRecap
+	}
+	session, err := get(ctx, request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}

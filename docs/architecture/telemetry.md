@@ -35,6 +35,7 @@ The registry describes the contract the runtimes are moving to. [Who emits what]
 | `kagent.session.quiescence.claimed` | `{session}` | Session quiescence claims |
 | `kagent.session.quiescence.failed` | `{attempt}` | Session suspension attempts that failed |
 | `kagent.push.delivery.claimed` | `{attempt}` | Push delivery attempts, including retries |
+| `kagent.session.summary.claimed` | `{attempt}` | Session title and recap attempts, including retries |
 
 The first claim after a wake uses `kagent.worker.trigger` = `signal`, `recovery`,
 `startup`, or `retry`. Follow-on claims, including worker handoffs and capacity

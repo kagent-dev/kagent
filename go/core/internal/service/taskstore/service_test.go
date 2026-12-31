@@ -67,7 +67,7 @@ func TestSettleTaskWakesOnlyAfterCommit(t *testing.T) {
 					pushWakes <- struct{}{}
 				}
 				before := len(wakes)
-				service := NewService(store, wakes, pushWakes, false)
+				service := NewService(store, wakes, pushWakes, nil, false)
 				ctx, cancel := context.WithCancel(runtimeContext(t))
 				cancel() // A disconnected caller must not suppress the post-commit hint.
 				done := make(chan error, 1)
@@ -134,7 +134,7 @@ func TestListTasksEndsPageBySize(t *testing.T) {
 	for _, id := range []a2atype.TaskID{"task-1", "task-2", "task-3"} {
 		tasks = append(tasks, &a2atype.Task{ID: id, Artifacts: []*a2atype.Artifact{{ID: "a", Parts: a2atype.ContentParts{a2atype.NewTextPart(big)}}}})
 	}
-	service := NewService(&pagedTaskStore{tasks: tasks}, nil, nil, false)
+	service := NewService(&pagedTaskStore{tasks: tasks}, nil, nil, nil, false)
 	sessionID := "00000000-0000-0000-0000-000000000001"
 	list := func(token string) *a2atype.ListTasksResponse {
 		request, err := pbconv.ToProtoListTasksRequest(&a2atype.ListTasksRequest{IncludeArtifacts: true, PageToken: token})
@@ -199,7 +199,7 @@ func TestResponsesReportIncrementalArtifactSaves(t *testing.T) {
 		{name: "Given incremental artifact saves are enabled, when a runtime creates, reads, and updates a task, assert that every response reports them", enabled: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			service := NewService(&versionedTaskStore{task: task}, nil, nil, scenario.enabled)
+			service := NewService(&versionedTaskStore{task: task}, nil, nil, nil, scenario.enabled)
 			ctx := runtimeContext(t)
 
 			created, err := service.CreateTask(ctx, &runtimev1.TaskStoreServiceCreateTaskRequest{SessionId: session, Task: wire})

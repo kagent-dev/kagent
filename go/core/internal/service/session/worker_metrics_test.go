@@ -64,6 +64,9 @@ func workClaimValues(t *testing.T, reader *sdkmetric.ManualReader, metricName st
 			case "kagent.push.delivery.claimed":
 				require.Equal(t, "{attempt}", sample.Unit)
 				require.Equal(t, "Number of push delivery attempts claimed.", sample.Description)
+			case "kagent.session.summary.claimed":
+				require.Equal(t, "{attempt}", sample.Unit)
+				require.Equal(t, "Number of session title and recap attempts claimed.", sample.Description)
 			default:
 				continue
 			}

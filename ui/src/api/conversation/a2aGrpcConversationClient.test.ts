@@ -90,12 +90,15 @@ function statusFrame(options: {
     extensions?: string[];
   };
   seconds?: bigint;
+  /** Metadata on the event itself, not on its message. */
+  metadata?: Record<string, unknown>;
 }) {
   return {
     payload: {
       case: "statusUpdate" as const,
       value: {
         taskId: options.taskId ?? "task-1",
+        metadata: options.metadata,
         contextId: CONVERSATION.contextId,
         status: {
           state: options.state ?? TaskState.WORKING,

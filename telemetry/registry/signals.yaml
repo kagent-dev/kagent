@@ -72,6 +72,23 @@ metrics:
       - ref: kagent.worker.trigger
         requirement_level: required
 
+  - name: kagent.session.summary.claimed
+    requirement_level: recommended
+    instrument: counter
+    unit: "{attempt}"
+    brief: Number of session title and recap attempts claimed.
+    note: >
+      A synchronous integer counter incremented before the model call. Each
+      returned claim adds one, even if processing later fails; retries count as
+      separate attempts. Every trigger series is initialized to zero at worker
+      startup. Empty scans and failed claim requests add nothing. Triggers follow
+      kagent.push.delivery.claimed. Session, summary kind, and error identities
+      are excluded.
+    stability: development
+    attributes:
+      - ref: kagent.worker.trigger
+        requirement_level: required
+
   - name: kagent.runtime_revision.gc.pending
     requirement_level: recommended
     instrument: gauge

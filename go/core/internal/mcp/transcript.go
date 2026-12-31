@@ -70,28 +70,8 @@ type ToolCallParts struct {
 
 type turn struct {
 	task    *a2atype.Task
-	entries []entry
+	entries []a2a.TaskEntry
 	calls   []*toolCall
-}
-
-// entry is one message or one artifact of a turn: exactly one is set.
-type entry struct {
-	message  *a2atype.Message
-	artifact *a2atype.Artifact
-}
-
-func (e entry) parts() a2atype.ContentParts {
-	if e.artifact != nil {
-		return e.artifact.Parts
-	}
-	return e.message.Parts
-}
-
-func (e entry) metadata() a2atype.MetadataCarrier {
-	if e.artifact != nil {
-		return e.artifact
-	}
-	return e.message
 }
 
 // toolCall is a call and its result as the parts that first recorded them.
@@ -102,9 +82,9 @@ type toolCall struct {
 }
 
 func readTurn(task *a2atype.Task) *turn {
-	t := &turn{task: task, entries: turnEntries(task)}
+	t := &turn{task: task, entries: a2a.TaskTimeline(task)}
 	for _, e := range t.entries {
-		for _, part := range e.parts() {
+		for _, part := range e.Parts() {
 			activity, ok := apia2a.ParseToolActivity(part)
 			if !ok {
 				continue
@@ -164,58 +144,6 @@ func (t *turn) unanswered(id, name string) *toolCall {
 	return nil
 }
 
-// turnEntries is a task's messages and artifacts in timeline order. Runtimes
-// record tool activity as artifacts and the gateway answers artifacts apart
-// from the history, so only the timeline position interleaves them. When an
-// entry has none, the messages come first, then the artifacts.
-func turnEntries(task *a2atype.Task) []entry {
-	messages := turnMessages(task)
-	entries := make([]entry, 0, len(messages)+len(task.Artifacts))
-	for _, message := range messages {
-		if message != nil {
-			entries = append(entries, entry{message: message})
-		}
-	}
-	for _, artifact := range task.Artifacts {
-		if artifact != nil {
-			entries = append(entries, entry{artifact: artifact})
-		}
-	}
-	positions := make([]time.Time, len(entries))
-	for i, e := range entries {
-		position, ok := apia2a.TimelinePosition(e.metadata())
-		if !ok {
-			return entries
-		}
-		positions[i] = position
-	}
-	order := make([]int, len(entries))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return positions[a].Compare(positions[b]) })
-	sorted := make([]entry, len(entries))
-	for i, at := range order {
-		sorted[i] = entries[at]
-	}
-	return sorted
-}
-
-// turnMessages is a task's history and, unless the history already holds it,
-// its status message.
-func turnMessages(task *a2atype.Task) []*a2atype.Message {
-	status := task.Status.Message
-	if status == nil {
-		return task.History
-	}
-	for _, message := range task.History {
-		if message == status || (message != nil && status.ID != "" && message.ID == status.ID) {
-			return task.History
-		}
-	}
-	return append(slices.Clone(task.History), status)
-}
-
 func (t *turn) state() string { return t.task.Status.State.String() }
 
 func (t *turn) timestamp() string {
@@ -230,8 +158,8 @@ func (t *turn) timestamp() string {
 func (t *turn) summary() Turn {
 	out := Turn{TaskID: string(t.task.ID), State: t.state(), Timestamp: t.timestamp(), Artifacts: len(t.task.Artifacts), Reply: taskReply(t.task)}
 	for _, e := range t.entries {
-		if e.message != nil && e.message.Role == a2atype.MessageRoleUser {
-			out.User = a2a.ExtractText(e.message)
+		if e.Message != nil && e.Message.Role == a2atype.MessageRoleUser {
+			out.User = a2a.ExtractText(e.Message)
 			break
 		}
 	}
@@ -245,12 +173,12 @@ func (t *turn) summary() Turn {
 func (t *turn) items() int { return len(t.entries) }
 
 func (t *turn) item(i int) TaskItem {
-	if e := t.entries[i]; e.artifact != nil {
-		artifact := *e.artifact
+	if e := t.entries[i]; e.Artifact != nil {
+		artifact := *e.Artifact
 		artifact.Parts = withoutImageData(artifact.Parts)
 		return TaskItem{Index: i, Artifact: &artifact}
 	}
-	message := *t.entries[i].message
+	message := *t.entries[i].Message
 	message.Parts = withoutImageData(message.Parts)
 	return TaskItem{Index: i, Message: &message}
 }
