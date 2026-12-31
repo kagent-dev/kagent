@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -35,16 +36,18 @@ func PoolConfig(url, role string) (*pgxpool.Config, error) {
 		config.ConnConfig.DialFunc = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	}
 	if usesTLS(config.ConnConfig) {
-		// pgx reads TLS files once at parse time. Reparse before each new physical
-		// connection so rotated client certificates take effect without a restart.
+		// pgx rereads client certificates for each connection, but reads root
+		// certificates once at parse time. Reparse before each new physical
+		// connection so rotated roots take effect without a restart.
 		config.BeforeConnect = func(_ context.Context, connConfig *pgx.ConnConfig) error {
 			fresh, err := parse(url)
 			if err != nil {
 				return err
 			}
-			refreshed := fresh.ConnConfig.Config.Copy()
-			connConfig.TLSConfig = refreshed.TLSConfig
-			connConfig.Fallbacks = refreshed.Fallbacks
+			refreshRoots(connConfig.TLSConfig, fresh.ConnConfig.TLSConfig)
+			for i, fallback := range connConfig.Fallbacks {
+				refreshRoots(fallback.TLSConfig, fresh.ConnConfig.Fallbacks[i].TLSConfig)
+			}
 			return nil
 		}
 	}
@@ -65,6 +68,17 @@ func parse(url string) (*pgxpool.Config, error) {
 		return nil, fmt.Errorf("parse database connection source: %w", errInvalidURL)
 	}
 	return config, nil
+}
+
+// refreshRoots updates current in place. pgx finds the client certificate by the
+// identity of the TLS config, so a replacement config would connect without one.
+// VerifyPeerCertificate holds the roots that sslmode=verify-ca checks.
+func refreshRoots(current, fresh *tls.Config) {
+	if current == nil {
+		return
+	}
+	current.RootCAs = fresh.RootCAs
+	current.VerifyPeerCertificate = fresh.VerifyPeerCertificate
 }
 
 func usesTLS(config *pgx.ConnConfig) bool {
