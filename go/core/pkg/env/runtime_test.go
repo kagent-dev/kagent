@@ -19,10 +19,12 @@ func TestPythonRuntimeMirrorsGoConstants(t *testing.T) {
 	t.Run("Given the Python runtime's copies of Go runtime constants, when the sources are read, assert that each copy equals its Go constant", func(t *testing.T) {
 		runtimeEnv := readPythonConstants(t, "_runtime_env.py")
 		taskStore := readPythonConstants(t, "a2a/_task_store.py")
+		a2a := readPythonConstants(t, "a2a/_consts.py")
 
 		require.Equal(t, RuntimeIdleTimeout.Name(), runtimeEnv.string(t, "IDLE_TIMEOUT_ENV"))
 		require.Equal(t, RuntimeDrainTimeout.Name(), runtimeEnv.string(t, "DRAIN_TIMEOUT_ENV"))
 		require.Equal(t, DefaultRuntimeDrainTimeout.Seconds(), runtimeEnv.float(t, "DEFAULT_DRAIN_TIMEOUT_SECONDS"))
+		require.Equal(t, apia2a.ToolResultImagesKey, a2a.string(t, "TOOL_RESULT_IMAGES_KEY"))
 		require.Equal(t, apia2a.RuntimeIdentityPath, taskStore.string(t, "_IDENTITY_PATH"))
 		require.Equal(t, apia2a.DispatchHeader, taskStore.string(t, "_DISPATCH_HEADER"))
 		require.Equal(t, apia2a.RuntimeDrainingReason, taskStore.string(t, "RUNTIME_DRAINING_REASON"))

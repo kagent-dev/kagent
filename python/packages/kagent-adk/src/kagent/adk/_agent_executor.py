@@ -56,6 +56,7 @@ from pydantic import BaseModel
 
 from ._bearer_token import bearer_token, extract_bearer_token
 from ._hitl import build_hitl_status_message, build_resume_hitl_message
+from ._mcp_images import ImageBudget, image_budget, to_a2a_part
 from ._mcp_toolset import is_anyio_cross_task_cancel_scope_error
 from ._request_headers import HEADERS_STATE_KEY
 from ._request_identity import public_context_id, request_user_id
@@ -245,10 +246,12 @@ class A2aAgentExecutor(AgentExecutor):
         # Resumed tasks (HITL cycles, follow-up messages) carry the previously
         # persisted total, so the usage total stays a task-lifetime sum.
         execution_state.usage.seed_from_task(context.current_task)
+        budget = ImageBudget.from_task(context.current_task)
         event_queue = _UsageStampingQueue(event_queue, execution_state.usage)
         task_id = context.task_id
         if task_id:
             self._running_usage[task_id] = execution_state.usage
+        budget_token = image_budget.set(budget)
         identity_token = public_context_id.set(context.context_id)
         user_token = None
         try:
@@ -265,6 +268,7 @@ class A2aAgentExecutor(AgentExecutor):
 
             upstream_config = UpstreamA2aAgentExecutorConfig(
                 a2a_part_converter=_convert_public_a2a_part_to_genai_part,
+                gen_ai_part_converter=to_a2a_part,
                 request_converter=self._convert_request,
                 execute_interceptors=[
                     ExecuteInterceptor(
@@ -303,6 +307,7 @@ class A2aAgentExecutor(AgentExecutor):
             logger.error("Error preparing A2A request: %s", error, exc_info=True)
             await self._publish_failed_status_event(context, event_queue, _friendly_error_message(str(error)))
         finally:
+            image_budget.reset(budget_token)
             public_context_id.reset(identity_token)
             if user_token is not None:
                 request_user_id.reset(user_token)
