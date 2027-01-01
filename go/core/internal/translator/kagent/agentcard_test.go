@@ -2,11 +2,9 @@ package kagent
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 
-	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -63,23 +61,24 @@ func TestAgentTemplateCardDeclaresHumanInTheLoop(t *testing.T) {
 	}
 }
 
-// TestAgentCardDeclaresUsage keeps the usage extension on the kagent card only:
-// the Codex and Claude harnesses share the managed card but do not emit usage.
+// TestAgentCardDeclaresUsage keeps the optional usage extension on the managed
+// card shared by the kagent, Codex and Claude harnesses, all of which emit it,
+// and declared once.
 func TestAgentCardDeclaresUsage(t *testing.T) {
-	template := &translator.TemplateConfiguration{
+	card := translator.ManagedAgentCard("pizza-agent", &translator.TemplateConfiguration{
 		Name: "pizza-agent", Namespace: "team-a", Source: &metav1.ObjectMeta{Name: "pizza-agent", Namespace: "team-a"},
+	})
+	var declared int
+	for _, extension := range card.Capabilities.Extensions {
+		if extension.URI == apia2a.UsageExtensionURI {
+			declared++
+			if extension.Required {
+				t.Fatal("the usage extension must be optional")
+			}
+		}
 	}
-	declares := func(card *a2atype.AgentCard) bool {
-		return slices.ContainsFunc(card.Capabilities.Extensions, func(extension a2atype.AgentExtension) bool {
-			return extension.URI == apia2a.UsageExtensionURI && !extension.Required
-		})
-	}
-
-	if !declares(agentCard("pizza-agent", template)) {
-		t.Fatal("kagent card does not declare the optional usage extension")
-	}
-	if declares(translator.ManagedAgentCard("pizza-agent", template)) {
-		t.Fatal("the shared managed card declares usage, which the Codex and Claude harnesses do not emit")
+	if declared != 1 {
+		t.Fatalf("extensions = %#v, want usage declared once", card.Capabilities.Extensions)
 	}
 }
 
