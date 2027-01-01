@@ -63,6 +63,8 @@ func TestSandboxToolsRegisteredAndValidateBeforeDispatch(t *testing.T) {
 		registered[tool["name"].(string)] = true
 		if tool["name"] == "read_sandbox_file" {
 			require.Nil(t, tool["outputSchema"])
+			schema := tool["inputSchema"].(map[string]any)
+			require.Contains(t, schema["properties"], "max_line_bytes")
 		}
 	}
 	for _, test := range []struct {
@@ -98,10 +100,10 @@ func encodePNG(t *testing.T, width, height int) []byte {
 	return b.Bytes()
 }
 
-func readFile(t *testing.T, data []byte, offset, limit int) []mcp.Content {
+func readFile(t *testing.T, data []byte, in sandboxReadInput) []mcp.Content {
 	t.Helper()
 	// Byte-at-a-time reads split lines and runes across reads.
-	content, err := readFileContent(iotest.OneByteReader(bytes.NewReader(data)), offset, limit)
+	content, err := readFileContent(iotest.OneByteReader(bytes.NewReader(data)), in)
 	require.NoError(t, err)
 	return content
 }
@@ -110,11 +112,11 @@ func TestReadFileContent(t *testing.T) {
 	small := encodePNG(t, 3, 2)
 	t.Run("read error", func(t *testing.T) {
 		failure := errors.New("guest unavailable")
-		_, err := readFileContent(io.MultiReader(strings.NewReader("alpha\n"), iotest.ErrReader(failure)), 1, 10)
+		_, err := readFileContent(io.MultiReader(strings.NewReader("alpha\n"), iotest.ErrReader(failure)), sandboxReadInput{})
 		require.ErrorIs(t, err, failure)
 	})
 	t.Run("image", func(t *testing.T) {
-		require.Equal(t, []mcp.Content{&mcp.ImageContent{Data: small, MIMEType: "image/png"}}, readFile(t, small, 1, 10))
+		require.Equal(t, []mcp.Content{&mcp.ImageContent{Data: small, MIMEType: "image/png"}}, readFile(t, small, sandboxReadInput{}))
 	})
 	lines := "alpha\nbéta\ngamma\ndelta"
 	for _, test := range []struct {
@@ -128,20 +130,45 @@ func TestReadFileContent(t *testing.T) {
 		{"first page", []byte(lines), 1, 2, "1\talpha\n2\tbéta\n(lines 1–2; continue with offset=3)"},
 		{"last page", []byte(lines), 3, 2, "3\tgamma\n4\tdelta\n"},
 		{"past the end", []byte(lines), 9, 2, "(the file has 4 lines)"},
-		{"long line", []byte(strings.Repeat("x", maxSandboxLineBytes+1) + "\nnext\n"), 1, 10,
-			"1\t" + strings.Repeat("x", maxSandboxLineBytes) + " [line cut]\n2\tnext\n"},
+		{"long line", []byte(strings.Repeat("x", defaultSandboxLineBytes+1) + "\nnext\n"), 1, 10,
+			"1\t" + strings.Repeat("x", defaultSandboxLineBytes) + " [line cut at 2000 bytes; retry with offset=1 and a larger max_line_bytes]\n2\tnext\n"},
 		{"text beyond the 1 MiB limit", []byte(strings.Repeat("line\n", sandboxToolBytes)), 1, 1, "1\tline\n(lines 1–1; continue with offset=2)"},
-		{"line that only fits", []byte(strings.Repeat("x", maxSandboxLineBytes) + "\nnext\n"), 1, 10,
-			"1\t" + strings.Repeat("x", maxSandboxLineBytes) + "\n2\tnext\n"},
+		{"line that only fits", []byte(strings.Repeat("x", defaultSandboxLineBytes) + "\nnext\n"), 1, 10,
+			"1\t" + strings.Repeat("x", defaultSandboxLineBytes) + "\n2\tnext\n"},
 		{"crlf line endings", []byte("alpha\r\nbeta\r\n"), 1, 10, "1\talpha\n2\tbeta\n"},
 		{"empty file", nil, 1, 10, "(the file has 0 lines)"},
 		{"binary", []byte{0x00, 0xff}, 1, 10, "binary file, application/octet-stream"},
 		{"binary beyond its first bytes", make([]byte, sandboxToolBytes+1), 1, 10, "binary file, application/octet-stream"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, textContent("%s", test.want), readFile(t, test.data, test.offset, test.limit))
+			require.Equal(t, textContent("%s", test.want), readFile(t, test.data, sandboxReadInput{Offset: test.offset, Limit: test.limit}))
 		})
 	}
+}
+
+func TestSandboxLineLimit(t *testing.T) {
+	t.Run("Given a cut JSON line, when the caller raises max_line_bytes, assert that the same line includes the final field", func(t *testing.T) {
+		line := `{"body":"` + strings.Repeat("x", 6000) + `","status":"blocked"}`
+		data := []byte("header\n" + line + "\nnext")
+		in := sandboxReadInput{Offset: 2, Limit: 1}
+		continuation := "\n(lines 2–2; continue with offset=3)"
+		want := textContent("2\t%s [line cut at 2000 bytes; retry with offset=2 and a larger max_line_bytes]%s", line[:2000], continuation)
+		require.Equal(t, want, readFile(t, data, in))
+
+		in.MaxLineBytes = 8192
+		require.Equal(t, textContent("2\t%s%s", line, continuation), readFile(t, data, in))
+	})
+	t.Run("Given a small byte limit, when reading text, assert that only longer lines are marked", func(t *testing.T) {
+		in := sandboxReadInput{MaxLineBytes: 3}
+		want := textContent("1\tabc\n2\tdef [line cut at 3 bytes; retry with offset=2 and a larger max_line_bytes]\n3\tend\n")
+		require.Equal(t, want, readFile(t, []byte("abc\r\ndefg\nend"), in))
+	})
+	t.Run("Given a line larger than a page, when requesting more than a page, assert that the cut is final", func(t *testing.T) {
+		prefix := strings.Repeat("x", maxSandboxPageBytes)
+		in := sandboxReadInput{MaxLineBytes: maxSandboxPageBytes + 1}
+		want := textContent("1\t%s [line cut at 32768 bytes; maximum reached]\n(lines 1–1; continue with offset=2)", prefix)
+		require.Equal(t, want, readFile(t, []byte(prefix+"x\nnext"), in))
+	})
 }
 
 // MCP discovery must apply the same scope as the CRUD API.

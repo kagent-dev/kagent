@@ -36,7 +36,7 @@ var sandboxImageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "
 
 const (
 	defaultSandboxReadLines = 2000
-	maxSandboxLineBytes     = 2000
+	defaultSandboxLineBytes = 2000
 )
 
 type sandboxInput struct {
@@ -117,10 +117,11 @@ type sandboxOutputsOutput struct {
 }
 
 type sandboxReadInput struct {
-	SandboxID string `json:"sandbox_id"`
-	Path      string `json:"path"`
-	Offset    int    `json:"offset,omitempty" jsonschema:"First line of a text file to read, from 1"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"Lines of a text file to read; defaults to 2000"`
+	SandboxID    string `json:"sandbox_id"`
+	Path         string `json:"path"`
+	Offset       int    `json:"offset,omitempty" jsonschema:"First line of a text file to read, from 1"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"Lines of a text file to read; defaults to 2000"`
+	MaxLineBytes int    `json:"max_line_bytes,omitempty" jsonschema:"Bytes to keep per text line; defaults to 2000 and caps at 32768"`
 }
 
 type sandboxWriteInput struct {
@@ -138,10 +139,13 @@ func textContent(format string, args ...any) []mcp.Content {
 	return []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, args...)}}
 }
 
-func readFileContent(r io.Reader, offset, limit int) ([]mcp.Content, error) {
-	// Line reads hold one more byte than a line keeps, to tell a cut line from
-	// one that only fits.
-	br := bufio.NewReaderSize(r, maxSandboxLineBytes+1)
+func readFileContent(r io.Reader, in sandboxReadInput) ([]mcp.Content, error) {
+	if in.MaxLineBytes <= 0 {
+		in.MaxLineBytes = defaultSandboxLineBytes
+	}
+	in.MaxLineBytes = min(in.MaxLineBytes, maxSandboxPageBytes)
+	// Keep room for MIME detection and the CRLF after an exact-fit line.
+	br := bufio.NewReaderSize(r, max(512, in.MaxLineBytes+2))
 	head, err := br.Peek(512)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -149,7 +153,7 @@ func readFileContent(r io.Reader, offset, limit int) ([]mcp.Content, error) {
 	mediaType := http.DetectContentType(head)
 	switch {
 	case strings.HasPrefix(mediaType, "text/"):
-		text, err := readLines(br, offset, limit)
+		text, err := readLines(br, max(in.Offset, 1), in.Limit, in.MaxLineBytes)
 		return textContent("%s", text), err
 	case !sandboxImageTypes[mediaType]:
 		return textContent("binary file, %s", mediaType), nil
@@ -164,11 +168,14 @@ func readFileContent(r io.Reader, offset, limit int) ([]mcp.Content, error) {
 	return []mcp.Content{&mcp.ImageContent{Data: data, MIMEType: mediaType}}, nil
 }
 
-func readLines(r *bufio.Reader, offset, limit int) (string, error) {
+func readLines(r *bufio.Reader, offset, limit, maxLineBytes int) (string, error) {
+	if limit <= 0 {
+		limit = defaultSandboxReadLines
+	}
 	var page []byte
 	n := 0
 	for {
-		line, cut, err := readLine(r)
+		line, cut, err := readLine(r, maxLineBytes)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -183,7 +190,11 @@ func readLines(r *bufio.Reader, offset, limit int) (string, error) {
 		}
 		page = fmt.Appendf(page, "%d\t%s", n, line)
 		if cut {
-			page = append(page, " [line cut]"...)
+			if maxLineBytes == maxSandboxPageBytes {
+				page = fmt.Appendf(page, " [line cut at %d bytes; maximum reached]", maxLineBytes)
+			} else {
+				page = fmt.Appendf(page, " [line cut at %d bytes; retry with offset=%d and a larger max_line_bytes]", maxLineBytes, n)
+			}
 		}
 		page = append(page, '\n')
 	}
@@ -193,12 +204,10 @@ func readLines(r *bufio.Reader, offset, limit int) (string, error) {
 	return strings.ToValidUTF8(string(page), "\uFFFD"), nil
 }
 
-func readLine(r *bufio.Reader) (line []byte, cut bool, err error) {
+func readLine(r *bufio.Reader, maxLineBytes int) (line []byte, cut bool, err error) {
 	line, more, err := r.ReadLine()
-	if len(line) > maxSandboxLineBytes {
-		line = line[:maxSandboxLineBytes]
-	}
-	line, cut = bytes.Clone(line), more
+	cut = more || len(line) > maxLineBytes
+	line = bytes.Clone(line[:min(len(line), maxLineBytes)])
 	for more && err == nil {
 		_, more, err = r.ReadLine()
 	}
@@ -354,11 +363,7 @@ func registerSandboxTools(server *mcp.Server, service *sandbox.Service, template
 		result.StdoutBase64, result.StderrBase64 = base64.StdEncoding.EncodeToString(stdout), base64.StdEncoding.EncodeToString(stderr)
 		return result, err
 	})
-	addSandboxToolContent(server, "read_sandbox_file", "Read a file. Text comes back as numbered lines from offset, up to limit lines or 32 KiB, with the offset to continue from. PNG, JPEG and GIF images up to 10 MiB come back as images you can see. Other files are described rather than returned. Paths are absolute or relative to /data/workspace.", func(ctx context.Context, in sandboxReadInput) ([]mcp.Content, error) {
-		limit := defaultSandboxReadLines
-		if in.Limit > 0 {
-			limit = in.Limit
-		}
+	addSandboxToolContent(server, "read_sandbox_file", "Read a file. Text comes back as numbered lines from offset, up to limit lines or 32 KiB, with the offset to continue from. Lines are cut at 2000 bytes by default. To reread a cut line, set offset to its line number and increase max_line_bytes (up to 32768). PNG, JPEG and GIF images up to 10 MiB come back as images you can see. Other files are described rather than returned. Paths are absolute or relative to /data/workspace.", func(ctx context.Context, in sandboxReadInput) ([]mcp.Content, error) {
 		file, sink := io.Pipe()
 		defer file.Close()
 		go func() {
@@ -367,7 +372,7 @@ func registerSandboxTools(server *mcp.Server, service *sandbox.Service, template
 				return err
 			}))
 		}()
-		return readFileContent(file, max(in.Offset, 1), limit)
+		return readFileContent(file, in)
 	})
 	addSandboxTool(server, "write_sandbox_file", "Replace a file with decoded base64 data, up to 1 MiB. Paths are absolute or relative to /data/workspace. Verify bytes_written; interrupted writes may leave partial files. There is no append or offset input.", func(ctx context.Context, in sandboxWriteInput) (sandboxWriteOutput, error) {
 		header := &guestpb.WriteFileRequest{Path: in.Path, Mode: in.Mode}
