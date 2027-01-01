@@ -140,7 +140,7 @@ Core components:
 - **CLI**: The CLI is a command-line tool that allows you to manage the agents and tools.
 
 <div align="center">
-  <img src="img/arch.png" alt="kagent" width="500">
+  <img src="../../img/arch.png" alt="kagent" width="500">
 </div>
 
 **Environment Differences:**
