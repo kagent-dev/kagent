@@ -3,7 +3,7 @@
  * `helm/kagent/templates/example-agents.yaml` and `harnesses.yaml`, so keep the two in step.
  */
 import type { AgentResource } from "@/api/domain/agents";
-import type { AgentTemplateResource, ToolBinding } from "@/api/domain/agentTemplates";
+import type { AgentTemplateResource, ObjectReference, ToolBinding } from "@/api/domain/agentTemplates";
 import type { HarnessResource } from "@/api/domain/harnesses";
 import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
 import { emptyHarnessDraft, harnessSpecFromDraft } from "@/components/harness-form/harnessDraft";
@@ -18,6 +18,39 @@ export const harnessSnapshotLocation = () => env("HARNESS_SNAPSHOT_LOCATION");
 /** The chart's default model (the Model step's preselection) and kagent harness. */
 export const DEFAULT_MODEL_CONFIG = "default-model-config";
 export const QUICKSTART_HARNESS = "kagent-default";
+
+const MODEL_CONFIG_GROUP_KIND = "ModelConfig.api.kagent.dev";
+
+/** `Kind.group` of a model reference, defaulted as the controller defaults it. */
+function modelGroupKind({ group, kind }: ObjectReference): string {
+  return `${kind || "ModelConfig"}.${group ?? "api.kagent.dev"}`;
+}
+
+/**
+ * How the Model step names a model, in its list and in the `?model=` URL parameter: the
+ * name for a ModelConfig, else `Kind.group/name` as kubectl writes it. A `models.list`
+ * override can list models of another kind, and two kinds can share a name.
+ */
+export function modelKey(ref: ObjectReference): string {
+  const groupKind = modelGroupKind(ref);
+  return groupKind === MODEL_CONFIG_GROUP_KIND ? ref.name : `${groupKind}/${ref.name}`;
+}
+
+/** The reference a template saves for a `modelKey`. A ModelConfig is the bare name. */
+export function modelReference(key: string): ObjectReference {
+  const slash = key.lastIndexOf("/");
+  if (slash < 0) return { name: key };
+  const groupKind = key.slice(0, slash);
+  const dot = groupKind.indexOf(".");
+  const name = key.slice(slash + 1);
+  return dot < 0 ? { kind: groupKind, name } : { group: groupKind.slice(dot + 1), kind: groupKind.slice(0, dot), name };
+}
+
+/** Whether a template's model reference points at the model `key` names in `namespace`. */
+export function usesModel(ref: ObjectReference | undefined, key: string, namespace = quickstartNamespace()): boolean {
+  if (!ref) return false;
+  return (ref.namespace || namespace) === namespace && modelKey(ref) === key;
+}
 
 /**
  * Turns on the chart's examples for this release, at its installed chart version when known.
@@ -179,7 +212,7 @@ function toolBindings(read: string[], write: string[]): ToolBinding[] {
   ];
 }
 
-/** A specialist's template on `model`, or undefined when there is no catalog or it lacks the skill. */
+/** A specialist's template on `model` (a `modelKey`), or undefined when there is no catalog or it lacks the skill. */
 export function specialistTemplate(
   specialist: Specialist,
   catalog: BuiltinSkillsCatalog | undefined,
@@ -192,7 +225,7 @@ export function specialistTemplate(
     metadata: { name: templateName(specialist), namespace },
     spec: {
       description: specialist.description,
-      modelConfig: { name: model },
+      modelConfig: modelReference(model),
       promptTemplate: { dataSources: [{ name: "kagent-builtin-prompts", alias: "builtin" }] },
       systemPrompt: specialist.systemPrompt,
       tools: toolBindings(specialist.read, specialist.write),
@@ -217,7 +250,7 @@ export function platformTemplate(
     metadata: { name: PLATFORM_AGENT, namespace },
     spec: {
       description: `Platform assistant: sends ${listTopics(specialists.map((entry) => entry.topic))} questions to a specialist.`,
-      modelConfig: { name: model },
+      modelConfig: modelReference(model),
       systemPrompt:
         "You help users run and troubleshoot the Kubernetes cluster where kagent\nruns. You do not call cluster tools yourself. Send each task to the\nspecialist that owns it, and pass along what the user asked. If a task\nspans several areas, call each specialist in turn and combine the answers.\n",
       tools: specialists.map((entry) => ({

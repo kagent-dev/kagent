@@ -2,7 +2,6 @@ import {
   apiClient,
   parseRef,
   templateRefName,
-  toRef,
   useAgentsAcrossNamespaces,
   useAgentTemplates,
   useHarnesses,
@@ -83,6 +82,8 @@ import {
   isPending,
   isPresent,
   itemStatus,
+  modelKey,
+  modelReference,
   PLATFORM_AGENT,
   platformTemplate,
   QUICKSTART_HARNESS,
@@ -96,6 +97,7 @@ import {
   templateName,
   toolServer,
   unavailableReason,
+  usesModel,
   type CreateOutcome,
 } from "./quickstartExamples";
 
@@ -218,38 +220,43 @@ export function QuickstartPage() {
   // A list the caller may not read falls back to the chart's model and leaves the check to the controller.
   const modelsDenied = isPermissionDenied(models.error);
   const modelsFailed = models.error && !modelsDenied ? models.error : undefined;
-  const modelNames = (models.data ?? []).map((row) => parseRef(row.ref)).filter((ref) => ref.namespace === NS).map((ref) => ref.name);
-  const modelSpec = (name: string) => (models.data ?? []).find((row) => row.ref === toRef(NS, name))?.spec.model;
+  // Each model by its `modelKey`, so a model of another kind is never taken for a same-name ModelConfig.
+  const modelRows = (models.data ?? []).flatMap((row) => {
+    const { namespace, name } = parseRef(row.ref);
+    return namespace === NS ? [{ key: modelKey({ group: row.group, kind: row.kind, name }), spec: row.spec }] : [];
+  });
+  const modelKeys = modelRows.map((row) => row.key);
+  const modelSpec = (key: string) => modelRows.find((row) => row.key === key)?.spec.model;
   const modelItems: Item[] = customModels.map((name) => ({
     id: `model:${name}`,
     step: "model",
     title: name,
     description: modelSpec(name) ?? CREATED_HERE,
-    status: itemStatus(outcomes[`model:${name}`], modelNames.includes(name)),
+    status: itemStatus(outcomes[`model:${name}`], modelKeys.includes(name)),
     create: async () => {},
   }));
-  const existingModelItems: Item[] = modelNames.map((name) => ({
-    id: `model-existing:${name}`,
+  const existingModelItems: Item[] = modelKeys.map((key) => ({
+    id: `model-existing:${key}`,
     step: "model",
-    title: name,
-    description: modelSpec(name) ?? "",
+    title: key,
+    description: modelSpec(key) ?? "",
     status: { kind: "exists" },
     create: async () => {},
   }));
   // A model named in the URL counts once the list or this step's create confirms it, or if the list can't be read.
   const urlModel = params.get("model") ?? undefined;
   const pickedModel = urlModel
-    && (modelsDenied || modelNames.includes(urlModel) || modelItems.some((entry) => entry.title === urlModel && isPresent(entry.status)))
+    && (modelsDenied || modelKeys.includes(urlModel) || modelItems.some((entry) => entry.title === urlModel && isPresent(entry.status)))
     ? urlModel
     : undefined;
   const model = pickedModel
-    ?? (modelsDenied || modelNames.includes(DEFAULT_MODEL_CONFIG) ? DEFAULT_MODEL_CONFIG : modelNames[0]);
+    ?? (modelsDenied || modelKeys.includes(DEFAULT_MODEL_CONFIG) ? DEFAULT_MODEL_CONFIG : modelKeys[0]);
   const modelChosen = model !== undefined && !modelsFailed;
   // Templates the wizard would make that are already there on another model; it does not edit them.
   const otherModelTemplates = (templates.data ?? []).filter(
     (row) =>
       (row.name === PLATFORM_AGENT || SPECIALISTS.some((entry) => templateName(entry) === row.name))
-      && row.modelConfigRef !== toRef(NS, model ?? ""),
+      && !usesModel(row.resource.spec.modelConfig, model ?? "", NS),
   );
 
   async function createModel(payload: CreateModelConfigRequest) {
@@ -443,7 +450,7 @@ export function QuickstartPage() {
   ];
   const current = steps[step] as (typeof steps)[number] | undefined;
   const harnessSource = sources.harness ?? (harnessRows.length > 0 ? "existing" : "new");
-  const modelSource = sources.model ?? (modelNames.length > 0 ? "existing" : "new");
+  const modelSource = sources.model ?? (modelKeys.length > 0 ? "existing" : "new");
   const shownHarnessKind = presetOffered ? (harnessKind ?? "preset") : "custom";
   // Fixed once the lists load, so a create in New does not move the reader to Existing.
   if (loaded && (sources.harness === undefined || sources.model === undefined)) {
@@ -662,7 +669,7 @@ export function QuickstartPage() {
         It starts on <code>{model ?? DEFAULT_MODEL_CONFIG}</code>, the model from the Model step.
       </Text>
       <AgentTemplateCreateForm
-        initial={{ ...emptyDraft(NS), modelConfig: model ? { name: model } : undefined }}
+        initial={{ ...emptyDraft(NS), modelConfig: model ? modelReference(model) : undefined }}
         namespaceLocked
         onCreated={({ name }) => {
           setCustomTemplates((previous) => prepend(previous, name));
@@ -841,7 +848,7 @@ export function QuickstartPage() {
                   value={modelSource}
                   onChange={(source) => setSources((previous) => ({ ...previous, model: source }))}
                   // Denied, Existing stays open to say why it has nothing to list.
-                  hasExisting={modelNames.length > 0 || modelsDenied}
+                  hasExisting={modelKeys.length > 0 || modelsDenied}
                   existing={modelsDenied ? (
                     <Alert
                       type="info"
@@ -872,7 +879,7 @@ export function QuickstartPage() {
                       />
                       {modelItems.length > 0 ? (
                         <ItemList items={modelItems} select={pickModel("New model")} busy={rowBusy} />
-                      ) : modelNames.length === 0 && !modelsDenied ? (
+                      ) : modelKeys.length === 0 && !modelsDenied ? (
                         <Alert type="info" showIcon data-testid="quickstart-no-models" title="There are no models yet. Create one to continue." />
                       ) : null}
                     </>
@@ -962,7 +969,7 @@ export function QuickstartPage() {
               <Summary
                 rows={[
                   ["Harness", resourceIcons.harness, harnessPresent ? [{ name: harness, to: buildPath(paths.harness, { namespace: NS, name: harness }) }] : []],
-                  ...(model ? [["Model", resourceIcons.model, [{ name: model, to: buildPath(paths.modelDetail, { namespace: NS, name: model }) }]] as SummaryRow] : []),
+                  ...(model ? [["Model", resourceIcons.model, [{ name: model, to: buildPath(paths.modelDetail, { namespace: NS, name: modelReference(model).name }) }]] as SummaryRow] : []),
                   ["Templates", resourceIcons.template, summaryTemplates.map((name) => ({ name, to: buildPath(paths.agentTemplateDetail, { namespace: NS, name }) }))],
                 ]}
               />
