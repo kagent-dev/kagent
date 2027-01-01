@@ -78,7 +78,7 @@ keeps it while the task is `input-required` or `auth-required`, then calls eithe
 another pending handle for sequential questions.
 
 An MCP server's URL mode elicitation, such as a sign-in link, is a
-`runtime.URLElicitationRequest`. The executor parks it as `input-required` with
+`runtime.URLElicitationRequest`. The executor parks it as `auth-required` with
 a `url_elicitation_request` payload of the HITL extension. The native process
 exits before the pause, and its continuation survives suspension. Approvals and
 user questions use `input-required`. The client answers with a

@@ -103,7 +103,7 @@ Every root MCP call uses Codex's native tool-approval callback before execution.
 The harness checkpoints the call and exits App Server. Calls without
 `requireApproval` proceed automatically through this boundary. The harness-owned
 MCP client can then retain a server's URL elicitation before returning
-`input-required` with the kagent HITL extension's `url_elicitation_request`.
+`auth-required` with the kagent HITL extension's `url_elicitation_request`.
 After `accept` it retries the saved operation; after `decline` or `cancel` it
 supplies an error result without retrying. Native URL callbacks are declined
 because they omit the continuation needed for durable resumption.

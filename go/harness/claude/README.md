@@ -91,7 +91,7 @@ describes the transcript-based continuation.
 The harness-owned MCP client advertises URL elicitation without form support.
 An MCP `input_required` result saves the tool, arguments, `requestState` and
 correlated `inputResponses` in private durable storage. The executor publishes
-`input-required` with the kagent HITL extension's `url_elicitation_request`.
+`auth-required` with the kagent HITL extension's `url_elicitation_request`.
 After `accept`, the client retries that operation with its server continuation.
 After `decline` or `cancel`, no retry runs. The saved result resumes the original
 native call without a new prompt. Native `Elicitation` callbacks are declined
