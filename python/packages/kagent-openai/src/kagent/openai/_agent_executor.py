@@ -31,7 +31,7 @@ from a2a.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
 )
-from agents import SQLiteSession
+from agents import RunConfig, SQLiteSession
 from agents.agent import Agent
 from agents.run import Runner
 from kagent.core.a2a import now_timestamp
@@ -109,6 +109,7 @@ class OpenAIAgentExecutor(AgentExecutor):
                 user_input,
                 session=session,
                 context=session_context,
+                run_config=RunConfig(workflow_name=agent.name),
             )
 
             # Process streaming events
