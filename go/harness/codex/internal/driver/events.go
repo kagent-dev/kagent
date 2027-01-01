@@ -28,6 +28,10 @@ type eventTranslator struct {
 	seenTotals map[string]codexUsage
 	// spawnedBy maps a subagent thread to the spawnAgent call that started it.
 	spawnedBy map[string]string
+	// Only direct, verified Shared children can publish a wait outcome.
+	lookupBinding  func(child string) bindingLookup
+	delegations    map[string]sharedSpawn
+	spawnReceivers map[string]string // original receiver of each spawn call ID
 	// retries counts each thread's retries of its open model call.
 	retries map[string]int
 	// completed is set when the turn finished before a cancel took effect, so no call is open.
@@ -59,6 +63,7 @@ type activeTool struct {
 	parentToolID    string
 	arguments       any
 	approvalMatched bool
+	waitTargets     []string
 }
 
 func (t *eventTranslator) translate(message rpcMessage, sink runtime.EventSink) (runtime.Outcome, bool, error) {
@@ -317,6 +322,9 @@ func (t *eventTranslator) translateItem(completed bool, raw json.RawMessage, thr
 		Prompt            string   `json:"prompt"`
 		Status            string   `json:"status"`
 		ReceiverThreadIDs []string `json:"receiverThreadIds"`
+		SenderThreadID    string   `json:"senderThreadId"`
+
+		AgentsStates map[string]agentState `json:"agentsStates"`
 	}
 	if err := json.Unmarshal(raw, &item); err != nil {
 		return fmt.Errorf("decode Codex thread item: %w", err)
@@ -370,7 +378,10 @@ func (t *eventTranslator) translateItem(completed bool, raw json.RawMessage, thr
 				return err
 			}
 		}
-		t.tools[item.ID] = activeTool{name: name, tool: item.Tool, server: mcpServer, thread: thread, parentToolID: parentToolID, arguments: item.Arguments}
+		t.tools[item.ID] = activeTool{
+			name: name, tool: item.Tool, server: mcpServer, thread: thread, parentToolID: parentToolID,
+			arguments: item.Arguments, waitTargets: item.ReceiverThreadIDs,
+		}
 		// A tool ends the open call of its own thread only.
 		if call, open := t.modelCalls[thread]; open && call.end.IsZero() {
 			t.modelCalls[thread] = callTime{start: call.start, end: t.now()}
@@ -385,6 +396,25 @@ func (t *eventTranslator) translateItem(completed bool, raw json.RawMessage, thr
 	}
 	if started.name != name {
 		return fmt.Errorf("codex tool item %q changed name from %q to %q", item.ID, started.name, name)
+	}
+	if item.Type == "collabAgentToolCall" && thread == t.threadID && item.SenderThreadID == thread && started.tool == item.Tool {
+		switch item.Tool {
+		case "spawnAgent":
+			if item.Status == "completed" && len(item.ReceiverThreadIDs) == 1 {
+				t.recordSpawn(item.ID, item.ReceiverThreadIDs[0])
+			}
+		case "sendInput", "resumeAgent", "followupTask":
+			// A subsequent turn on the same thread is a different request.
+			for _, child := range item.ReceiverThreadIDs {
+				if _, seen := t.delegations[child]; seen {
+					t.delegations[child] = sharedSpawn{}
+				}
+			}
+		case "wait":
+			if outcomes := t.waitOutcomes(started.waitTargets, item.ReceiverThreadIDs, item.AgentsStates); len(outcomes) > 0 {
+				result["delegations"] = outcomes
+			}
+		}
 	}
 	delete(t.tools, item.ID)
 	status := runtime.ToolRan
@@ -476,21 +506,25 @@ func (t *eventTranslator) rejectBufferedPostTerminalActivity(frames <-chan rpcFr
 	}
 }
 
+const (
+	maxToolPayload   = 16 << 10
+	oversizedPayload = "payload exceeded 16384 bytes"
+)
+
 func boundValue(value any) any {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return map[string]any{"omitted": "unencodable payload"}
 	}
-	if len(raw) <= 16<<10 {
+	if len(raw) <= maxToolPayload {
 		return value
 	}
-	return map[string]any{"omitted": "payload exceeded 16384 bytes"}
+	return map[string]any{"omitted": oversizedPayload}
 }
 
 func bounded(value string) string {
-	const limit = 16 << 10
-	if len(value) <= limit {
+	if len(value) <= maxToolPayload {
 		return value
 	}
-	return value[:limit] + "…"
+	return value[:maxToolPayload] + "…"
 }

@@ -43,6 +43,9 @@ type rpcClient struct {
 	writeMu  sync.Mutex
 	frames   chan rpcFrame
 	readDone chan struct{}
+	// During a turn, thread/read replies take a separate path so a lookup
+	// cannot consume another notification, approval request or interrupt.
+	threadReads sync.Map // request ID -> func(rpcMessage)
 }
 
 func newRPCClient(writer io.WriteCloser, reader io.Reader, maxFrameBytes int) *rpcClient {
@@ -76,6 +79,12 @@ func (c *rpcClient) read(reader io.Reader, max int) {
 			if message.JSONRPC != "" && message.JSONRPC != "2.0" {
 				c.frames <- rpcFrame{err: fmt.Errorf("unsupported Codex JSON-RPC version %q", message.JSONRPC)}
 				return
+			}
+			if message.Method == "" && bytes.HasPrefix(message.ID, []byte(`"thread-read-`)) {
+				if reply, ok := c.threadReads.LoadAndDelete(string(message.ID)); ok {
+					reply.(func(rpcMessage))(message)
+				}
+				continue // A canceled or expired lookup has no receiver.
 			}
 			c.frames <- rpcFrame{message: message}
 		}
