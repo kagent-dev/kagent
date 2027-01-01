@@ -795,8 +795,16 @@ test("agents: the page shows the agent's structure, and templates used as tools 
     await expect(allAsk.getByTestId("structure-tool-row-all").getByTestId("structure-tool-approval")).toBeVisible();
   });
 
-  await test.step("3. an agent template used as a tool says when it is called, and expands to its parts", async () => {
+  await test.step("3. an unreadable template warns in its own row and its sibling still expands", async () => {
     await expect(structure.getByTestId("structure-subagents")).toContainText("Agent templates as tools");
+    const missing = structure.getByTestId("structure-subagent-reviewer");
+    const warning = missing.getByTestId("structure-subagent-error");
+    await expect(warning).toHaveCount(0);
+    await missing.getByTestId("structure-subagent-reviewer-toggle").click();
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Could not read this agent template");
+    await expect(warning).toContainText("kagent/retired-reviewer");
+
     const noteTaker = structure.getByTestId("structure-subagent-note-taker");
     await expect(noteTaker.getByTestId("structure-subagent-note-taker-when")).toHaveText(
       "When to call it: Writes up what was decided.",
@@ -808,6 +816,8 @@ test("agents: the page shows the agent's structure, and templates used as tools 
     );
     await noteTaker.getByTestId("structure-subagent-note-taker-toggle").click();
     await expect(noteTaker.getByTestId("structure-model").first()).toContainText("kagent/default-model-config");
+    await expect(noteTaker.getByTestId("structure-subagent-error")).toHaveCount(0);
+    await expect(warning).toBeVisible();
   });
 
   await test.step("4. only one level is shown: the nested template lists no templates as tools", async () => {
