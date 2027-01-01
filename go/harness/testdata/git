@@ -1,0 +1,13 @@
+#!/bin/sh
+# Supply a checkout with distinct ancestors for a working directory and its target.
+set -eu
+commit=0123456789abcdef0123456789abcdef01234567
+case " $* " in
+  *" ls-remote "*) printf '%s\trefs/heads/main\n' "$commit" ;;
+  *" checkout "*)
+    mkdir -p web app/src
+    chmod 755 . app/src
+    ln -s ../app/src web/current
+    ;;
+  *" rev-parse HEAD "*) echo "$commit" ;;
+esac

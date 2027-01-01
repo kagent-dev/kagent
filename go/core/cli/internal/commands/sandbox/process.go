@@ -78,7 +78,7 @@ func newExecCmd() *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().StringVar(&cwd, "cwd", "/data/workspace", "Working directory inside the sandbox")
+	cmd.Flags().StringVar(&cwd, "cwd", "", "Override the sandbox's starting directory (defaults to the template's workingDir or /data/workspace)")
 	cmd.Flags().StringToStringVar(&env, "env", nil, "Process environment (KEY=VALUE)")
 	cmd.Flags().BoolVar(&wait, "wait", true, "Wait for completion and return the process exit code")
 	return cmd

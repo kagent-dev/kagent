@@ -15,13 +15,19 @@ Sessions do not run this guest.
 - The daemon runs as UID/GID `65532:65532` and starts no agent runtime.
 - Port `80` serves both HTTP `GET /readyz` and plaintext HTTP/2 gRPC.
 - The upstream `ProcessService` and `FileSystemService` protocols are unchanged.
-- The default process working directory and file API root are `/data/workspace`.
+- Processes default to `/data/workspace` or the template's `workspace.workingDir`
+  below it. The file API stays rooted at `/data/workspace` for all checkouts.
 - Process output is spooled under `/data/guest-logs`.
 - Both directories must be writable by the runtime user when mounting `/data`.
 - Flags `--listen`, `--workspace`, and `--log-dir` override these defaults.
 - JSON logs go to stderr; `--log-level` selects debug, info (default), warn, or error.
 - SIGINT/SIGTERM stop serving and disconnect active RPCs, including output
   observers, before cleaning up the guest services and exiting.
+
+The upstream guest uses one directory for both services. Kagent disables its
+automatic file service registration and registers the same upstream service
+with the complete workspace as its root. Separate upstream settings for the
+process directory and file root would remove this step.
 
 The guest is a private runtime endpoint, with no caller authentication or resource
 ownership enforcement. The kagent sandbox service authorizes and admits

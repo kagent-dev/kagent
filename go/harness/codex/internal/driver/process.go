@@ -27,6 +27,7 @@ type ProcessConfig struct {
 	ExpectedVersion      string
 	StrictVersion        bool
 	Workspace            string
+	WorkspaceRoot        string
 	Model                string
 	Provider             string
 	DeveloperInstruction string
@@ -111,7 +112,7 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, tool *toolCo
 	if strings.TrimSpace(turn.Prompt) == "" && tool == nil {
 		return runtime.Outcome{}, fmt.Errorf("codex prompt is required")
 	}
-	if err := rejectWorkspaceConfig(d.config.Workspace); err != nil {
+	if err := rejectWorkspaceConfig(d.config.Workspace, d.config.WorkspaceRoot); err != nil {
 		return runtime.Outcome{}, err
 	}
 	executable, err := exec.LookPath(d.config.Executable)
@@ -470,19 +471,44 @@ func (d *ProcessDriver) stopSession(session *processSession, sink runtime.ModelC
 	})
 }
 
-func rejectWorkspaceConfig(workspace string) error {
-	path := filepath.Join(workspace, ".codex", "config.toml")
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil
+func rejectWorkspaceConfig(directory, root string) error {
+	if root == "" {
+		root = directory
 	}
+	// A working directory link can put a different set of ancestors in scope.
+	resolved, err := filepath.EvalSymlinks(directory)
 	if err != nil {
-		return fmt.Errorf("inspect workspace Codex configuration: %w", err)
+		return fmt.Errorf("resolve Codex working directory: %w", err)
 	}
-	if info != nil {
-		return fmt.Errorf("workspace Codex configuration %q is not allowed", path)
+	if resolved != directory {
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return fmt.Errorf("resolve Codex workspace root: %w", err)
+		}
+		if err := rejectConfigInParents(resolved, resolvedRoot); err != nil {
+			return err
+		}
 	}
-	return nil
+	return rejectConfigInParents(directory, root)
+}
+
+func rejectConfigInParents(directory, root string) error {
+	relative, err := filepath.Rel(root, directory)
+	if err != nil || !filepath.IsLocal(relative) {
+		return fmt.Errorf("Codex working directory %q leaves the workspace", directory)
+	}
+	for {
+		path := filepath.Join(root, relative, ".codex", "config.toml")
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("workspace Codex configuration %q is not allowed", path)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect workspace Codex configuration: %w", err)
+		}
+		if relative == "." {
+			return nil
+		}
+		relative = filepath.Dir(relative)
+	}
 }
 
 func (d *ProcessDriver) protocolError(err error, stderr *utils.BoundedBuffer) error {

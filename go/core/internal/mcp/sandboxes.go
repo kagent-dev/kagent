@@ -303,7 +303,7 @@ func registerSandboxTools(server *mcp.Server, service *sandbox.Service, template
 			return summarizeSandbox(value), nil
 		})
 	}
-	addSandboxTool(server, "start_sandbox_process", "Start once and retain process_id. This returns before completion; use get_sandbox_process and read_sandbox_outputs next. cwd defaults to /data/workspace; command is argv, not shell text. Retrying an uncertain start may execute the command twice.", func(ctx context.Context, in sandboxStartInput) (sandboxStartOutput, error) {
+	addSandboxTool(server, "start_sandbox_process", "Start once and retain process_id. This returns before completion. Use get_sandbox_process and read_sandbox_outputs next. Omit cwd to use the template's workingDir or /data/workspace by default. Pass command as an argv array. Retrying an uncertain start may execute the command twice.", func(ctx context.Context, in sandboxStartInput) (sandboxStartOutput, error) {
 		request := &guestpb.StartProcessRequest{Command: in.Command, Cwd: in.CWD, Env: in.Env}
 		result, err := service.StartProcess(ctx, in.SandboxID, request)
 		return sandboxStartOutput{ProcessID: result.GetProcessId()}, err

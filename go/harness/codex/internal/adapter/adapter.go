@@ -41,6 +41,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	if !filepath.IsAbs(input.Workspace) || !filepath.IsAbs(input.DurableDir) {
 		return nil, fmt.Errorf("workspace and durable directories must be absolute paths")
 	}
+	workspaceRoot := input.Workspace
 	codexHome := filepath.Join(input.DurableDir, "codex")
 	if cfg.Workspace != nil && filepath.Clean(input.Workspace) != workspace.Path(input.DurableDir) {
 		return nil, fmt.Errorf("repository workspace must be under the durable directory")
@@ -48,8 +49,15 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	if err := workspace.Initialize(ctx, input.DurableDir, cfg.Workspace); err != nil {
 		return nil, err
 	}
+	if cfg.Workspace != nil {
+		input.Workspace, err = workspace.ResolveWorkingDirectory(input.DurableDir, cfg.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		cfg.DeveloperInstruction = workspace.WithLayout(cfg.DeveloperInstruction, input.DurableDir, input.Workspace, cfg.Workspace)
+	}
 	skillsRoot := config.SkillsRoot(input.DurableDir)
-	for _, directory := range []string{input.Workspace, codexHome, filepath.Join(codexHome, "agents"), skillsRoot} {
+	for _, directory := range []string{workspaceRoot, codexHome, filepath.Join(codexHome, "agents"), skillsRoot} {
 		if err := utils.EnsurePrivateDir(directory); err != nil {
 			return nil, fmt.Errorf("prepare Codex directory %q: %w", directory, err)
 		}
@@ -105,7 +113,7 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 	}
 	return driver.NewProcessDriver(driver.ProcessConfig{
 		Executable: cfg.CodexExecutable, ExpectedVersion: cfg.ExpectedCodexVersion, StrictVersion: cfg.StrictVersion,
-		Workspace: input.Workspace, Model: cfg.Model, Provider: nativeProviderName(cfg.Provider.Name),
+		Workspace: input.Workspace, WorkspaceRoot: workspaceRoot, Model: cfg.Model, Provider: nativeProviderName(cfg.Provider.Name),
 		DeveloperInstruction: cfg.DeveloperInstruction, Environment: environment,
 		MaxFrameBytes: cfg.MaxFrameBytes, MaxStderrBytes: cfg.MaxStderrBytes, InterruptGrace: cfg.InterruptGrace(),
 		ApprovalServers: approvalServers,

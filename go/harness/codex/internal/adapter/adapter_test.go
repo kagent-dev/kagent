@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/stretchr/testify/require"
 
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/harness/codex/config"
+	"github.com/kagent-dev/kagent/go/harness/runtime"
 	"github.com/kagent-dev/kagent/go/pkg/tracing"
 )
 
@@ -382,5 +385,58 @@ func TestNativeEnvironmentDropsCompressionCodexCannotLoad(t *testing.T) {
 		return strings.HasPrefix(variable, "OTEL_RESOURCE_ATTRIBUTES=") && strings.Contains(variable, "gen_ai.main_agent.name=demo-codex")
 	}) {
 		t.Fatalf("environment = %v, want CODEX_HOME and the compiled identity", got)
+	}
+}
+
+func TestWorkspaceLink(t *testing.T) {
+	git, err := filepath.Abs("../../../testdata")
+	require.NoError(t, err)
+	t.Setenv("PATH", git+":/bin:/usr/bin")
+	data := t.TempDir()
+	root := filepath.Join(data, "workspace")
+	cfg := config.Production("codex-test", "help")
+	cfg.Provider.Name = "openai"
+	cfg.Workspace = &configv1.GitWorkspaceConfig{Url: "https://git.example/repo", Ref: "main", WorkingDir: "web/current"}
+	cfg.CodexExecutable = filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+set -eu
+[ . -ef "$TARGET" ]
+read -r init
+sed -n '1p' "$REPLIES"
+read -r ready
+read -r thread
+sed -n '2p' "$REPLIES"
+read -r turn
+sed -n '3,$p' "$REPLIES"
+`
+	require.NoError(t, os.WriteFile(cfg.CodexExecutable, []byte(script), 0o700))
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	target := filepath.Join(root, "app/src")
+	replies, err := filepath.Abs("../../testdata/app-server-success.jsonl")
+	require.NoError(t, err)
+	runner, err := New(t.Context(), Input{ConfigJSON: raw, Workspace: root, DurableDir: data, Environment: []string{"TARGET=" + target, "REPLIES=" + replies}})
+	require.NoError(t, err)
+	turn := runtime.Turn{Prompt: "hello"}
+	sink := &instructionSink{}
+	_, err = runner.Run(t.Context(), turn, sink)
+	require.NoError(t, err)
+	require.Equal(t, "hello", sink.reply.String())
+	for path, mode := range map[string]os.FileMode{root: 0o700, target: 0o755} {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, mode, info.Mode().Perm(), path)
+	}
+	for _, parent := range []string{"web", "app"} {
+		t.Run("Given project config in "+parent+", when Codex starts a turn through the link, assert that it rejects the config", func(t *testing.T) {
+			dir := filepath.Join(root, parent, ".codex")
+			require.NoError(t, os.Mkdir(dir, 0o755))
+			path := filepath.Join(dir, "config.toml")
+			require.NoError(t, os.WriteFile(path, []byte("model = 'other'"), 0o600))
+			t.Cleanup(func() { require.NoError(t, os.Remove(path)) })
+			_, err := runner.Run(t.Context(), turn, &instructionSink{})
+			require.ErrorContains(t, err, "workspace Codex configuration")
+			require.ErrorContains(t, err, parent+"/.codex/config.toml")
+		})
 	}
 }

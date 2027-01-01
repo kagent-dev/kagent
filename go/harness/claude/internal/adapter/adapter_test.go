@@ -10,7 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kagent-dev/kagent/go/api/agentplugin"
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	"github.com/kagent-dev/kagent/go/core/pkg/env"
 	"github.com/kagent-dev/kagent/go/harness/claude/config"
 	"github.com/kagent-dev/kagent/go/harness/runtime"
@@ -353,5 +356,34 @@ func TestLargeSystemPromptIsDeliveredThroughFile(t *testing.T) {
 	}
 	if slices.Contains(args, prompt) || slices.Contains(args, "--append-system-prompt") {
 		t.Fatal("system prompt is still passed inline")
+	}
+}
+
+func TestWorkspacePermissions(t *testing.T) {
+	git, err := filepath.Abs("../../../testdata")
+	require.NoError(t, err)
+	t.Setenv("PATH", git+":/bin:/usr/bin")
+	for _, directory := range []string{"app/src", "web/current"} {
+		t.Run("Given "+strings.ReplaceAll(directory, "/", "_")+" as working directory, when Claude starts, assert that only the workspace root is private", func(t *testing.T) {
+			data := t.TempDir()
+			root := filepath.Join(data, "workspace")
+			cfg := config.Production("claude-test", "help")
+			cfg.Workspace = &configv1.GitWorkspaceConfig{Url: "https://git.example/repo", Ref: "main", WorkingDir: directory}
+			cfg.ClaudeExecutable = filepath.Join(t.TempDir(), "claude")
+			script := "#!/bin/sh\n[ . -ef \"$TARGET\" ] || exit 1\necho " + config.PinnedClaudeVersion + "\n"
+			require.NoError(t, os.WriteFile(cfg.ClaudeExecutable, []byte(script), 0o700))
+			raw, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			target := filepath.Join(root, "app/src")
+			runner, err := New(t.Context(), Input{ConfigJSON: raw, Workspace: root, DurableDir: data, EphemeralDir: t.TempDir(), Environment: []string{"TARGET=" + target}})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = runner.Close() })
+			require.NoError(t, runner.Validate(t.Context()))
+			for path, mode := range map[string]os.FileMode{root: 0o700, target: 0o755} {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, mode, info.Mode().Perm(), path)
+			}
+		})
 	}
 }
