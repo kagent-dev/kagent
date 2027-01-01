@@ -7,12 +7,13 @@ userinfo endpoint.
 
 Browser sign-in and controller authentication are separate boundaries. Set
 `config.server.auth.mode: trusted-proxy` alongside oauth2-proxy to activate both.
-The shipped [controller entrypoint](../../go/core/cmd/controller/main.go) reads
+The shipped controller entrypoint, [app.Main](../../go/core/pkg/app/main.go), reads
 `server.auth.mode` and `server.auth.userIdClaim` from the config file and supplies the authenticator
 through [app.Options](../../go/core/pkg/app/app.go). Unsupported modes fail
 startup. The default remains `insecure`; enabling oauth2-proxy alone does not
 change it. Authorization still defaults to `NoopAuthorizer`; library consumers
-can supply their own authentication and authorization through `app.Options`.
+can supply their own authentication and authorization through `app.Options`,
+either by calling `app.Run` or by passing a customize function to `app.Main`.
 
 ## Browser session flow
 

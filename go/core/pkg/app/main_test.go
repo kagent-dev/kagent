@@ -1,18 +1,23 @@
-package main
+package app
 
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	"github.com/kagent-dev/kagent/go/core/pkg/auth/providers"
 )
 
 func TestCheckConfigAllowsUnsignedPush(t *testing.T) {
@@ -21,9 +26,9 @@ func TestCheckConfigAllowsUnsignedPush(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "database-url"), []byte("postgres://localhost/kagent"), 0o600))
 	const database = "database: {owner: {urlFile: database-url, role: kagent_owner}, readWrite: {urlFile: database-url, role: kagent_readwrite}}\n"
 	require.NoError(t, os.WriteFile(path, []byte(database), 0o600))
-	require.NoError(t, run(path, true, ""))
+	require.NoError(t, run(path, true, "", nil))
 	require.NoError(t, os.WriteFile(path, []byte(database+"push: {signingPrivateKeyFile: missing.pem}\n"), 0o600))
-	require.ErrorContains(t, run(path, true, ""), filepath.Join(dir, "missing.pem"))
+	require.ErrorContains(t, run(path, true, "", nil), filepath.Join(dir, "missing.pem"))
 }
 
 func TestCheckConfigAllowsMissingPreviousPushKey(t *testing.T) {
@@ -35,9 +40,9 @@ func TestCheckConfigAllowsMissingPreviousPushKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "current.pem"), []byte("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIHNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nz\n-----END PRIVATE KEY-----\n"), 0o600))
 	const contents = "database: {owner: {urlFile: database-url, role: kagent_owner}, readWrite: {urlFile: database-url, role: kagent_readwrite}}\npush: {signingPrivateKeyFile: current.pem, previousSigningPrivateKeyFile: previous.pem}\n"
 	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
-	require.NoError(t, run(path, true, ""))
+	require.NoError(t, run(path, true, "", nil))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "previous.pem"), 0o700))
-	require.ErrorContains(t, run(path, true, ""), "previous.pem")
+	require.ErrorContains(t, run(path, true, "", nil), "previous.pem")
 }
 
 func TestCheckConfigSkipsOwnerFileWhenSkippingMigrations(t *testing.T) {
@@ -46,9 +51,9 @@ func TestCheckConfigSkipsOwnerFileWhenSkippingMigrations(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "readwrite-url"), []byte("postgres://localhost/kagent"), 0o600))
 	const database = "database: {owner: {urlFile: missing-owner-url, role: kagent_owner}, readWrite: {urlFile: readwrite-url, role: kagent_readwrite}"
 	require.NoError(t, os.WriteFile(path, []byte(database+", skipMigrations: true}\n"), 0o600))
-	require.NoError(t, run(path, true, ""))
+	require.NoError(t, run(path, true, "", nil))
 	require.NoError(t, os.WriteFile(path, []byte(database+"}\n"), 0o600))
-	require.ErrorContains(t, run(path, true, ""), "missing-owner-url")
+	require.ErrorContains(t, run(path, true, "", nil), "missing-owner-url")
 }
 
 func TestControllerAuthenticator(t *testing.T) {
@@ -94,4 +99,65 @@ func TestControllerAuthenticator(t *testing.T) {
 			require.Equal(t, tt.wantUser, session.Principal().ID)
 		})
 	}
+}
+
+func TestMainCustomizesControllerOptions(t *testing.T) {
+	t.Run("Given a valid configuration, when the controller starts with a customize function that replaces the authenticator, assert that the controller runs with the replacement", func(t *testing.T) {
+		fixture := newStartupFixture(t)
+		replacement := providers.NewTrustedProxy("email")
+		var defaults Options
+		err := run(fixture.path, false, "", func(cfg *configv1.ControllerConfig, opts Options) (Options, error) {
+			require.Equal(t, "insecure", cfg.GetServer().GetAuth().GetMode())
+			defaults = opts
+			opts.Authenticator = replacement
+			return opts, nil
+		})
+		require.NoError(t, err)
+		require.NotNil(t, defaults.Authenticator, "customize receives the built-in authenticator")
+		require.True(t, fixture.started)
+		assert.Same(t, replacement, fixture.options.Authenticator)
+	})
+
+	t.Run("Given a valid configuration, when customize returns an error, assert that the controller does not start and the error is returned", func(t *testing.T) {
+		fixture := newStartupFixture(t)
+		want := errors.New("customize failed")
+		err := run(fixture.path, false, "", func(*configv1.ControllerConfig, Options) (Options, error) {
+			return Options{}, want
+		})
+		require.ErrorIs(t, err, want)
+		assert.False(t, fixture.started)
+	})
+
+	t.Run("Given a valid configuration, when the controller runs with check-config, assert that customize is not called", func(t *testing.T) {
+		fixture := newStartupFixture(t)
+		called := false
+		require.NoError(t, run(fixture.path, true, "", func(_ *configv1.ControllerConfig, opts Options) (Options, error) {
+			called = true
+			return opts, nil
+		}))
+		assert.False(t, called)
+		assert.False(t, fixture.started)
+	})
+}
+
+type startupFixture struct {
+	path    string
+	started bool
+	options Options
+}
+
+// newStartupFixture writes a minimal valid configuration and records what the controller would start with instead of starting it.
+func newStartupFixture(t *testing.T) *startupFixture {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "database-url"), []byte("postgres://localhost/kagent"), 0o600))
+	fixture := &startupFixture{path: filepath.Join(dir, "controller.yaml")}
+	require.NoError(t, os.WriteFile(fixture.path, []byte("database: {owner: {urlFile: database-url, role: kagent_owner}, readWrite: {urlFile: database-url, role: kagent_readwrite}}\n"), 0o600))
+	previousRun, previousLogger := runController, slog.Default()
+	runController = func(_ context.Context, _ *configv1.ControllerConfig, opts Options) error {
+		fixture.started, fixture.options = true, opts
+		return nil
+	}
+	t.Cleanup(func() { runController = previousRun; slog.SetDefault(previousLogger) })
+	return fixture
 }
