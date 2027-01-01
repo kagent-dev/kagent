@@ -132,6 +132,13 @@ type Options struct {
 	// not protected: the SDK replaces a tool or resource registered under an
 	// existing name or URI. Returning an error aborts startup.
 	MCPExtensions func(*mcpsdk.Server) error
+	// HTTPMiddleware wraps core's whole HTTP handler on every listener, ahead of
+	// gRPC, gRPC-Web, REST, /mcp and /a2a. A consumer uses it to serve paths core
+	// would otherwise route, such as a proxy under /api that core's gRPC-Web
+	// wrapper would claim. Requests it passes on reach core unchanged, and core's
+	// authenticator does not run for requests it answers itself. Nil leaves
+	// core's handler unchanged.
+	HTTPMiddleware func(http.Handler) http.Handler
 	// EgressPolicyCompilers bind tokenPassthrough targets; with any registered,
 	// all must be bound. Authenticator must not forward the caller token.
 	EgressPolicyCompilers []egresspolicy.Compiler
@@ -526,6 +533,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
 		CheckpointService:      checkpoints,
 		A2AHandler:             gateway,
 		HTTPHandler:            mux,
+		HTTPMiddleware:         opts.HTTPMiddleware,
 	})
 	if err != nil {
 		return err
