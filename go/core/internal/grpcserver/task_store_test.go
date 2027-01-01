@@ -141,7 +141,7 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 	id := session.Id
 	listener := bufconn.Listen(DefaultMaxMessageSize)
 	pushWake := make(chan struct{}, 1)
-	tasks := taskstore.NewService(store, nil, pushWake, true)
+	tasks := taskstore.NewService(store, nil, pushWake, true, nil)
 	issuer := jwttest.New(t)
 	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
 	require.NoError(t, err)

@@ -178,7 +178,8 @@ func TestStreamedArtifactsAreAppliedWhenTheTaskIsReadOrSaved(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, hello, fixture.storedTask().Artifacts[0].Parts, "the runtime reads its own unsettled result")
 
-		require.NoError(t, fixture.client.SettleSessionTask(t.Context(), fixture.session.Id, string(fixture.taskID), version))
+		_, err = fixture.client.SettleSessionTask(t.Context(), fixture.session.Id, string(fixture.taskID), version)
+		require.NoError(t, err)
 
 		published, err := fixture.client.GetSettledSessionTask(t.Context(), fixture.session.Id, string(fixture.taskID), nil)
 		require.NoError(t, err)

@@ -23,7 +23,7 @@ func TestSessionUpgradeAdmission(t *testing.T) {
 		require.Equal(t, apiv1.RuntimeOperation_RUNTIME_OPERATION_UPGRADE, upgrade.Instance.Operation)
 		require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_READY, upgrade.Instance.State)
 		require.Equal(t, "first", upgrade.Instance.PreparedRevision)
-		err = fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString())
+		err = fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString(), nil)
 		require.ErrorIs(t, err, ErrConflict)
 	})
 
@@ -148,7 +148,7 @@ func TestSessionUpgradePinsTargetRevision(t *testing.T) {
 		require.Nil(t, session.Failure)
 		require.Contains(t, fixture.unreferenced(), "second")
 		fixture.assertIdleOn("first")
-		require.NoError(t, fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString()))
+		require.NoError(t, fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString(), nil))
 	})
 
 	t.Run("Given a committed upgrade, when cleanup lists revisions, assert that the previous revision is released", func(t *testing.T) {
@@ -181,7 +181,7 @@ func TestSessionUpgradeCompletion(t *testing.T) {
 		`, pgx.RowTo[string], string(task.ID))
 		require.NoError(t, err)
 		require.Equal(t, snapshot.URI, uri)
-		require.NoError(t, fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString()))
+		require.NoError(t, fixture.client.ReserveSessionDispatch(t.Context(), fixture.session.Id, uuid.New(), uuid.NewString(), nil))
 	})
 
 	t.Run("Given a claimed upgrade, when another executor commits, assert that it conflicts and the upgrade stays pending", func(t *testing.T) {
